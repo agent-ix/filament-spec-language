@@ -62,7 +62,8 @@ impl Recording {
             .expect("an uncancelled occurrence walk")
             .map(|(node, origin, location)| {
                 format!(
-                    "{node:?}|{}|{}|{location:?}|{:?}",
+                    "{}|{}|{}|{location:?}|{:?}",
+                    crate::emit::tests::key_text(&node),
                     origin.role().as_str(),
                     origin.ordinal(),
                     graph.region(location),
@@ -75,8 +76,8 @@ impl Recording {
             .nodes()
             .map(|node| {
                 format!(
-                    "{:?}|{:?}",
-                    node.key(),
+                    "{}|{:?}",
+                    crate::emit::tests::key_text(&node.key()),
                     graph.checked().resolve_declaration(&node.key())
                 )
             })

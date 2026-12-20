@@ -768,7 +768,11 @@ fn type_text(graph: &SourceCheckedGraph, ty: &filament_exact::ValueType) -> Stri
             collection.bound()
         ),
         ValueType::Population(maximum) => format!("Population({maximum:?})"),
-        other => format!("{other:?}"),
+        ValueType::Option(payload) => format!("Option({})", type_text(graph, payload)),
+        // These kinds carry nothing, so their `Debug` is the whole type. Any
+        // other kind would print its name only and must be written out here.
+        ValueType::Boolean | ValueType::Integer | ValueType::String => format!("{ty:?}"),
+        other => panic!("a type this test does not write out: {other:?}"),
     }
 }
 
@@ -818,7 +822,7 @@ fn shape_of(node: filament_checked::CheckedNode<'_>, out: &mut String) {
             filament_exact::Value::Integer(value) => {
                 format!("Literal({})", crate::kernel::integer_text(value))
             }
-            other => format!("Literal({other:?})"),
+            other => format!("Literal({})", crate::kernel::value_text(other)),
         },
         other => format!("{other:?}"),
     };

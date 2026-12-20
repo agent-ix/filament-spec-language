@@ -54,7 +54,7 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
     let union_id =
         fsl_foundation::node_wire::node_key_from_json(&union["node_id"], &bounds, &storage)
             .expect("a structural union key");
-    assert_eq!(exports["Shape"], format!("{union_id:?}"));
+    assert_eq!(exports["Shape"], key_text(&union_id));
 
     // Each member's identity, checked before emission, is the FR-441 key over
     // the id the I2 read returned.
@@ -67,8 +67,8 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
     assert_eq!(
         types
             .union_key(declaration.key())
-            .map(|key| format!("{key:?}")),
-        Some(format!("{union_id:?}"))
+            .map(|key| key_text(&key)),
+        Some(key_text(&union_id))
     );
     let CompositeShape::Union(members) = declaration.shape() else {
         panic!("Shape is a union")

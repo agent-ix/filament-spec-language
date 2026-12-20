@@ -9,8 +9,10 @@
 //! keeps a default-feature build from compiling them at all.
 
 #[path = "../support/kernel.rs"]
+#[allow(dead_code, reason = "shared by several test binaries")]
 mod kernel_core;
 #[path = "../support/kernel_model.rs"]
+#[allow(dead_code, reason = "shared by several test binaries")]
 mod kernel_model;
 mod kernel {
     pub(crate) use super::kernel_core::*;
