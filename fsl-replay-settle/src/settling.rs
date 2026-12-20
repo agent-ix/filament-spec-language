@@ -216,11 +216,16 @@ fn cause_of(
     stop: filament_exact::Stop,
     record: impl FnOnce(
         filament_exact::Stop,
-    ) -> Result<Box<fsl_foundation::stop_record::StopRecord>, fsl_foundation::stop_record::NotAStop>,
+    ) -> Result<
+        Box<fsl_foundation::stop_record::StopRecord>,
+        fsl_foundation::stop_record::NotAStop,
+    >,
 ) -> Option<fsl_replay_base::result::terminal_data::IncompleteCause> {
     use fsl_replay_base::result::terminal_data::IncompleteCause;
     match stop {
-        filament_exact::Stop::Cancelled { cause } => Some(IncompleteCause::Cancelled { source: cause }),
+        filament_exact::Stop::Cancelled { cause } => {
+            Some(IncompleteCause::Cancelled { source: cause })
+        }
         other => match record(other) {
             Ok(stop) => Some(IncompleteCause::Stopped { stop }),
             Err(fsl_foundation::stop_record::NotAStop(filament_exact::Stop::Physical(_))) => {
@@ -239,26 +244,33 @@ fn cause_of(
 pub(crate) fn copy_subject<'a>(
     subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>, filament_exact::Stop> {
+) -> Result<
+    fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+    filament_exact::Stop,
+> {
     let mut proof_bounds = Vec::new();
-    proof_bounds.try_reserve_exact(subject.proof_bounds.len()).map_err(|_| {
-        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: subject
-                .proof_bounds
-                .len()
-                .saturating_mul(std::mem::size_of::<fsl_foundation::bound::ProofBound>()),
-        })
-    })?;
+    proof_bounds
+        .try_reserve_exact(subject.proof_bounds.len())
+        .map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: subject
+                    .proof_bounds
+                    .len()
+                    .saturating_mul(std::mem::size_of::<fsl_foundation::bound::ProofBound>()),
+            })
+        })?;
     for bound in &subject.proof_bounds {
         proof_bounds.push(bound.checked_copy(ctx.bounds(), ctx.builder())?);
     }
-    Ok(fsl_replay_base::certificate::subject::vocabulary::CheckedSubject {
-        package: subject.package,
-        binding: subject.binding.clone(),
-        limits: subject.limits,
-        proof_bounds,
-        reference_budget: subject.reference_budget.clone(),
-    })
+    Ok(
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject {
+            package: subject.package,
+            binding: subject.binding.clone(),
+            limits: subject.limits,
+            proof_bounds,
+            reference_budget: subject.reference_budget.clone(),
+        },
+    )
 }
 
 /// A copy of a protocol `subject` whose model subject is copied as
@@ -289,24 +301,31 @@ pub(crate) fn copy_protocol_subject<'a>(
 pub(crate) fn copy_product_subject<'a>(
     subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject<'a>,
     ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject<'a>, filament_exact::Stop> {
+) -> Result<
+    fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject<'a>,
+    filament_exact::Stop,
+> {
     let mut subjects = Vec::new();
-    subjects.try_reserve_exact(subject.subjects.len()).map_err(|_| {
-        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: subject.subjects.len().saturating_mul(std::mem::size_of::<
-                fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
-            >()),
-        })
-    })?;
+    subjects
+        .try_reserve_exact(subject.subjects.len())
+        .map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: subject.subjects.len().saturating_mul(std::mem::size_of::<
+                    fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+                >()),
+            })
+        })?;
     for alias in &subject.subjects {
         ctx.bounds().poll()?;
         subjects.push(copy_subject(alias, ctx)?);
     }
-    Ok(fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject {
-        subjects,
-        claim: subject.claim.clone(),
-        position_limit: subject.position_limit,
-    })
+    Ok(
+        fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject {
+            subjects,
+            claim: subject.claim.clone(),
+            position_limit: subject.position_limit,
+        },
+    )
 }
 
 /// The terminal record of a kernel stop: [`stop_cause`], or `failed` for a
@@ -362,7 +381,13 @@ pub(crate) fn refuted_record(
     let mut record = TerminalRecord::failed(request_index, backend);
     record.write_settlement(
         Authority(()),
-        SettlementWrite::Verdict(TerminalValue::Refuted, replay.map(Box::new), None, None, None),
+        SettlementWrite::Verdict(
+            TerminalValue::Refuted,
+            replay.map(Box::new),
+            None,
+            None,
+            None,
+        ),
     );
     record
 }
@@ -450,11 +475,7 @@ mod tests {
     use std::sync::Arc;
 
     fn violating_replay() -> ReplayResult {
-        ReplayResult::Witness(WitnessArmResult::settle_range_violation(
-            None,
-            Vec::new(),
-            fsl_replay_base::limits::spine_limits::default_accounting(0),
-        ))
+        ReplayResult::Witness(WitnessArmResult::settle_range_violation(None, Vec::new()))
     }
 
     fn refused(value: TerminalValue) {
@@ -494,7 +515,6 @@ mod tests {
     #[test]
     fn refuted_record_retains_the_replay_it_receives() {
         let replay = violating_replay();
-        let charges = replay.charges();
         let record = refuted_record(
             RequestIndex::new(4),
             BackendId::new("kit-backend"),
@@ -505,6 +525,9 @@ mod tests {
         let Some(ReplayResult::Witness(kept)) = record.replay_result() else {
             panic!("the replay result must be retained");
         };
-        assert_eq!(kept.charges(), charges);
+        assert_eq!(
+            kept.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
     }
 }

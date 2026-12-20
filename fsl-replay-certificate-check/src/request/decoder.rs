@@ -69,6 +69,54 @@ use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 impl ReplayRequestWire {
+    /// A fixture copy that rechecks every declared proof bound under test limits.
+    ///
+    /// The source stays shared through its immutable `Arc`; all other plain
+    /// wire fields are copied as retained request data.
+    ///
+    /// ```no_run
+    /// use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+    /// # let request: ReplayRequestWire = todo!();
+    /// let _copy = request.fixture_copy();
+    /// ```
+    #[cfg(any(test, feature = "test-support"))]
+    #[track_caller]
+    pub fn fixture_copy(&self) -> Self {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        let declared_domains = self
+            .declared_domains
+            .iter()
+            .map(|domain| {
+                domain
+                    .checked_copy(context.bounds(), context.storage())
+                    .unwrap_or_else(|stop| {
+                        panic!("fixture replay request proof bounds copy within limits: {stop:?}")
+                    })
+            })
+            .collect();
+        Self {
+            package: self.package.clone(),
+            profile_selections: self.profile_selections.clone(),
+            dependencies: self.dependencies.clone(),
+            replay_target: self.replay_target.clone(),
+            source: std::sync::Arc::clone(&self.source),
+            invocation: self.invocation.clone(),
+            observation: self.observation.clone(),
+            source_invocation: self.source_invocation.clone(),
+            certificate: self.certificate.clone(),
+            obligation_identity: self.obligation_identity.clone(),
+            backend: self.backend.clone(),
+            state_environment: self.state_environment.clone(),
+            value_limits: self.value_limits,
+            stage_limits: self.stage_limits.clone(),
+            supplied_limits: self.supplied_limits,
+            object_environment: self.object_environment.clone(),
+            declared_domains,
+            byte_provision: self.byte_provision.clone(),
+            documents: self.documents.clone(),
+        }
+    }
+
     /// The checked package's identity and document-type contract version.
     #[implements("FR-404-AC-2", "FR-404-AC-5")]
     pub fn package_id(&self) -> Result<crate::identity::PackageId, ReplayRequestRefusal> {

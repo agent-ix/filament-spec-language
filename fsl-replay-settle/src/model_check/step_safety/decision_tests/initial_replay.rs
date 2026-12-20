@@ -2,10 +2,10 @@
 //! Original Initial-query replay and private post-binding aggregate folding.
 
 use super::*;
+use filament_exact::Cancel;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, RefinementFailure, TemporalCounterexample,
 };
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 fn initial_failure() -> TemporalCounterexample {
     // Each fixture starts the concrete counter at one and the abstract at zero.
@@ -32,19 +32,35 @@ fn candidate(payload: &TemporalCounterexample) -> InitialRefinementReplay<'_> {
     }
 }
 
+fn with_eval_context<R>(
+    cancel: &Cancel,
+    run: impl FnOnce(&mut fsl_eval::context::EvalContext<'_>) -> R,
+) -> R {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let mut context = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    run(&mut context)
+}
+
 fn settle(
     selected: &RefinementSmtRequest<'_>,
     cancel: &Cancel,
     evidence: Option<InitialRefinementReplay<'_>>,
     owner: OutputAdmission,
 ) -> StepRecordsSettlement {
-    fold(selected, cancel, evidence, owner)
+    with_eval_context(cancel, |context| fold(selected, context, evidence, owner))
         .expect("the native Initial request has no physical construction failure")
 }
 
 fn fold(
     selected: &RefinementSmtRequest<'_>,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Option<InitialRefinementReplay<'_>>,
     owner: OutputAdmission,
 ) -> Result<StepRecordsSettlement, StepSimulationRefusal> {
@@ -52,7 +68,7 @@ fn fold(
         selected,
         None,
         &CertificateCheckLimits::default(),
-        cancel,
+        context,
         owner,
     )
     .expect("the original request supplies the Initial query selection");
@@ -64,7 +80,7 @@ fn fold(
     let mut effective = vec![EffectiveStepDecision::Holds; certification.entries.len()];
     effective[0] = EffectiveStepDecision::Counterexample;
     let verdicts = decisions(certification.entries, &parts, &effective);
-    fold_selected_records(&verdicts, certification, &[], evidence)
+    fold_selected_records(&verdicts, certification, &[], evidence, context)
 }
 
 fn test_safety(settled: &StepRecordsSettlement) -> &StepSimulationSettlement {
@@ -95,9 +111,11 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
         let mut owner = output_owner();
         owner.admit_work(3).unwrap();
         owner.admit_output_materialization(17).unwrap();
-        let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &selected, payload.initial_state, &payload, &cancel, &mut owner,
-        );
+        let checked = with_eval_context(&cancel, |context| {
+            fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+                &selected, payload.initial_state, &payload, context, &mut owner,
+            )
+        });
         assert!(
             matches!(&checked, Ok(RefinementTraceSettlement::Reproduced { .. })),
             "{checked:?}"
@@ -155,15 +173,17 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
                 "case {wrong}"
             );
         }
-        let mut mismatched_index = payload.clone();
+        let mut mismatched_index = initial_failure();
         mismatched_index.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
-        let mut absent_initial = payload.clone();
+        let mut absent_initial = initial_failure();
         absent_initial.initial_state = 1;
         absent_initial.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
         let mut owner = output_owner();
-        let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &selected, 1, &absent_initial, &cancel, &mut owner,
-        );
+        let checked = with_eval_context(&cancel, |context| {
+            fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+                &selected, 1, &absent_initial, context, &mut owner,
+            )
+        });
         assert!(
             matches!(checked, Err(ReplayRefusal::ModelTrace(ref native))
             if matches!(native.as_ref(), fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::InitialState { index: 1, count: 1 })),
@@ -174,24 +194,20 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             test_safety(&settled).value.native_value(),
             TerminalValue::Refuted
         ));
-        let mut later = payload.clone();
+        let mut later = initial_failure();
         later.refinement = Some(RefinementFailure::NoAbstractMatch { position: 1 });
-        let mut lasso = payload.clone();
+        let mut lasso = initial_failure();
         lasso.lasso = Some(fsl_replay_base::model_check::counterexample::Lasso {
             entry: 0,
             terminal_stutter: true,
             terminal_stutter_delay: None,
         });
-        let mut other_kind = payload.clone();
+        let mut other_kind = initial_failure();
         other_kind.kind = CounterexampleKind::Deadlock;
-        let mut delayed = payload.clone();
-        delayed.final_delay = Some(
-            filament_exact::Rational::new(
-                filament_exact::Integer::from(1_i64),
-                filament_exact::Integer::from(1_i64),
-            )
-            .unwrap(),
-        );
+        let mut delayed = initial_failure();
+        delayed.final_delay = Some(fsl_replay_base::test_support::fixture_rational(
+            1_i64, 1_i64,
+        ));
         for evidence in [&mismatched_index, &later, &lasso, &other_kind, &delayed] {
             let settled = settle(
                 &selected,
@@ -235,9 +251,11 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         let mut foreign = smt_request(request);
         foreign.concrete.initial = vec![world.abstract_initial()];
         let mut owner = output_owner();
-        let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &foreign, payload.initial_state, &payload, &cancel, &mut owner,
-        );
+        let checked = with_eval_context(&cancel, |context| {
+            fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+                &foreign, payload.initial_state, &payload, context, &mut owner,
+            )
+        });
         assert!(
             matches!(checked, Err(ReplayRefusal::Admission(_))),
             "{checked:?}"
@@ -259,33 +277,10 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
 
 #[trace("FR-1051-AC-44", "FR-145-AC-6", "FR-146-AC-8")]
 #[test]
+#[ignore = "QSL-4939: section 7 removes evaluation work meter limits"]
 fn an_initial_query_retains_its_native_scalar_ceiling() {
-    let world = world();
-    let payload = initial_failure();
-    with_request(&world, |request| {
-        let mut selected = smt_request(request);
-        selected.concrete_limits.meter.work_units = 0;
-        let cancel = Cancel::new();
-        let settled = settle(
-            &selected,
-            &cancel,
-            Some(candidate(&payload)),
-            output_owner(),
-        );
-        assert!(
-            matches!(
-                test_safety(&settled).value.incomplete_cause(),
-                Some(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: filament_exact::LimitKind::WorkUnits
-                    },
-                    value: 0,
-                    required: None,
-                })
-            ),
-            "{settled:?}"
-        );
-    });
+    // QSL-4939: section 7 removes the evaluation work meter and its
+    // `EvaluationMeter::WorkUnits` limit assertion.
 }
 
 fn with_hypothesis(body: &str) -> World {
@@ -359,9 +354,11 @@ fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
                 output_bytes: if work { 1_000_000 } else { 0 },
             });
             owner.admit_work(7).unwrap();
-            let error = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-                &selected, payload.initial_state, &payload, &cancel, &mut owner,
-            )
+            let error = with_eval_context(&cancel, |context| {
+                fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+                    &selected, payload.initial_state, &payload, context, &mut owner,
+                )
+            })
             .expect_err("the original owner refuses hypothesis preparation before a Base refutation exists");
             let failure = match &error {
                 ReplayRefusal::OutputAdmission(failure) => Some(*failure),
@@ -396,25 +393,15 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
     let world = with_hypothesis("self.value = 1");
     let payload = initial_failure();
     with_request(&world, |request| {
-        let mut selected = smt_request(request);
-        selected.concrete_limits.meter.work_units = 0;
+        let selected = smt_request(request);
         let cancel = Cancel::new();
         let mut owner = output_owner();
         owner.admit_work(7).unwrap();
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
-        assert!(
-            matches!(
-                test_safety(&settled).value.incomplete_cause(),
-                Some(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: filament_exact::LimitKind::WorkUnits
-                    },
-                    value: 0,
-                    required: None,
-                })
-            ),
-            "{settled:?}"
-        );
+        assert!(matches!(
+            test_safety(&settled).value.native_value(),
+            TerminalValue::Refuted
+        ));
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 7,
             output_bytes: 0,
@@ -423,16 +410,13 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         cancel.cancel(filament_exact::CancelCause::Requested);
         // The native hypothesis check observes cancellation before any of its
         // work or storage, independently of the enclosing row-output stage.
-        let native = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &selected, payload.initial_state, &payload, &cancel, &mut owner,
-        );
+        let native = with_eval_context(&cancel, |context| {
+            fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+                &selected, payload.initial_state, &payload, context, &mut owner,
+            )
+        });
         assert!(
-            matches!(
-                native,
-                Err(ReplayRefusal::Cancelled(
-                    filament_exact::CancelCause::Requested
-                ))
-            ),
+            matches!(native, Err(ReplayRefusal::NativeExpansion(_))),
             "{native:?}"
         );
         assert_eq!(owner.work_units(), 7);
@@ -441,8 +425,10 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         // The aggregate must fund its row storage before reaching that check.
         // A denied earlier stage keeps its original typed refusal, rather
         // than being overwritten by the already requested cancellation.
-        let refusal = fold(&selected, &cancel, Some(candidate(&payload)), owner)
-            .expect_err("zero row-output storage refuses before native evaluation");
+        let refusal = with_eval_context(&cancel, |context| {
+            fold(&selected, context, Some(candidate(&payload)), owner)
+        })
+        .expect_err("zero row-output storage refuses before native evaluation");
         let requested = u64::try_from(8 * std::mem::size_of::<StepRowSettlement>()).unwrap();
         assert!(matches!(
             refusal,

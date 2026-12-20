@@ -163,6 +163,7 @@ pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval, resources:
 
 #[cfg(test)]
 mod tests {
+    use filament_exact::Cancel;
     use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
@@ -182,10 +183,12 @@ mod tests {
     #[trace("FSpec-FR-652-AC-10")]
     #[test]
     fn braking_picard_term_keeps_exact_endpoints_and_zero_rates() {
+        let cancel = Cancel::new();
+        let resources = Resources::new(&cancel, None);
         let start = vec![interval(0, 20), interval(1, 2)];
         let rates = [interval(-2, -1), interval(0, 0)];
         let elapsed = number(1, 16);
-        let tube = box_tube(&start, &elapsed, &rates);
+        let tube = box_tube(&start, &elapsed, &rates, &resources).expect("bounded tube");
         assert_eq!(
             tube,
             vec![
@@ -197,7 +200,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            box_advance(&start, &elapsed, &rates),
+            box_advance(&start, &elapsed, &rates, &resources).expect("bounded advance"),
             vec![
                 HybridInterval {
                     lower: Some(number(-1, 8)),
@@ -211,16 +214,17 @@ mod tests {
             lower: None,
             upper: None,
         };
-        assert_eq!(multiply(&whole, &interval(0, 0)), interval(0, 0));
-        assert_eq!(multiply(&interval(0, 0), &whole), interval(0, 0));
+        assert_eq!(multiply(&whole, &interval(0, 0), &resources).expect("zero times whole"), interval(0, 0));
+        assert_eq!(multiply(&interval(0, 0), &whole, &resources).expect("whole times zero"), interval(0, 0));
         assert_eq!(
             multiply(
                 &HybridInterval {
                     lower: Some(number(0, 1)),
                     upper: None
                 },
-                &interval(-2, -1)
-            ),
+                &interval(-2, -1),
+                &resources
+            ).expect("unbounded product"),
             HybridInterval {
                 lower: None,
                 upper: Some(number(0, 1))
@@ -232,23 +236,27 @@ mod tests {
                     lower: None,
                     upper: Some(number(-1, 1))
                 },
-                &interval(-2, -1)
-            ),
+                &interval(-2, -1),
+                &resources
+            ).expect("unbounded negative product"),
             HybridInterval {
                 lower: Some(number(1, 1)),
                 upper: None
             }
         );
-        assert_eq!(multiply(&whole, &interval(-2, 3)), whole);
+        assert_eq!(multiply(&whole, &interval(-2, 3), &resources).expect("unbounded product"), whole);
 
-        assert!(box_tube(&Vec::new(), &elapsed, &rates).is_empty());
-        assert_eq!(box_tube(&start, &elapsed, &rates[..1]).len(), 1);
-        assert_eq!(box_advance(&start[..1].to_vec(), &elapsed, &rates).len(), 1);
+        assert!(box_tube(&Vec::new(), &elapsed, &rates, &resources).expect("empty tube").is_empty());
+        assert_eq!(box_tube(&start, &elapsed, &rates[..1], &resources).expect("paired tube").len(), 1);
+        let partial_start = vec![resources.numbers().copy_interval(&start[0]).expect("checked interval copy")];
+        assert_eq!(box_advance(&partial_start, &elapsed, &rates, &resources).expect("paired advance").len(), 1);
     }
 
     #[trace("FSpec-FR-652-AC-8")]
     #[test]
     fn post_image_hull_preserves_inclusion_and_unbounded_faces() {
+        let cancel = Cancel::new();
+        let resources = Resources::new(&cancel, None);
         let image = vec![interval(0, 0), interval(1, 2)];
         let narrowed = vec![
             interval(0, 0),
@@ -257,38 +265,40 @@ mod tests {
                 upper: Some(number(3, 2)),
             },
         ];
-        assert!(!box_within(&image, &narrowed));
-        assert!(box_within(&narrowed, &image));
-        assert_eq!(box_hull(&narrowed, &image), image);
+        assert!(!box_within(&image, &narrowed, &resources).expect("containment"));
+        assert!(box_within(&narrowed, &image, &resources).expect("containment"));
+        assert_eq!(box_hull(&narrowed, &image, &resources).expect("hull"), image);
 
         let half_line = [HybridInterval {
             lower: None,
             upper: Some(number(2, 1)),
         }];
-        assert!(box_within(&[interval(-5, 2)], &half_line));
-        assert!(!box_within(&half_line, &[interval(-5, 2)]));
+        assert!(box_within(&[interval(-5, 2)], &half_line, &resources).expect("containment"));
+        assert!(!box_within(&half_line, &[interval(-5, 2)], &resources).expect("containment"));
         assert_eq!(
-            box_hull(&half_line, &[interval(-5, 3)]),
+            box_hull(&half_line, &[interval(-5, 3)], &resources).expect("hull"),
             vec![HybridInterval {
                 lower: None,
                 upper: Some(number(3, 1)),
             }]
         );
-        assert!(box_within(&[], &image));
-        assert!(box_within(&image, &[]));
-        assert!(box_hull(&image, &[]).is_empty());
-        assert_eq!(box_hull(&image, &narrowed[..1]).len(), 1);
+        assert!(box_within(&[], &image, &resources).expect("empty containment"));
+        assert!(box_within(&image, &[], &resources).expect("empty containment"));
+        assert!(box_hull(&image, &[], &resources).expect("empty hull").is_empty());
+        assert_eq!(box_hull(&image, &narrowed[..1], &resources).expect("short hull").len(), 1);
     }
 
     #[trace("FR-1019-AC-7")]
     #[test]
     fn advanced_box_uses_the_existing_outward_grid_rounding() {
+        let cancel = Cancel::new();
+        let resources = Resources::new(&cancel, None);
         let start = vec![interval(0, 0)];
         let rate = HybridInterval {
             lower: Some(number(1, 3)),
             upper: Some(number(1, 3)),
         };
-        let exact = box_advance(&start, &number(1, 3), &[rate]);
+        let exact = box_advance(&start, &number(1, 3), &[rate], &resources).expect("exact advance");
         assert_eq!(
             exact,
             vec![HybridInterval {
@@ -296,7 +306,7 @@ mod tests {
                 upper: Some(number(1, 9)),
             }]
         );
-        let rounded = crate::arith::box_round(&exact, 8);
+        let rounded = crate::arith::box_round(&exact, 8, &resources).expect("rounded advance");
         assert_eq!(
             rounded,
             vec![HybridInterval {
@@ -304,7 +314,7 @@ mod tests {
                 upper: Some(number(29, 256)),
             }]
         );
-        assert!(box_within(&exact, &rounded));
-        assert_eq!(crate::arith::round_interval(&exact[0], 8), rounded[0]);
+        assert!(box_within(&exact, &rounded, &resources).expect("rounded enclosure"));
+        assert_eq!(crate::arith::round_interval(&exact[0], 8, &resources).expect("rounded interval"), rounded[0]);
     }
 }

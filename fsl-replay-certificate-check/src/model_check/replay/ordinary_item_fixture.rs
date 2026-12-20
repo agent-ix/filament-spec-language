@@ -71,7 +71,7 @@ pub(crate) fn ordinary_under(
 ) -> Result<Value, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
 {
     with_context(storage, cancel, |ctx| {
-        crate::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items(
+        fsl_replay_certificate_check::model_check::replay::materialize_recording_read_json_with_ordinary_items(
             original,
             ctx,
             bytes,

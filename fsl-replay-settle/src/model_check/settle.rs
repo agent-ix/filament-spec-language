@@ -2749,12 +2749,22 @@ mod shared_stop_outcome_tests {
         assert_eq!(outcome.stats(), stats);
 
         let mut request_owner = unlimited_test_output_owner();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let record = settle(
             outcome,
             &ModelCheckLimits::default(),
             &mut request_owner,
-            |_, _| panic!("a stopped run has no certificate to check"),
-            |_, _| panic!("a stopped run has no counterexample to replay"),
+            &mut context,
+            |_, _, _| panic!("a stopped run has no certificate to check"),
+            |_, _, _| panic!("a stopped run has no counterexample to replay"),
         )
         .expect("sharing an already admitted stop cannot fail settlement");
         assert_eq!(record.exploration, Some(stats));
@@ -2776,6 +2786,15 @@ mod retained_terminal_tests {
 
     fn record_with(value: TerminalValue) -> ModelCheckRecord {
         let mut request_owner = unlimited_test_output_owner();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut record = settle(
             ModelCheckOutcome::<ModelTransition>::BoundReached {
                 depth: 1,
@@ -2783,8 +2802,9 @@ mod retained_terminal_tests {
             },
             &ModelCheckLimits::default(),
             &mut request_owner,
-            |_, _| panic!("a bound-reached run has no certificate"),
-            |_, _| panic!("a bound-reached run has no counterexample"),
+            &mut context,
+            |_, _, _| panic!("a bound-reached run has no certificate"),
+            |_, _, _| panic!("a bound-reached run has no counterexample"),
         )
         .expect("bound-reached settlement");
         record.value = value;
@@ -2792,13 +2812,20 @@ mod retained_terminal_tests {
     }
 
     fn dynamically_retained_cause() -> IncompleteCause {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         IncompleteCause::PrecisionBudget {
-            lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-                0_i64,
-            )))),
-            upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-                1_i64,
-            )))),
+            lower: Box::new(ExactRational::new(
+                fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture rational is admissible")),
+            upper: Box::new(ExactRational::new(
+                fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture rational is admissible")),
         }
     }
 

@@ -2953,7 +2953,7 @@ fn tc_904_a_raised_replay_input_bound_admits_what_the_default_refuses_for_a_valu
     let mut wire = parity("inc", 3);
     let above = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES * 2;
     wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
-    let report = replay_generated(wire.clone(), integer(4), ReplayLimits::default());
+    let report = replay_generated(wire.fixture_copy(), integer(4), ReplayLimits::default());
     assert!(matches!(
         report.result(),
         ValueParityResult::Refused(refusal)
@@ -3529,8 +3529,16 @@ mod operator_arm {
             (mul(21, 2), 42),
             (negate(7), -7),
         ] {
-            let sent_claim = claim(operation.clone(), completed(value));
-            let sent_operation = sent_claim.operation.clone();
+            let sent_claim = claim(
+                operation
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture operation copy is admissible"),
+                completed(value),
+            );
+            let sent_operation = sent_claim
+                .operation
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture operation copy is admissible");
             let expected = minted(&sent_claim);
             let report = replayed(sent_claim);
             assert!(agreed(&report).same_as(&exact_value(value), &wire_limits).expect("bounded comparison"));
@@ -3971,7 +3979,25 @@ mod operator_arm {
     #[test]
     fn tc_904_a_tampered_obligation_identity_is_refused() {
         let base = claim(add(41, 1), completed(42));
-        let mut other_key = base.clone();
+        let fixture = FixtureContext::new();
+        let mut other_key = OperatorClaim {
+            node: base.node.clone(),
+            operation: base
+                .operation
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture operation copy is admissible"),
+            occurrence: base.occurrence.clone(),
+            obligation_kind: base.obligation_kind.clone(),
+            result_range: base
+                .result_range
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture result range copy is admissible"),
+            limits: base.limits,
+            generated: base
+                .generated
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture outcome copy is admissible"),
+        };
         other_key.occurrence =
             test_origin("expression", 1);
         {
@@ -3979,7 +4005,28 @@ mod operator_arm {
             let wire = wire_for("inc", &minted_over);
             let sent_id = wire.obligation_identity.clone();
             let report =
-                replay_operator_parity_with_input(wire, base.clone(), ReplayLimits::default());
+                replay_operator_parity_with_input(
+                    wire,
+                    OperatorClaim {
+                        node: base.node.clone(),
+                        operation: base
+                            .operation
+                            .checked_copy(fixture.bounds(), fixture.storage())
+                            .expect("fixture operation copy is admissible"),
+                        occurrence: base.occurrence.clone(),
+                        obligation_kind: base.obligation_kind.clone(),
+                        result_range: base
+                            .result_range
+                            .checked_copy(fixture.bounds(), fixture.storage())
+                            .expect("fixture result range copy is admissible"),
+                        limits: base.limits,
+                        generated: base
+                            .generated
+                            .checked_copy(fixture.bounds(), fixture.storage())
+                            .expect("fixture outcome copy is admissible"),
+                    },
+                    ReplayLimits::default(),
+                );
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 panic!("{label}: {:?}", report.result());
             };

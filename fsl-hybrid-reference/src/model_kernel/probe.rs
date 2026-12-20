@@ -774,7 +774,6 @@ mod tests {
     use fsl_replay_base::test_support::prelude::*;
     use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::Cancel;
-    use filament_exact::Identifier;
     use fsl_semantics::check::{
         CheckedHybridModel, CheckedMode, CompareOp, ContinuousVariable, HybridModelIndex,
         HybridTerm, InitialEntry, ModeIndex, VariableClass, VariableIndex,
@@ -802,9 +801,9 @@ mod tests {
     }
     fn model() -> CheckedHybridModel {
         CheckedHybridModel {
-            name: Identifier::new("Hold").unwrap(),
+            name: fsl_replay_base::test_support::fixture_identifier("Hold"),
             variables: vec![ContinuousVariable {
-                name: Identifier::new("v").unwrap(),
+                name: fsl_replay_base::test_support::fixture_identifier("v"),
                 class: VariableClass::Hybrid,
             }],
             initial: vec![InitialEntry {
@@ -812,7 +811,7 @@ mod tests {
                 condition: and(comparison(CompareOp::Ge, 40), comparison(CompareOp::Le, 50)),
             }],
             modes: vec![CheckedMode {
-                name: Identifier::new("H").unwrap(),
+                name: fsl_replay_base::test_support::fixture_identifier("H"),
                 invariant: and(comparison(CompareOp::Ge, 0), comparison(CompareOp::Le, 50)),
                 rates: vec![HybridTerm::Constant(q(0))],
                 transitions: vec![],
@@ -823,7 +822,7 @@ mod tests {
         CheckedHybridClaim {
             model: HybridModelIndex::new(0),
             profile: TemporalProfile::InfiniteTrace,
-            over: Identifier::new("h").unwrap(),
+            over: fsl_replay_base::test_support::fixture_identifier("h"),
             clock: HybridClock::ModelTime,
             activation: HybridActivation::Origin,
             captures: vec![],
@@ -847,7 +846,7 @@ mod tests {
     fn certificate(model: &CheckedHybridModel, apriori_upper: i64) -> HybridCertificate {
         let rational = |value: i64| json!({"numerator": value.to_string(), "denominator": "1"});
         let interval = |low, high| json!({"lower": rational(low), "upper": rational(high)});
-        fsl_replay::read_hybrid_certificate(model, fsl_replay::HybridCertificateExpect::Bounded, &json!({"type": "flowpipe", "steps": [{"mode": "H", "time": interval(0,10), "box": {"v": interval(40,50)}, "apriori": {"v": interval(40,apriori_upper)}, "step": rational(10)}]})).unwrap()
+        fsl_replay::read_hybrid_certificate(model, fsl_replay::HybridCertificateExpect::Bounded, &json!({"type": "flowpipe", "steps": [{"mode": "H", "time": interval(0,10), "box": {"v": interval(40,50)}, "apriori": {"v": interval(40,apriori_upper)}, "step": rational(10)}]})).unwrap().expect("certificate fixture")
     }
 
     #[trace("FSpec-FR-652-AC-14")]

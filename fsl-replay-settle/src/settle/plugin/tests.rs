@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer, NodeKey, Origin, Role};
+use filament_exact::{Integer, NodeKey};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -12,6 +12,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, Code, ReductionKind, RequestIndex, SourceIdentity};
 use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::ProviderParty;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -147,25 +148,39 @@ fn plugin() -> BackendId {
     BackendId::new("acme")
 }
 
+fn read_basis(value: &Value) -> Result<ProofBasis, PluginResultRefusal> {
+    read_plugin_basis(value).expect("fixture basis read is not stopped")
+}
+
+fn read_cause(value: &Value) -> Result<InconclusiveCause, PluginResultRefusal> {
+    read_plugin_inconclusive_cause(value).expect("fixture cause read is not stopped")
+}
+
+fn read_assignments(value: &Value) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {
+    read_plugin_assignments(value).expect("fixture assignment read is not stopped")
+}
+
 #[trace("TC-774", "FR-290-AC-18")]
 #[test]
 fn hybrid_plugin_basis_reads_coverage_and_the_closed_method_table() {
     let bounded = json!({"type":"bounded-solver","method":"unclassified",
         "horizon":{"numerator":"10","denominator":"1"},"jumps":0,"exhaustive":[]});
     assert_eq!(
-        read_plugin_basis(&bounded),
+        read_basis(&bounded),
         Ok(ProofBasis::BoundedSolver {
             method: SolverMethod::Unclassified,
-            horizon: SolverHorizon::new(filament_exact::Rational::from_integer(Integer::from(
-                10_i64
-            )))
+            horizon: SolverHorizon::new(
+                fixture_rational(10_i128, 1_i128),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("nonnegative"),
             jumps: 0,
             exhaustive: BTreeSet::new(),
         })
     );
     assert_eq!(
-        read_plugin_basis(&json!({"type":"inductive-solver","method":"inductive-enclosure"})),
+        read_basis(&json!({"type":"inductive-solver","method":"inductive-enclosure"})),
         Ok(ProofBasis::InductiveSolver {
             method: SolverMethod::InductiveEnclosure
         })
@@ -175,10 +190,7 @@ fn hybrid_plugin_basis_reads_coverage_and_the_closed_method_table() {
         json!({"type":"inductive-solver","method":"delta-complete"}),
         json!({"type":"bounded-solver","method":"dreal","horizon":{"numerator":"10","denominator":"1"},"jumps":0,"exhaustive":[]}),
     ] {
-        assert_eq!(
-            read_plugin_basis(&invalid_basis),
-            Err(invalid("/basis/method"))
-        );
+        assert_eq!(read_basis(&invalid_basis), Err(invalid("/basis/method")));
     }
     let mut missing_exhaustive = bounded.clone();
     missing_exhaustive
@@ -186,13 +198,13 @@ fn hybrid_plugin_basis_reads_coverage_and_the_closed_method_table() {
         .expect("object")
         .remove("exhaustive");
     assert_eq!(
-        read_plugin_basis(&missing_exhaustive),
+        read_basis(&missing_exhaustive),
         Err(missing("/basis/exhaustive"))
     );
     for exhaustive in [json!(["time", "time"]), json!(["positions"])] {
         let mut bad = bounded.clone();
         bad["exhaustive"] = exhaustive;
-        assert_eq!(read_plugin_basis(&bad), Err(invalid("/basis/exhaustive")));
+        assert_eq!(read_basis(&bad), Err(invalid("/basis/exhaustive")));
     }
 }
 
@@ -208,10 +220,7 @@ fn tc_774_basis_reader_refuses_in_order() {
         json!({"type": "exact-value", "value": "1"}),
         json!({"type": "value-bounds", "lower": "0", "upper": "1"}),
     ] {
-        assert_eq!(
-            read_plugin_basis(&basis),
-            Err(PluginResultRefusal::CoreOnlyBasis)
-        );
+        assert_eq!(read_basis(&basis), Err(PluginResultRefusal::CoreOnlyBasis));
     }
     let spelling = |pointer: &str| PluginResultRefusal::UnknownSpelling {
         pointer: pointer.to_owned(),
@@ -280,7 +289,7 @@ fn tc_774_basis_reader_refuses_in_order() {
         ),
     ];
     for (basis, expected) in cases {
-        assert_eq!(read_plugin_basis(&basis), Err(expected), "{basis}");
+        assert_eq!(read_basis(&basis), Err(expected), "{basis}");
     }
 }
 
@@ -345,7 +354,7 @@ fn tc_774_certification_reader_accepts_only_trusted() {
     let entry =
         json!({"certification": "certified", "basis": {"type": "bounded-proof", "checks": 3}});
     let driver = read_plugin_certification(entry.get("certification"), ProviderParty::ThirdParty)
-        .and_then(|()| read_plugin_basis(&entry["basis"]));
+        .and_then(|()| read_basis(&entry["basis"]));
     assert!(matches!(
         driver,
         Err(PluginResultRefusal::CertificationMismatch { .. })
@@ -365,7 +374,7 @@ fn tc_774_mapping_undetermined_reads_state_objects() {
                     "arguments": []}}]})
     };
     assert_plugin_cause(
-        &(read_plugin_inconclusive_cause(&cause(&state, &state))).unwrap(),
+        &read_cause(&cause(&state, &state)).unwrap(),
         &InconclusiveCause::MappingUndetermined,
     );
     let hex = json!("0".repeat(64));
@@ -374,7 +383,7 @@ fn tc_774_mapping_undetermined_reads_state_objects() {
         (cause(&state, &hex), "/cause/prefix/0/post_state"),
     ] {
         assert_eq!(
-            (read_plugin_inconclusive_cause(&value)).unwrap_err(),
+            (read_cause(&value)).unwrap_err(),
             PluginResultRefusal::Malformed {
                 pointer: pointer.to_owned(),
                 cause: ValueFault::WrongValueKind,
@@ -405,10 +414,7 @@ fn tc_774_cause_reader_accepts_the_plugin_spellings() {
         ("match-undetermined", InconclusiveCause::MatchUndetermined),
         ("vacuous-match", InconclusiveCause::VacuousMatch),
     ] {
-        assert_plugin_cause(
-            &(read_plugin_inconclusive_cause(&json!({"type": spelling}))).unwrap(),
-            &expected,
-        );
+        assert_plugin_cause(&read_cause(&json!({"type": spelling})).unwrap(), &expected);
     }
     let cases: Vec<(Value, InconclusiveCause)> = vec![
         (
@@ -484,7 +490,7 @@ fn tc_774_cause_reader_accepts_the_plugin_spellings() {
         ),
     ];
     for (cause, expected) in cases {
-        let read = read_plugin_inconclusive_cause(&cause).unwrap();
+        let read = read_cause(&cause).unwrap();
         assert_plugin_cause(&read, &expected);
         let record =
             TerminalRecord::from_plugin_inconclusive(RequestIndex::new(1), plugin(), read).unwrap();
@@ -507,13 +513,19 @@ fn tc_774_cause_reader_accepts_the_plugin_spellings() {
 fn the_cause_reader_reads_hypotheses_not_established() {
     let node = |ordinal: u64| json!({"package": "fixture", "path": ["clause"], "ordinal": ordinal});
     let hypothesis = fsl_replay_base::test_support::fixture_node(0xdc);
-    let wire = fsl_foundation::node_wire::node_key_to_json(&hypothesis).unwrap();
+    let fixture = FixtureContext::new();
+    let wire = fsl_foundation::node_wire::node_key_to_json(
+        &hypothesis,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     assert_plugin_cause(
-        &(read_plugin_inconclusive_cause(&json!({
+        &read_cause(&json!({
             "type": "hypotheses-not-established",
             "hypothesis": wire,
             "result": "refuted",
-        })))
+        }))
         .unwrap(),
         &InconclusiveCause::HypothesesNotEstablished {
             hypothesis,
@@ -546,11 +558,7 @@ fn the_cause_reader_reads_hypotheses_not_established() {
         ),
     ];
     for (cause, expected) in cases {
-        assert_eq!(
-            (read_plugin_inconclusive_cause(&cause)).unwrap_err(),
-            expected,
-            "{cause}"
-        );
+        assert_eq!((read_cause(&cause)).unwrap_err(), expected, "{cause}");
     }
 }
 
@@ -578,7 +586,7 @@ fn tc_774_cause_reader_refuses_in_order() {
             json!({"type": spelling, "extra": 1}),
         ] {
             assert_eq!(
-                (read_plugin_inconclusive_cause(&body)).unwrap_err(),
+                (read_cause(&body)).unwrap_err(),
                 PluginResultRefusal::FslOnlyCause(cause)
             );
         }
@@ -590,8 +598,7 @@ fn tc_774_cause_reader_refuses_in_order() {
         "bound_reached",
     ] {
         assert_eq!(
-            (read_plugin_inconclusive_cause(&json!({"type": spelling, "analysis": "edf"})))
-                .unwrap_err(),
+            (read_cause(&json!({"type": spelling, "analysis": "edf"}))).unwrap_err(),
             PluginResultRefusal::UnknownSpelling {
                 pointer: "/cause/type".to_owned()
             }
@@ -605,7 +612,7 @@ fn tc_774_cause_reader_refuses_in_order() {
         "no-admitted-behaviour",
     ] {
         assert_eq!(
-            (read_plugin_inconclusive_cause(&json!({"type": spelling}))).unwrap_err(),
+            (read_cause(&json!({"type": spelling}))).unwrap_err(),
             PluginResultRefusal::Unsupported {
                 pointer: "/cause/type".to_owned(),
                 feature: spelling.to_owned()
@@ -659,11 +666,7 @@ fn tc_774_cause_reader_refuses_in_order() {
         ),
     ];
     for (cause, expected) in cases {
-        assert_eq!(
-            (read_plugin_inconclusive_cause(&cause)).unwrap_err(),
-            expected,
-            "{cause}"
-        );
+        assert_eq!((read_cause(&cause)).unwrap_err(), expected, "{cause}");
     }
 }
 
@@ -676,19 +679,22 @@ fn entry(values: Value) -> Value {
 #[trace("TC-774", "FR-290-AC-10")]
 #[test]
 fn tc_774_assignment_reader_reads_and_refuses_in_order() {
+    let fixture = FixtureContext::new();
     let parameter = fsl_foundation::node_wire::node_key_to_json(
         &fsl_replay_base::test_support::fixture_node(0x11),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("a fixture node spells");
     let value = json!({"type": "integer", "value": "0"});
     assert_eq!(
-        read_plugin_assignments(&entry(json!([{"parameter": parameter, "value": value}]))),
+        read_assignments(&entry(json!([{"parameter": parameter, "value": value}]))),
         Ok(vec![CanonicalAssignment {
             parameter: fsl_replay_base::test_support::fixture_node(0x11),
             value: WitnessValue::ExactInteger(Integer::from(0_i64)),
         }])
     );
-    assert_eq!(read_plugin_assignments(&entry(json!([]))), Ok(Vec::new()));
+    assert_eq!(read_assignments(&entry(json!([]))), Ok(Vec::new()));
     let counterexample = |body: Value| json!({"counterexample": body});
     let mut with_extra = entry(json!([]));
     with_extra["extra"] = json!(1);
@@ -763,7 +769,7 @@ fn tc_774_assignment_reader_reads_and_refuses_in_order() {
         ),
     ];
     for (body, expected) in cases {
-        assert_eq!(read_plugin_assignments(&body), Err(expected), "{body}");
+        assert_eq!(read_assignments(&body), Err(expected), "{body}");
     }
 }
 
@@ -950,13 +956,30 @@ fn context(fixture: &Fixture, limits: CallerLimits) -> PluginReplayContext {
     };
     let source_documents =
         fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
+    let fixture_context = FixtureContext::new();
+    let exec = fixture_context.exec();
     PluginReplayContext::new(
         &fixture.checked,
         &fixture.emitted,
         &fixture.models,
         limits,
         PluginReplayInvocation::new(source_invocation, invocation, observation, source_documents),
+        &exec,
     )
+    .expect("fixture context construction is not stopped")
+}
+
+fn request(
+    context: &PluginReplayContext,
+    occurrence: &OccurrenceKey,
+    proof_bounds: &[ProofBound],
+    backend: &BackendId,
+    assignments: Vec<CanonicalAssignment>,
+) -> Result<fsl_replay_certificate_check::request::decoder::ReplayRequestWire, PluginReplayRefusal>
+{
+    let fixture_context = FixtureContext::new();
+    let exec = fixture_context.exec();
+    context.request(occurrence, proof_bounds, backend, assignments, &exec)
 }
 
 fn invocation_ref(identity: &str) -> filament_semantic_value::value_path::InvocationDocumentRef {
@@ -982,7 +1005,10 @@ fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
     .expect("a function node")[0];
     let node = callable.identity().clone();
     (
-        OccurrenceKey::new(node, Origin::new(Role::new("declaration"), 0)),
+        OccurrenceKey::new(
+            node,
+            fsl_replay_base::test_support::fixture_origin("declaration", 0),
+        ),
         parameter.clone(),
     )
 }
@@ -991,9 +1017,21 @@ fn bound_at(node: NodeKey) -> ProofBound {
     ProofBound::new(
         DomainKey::Node { node, path: vec![] },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64)).unwrap(),
+        FiniteBound::integer_range(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap(),
     )
     .unwrap()
+}
+
+fn bound_entries(entries: Vec<ProofBound>) -> BoundEntries {
+    let context = FixtureContext::new();
+    BoundEntries::new(entries, context.bounds(), context.storage())
+        .expect("fixture proof bounds are distinct")
 }
 
 fn input(parameter: NodeKey, x: i128) -> Vec<CanonicalAssignment> {
@@ -1009,19 +1047,28 @@ fn settle(
     bounds: &[ProofBound],
     assignments: Vec<CanonicalAssignment>,
 ) -> TerminalRecord {
-    match context.request(key, bounds, &plugin(), assignments) {
+    match request(context, key, bounds, &plugin(), assignments) {
         Ok(wire) => {
             let packages = crate::replay_packages::package_input_for_wire(&wire);
             let limits = ReplayLimits::default();
             let mut output = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: wire.accounting_limits.work_units,
+                    work_units: 1_000_000,
                     output_bytes: u64::MAX,
                 },
             );
             let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-            plugin_counterexample_record(RequestIndex::new(0), plugin(),
-                fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, &mut output))
+            plugin_counterexample_record(
+                RequestIndex::new(0),
+                plugin(),
+                fsl_replay_engine::execute::ReplayJob::new(
+                    request,
+                    &packages,
+                    limits,
+                    fsl_replay_base::test_support::fixture_bounds().cancel(),
+                    &mut output,
+                ),
+            )
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
     }
@@ -1036,8 +1083,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     let context = context(&fixture, CallerLimits::default());
     let (p, p_x) = declaration(&fixture, "p");
     let bounds = [bound_at(p_x.clone())];
-    let wire = context
-        .request(&p, &bounds, &plugin(), input(p_x.clone(), 0))
+    let wire = request(&context, &p, &bounds, &plugin(), input(p_x.clone(), 0))
         .expect("a function-contract item");
     assert_eq!(wire.source_invocation, Some(invocation_ref("selected")));
     assert_eq!(wire.invocation, Some(invocation_ref("selected")));
@@ -1052,7 +1098,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert_eq!(wire.backend, "acme");
     assert_eq!(
         fsl_replay_certificate_check::request::decoder::decode(
-            wire.clone(),
+            wire.fixture_copy(),
             fsl_replay_base::bounds::ReplayLimits::default()
         )
         .unwrap()
@@ -1066,7 +1112,10 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
     let replayed =
-        crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
+        crate::replay_packages::replay_with_fixture_packages(
+            wire.fixture_copy(),
+            ReplayLimits::default(),
+        );
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1103,8 +1152,18 @@ fn tc_774_function_contract_and_application_items_replay() {
     ));
 
     // The item's identity is the process-provider preimage of its bounds.
-    let entries = BoundEntries::new(bounds.to_vec()).unwrap();
-    let identity = process_provider_obligation(p.node(), p.origin(), &entries).unwrap();
+    let bound_fixture = FixtureContext::new();
+    let entries = bound_entries(
+        bounds
+            .iter()
+            .map(|bound| {
+                bound
+                    .checked_copy(bound_fixture.bounds(), bound_fixture.storage())
+                    .expect("fixture proof bound copy is admissible")
+            })
+            .collect(),
+    );
+    let identity = process_provider_obligation(p.node(), p.origin(), entries).unwrap();
     assert_eq!(wire.obligation_identity, identity);
 
     // `r(x) = x + 1 > 3` holds for every x, yet `r(0)` is false: the item at
@@ -1126,18 +1185,17 @@ fn tc_774_function_contract_and_application_items_replay() {
     for application in &r_applications {
         // The item's identity is the process-provider preimage of its node
         // and occurrence.
-        let wire = context
-            .request(
-                application,
-                &[bound_at(r_x.clone())],
-                &plugin(),
-                input(r_x.clone(), 0),
-            )
-            .expect("an application item");
-        let entries = BoundEntries::new(vec![bound_at(r_x.clone())]).unwrap();
+        let wire = request(
+            &context,
+            application,
+            &[bound_at(r_x.clone())],
+            &plugin(),
+            input(r_x.clone(), 0),
+        )
+        .expect("an application item");
+        let entries = bound_entries(vec![bound_at(r_x.clone())]);
         let identity =
-            process_provider_obligation(application.node(), application.origin(), &entries)
-                .unwrap();
+            process_provider_obligation(application.node(), application.origin(), entries).unwrap();
         assert_eq!(wire.obligation_identity, identity);
         let record = settle(
             &context,
@@ -1171,14 +1229,14 @@ fn tc_774_function_contract_and_application_items_replay() {
         .find(|(_, record)| record.owner() == Some("q"))
         .map(|(key, _)| key.clone())
         .expect("q's application has a requirement record");
-    let wire = context
-        .request(
-            &application,
-            &[bound_at(q_x.clone())],
-            &plugin(),
-            input(q_x.clone(), 9),
-        )
-        .expect("an application item");
+    let wire = request(
+        &context,
+        &application,
+        &[bound_at(q_x.clone())],
+        &plugin(),
+        input(q_x.clone(), 9),
+    )
+    .expect("an application item");
     assert_eq!(
         wire.replay_target
             .members
@@ -1191,9 +1249,9 @@ fn tc_774_function_contract_and_application_items_replay() {
         wire.replay_target.occurrence_key.as_ref(),
         Some(&application)
     );
-    let entries = BoundEntries::new(vec![bound_at(q_x.clone())]).unwrap();
+    let entries = bound_entries(vec![bound_at(q_x.clone())]);
     let identity =
-        process_provider_obligation(application.node(), application.origin(), &entries).unwrap();
+        process_provider_obligation(application.node(), application.origin(), entries).unwrap();
     assert_eq!(wire.obligation_identity, identity);
     let record = settle(
         &context,
@@ -1209,15 +1267,15 @@ fn tc_774_function_contract_and_application_items_replay() {
 
     // A function declaration whose result is not `Boolean` is no
     // function-contract item.
-    let refusal = context
-        .request(
-            &q,
-            &[bound_at(q_x.clone())],
-            &plugin(),
-            input(q_x.clone(), 9),
-        )
-        .err()
-        .expect("a non-predicate declaration");
+    let refusal = request(
+        &context,
+        &q,
+        &[bound_at(q_x.clone())],
+        &plugin(),
+        input(q_x.clone(), 9),
+    )
+    .err()
+    .expect("a non-predicate declaration");
     assert_eq!(
         refusal,
         PluginReplayRefusal::NotReplayable { key: q.clone() }
@@ -1287,12 +1345,9 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
     let defaults = CallerLimits::default();
     let context = context(&fixture, limits);
     let (p, p_x) = declaration(&fixture, "p");
-    let wire = context
-        .request(&p, &[], &plugin(), input(p_x.clone(), 0))
-        .unwrap();
+    let wire = request(&context, &p, &[], &plugin(), input(p_x.clone(), 0)).unwrap();
     assert_eq!(wire.stage_limits["s1.tokens"], 200_000);
     assert_eq!(wire.stage_limits["library.definitions"], 9000);
-    assert_eq!(wire.accounting_limits.work_units, 5000);
     assert!(!wire.stage_limits.contains_key("replay.input_bytes"));
     assert!(!wire.stage_limits.contains_key("format.output_bytes"));
     assert!(!wire
@@ -1318,44 +1373,41 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
     // item (a non-`Boolean` function's declaration) with two bounds at one key is `NotReplayable`, not a duplicate.
     let (q_declaration, q_x) = declaration(&fixture, "q");
     assert_eq!(
-        context
-            .request(
-                &q_declaration,
-                &[bound_at(q_x.clone()), bound_at(q_x)],
-                &plugin(),
-                Vec::new()
-            )
-            .err(),
+        request(
+            &context,
+            &q_declaration,
+            &[bound_at(q_x.clone()), bound_at(q_x)],
+            &plugin(),
+            Vec::new()
+        )
+        .err(),
         Some(PluginReplayRefusal::NotReplayable {
             key: q_declaration.clone()
         })
     );
     // Only the `declaration` occurrence at ordinal 0 names a function.
-    let off_ordinal =
-        OccurrenceKey::new(p.node().clone(), Origin::new(Role::new("declaration"), 1));
+    let off_ordinal = OccurrenceKey::new(
+        p.node().clone(),
+        fsl_replay_base::test_support::fixture_origin("declaration", 1),
+    );
     assert_eq!(
-        context
-            .request(&off_ordinal, &[], &plugin(), Vec::new())
-            .err(),
+        request(&context, &off_ordinal, &[], &plugin(), Vec::new()).err(),
         Some(PluginReplayRefusal::UnknownOccurrence { key: off_ordinal })
     );
 
     // An unknown key comes before NotReplayable; duplicate bounds come last.
     let unknown_key = OccurrenceKey::new(
         fsl_replay_base::test_support::fixture_node(0x99),
-        Origin::new(Role::new("declaration"), 0),
+        fsl_replay_base::test_support::fixture_origin("declaration", 0),
     );
     assert_eq!(
-        context
-            .request(&unknown_key, &[], &plugin(), Vec::new())
-            .err(),
+        request(&context, &unknown_key, &[], &plugin(), Vec::new()).err(),
         Some(PluginReplayRefusal::UnknownOccurrence {
             key: unknown_key.clone()
         })
     );
     let duplicate = [bound_at(p_x.clone()), bound_at(p_x.clone())];
-    let refusal = context
-        .request(&p, &duplicate, &plugin(), input(p_x, 0))
+    let refusal = request(&context, &p, &duplicate, &plugin(), input(p_x, 0))
         .err()
         .expect("two bounds at one key");
     assert!(matches!(
@@ -1379,6 +1431,10 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
     }
 }
 
+#[ignore = "QSL-4939: section 7 removes accounting limits from replay requests"]
+#[test]
+fn plugin_replay_request_carries_the_accounting_work_limit() {}
+
 /// FR-290-AC-14 and FR-255-AC-20: the context's request carries the run's
 /// `emit.output_bytes`, and replay's recompile emits under the request's
 /// entry.
@@ -1394,11 +1450,19 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         fsl_replay_spine::spine::PackageEmissionLimits::default().with_output_bytes(raised);
     let context = context(&fixture, limits);
     let (p, p_x) = declaration(&fixture, "p");
-    let mut wire = context
-        .request(&p, &[bound_at(p_x.clone())], &plugin(), input(p_x, 0))
-        .expect("a function-contract item");
+    let mut wire = request(
+        &context,
+        &p,
+        &[bound_at(p_x.clone())],
+        &plugin(),
+        input(p_x, 0),
+    )
+    .expect("a function-contract item");
     assert_eq!(wire.stage_limits.get("emit.output_bytes"), Some(&raised));
-    crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default())
+    crate::replay_packages::replay_with_fixture_packages(
+        wire.fixture_copy(),
+        ReplayLimits::default(),
+    )
         .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
@@ -1436,7 +1500,7 @@ fn tc_774_a_state_clause_record_is_not_replayable() {
     assert!(!keys.is_empty(), "the unit has operation-contract records");
     for key in keys {
         assert_eq!(
-            context.request(&key, &[], &plugin(), Vec::new()).err(),
+            request(&context, &key, &[], &plugin(), Vec::new()).err(),
             Some(PluginReplayRefusal::NotReplayable { key: key.clone() })
         );
         let record = settle(&context, &key, &[], Vec::new());
@@ -1478,14 +1542,14 @@ fn tc_774_a_transitive_dependency_replays() {
     );
     let context = context(&fixture, CallerLimits::default());
     let (q, q_x) = declaration(&fixture, "q");
-    let wire = context
-        .request(
-            &q,
-            &[bound_at(q_x.clone())],
-            &plugin(),
-            input(q_x.clone(), 0),
-        )
-        .expect("a function-contract item");
+    let wire = request(
+        &context,
+        &q,
+        &[bound_at(q_x.clone())],
+        &plugin(),
+        input(q_x.clone(), 0),
+    )
+    .expect("a function-contract item");
     let identities: Vec<&str> = wire
         .dependencies
         .iter()
@@ -1545,14 +1609,14 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
     );
     let context = context(&fixture, CallerLimits::default());
     let (q, parameter) = declaration(&fixture, "q");
-    let wire = context
-        .request(
-            &q,
-            &[bound_at(parameter.clone())],
-            &plugin(),
-            input(parameter, 0),
-        )
-        .unwrap();
+    let wire = request(
+        &context,
+        &q,
+        &[bound_at(parameter.clone())],
+        &plugin(),
+        input(parameter, 0),
+    )
+    .unwrap();
     assert_eq!(wire.package.bytes(), fixture.emitted.package().bytes());
     assert_eq!(wire.dependencies.len(), 2);
     assert_eq!(wire.dependencies[0].identity, "test/b");
@@ -1609,7 +1673,7 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
 fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
     let settle_entry = |entry: &Value| {
         read_plugin_certification(entry.get("certification"), ProviderParty::ThirdParty)?;
-        let basis = read_plugin_basis(&entry["basis"])?;
+        let basis = read_basis(&entry["basis"])?;
         TerminalRecord::from_plugin_proof(RequestIndex::new(3), plugin(), basis)
     };
     let basis = json!({"type": "inductive-solver", "method": "inductive-enclosure"});
@@ -1622,7 +1686,7 @@ fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
         else {
             panic!("expected a native proof");
         };
-        assert_eq!(actual_basis, &read_plugin_basis(&basis).unwrap());
+        assert_eq!(actual_basis, &read_basis(&basis).unwrap());
         assert_eq!(*certification, Certification::Trusted);
     };
     assert_eq!(record.backend(), Some(&plugin()));
@@ -1635,7 +1699,7 @@ fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
         }
     );
 
-    let solver = read_plugin_basis(&json!({
+    let solver = read_basis(&json!({
         "type": "bounded-solver", "exhaustive": [], "jumps": 0, "method": "unclassified",
         "horizon": {"denominator": "1", "numerator": "10"},
     }))

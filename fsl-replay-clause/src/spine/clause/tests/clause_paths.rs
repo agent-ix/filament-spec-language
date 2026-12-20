@@ -288,8 +288,6 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     );
 }
 
-
-
 fn run_sum_clause(domain: &str) -> ClauseRunReport {
     let (mut unit, packages) = super::config_version_unit_and_packages();
     unit.push_str(&format!(
@@ -369,7 +367,6 @@ fn count_out_of_domain_names_its_cause() {
     );
 }
 
-
 fn assert_path_option(
     actual: Option<&RuntimeValuePath>,
     expected: Option<&RuntimeValuePath>,
@@ -377,12 +374,7 @@ fn assert_path_option(
 ) {
     match (actual, expected) {
         (None, None) => {}
-        (Some(actual), Some(expected)) => assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                actual, expected, owner
-            )
-            .expect("the fixture path comparison is funded")
-        ),
+        (Some(actual), Some(expected)) => assert!(fixture_path_equal(actual, expected, owner)),
         (actual, expected) => panic!("path presence differs: {actual:?}, {expected:?}"),
     }
 }

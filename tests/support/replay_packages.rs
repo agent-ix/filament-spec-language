@@ -20,10 +20,12 @@ pub(crate) fn replay_with_fixture_packages(
         },
     );
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob::new(
         request,
         &packages,
         limits,
+        fixture.bounds().cancel(),
         &mut output_owner,
     ))
 }
