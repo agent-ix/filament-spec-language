@@ -716,7 +716,7 @@ fn canonical_position_value(
         "instance_aggregate_samples".to_owned(),
         instance_aggregate_map(&position.instance_aggregate_samples, numbers)?,
     );
-    canonical_text(&Value::Object(object))
+    Ok(canonical_text(&Value::Object(object))?)
 }
 
 fn evidence_ref_value(reference: &EvidenceRef) -> Value {
@@ -1254,6 +1254,10 @@ mod tests {
                 &trace,
                 numbers,
             )
+        })
+        .map_err(|failure| match failure {
+            OwnerFailure::Call(failure) => failure,
+            OwnerFailure::Stopped(stop) => panic!("the fixture bounds stop nothing: {stop:?}"),
         })
     }
 
