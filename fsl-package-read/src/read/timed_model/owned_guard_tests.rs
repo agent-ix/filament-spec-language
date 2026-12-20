@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent shallow derived forms and ordered payload-operation controls.
 
-use super::{funding, project_guard_parts};
+use super::{fixture_funded, project_guard_parts};
 use super::{
     CheckedGuardFamily as NativeFamily, CheckedGuardPart as NativePart,
     CheckedGuardQuantifier as Quantifier,

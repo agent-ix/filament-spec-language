@@ -60,7 +60,7 @@ pub fn encode_relation_tuple(
         let admits = matches!(
             (argument, value_type),
             (Value::Reference(_), filament_exact::ValueType::Reference(_))
-        ) || value_type.admits(argument);
+        ) || value_type.admits(argument, ctx.bounds(), ctx.builder());
         if !admits {
             return Err(SmtEncodingRefusal::fault(
                 "a concrete relation value has its checked type",

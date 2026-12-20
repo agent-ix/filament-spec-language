@@ -2059,7 +2059,9 @@ const ROWS_POINTER_BYTES: usize = "/checked_term_data/protocol_locations".len();
 #[implements("FR-226-AC-13")]
 #[cfg(test)]
 fn ordered_candidates<'a>(names: impl Iterator<Item = &'a str>, prefix: &str) -> Vec<&'a str> {
-    ordered_candidates_using(names, prefix, &preparation::SlotAdmission(None))
+    let budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    let admission = preparation::SlotAdmission::Plain(budget.bounds(), budget.storage());
+    ordered_candidates_using(names, prefix, &admission)
         .unwrap_or_else(|_| unreachable!("ordinary span ordering has no caller admission"))
 }
 

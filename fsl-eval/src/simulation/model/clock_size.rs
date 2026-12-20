@@ -103,17 +103,11 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelState,
         slot_rows: usize,
-        policy: Option<&dyn KeyPolicy>,
-        ctx: &EvalContext<'_>,
+        policy: &dyn KeyPolicy,
     ) -> Result<Option<Arc<Vec<ClockSizeObservation>>>, ExpansionStop> {
         if self.clock_size_places.is_empty() {
             return Ok(None);
         }
-        let Some(policy) = policy else {
-            return super::timed::initial_nested::funded(ctx, |policy| {
-                self.clock_size_observations(state, slot_rows, Some(policy), ctx)
-            });
-        };
         let mut rows = Vec::new();
         for selected in &self.clock_size_places {
             for objects in state.populations.values() {

@@ -56,7 +56,7 @@ pub(crate) fn foreign_reference_refused(
     locus: CallAdmissionLocus,
 ) -> CallFailure {
     let identity_hex = |universe: &filament_exact::UniverseId| {
-        fsl_foundation::node_wire::node_key_to_text(universe.root_type())
+        fsl_foundation::node_wire::node_key_to_text(universe.root_type(), ctx.bounds(), ctx.builder())
             .map(|text| lowercase_hex(text.as_bytes()))
     };
     let Ok(supplied_hex) = identity_hex(supplied) else {
