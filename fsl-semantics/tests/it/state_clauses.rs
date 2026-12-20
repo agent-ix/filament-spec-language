@@ -1785,7 +1785,7 @@ fn run_frame_clause_labeled(
         operation: clause.operation().map(|operation| {
             fsl_semantics::model::observation::OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: crate::operation_copy(operation.declaration()),
             }
         }),
         operations: Default::default(),
@@ -3143,7 +3143,7 @@ fn run_tc465_with_clauses_under(
         operation: clause.operation().map(|operation| {
             fsl_semantics::model::observation::OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: crate::operation_copy(operation.declaration()),
             }
         }),
         operations: Default::default(),

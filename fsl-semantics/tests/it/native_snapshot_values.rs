@@ -19,6 +19,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
@@ -412,11 +413,10 @@ impl Replay {
             .declared_by(item.clone())
             .iter()
             .find(|operation| operation.name() == name)
-            .expect("the operation is declared")
-            .clone();
+            .expect("the operation is declared");
         OperationFacts {
             declaring: item,
-            declaration,
+            declaration: crate::operation_copy(declaration),
         }
     }
 
@@ -425,7 +425,7 @@ impl Replay {
         &self,
         fields: &[(String, Value)],
         limits: ObservationLimits,
-    ) -> Result<ObjectClosure, AdmissionFailure> {
+    ) -> Result<ObjectEnvironment, AdmissionFailure> {
         let (reference, bytes) = snapshot(self, "current", "current", fields);
         let provision = BTreeMap::from([(reference.clone(), bytes)]);
         admit_current_snapshot(
@@ -439,7 +439,7 @@ impl Replay {
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         )
-        .map(|(environment, _)| environment.objects().clone())
+        .map(|(environment, _)| environment)
     }
 
     /// `fields` as the current snapshot, admitted with its usage.
@@ -463,7 +463,8 @@ impl Replay {
     }
 
     /// The slot `field` of the admitted `Item.i1`.
-    fn slot(&self, closure: &ObjectClosure, field: &str) -> FieldValue {
+    fn slot(&self, environment: &ObjectEnvironment, field: &str) -> FieldValue {
+        let closure = environment.objects();
         let item = self.item();
         let universe = population_universe_for(
             self.graph.checked().model_selections(),
@@ -486,7 +487,8 @@ impl Replay {
     }
 
     /// The value `field` was admitted with.
-    fn value(&self, closure: &ObjectClosure, field: &str) -> Datum {
+    fn value(&self, environment: &ObjectEnvironment, field: &str) -> Datum {
+        let closure = environment.objects();
         let FieldValue::Present(value) = self.slot(closure, field) else {
             panic!("{field} holds a value");
         };
@@ -741,12 +743,17 @@ fn default_call(operation: &str) -> (Value, Value) {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Some(std::cmp::Ordering::Equal)
+    crate::kernel::built(filament_exact::compare_keys(
+        left,
+        right,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )) == Some(std::cmp::Ordering::Equal)
 }
 
 /// Whether `value` is the String of exactly `text`.
 fn is_string(value: &Datum, text: &str) -> bool {
-    matches!(value, Datum::String(held) if held == text)
+    matches!(value, Datum::String(held) if held.as_str() == text)
 }
 
 fn writes(change: &FrameChange, field: &str) -> bool {
@@ -1867,13 +1874,13 @@ fn a_field_typed_by_a_text_value_type_is_that_text() {
     let text = |min, max, profile| {
         ValueType::Text(TextType::new(min, max, profile).expect("nonempty bounds"))
     };
-    assert_eq!(declared("title"), text(1, 8, TextProfile::Nfc));
-    assert_eq!(declared("code"), text(0, 4, TextProfile::BinaryUtf8));
+    assert_eq!(declared("title"), &text(1, 8, TextProfile::Nfc));
+    assert_eq!(declared("code"), &text(0, 4, TextProfile::BinaryUtf8));
     assert_eq!(
         declared("subtitle"),
-        text(0, 4, TextProfile::UnicodeScalars)
+        &text(0, 4, TextProfile::UnicodeScalars)
     );
-    assert_eq!(declared("label"), ValueType::String);
+    assert_eq!(declared("label"), &ValueType::String);
 }
 
 /// TC-1038 step 1 (FR-106-AC-33): the base snapshot admits `title` as the Text
@@ -2322,7 +2329,15 @@ fn elements_of(value: &Datum) -> Vec<Datum> {
     let Datum::Collection(collection) = value else {
         panic!("a collection, not {value:?}");
     };
-    collection.elements().to_vec()
+    collection
+        .elements()
+        .iter()
+        .map(|element| {
+            crate::kernel::built(
+                element.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            )
+        })
+        .collect()
 }
 
 fn integer_text(value: &Datum) -> String {
@@ -3235,7 +3250,7 @@ fn a_bounded_rational_member_admits_its_normalized_value_or_refuses_the_pair() {
         let Datum::Rational(value) = replay.value(&found, "level") else {
             panic!("{numerator}/{denominator}: a Rational");
         };
-        assert_eq!(crate::kernel::rational_text(value), admitted, "{numerator}/{denominator}");
+        assert_eq!(crate::kernel::rational_text(&value), admitted, "{numerator}/{denominator}");
     }
     for (numerator, denominator, normalized) in [
         ("8", "1", "8/1"),
@@ -3869,9 +3884,14 @@ fn an_initial_state_field_beyond_its_unit_bound_refuses() {
     let replay = bounded_quantity_replay();
     let model = fsl_semantics::model::state::StateModel::new(
         replay.graph.checked().model_selections(),
-        replay.graph.scope().types(),
+        crate::kernel::built(replay.graph.scope().types().checked_copy(
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )),
         &replay.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model views");
     let admit = |magnitude: &str| {

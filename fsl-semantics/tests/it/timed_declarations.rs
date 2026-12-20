@@ -7,7 +7,7 @@ use fsl_semantics::check::SourceCheckedGraph;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    SourceCheckedGraph,AssemblyCause, CheckCause, TemporalCause, TimedConstruct};
+    AssemblyCause, CheckCause, TemporalCause, TimedConstruct};
 use fsl_semantics::value::HeaderLayer;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -464,7 +464,7 @@ fn a_model_with_multiple_object_nodes_refuses_a_tick_source_on_a_derived_object(
         )
         .expect_err("the model alias has multiple semantic nodes");
     assert!(
-        refusals.iter().any(|refusal| matches!(&*refusal.cause, CheckCause::Temporal(cause) if matches!(cause, TemporalCause::AmbiguousTimedModel { name, .. } if name == "Config"))),
+        refusals.iter().any(|refusal| matches!(&*refusal.cause, CheckCause::Temporal(cause) if matches!(&**cause, TemporalCause::AmbiguousTimedModel { name, .. } if name == "Config"))),
         "{refusals:?}"
     );
 }
@@ -707,7 +707,7 @@ fn tick_over(
 fn a_timed_model_with_multiple_object_nodes_refuses_an_unqualified_tick_operation() {
     let refusals = tick_over(&overriding_document(), "attemptUpdate")
         .expect_err("the model alias has multiple semantic nodes");
-    assert!(refusals.iter().any(|refusal| matches!(&*refusal.cause, CheckCause::Temporal(cause) if matches!(cause, TemporalCause::AmbiguousTimedModel { name, .. } if name == "Config"))), "{refusals:?}");
+    assert!(refusals.iter().any(|refusal| matches!(&*refusal.cause, CheckCause::Temporal(cause) if matches!(&**cause, TemporalCause::AmbiguousTimedModel { name, .. } if name == "Config"))), "{refusals:?}");
 }
 
 #[trace("TC-685", "FR-230-AC-38")]
@@ -715,7 +715,7 @@ fn a_timed_model_with_multiple_object_nodes_refuses_an_unqualified_tick_operatio
 fn a_timed_model_with_multiple_object_nodes_refuses_a_qualified_tick_operation() {
     let refusals = tick_over(&overriding_document(), "Sub::attemptUpdate")
         .expect_err("the model alias has multiple semantic nodes");
-    assert!(refusals.iter().any(|refusal| matches!(&*refusal.cause, CheckCause::Temporal(cause) if matches!(cause, TemporalCause::AmbiguousTimedModel { name, .. } if name == "Config"))), "{refusals:?}");
+    assert!(refusals.iter().any(|refusal| matches!(&*refusal.cause, CheckCause::Temporal(cause) if matches!(&**cause, TemporalCause::AmbiguousTimedModel { name, .. } if name == "Config"))), "{refusals:?}");
 }
 
 #[trace("TC-685")]

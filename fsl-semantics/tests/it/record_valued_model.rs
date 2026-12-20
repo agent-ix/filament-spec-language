@@ -22,6 +22,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, admit_unit, read_domain_package};
@@ -533,7 +534,7 @@ impl World {
             .key()
     }
 
-    fn admit_text(&self, text: &str) -> Result<ObjectClosure, AdmissionFailure> {
+    fn admit_text(&self, text: &str) -> Result<ObjectEnvironment, AdmissionFailure> {
         let reference = reference("current");
         let provision = BTreeMap::from([(reference.clone(), text.as_bytes().to_vec())]);
         admit_current_snapshot(
@@ -547,14 +548,15 @@ impl World {
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         )
-        .map(|(environment, _)| environment.objects().clone())
+        .map(|(environment, _)| environment)
     }
 
-    fn admit(&self, address: &Value) -> Result<ObjectClosure, AdmissionFailure> {
+    fn admit(&self, address: &Value) -> Result<ObjectEnvironment, AdmissionFailure> {
         self.admit_text(&snapshot_text("current", "current", &address.to_string()))
     }
 
-    fn address_of(&self, closure: &ObjectClosure) -> FieldValue {
+    fn address_of(&self, environment: &ObjectEnvironment) -> FieldValue {
+        let closure = environment.objects();
         let account = self.account();
         let universe = population_universe_for(
             self.graph.checked().model_selections(),
@@ -584,11 +586,10 @@ impl World {
             .declared_by(account.clone())
             .iter()
             .find(|operation| operation.name() == name)
-            .expect("the operation is declared")
-            .clone();
+            .expect("the operation is declared");
         OperationFacts {
             declaring: account,
-            declaration,
+            declaration: crate::operation_copy(declaration),
         }
     }
 
@@ -796,7 +797,12 @@ fn composite_key(world: &World, name: &str) -> filament_exact::NodeKey {
 fn same_value(left: &FieldValue, right: &FieldValue) -> bool {
     match (left, right) {
         (FieldValue::Present(left), FieldValue::Present(right)) => {
-            filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Some(std::cmp::Ordering::Equal)
+            crate::kernel::built(filament_exact::compare_keys(
+        left,
+        right,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )) == Some(std::cmp::Ordering::Equal)
         }
         _ => false,
     }
@@ -880,13 +886,14 @@ fn member_type(declarations: &PackageDeclarations, owner: &str, field: &str) -> 
         .object_types()
         .find(|declared| declared.name() == qualified)
     {
-        return object
+        return crate::type_copy(
+            object
             .attributes()
             .iter()
             .find(|attribute| attribute.name() == field)
             .unwrap_or_else(|| panic!("{owner}.{field} is declared"))
-            .value_type()
-            .clone();
+            .value_type(),
+        );
     }
     let composite = declarations
         .types
@@ -897,12 +904,13 @@ fn member_type(declarations: &PackageDeclarations, owner: &str, field: &str) -> 
     else {
         panic!("{owner} is a record: {:?}", composite.shape());
     };
-    fields
-        .iter()
-        .find(|declared| declared.name() == field)
-        .unwrap_or_else(|| panic!("{owner}.{field} is declared"))
-        .value_type()
-        .clone()
+    crate::type_copy(
+        fields
+            .iter()
+            .find(|declared| declared.name() == field)
+            .unwrap_or_else(|| panic!("{owner}.{field} is declared"))
+            .value_type(),
+    )
 }
 
 /// FR-056-AC-34 (TC-992 step 1): over TC-235's K2 package, assembled without

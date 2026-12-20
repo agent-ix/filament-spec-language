@@ -1530,7 +1530,7 @@ fn tc235_m18_run1_express_event_conforms_to_the_event_receive_order_consumes() {
     );
     let consumed = assembled_composite(&declarations, "M::OrderPlaced").key();
     let express = assembled_composite(&declarations, "M::ExpressOrderPlaced").key();
-    assert!(declarations.conforms(types, &express, &consumed));
+    assert!(conforms(&declarations.types, &express, &consumed));
 }
 
 fn money_record(name: &str, supertypes: &[&str]) -> serde_json::Value {

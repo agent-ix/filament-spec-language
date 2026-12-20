@@ -1190,7 +1190,7 @@ fn a_quantity_random_parameter_checks_its_unit_and_precondition() {
         .support()
         .iter()
         .map(|support| match &support.value().0 {
-            filament_exact::Value::Quantity(quantity) => quantity.magnitude().clone(),
+            filament_exact::Value::Quantity(quantity) => quantity.magnitude(),
             other => panic!("quantity support: {other:?}"),
         })
         .collect();

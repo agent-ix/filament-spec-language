@@ -1005,12 +1005,13 @@ fn a_widening_redefinition_is_refused() {
             Presence::Optional,
         ),
     ] {
-        let refusal = widening(b_field.clone());
-        assert_eq!(refusal.declaration, "M::B", "{b_field:?}");
+        let label = format!("{b_field:?}");
+        let refusal = widening(b_field);
+        assert_eq!(refusal.declaration, "M::B", "{label}");
         assert_eq!(
             refusal.cause,
             DeclarationCause::RedefinitionWidens(field_ref("M::A", "x")),
-            "{b_field:?}"
+            "{label}"
         );
         assert_eq!(refusal.code(), "ill_typed");
     }

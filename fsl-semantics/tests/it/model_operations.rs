@@ -1178,8 +1178,14 @@ fn admission_is_deterministic_regardless_of_document_order() {
                     .types
                     .object_type(id.clone())
                     .expect("the object type is declared")
-                    .clone(),
-                declarations.operations.declared_by(id).to_vec(),
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("copied"),
+                declarations
+                    .operations
+                    .declared_by(id)
+                    .iter()
+                    .map(crate::operation_copy)
+                    .collect::<Vec<_>>(),
             )
         };
         (declared(config_version_id), declared(audit_log_id))

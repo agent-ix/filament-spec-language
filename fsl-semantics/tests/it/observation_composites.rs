@@ -129,7 +129,7 @@ impl Case {
         let declaration = if self.source_signature {
             assert_eq!(base.declaration().parameters(), self.parameters);
             assert_eq!(base.declaration().result(), self.result_type.as_ref());
-            base.declaration().clone()
+            crate::operation_copy(base.declaration())
         } else {
             filament_checked::construct::operation_declaration(
                 "probe",
