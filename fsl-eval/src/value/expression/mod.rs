@@ -2465,6 +2465,13 @@ pub fn admit_arguments(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<(), CallFailure> {
+    // FR-401-AC-10: admission observes the supplied-value run's handle first,
+    // so a run cancelled before the call is the call's cancellation on every
+    // route, whether or not any argument is admitted.
+    run.bounds().poll().map_err(|stop| match stop {
+        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+        stop => CallFailure::Storage { parameter: 0, stop },
+    })?;
     admit_argument_values(parameters, arguments, objects, types, run)?;
     // FR-049-AC-2: the object environment is caller input too, admitted
     // whole against the package's own declarations before any dispatch. A
@@ -3882,12 +3889,6 @@ pub fn call_checked_package_with_session_limits(
         .functions()
         .callable(name)
         .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
-    // A handle cancelled before the call is the call's cancellation, as the
-    // package route reports it, before any argument or body work.
-    ctx.bounds().poll().map_err(|stop| match stop {
-        filament_exact::Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-        stop => CallFailure::Storage { parameter: 0, stop },
-    })?;
     admit_arguments(
         callable.parameters(),
         &arguments,

@@ -217,7 +217,8 @@ fn exact_scalar_division_keeps_the_quantity_unit() {
         assert_eq!(result.unit(), original.unit(), "{name} keeps ms");
         assert_eq!(result.magnitude(), &ratio(numerator, denominator), "{name}");
     }
-    // A cancelled route stops the division with the observed cause.
+    // A route cancelled before the call is the call's cancellation, with the
+    // observed cause, before the division runs (FR-401-AC-9, AC-10).
     let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
     let mut ctx = route::root(&cancelled);
     let stopped = package
@@ -231,11 +232,9 @@ fn exact_scalar_division_keeps_the_quantity_unit() {
     assert!(
         matches!(
             &stopped,
-            Ok(FamilyOutcome::Evaluated(Outcome::Stopped(
-                Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested
-                }
-            )))
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
         ),
         "a cancelled route stops the division: {stopped:?}"
     );

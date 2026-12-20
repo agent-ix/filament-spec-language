@@ -3445,9 +3445,9 @@ fn qsl3060_members_have_explicit_source_qualification_status() {
     ];
     let tuple_members = [
         "D09", "D14", "D15", "D16", "D17", "D20", "D21", "D22", "D23", "T11", "T14", "T15", "U10",
-        "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25",
-        "U26", "U27", "U28", "U29", "DIV-08", "DIV-10", "DIV-11", "DIV-13", "F17", "F18", "F19",
-        "F20", "F21", "F22", "F24", "F25", "F26", "F27", "F28", "F30", "F31", "F33",
+        "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U26",
+        "U27", "U28", "U29", "DIV-08", "DIV-10", "DIV-11", "DIV-13", "F17", "F18", "F19", "F20",
+        "F21", "F22", "F24", "F25", "F26", "F27", "F28", "F30", "F31", "F33",
     ];
     for id in members {
         match member_qualification_status(id) {

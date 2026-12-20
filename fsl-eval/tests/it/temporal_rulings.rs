@@ -1364,9 +1364,9 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             .and_then(serde_json::Value::as_array_mut)
         {
             for row in rows.iter_mut().filter(|row| is_clause(&row["clause"])) {
-                row["occurrence"] = renumber(&row["occurrence"]);
+                row["occurrence"]["ordinal"] = renumber(&row["occurrence"]["ordinal"]);
             }
-            rows.sort_by_key(|row| row["occurrence"].as_u64());
+            rows.sort_by_key(|row| row["occurrence"]["ordinal"].as_u64());
         }
     }
     // Use-location roots name the same claim occurrences. Their separate
