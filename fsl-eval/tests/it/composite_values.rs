@@ -15,43 +15,31 @@ use std::cell::Cell;
 use filament_exact::EffectiveId;
 use filament_exact::NodeKey;
 use filament_exact::{
-    CardinalityBound, ChargePoint, CollectionKind, Incomplete, Integer, LimitKind, Meter, Outcome,
-    Refusal, ScalarLimits,
+    Bounds, CancelCause, CardinalityBound, CollectionKind, Integer, Outcome, Refusal, SemanticStop,
+    Stop,
 };
 use filament_exact::{CollectionType, FieldValue, OptionValue, Value, ValueType};
-use filament_exact::{
-    EmptyObjectIdentity, IllTyped, IllTypedCause, ObjectId, ObjectReference, Presence, UniverseId,
-};
+use filament_exact::{IllTyped, IllTypedCause, ObjectReference, Presence, UniverseId};
 use filament_semantic_value::containment::{
-    GraphCause, GraphNode, GraphNodeId, GraphRefusal, GraphSlot, ValueGraph,
+    GraphCause, GraphError, GraphNode, GraphNodeId, GraphRefusal, GraphSlot, ValueGraph,
 };
 use filament_semantic_value::declaration::{
     Component, CompositeDeclaration, CompositeShape, ConstructionCause, ConstructionRefusal,
-    DeclarationCause, EqualityOperand, EqualityOperator, FieldDeclaration, FieldExpression,
-    FieldRef, InvalidDeclaration, ObjectTypeDeclaration, RecursionEdges, TypeEnvironment,
+    DeclarationCause, EqualityCheckError, EqualityOperand, EqualityOperator, FieldDeclaration,
+    FieldExpression, FieldRef, InvalidDeclaration, ObjectTypeDeclaration, RecursionEdges,
+    TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::object_closure::{
-    ObjectClosure, ObjectClosureCause, ObjectClosureRefusal,
+    ObjectClosure, ObjectClosureCause, ObjectClosureError, ObjectClosureRefusal,
 };
 use fsl_foundation::QualifiedName;
 use fsl_semantics::library::{resolve_libraries, ImportDeclaration, LibraryName, LibraryPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 fn key(label: &str) -> NodeKey {
     crate::support::ids::node_key(label.as_bytes())
@@ -80,11 +68,90 @@ fn composite(label: &str) -> ValueType {
 }
 
 fn sequence_of(element: ValueType, minimum: u64, maximum: u64) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    kernel::collection_type(
         CollectionKind::Sequence,
         element,
         Some(CardinalityBound::new(minimum, maximum).unwrap()),
-    ))
+    )
+}
+
+fn copy(value: &Value) -> Value {
+    built(value.checked_copy(&bounds(), &storage()))
+}
+
+fn copy_type(value_type: &ValueType) -> ValueType {
+    built(value_type.checked_copy(&bounds(), &storage()))
+}
+
+fn option_of(payload: ValueType) -> ValueType {
+    kernel::option_type(payload)
+}
+
+fn admits(value_type: &ValueType, value: &Value) -> bool {
+    built(value_type.admits(value, &bounds(), &storage()))
+}
+
+/// The environment over `composites` and `objects`.
+fn environment(
+    composites: impl IntoIterator<Item = CompositeDeclaration>,
+    objects: impl IntoIterator<Item = ObjectTypeDeclaration>,
+) -> Result<TypeEnvironment, filament_semantic_value::declaration::EnvironmentError> {
+    kernel::type_environment(composites, objects)
+}
+
+/// Record and tuple construction under the roomy fixture limits.
+trait Construct {
+    fn record_of(
+        &self,
+        declaration: NodeKey,
+        fields: Vec<(&str, FieldValue)>,
+    ) -> Result<Value, filament_semantic_value::declaration::ConstructionError>;
+    fn tuple_of(
+        &self,
+        declaration: NodeKey,
+        positions: Vec<Value>,
+    ) -> Result<Value, filament_semantic_value::declaration::ConstructionError>;
+    fn build_of(&self, graph: ValueGraph, root: GraphNodeId) -> Result<Value, GraphError>;
+}
+
+impl Construct for TypeEnvironment {
+    fn record_of(
+        &self,
+        declaration: NodeKey,
+        fields: Vec<(&str, FieldValue)>,
+    ) -> Result<Value, filament_semantic_value::declaration::ConstructionError> {
+        self.record(declaration, fields, &bounds(), &storage())
+    }
+
+    fn tuple_of(
+        &self,
+        declaration: NodeKey,
+        positions: Vec<Value>,
+    ) -> Result<Value, filament_semantic_value::declaration::ConstructionError> {
+        self.tuple(declaration, positions, &bounds(), &storage())
+    }
+
+    fn build_of(&self, graph: ValueGraph, root: GraphNodeId) -> Result<Value, GraphError> {
+        self.build(graph, root, &bounds(), &storage())
+    }
+}
+
+/// The refusal of a graph build that refused rather than stopped.
+fn graph_refusal(result: Result<Value, GraphError>) -> GraphRefusal {
+    match result {
+        Err(GraphError::Refused(refusal)) => refusal,
+        other => panic!("a graph refusal, not {other:?}"),
+    }
+}
+
+/// The refusal of a construction that refused rather than stopped.
+fn refused<T: std::fmt::Debug>(
+    result: Result<T, filament_semantic_value::declaration::ConstructionError>,
+) -> ConstructionRefusal {
+    match result {
+        Err(filament_semantic_value::declaration::ConstructionError::Refused(refusal)) => refusal,
+        other => panic!("a construction refusal, not {other:?}"),
+    }
 }
 
 fn refusal(component: Component, cause: ConstructionCause) -> ConstructionRefusal {
@@ -100,16 +167,22 @@ fn equal(
 ) -> Result<Outcome<bool>, IllTyped> {
     env.check_equality(
         EqualityOperator::Equal,
-        EqualityOperand::typed(value_type.clone()),
-        EqualityOperand::typed(value_type.clone()),
+        EqualityOperand::typed(copy_type(value_type)),
+        EqualityOperand::typed(copy_type(value_type)),
         &EnumMemberIndex::default(),
+        &bounds(),
+        &storage(),
     )
-    .map(|checked| checked.evaluate(env, left, right, &mut Meter::new(UNLIMITED)))
+    .map(|checked| checked.evaluate(env, left, right, &bounds(), &storage()))
+    .map_err(|error| match error {
+        EqualityCheckError::IllTyped(ill_typed) => ill_typed,
+        EqualityCheckError::Stopped(stop) => panic!("the equality check stops: {stop:?}"),
+    })
 }
 
 /// `record P { a: Integer; b: Integer?; }` and `tuple T(Integer, Integer);`.
 fn p_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    environment(
         [
             record(
                 "P",
@@ -135,13 +208,13 @@ fn p_environment() -> TypeEnvironment {
 fn r01_equal_records_compare_structurally_whatever_the_source_field_order() {
     let env = p_environment();
     let p = composite("P");
-    let a1 = || env.record(key("P"), vec![("a", FieldValue::Present(int(1)))]);
+    let a1 = || env.record_of(key("P"), vec![("a", FieldValue::Present(int(1)))]);
     assert_eq!(
         equal(&env, &p, &a1().unwrap(), &a1().unwrap()),
         Ok(Outcome::Completed(true))
     );
     let ab = env
-        .record(
+        .record_of(
             key("P"),
             vec![
                 ("a", FieldValue::Present(int(1))),
@@ -150,7 +223,7 @@ fn r01_equal_records_compare_structurally_whatever_the_source_field_order() {
         )
         .unwrap();
     let ba = env
-        .record(
+        .record_of(
             key("P"),
             vec![
                 ("b", FieldValue::Present(int(2))),
@@ -160,7 +233,7 @@ fn r01_equal_records_compare_structurally_whatever_the_source_field_order() {
         .unwrap();
     assert_eq!(equal(&env, &p, &ab, &ba), Ok(Outcome::Completed(true)));
     let t = composite("T");
-    let tuple = |second| env.tuple(key("T"), vec![int(1), int(second)]).unwrap();
+    let tuple = |second| env.tuple_of(key("T"), vec![int(1), int(second)]).unwrap();
     assert_eq!(
         equal(&env, &t, &tuple(2), &tuple(2)),
         Ok(Outcome::Completed(true))
@@ -178,24 +251,31 @@ fn r01_equal_records_compare_structurally_whatever_the_source_field_order() {
 #[test]
 fn r02_equal_shapes_of_distinct_declarations_do_not_compare() {
     let x = || vec![field("x", ValueType::Integer, Presence::Required)];
-    let env = TypeEnvironment::new([record("A", x()), record("B", x())], []).unwrap();
+    let env = environment([record("A", x()), record("B", x())], []).unwrap();
     assert_eq!(
         env.check_equality(
             EqualityOperator::Equal,
             EqualityOperand::typed(composite("A")),
             EqualityOperand::typed(composite("B")),
             &EnumMemberIndex::default(),
-        ),
+            &bounds(),
+            &storage(),
+        )
+        .map(|_| ())
+        .map_err(|error| match error {
+            EqualityCheckError::IllTyped(ill_typed) => ill_typed,
+            EqualityCheckError::Stopped(stop) => panic!("the equality check stops: {stop:?}"),
+        }),
         Err(IllTyped {
             cause: IllTypedCause::TypeMismatch
         })
     );
     // A value of one declaration is not a member of the other.
     let a = env
-        .record(key("A"), vec![("x", FieldValue::Present(int(1)))])
+        .record_of(key("A"), vec![("x", FieldValue::Present(int(1)))])
         .unwrap();
-    assert!(composite("A").admits(&a));
-    assert!(!composite("B").admits(&a));
+    assert!(admits(&composite("A"), &a));
+    assert!(!admits(&composite("B"), &a));
 }
 
 #[trace("FSpec-TC-188", "FSpec-FR-143-AC-3")]
@@ -203,7 +283,7 @@ fn r02_equal_shapes_of_distinct_declarations_do_not_compare() {
 #[trace("FSpec-TC-188", "FSpec-FR-143-AC-9")]
 #[test]
 fn r05_recursion_rule_admits_escaping_and_named_recursion() {
-    let admitted = TypeEnvironment::new(
+    let admitted = environment(
         [
             record(
                 "List",
@@ -239,7 +319,7 @@ fn r05_recursion_rule_admits_escaping_and_named_recursion() {
     );
     assert!(admitted.is_ok(), "{admitted:?}");
 
-    let bad = TypeEnvironment::new(
+    let bad = environment(
         [
             record(
                 "P",
@@ -303,16 +383,13 @@ fn r06_recursion_rule_names_each_refused_cycle() {
             CompositeDeclaration::new(
                 key("Pair"),
                 "Pair",
-                CompositeShape::Tuple(vec![
-                    ValueType::Integer,
-                    ValueType::option(composite("Pair")),
-                ]),
+                CompositeShape::Tuple(vec![ValueType::Integer, option_of(composite("Pair"))]),
             ),
             cycle(RecursionEdges::Unnamed, "Pair"),
         ),
     ];
     for (declaration, expected) in cases {
-        let refused = TypeEnvironment::new([declaration], [])
+        let refused = environment([declaration], [])
             .unwrap_err()
             .into_refused()
             .unwrap();
@@ -329,16 +406,20 @@ fn r07_absence_null_and_malformed_constructions_refuse_at_their_origin() {
     let env = p_environment();
     let p = composite("P");
     let absent = env
-        .record(key("P"), vec![("a", FieldValue::Present(int(1)))])
+        .record_of(key("P"), vec![("a", FieldValue::Present(int(1)))])
         .unwrap();
     let null = env
-        .record(
+        .record_of(
             key("P"),
             vec![("a", FieldValue::Present(int(1))), ("b", FieldValue::Null)],
         )
         .unwrap();
     let slot = |value: &Value| match value {
-        Value::Composite(record) => record.slots()[1].clone(),
+        Value::Composite(record) => match &record.slots()[1] {
+            FieldValue::Present(value) => FieldValue::Present(copy(value)),
+            FieldValue::Absent => FieldValue::Absent,
+            FieldValue::Null => FieldValue::Null,
+        },
         other => panic!("a record, not {other:?}"),
     };
     assert!(matches!(slot(&absent), FieldValue::Absent));
@@ -374,12 +455,12 @@ fn r07_absence_null_and_malformed_constructions_refuse_at_their_origin() {
         ),
     ];
     for (fields, expected) in cases {
-        let refused = env.record(key("P"), fields).unwrap_err();
+        let refused = refused(env.record_of(key("P"), fields));
         assert_eq!(refused, expected);
         assert_eq!(ConstructionRefusal::CODE, "ill_typed");
     }
     assert_eq!(
-        env.tuple(key("T"), vec![int(1)]).unwrap_err(),
+        refused(env.tuple_of(key("T"), vec![int(1)])),
         refusal(
             Component::Value,
             ConstructionCause::WrongArity {
@@ -391,12 +472,12 @@ fn r07_absence_null_and_malformed_constructions_refuse_at_their_origin() {
 
     // `null` is not an option value: a required `Option<Integer>` slot
     // refuses it.
-    let options = TypeEnvironment::new(
+    let options = environment(
         [record(
             "Holder",
             vec![field(
                 "o",
-                ValueType::option(ValueType::Integer),
+                option_of(ValueType::Integer),
                 Presence::Required,
             )],
         )],
@@ -404,19 +485,19 @@ fn r07_absence_null_and_malformed_constructions_refuse_at_their_origin() {
     )
     .unwrap();
     assert_eq!(
-        options
-            .record(key("Holder"), vec![("o", FieldValue::Null)])
-            .unwrap_err(),
+        refused(options.record_of(key("Holder"), vec![("o", FieldValue::Null)])),
         field_refusal("o", ConstructionCause::NullForRequiredField)
     );
-    let none = OptionValue::none(ValueType::Integer);
+    let none = OptionValue::construct(ValueType::Integer, None, &bounds(), &storage())
+        .completed()
+        .expect("the none of Option<Integer> builds");
     assert!(options
-        .record(key("Holder"), vec![("o", FieldValue::Present(none))])
+        .record_of(key("Holder"), vec![("o", FieldValue::Present(none))])
         .is_ok());
 }
 
 fn node_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    environment(
         [crate::support::ids::declared_type()],
         [ObjectTypeDeclaration::new(
             object_type("M::Node"),
@@ -436,10 +517,10 @@ fn universe_id(tag: &[u8]) -> UniverseId {
 }
 
 fn node_reference(name: &str) -> ObjectReference {
-    ObjectReference::new(
+    kernel::object_reference(
         universe_id(b"snapshot-1"),
         object_type("M::Node"),
-        ObjectId::new(name).unwrap(),
+        kernel::object_id(name).unwrap(),
     )
 }
 
@@ -461,6 +542,8 @@ fn r09_object_reference_cycles_are_admitted_and_compare_by_identity() {
             (node_reference("o2"), peer("o1")),
         ],
         &[],
+        &bounds(),
+        &storage(),
     )
     .unwrap();
     let project = |object: &str| match objects.attribute(
@@ -468,7 +551,7 @@ fn r09_object_reference_cycles_are_admitted_and_compare_by_identity() {
         &node_reference(object),
         &FieldRef::new(object_type("M::Node"), "peer"),
     ) {
-        Some(FieldValue::Present(value)) => value.clone(),
+        Some(FieldValue::Present(value)) => copy(value),
         other => panic!("peer is present, not {other:?}"),
     };
     let reference_type = ValueType::Reference(object_type("M::Node"));
@@ -481,64 +564,72 @@ fn r09_object_reference_cycles_are_admitted_and_compare_by_identity() {
         Ok(Outcome::Completed(false))
     );
     assert_eq!(
-        ObjectClosure::new(&env, [(node_reference("o1"), peer("missing"))], &[]).unwrap_err(),
-        ObjectClosureRefusal {
-            object: Box::new(node_reference("o1")),
-            cause: ObjectClosureCause::DanglingReference(Box::new(node_reference("missing"))),
-        }
+        ObjectClosure::new(
+            &env,
+            [(node_reference("o1"), peer("missing"))],
+            &[],
+            &bounds(),
+            &storage(),
+        )
+        .unwrap_err(),
+        ObjectClosureError::Invalid(ObjectClosureRefusal {
+            object: node_reference("o1"),
+            cause: ObjectClosureCause::DanglingReference(node_reference("missing")),
+        })
     );
-    assert_eq!(ObjectId::new("").map(|_| ()), Err(EmptyObjectIdentity));
+    assert_eq!(
+        kernel::object_id("").map(|_| ()),
+        Err(Stop::Semantic(SemanticStop::EmptyObjectIdentity))
+    );
 }
 
 #[trace("FSpec-TC-188", "FSpec-FR-143-AC-8")]
 #[test]
-fn r10_record_construction_charges_one_result_retain() {
+fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
     let env = p_environment();
-    let run = |limits| {
-        let mut meter = Meter::new(limits);
-        let outcome = env
-            .evaluate_record(
-                key("P"),
-                vec![(
-                    "a",
-                    FieldExpression::Evaluate(Box::new(|_: &mut Meter| Outcome::Completed(int(1)))),
-                )],
-                &mut meter,
-            )
-            .unwrap();
-        (outcome, meter)
-    };
-    let (outcome, meter) = run(ScalarLimits {
-        result_units: 1,
-        projection_bytes: 1,
-        ..UNLIMITED
-    });
-    assert_eq!(
-        format!("{outcome:?}"),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Incomplete(Incomplete {
-                limit_kind: LimitKind::ResultUnits,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_i64),
-                charge_point: ChargePoint::CompositeResultRetain,
-            })
+    let run = |bounds: &Bounds, storage: &filament_exact::StorageBudget| {
+        env.evaluate_record(
+            key("P"),
+            vec![(
+                "a",
+                FieldExpression::Evaluate(Box::new(|_: &Bounds| Outcome::Completed(int(1)))),
+            )],
+            bounds,
+            storage,
         )
-    );
-    assert!(meter.admitted_charges().is_empty());
-
-    let (outcome, meter) = run(UNLIMITED);
-    let Outcome::Completed(value) = outcome else {
+        .unwrap()
+    };
+    let roomy = route::builder(1 << 20);
+    let Outcome::Completed(value) = run(&route::bounds(), &roomy) else {
         panic!("the record completes");
     };
-    assert_eq!(value.occ(), Integer::from(2_i64));
     assert_eq!(
-        crate::support::admitted_charge_points(&meter),
-        [ChargePoint::CompositeResultRetain]
+        built(value.occ(&bounds(), &storage())),
+        Integer::from(2_i64)
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 2);
+    let held = roomy.live();
+    assert!(held > 0, "the record holds its slots on the caller's owner");
+    drop(value);
+    assert_eq!(roomy.live(), 0);
+
+    let exact = route::builder(held);
+    assert!(matches!(
+        run(&route::bounds(), &exact),
+        Outcome::Completed(_)
+    ));
+    assert_eq!(exact.live(), 0);
+    let short = route::builder(held - 1);
+    assert!(matches!(
+        run(&route::bounds(), &short),
+        Outcome::Stopped(Stop::Physical(_))
+    ));
+    assert_eq!(short.live(), 0);
+    assert!(matches!(
+        run(&route::cancelled(CancelCause::Requested), &roomy),
+        Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
 }
 
 #[trace("FSpec-TC-188", "FSpec-FR-143-AC-8")]
@@ -546,42 +637,37 @@ fn r10_record_construction_charges_one_result_retain() {
 fn record_fields_run_in_declaration_order_and_the_first_stop_propagates() {
     let env = p_environment();
     let b_ran = Cell::new(false);
-    let mut meter = Meter::new(UNLIMITED);
+    let invariant = || {
+        Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
+            cause: filament_exact::CheckedInvariantCause::DeferredResultNotAdmitted,
+        }))
+    };
     let outcome = env
         .evaluate_record(
             key("P"),
             vec![
                 (
                     "b",
-                    FieldExpression::Evaluate(Box::new(|_: &mut Meter| {
+                    FieldExpression::Evaluate(Box::new(|_: &Bounds| {
                         b_ran.set(true);
                         Outcome::Completed(int(2))
                     })),
                 ),
                 (
                     "a",
-                    FieldExpression::Evaluate(Box::new(|_: &mut Meter| {
-                        Outcome::Refused(Refusal::CheckedInvariant {
-                            cause: filament_exact::CheckedInvariantCause::DeferredResultNotAdmitted,
-                        })
-                    })),
+                    FieldExpression::Evaluate(Box::new(|_: &Bounds| Outcome::Stopped(invariant()))),
                 ),
             ],
-            &mut meter,
+            &bounds(),
+            &storage(),
         )
         .unwrap();
-    assert!(matches!(
-        outcome,
-        Outcome::Refused(Refusal::CheckedInvariant {
-            cause: filament_exact::CheckedInvariantCause::DeferredResultNotAdmitted
-        })
-    ));
+    assert!(matches!(outcome, Outcome::Stopped(stop) if stop == invariant()));
     assert!(!b_ran.get());
-    assert!(meter.admitted_charges().is_empty());
 }
 
 fn list_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    environment(
         [
             record(
                 "List",
@@ -617,44 +703,48 @@ fn containment_cycles_refuse_while_shared_finite_values_construct() {
     let env = list_environment();
     let node = GraphNodeId;
     // Two lists sharing one immutable tail node form a DAG.
-    let shared = ValueGraph::new([
-        (node(0), cons(2, GraphSlot::Absent)),
-        (node(1), cons(1, GraphSlot::Node(node(0)))),
-        (
-            node(2),
-            GraphNode::Tuple {
-                declaration: key("Lists"),
-                positions: vec![GraphSlot::Node(node(1)), GraphSlot::Node(node(0))],
-            },
-        ),
-    ])
-    .unwrap();
-    assert!(env.build(&shared, node(2)).is_ok());
+    let shared = || {
+        ValueGraph::new([
+            (node(0), cons(2, GraphSlot::Absent)),
+            (node(1), cons(1, GraphSlot::Node(node(0)))),
+            (
+                node(2),
+                GraphNode::Tuple {
+                    declaration: key("Lists"),
+                    positions: vec![GraphSlot::Node(node(1)), GraphSlot::Node(node(0))],
+                },
+            ),
+        ])
+        .unwrap()
+    };
+    assert!(env.build_of(shared(), node(2)).is_ok());
     let list = composite("List");
     assert_eq!(
         equal(
             &env,
             &list,
-            &env.build(&shared, node(1)).unwrap(),
-            &env.build(&shared, node(1)).unwrap()
+            &env.build_of(shared(), node(1)).unwrap(),
+            &env.build_of(shared(), node(1)).unwrap()
         ),
         Ok(Outcome::Completed(true))
     );
 
-    let cyclic = ValueGraph::new([
-        (node(0), cons(1, GraphSlot::Node(node(1)))),
-        (node(1), cons(2, GraphSlot::Node(node(0)))),
-    ])
-    .unwrap();
+    let cyclic = || {
+        ValueGraph::new([
+            (node(0), cons(1, GraphSlot::Node(node(1)))),
+            (node(1), cons(2, GraphSlot::Node(node(0)))),
+        ])
+        .unwrap()
+    };
     assert_eq!(
-        env.build(&cyclic, node(0)).unwrap_err(),
+        graph_refusal(env.build_of(cyclic(), node(0))),
         GraphRefusal {
             node: node(0),
             cause: GraphCause::ContainmentCycle
         }
     );
     assert_eq!(
-        env.build(&cyclic, node(9)).unwrap_err(),
+        graph_refusal(env.build_of(cyclic(), node(9))),
         GraphRefusal {
             node: node(9),
             cause: GraphCause::UnknownNode
@@ -673,7 +763,7 @@ fn containment_cycles_refuse_while_shared_finite_values_construct() {
     ])
     .unwrap();
     assert_eq!(
-        env.build(&tuple, node(1)).unwrap_err(),
+        graph_refusal(env.build_of(tuple, node(1))),
         GraphRefusal {
             node: node(1),
             cause: GraphCause::Construction(refusal(
@@ -715,7 +805,7 @@ fn malformed_declarations_refuse_at_admission() {
         ),
     ];
     for (declarations, expected) in cases {
-        let refused = TypeEnvironment::new(declarations, [])
+        let refused = environment(declarations, [])
             .unwrap_err()
             .into_refused()
             .unwrap();
@@ -731,7 +821,7 @@ fn malformed_declarations_refuse_at_admission() {
 #[test]
 fn unknown_supertype_refuses_at_admission() {
     let unknown = crate::support::ids::effective_id([9]);
-    let refused = TypeEnvironment::new(
+    let refused = environment(
         [],
         [
             ObjectTypeDeclaration::new(object_type("M::Sub"), "Sub", vec![])
@@ -774,7 +864,7 @@ mod checked {
     }
 
     fn literal(value: i64) -> Expression {
-        Expression::integer(Integer::from(value))
+        Expression::integer(value)
     }
 
     fn binary(operator: BinaryOperator, left: Expression, right: Expression) -> Expression {
@@ -832,7 +922,7 @@ mod checked {
     fn owned(parameters: &[(&str, ValueType)]) -> Vec<(String, ValueType)> {
         parameters
             .iter()
-            .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+            .map(|(name, value_type)| ((*name).to_owned(), copy_type(value_type)))
             .collect()
     }
 
@@ -881,19 +971,13 @@ mod checked {
         package: &CheckedPackage,
         checked: &ExpressionRecord,
         arguments: Vec<Value>,
-        limits: ScalarLimits,
-    ) -> (Outcome<Value>, Meter) {
-        let mut meter = Meter::new(limits);
-        let evaluation = package
-            .evaluate(
-                checked,
-                arguments,
-                &ObjectEnvironment::default(),
-                &mut meter,
-            )
-            .unwrap();
+    ) -> Outcome<Value> {
+        let evaluation = route::with_ctx(|ctx| {
+            package.evaluate(checked, arguments, &ObjectEnvironment::default(), ctx)
+        })
+        .unwrap();
         match evaluation.outcome {
-            filament_eval::FamilyOutcome::Evaluated(outcome) => (outcome, meter),
+            filament_eval::FamilyOutcome::Evaluated(outcome) => outcome,
             other => panic!("expected FamilyOutcome::Evaluated(_), got {other:?}"),
         }
     }
@@ -919,7 +1003,7 @@ mod checked {
     #[trace("TC-1821", "FR-680-AC-2")]
     #[test]
     fn a_tuple_position_read_returns_the_stored_value() {
-        let types = TypeEnvironment::new(
+        let types = environment(
             [CompositeDeclaration::new(
                 key("P"),
                 "P",
@@ -928,7 +1012,12 @@ mod checked {
             [],
         )
         .unwrap();
-        let package = package(types.clone(), Vec::new(), Vec::new()).unwrap();
+        let package = package(
+            built(types.checked_copy(&bounds(), &storage())),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
         let checked = check(
             &package,
             &[("p", composite("P"))],
@@ -937,13 +1026,12 @@ mod checked {
         )
         .unwrap();
         let tuple = types
-            .tuple(key("P"), vec![Value::Boolean(true), int(23)])
+            .tuple_of(key("P"), vec![Value::Boolean(true), int(23)])
             .unwrap();
 
-        let (outcome, meter) = evaluate(&package, &checked, vec![tuple], UNLIMITED);
+        let outcome = evaluate(&package, &checked, vec![tuple]);
 
         assert_completed(&outcome, int(23));
-        assert!(meter.admitted_charges().is_empty());
     }
 
     #[trace("FSpec-TC-188", "FSpec-FR-143-AC-2")]
@@ -951,9 +1039,9 @@ mod checked {
     #[test]
     fn r02_an_alias_creates_no_declaration_identity() {
         let x = || vec![field("x", ValueType::Integer, Presence::Required)];
-        let types = TypeEnvironment::new([record("A", x()), record("B", x())], []).unwrap();
+        let types = environment([record("A", x()), record("B", x())], []).unwrap();
         let package = package(
-            types.clone(),
+            built(types.checked_copy(&bounds(), &storage())),
             vec![("C".to_owned(), composite("A"))],
             Vec::new(),
         )
@@ -980,10 +1068,10 @@ mod checked {
         .unwrap();
         let value = |declaration| {
             types
-                .record(key(declaration), vec![("x", FieldValue::Present(int(1)))])
+                .record_of(key(declaration), vec![("x", FieldValue::Present(int(1)))])
                 .unwrap()
         };
-        let (outcome, _) = evaluate(&package, &checked, vec![value("A"), value("B")], UNLIMITED);
+        let outcome = evaluate(&package, &checked, vec![value("A"), value("B")]);
         assert_completed(&outcome, Value::Boolean(true));
     }
 
@@ -992,7 +1080,7 @@ mod checked {
     #[test]
     fn r03_declaration_keys_of_another_package_refuse_at_checking_and_input() {
         let r = |label| {
-            TypeEnvironment::new(
+            environment(
                 [record(
                     label,
                     vec![field("x", ValueType::Integer, Presence::Required)],
@@ -1019,17 +1107,12 @@ mod checked {
         );
 
         let foreign = q_types
-            .record(key("Q::R"), vec![("x", FieldValue::Present(int(1)))])
+            .record_of(key("Q::R"), vec![("x", FieldValue::Present(int(1)))])
             .unwrap();
-        let mut meter = Meter::new(UNLIMITED);
-        let refused = p
-            .call(
-                &QualifiedName::unqualified("id").unwrap(),
-                vec![foreign],
-                &ObjectEnvironment::default(),
-                &mut meter,
-            )
-            .unwrap_err();
+        let id = QualifiedName::unqualified("id", &bounds(), &storage()).unwrap();
+        let refused =
+            route::with_ctx(|ctx| p.call(&id, vec![foreign], &ObjectEnvironment::default(), ctx))
+                .unwrap_err();
         match refused {
             CallFailure::Input(refused) => {
                 assert_eq!(refused, InputRefusal::WrongValueKind { parameter: 0 });
@@ -1041,7 +1124,6 @@ mod checked {
             }
             other => panic!("expected CallFailure::Input(_), got {other:?}"),
         }
-        assert!(meter.admitted_charges().is_empty());
     }
 
     /// Runtime input admission (`TypeEnvironment::admits`): a call argument of
@@ -1050,7 +1132,7 @@ mod checked {
     #[trace("FSpec-TC-188", "FSpec-FR-143-AC-9")]
     #[test]
     fn a_call_admits_a_child_composite_at_its_parent_parameter_only() {
-        let types = TypeEnvironment::new(
+        let types = environment(
             [
                 record(
                     "M::Parent",
@@ -1066,7 +1148,7 @@ mod checked {
         )
         .unwrap();
         let package = package(
-            types.clone(),
+            built(types.checked_copy(&bounds(), &storage())),
             Vec::new(),
             vec![
                 function("takesParent", &[("r", composite("M::Parent"))], literal(1)),
@@ -1076,17 +1158,19 @@ mod checked {
         .unwrap();
         let value = |label: &str| {
             types
-                .record(key(label), vec![("x", FieldValue::Present(int(1)))])
+                .record_of(key(label), vec![("x", FieldValue::Present(int(1)))])
                 .unwrap()
         };
         let call = |function: &str, argument: Value| {
-            let mut meter = Meter::new(UNLIMITED);
-            package.call(
-                &QualifiedName::unqualified(function).unwrap(),
-                vec![argument],
-                &ObjectEnvironment::default(),
-                &mut meter,
-            )
+            let function = QualifiedName::unqualified(function, &bounds(), &storage()).unwrap();
+            route::with_ctx(|ctx| {
+                package.call(
+                    &function,
+                    vec![argument],
+                    &ObjectEnvironment::default(),
+                    ctx,
+                )
+            })
         };
         assert!(call("takesParent", value("M::Child")).is_ok());
         assert!(call("takesParent", value("M::Parent")).is_ok());
@@ -1101,16 +1185,16 @@ mod checked {
     #[trace("FSpec-TC-188", "FSpec-FR-143-AC-8")]
     #[test]
     fn r08_field_a_stops_construction_before_field_b_is_evaluated() {
-        let set = ValueType::collection(CollectionType::new(
+        let set = kernel::collection_type(
             CollectionKind::Set,
             ValueType::Integer,
             Some(CardinalityBound::new(0, 1).unwrap()),
-        ));
-        let types = TypeEnvironment::new(
+        );
+        let types = environment(
             [record(
                 "Two",
                 vec![
-                    field("a", set.clone(), Presence::Required),
+                    field("a", copy_type(&set), Presence::Required),
                     field("b", ValueType::Integer, Presence::Required),
                 ],
             )],
@@ -1142,7 +1226,7 @@ mod checked {
         );
         let checked = check(
             &package,
-            &[("q", q_type.clone())],
+            &[("q", copy_type(&q_type))],
             &construction,
             CheckMode::Linked,
         )
@@ -1153,20 +1237,12 @@ mod checked {
         let q = filament_exact::form_collection(
             q_collection,
             vec![int(1), int(2)],
-            &mut Meter::new(UNLIMITED),
+            &bounds(),
+            &storage(),
         )
-        .unwrap()
         .completed()
         .unwrap();
-        let (outcome, meter) = evaluate(
-            &package,
-            &checked,
-            vec![q],
-            ScalarLimits {
-                work_units: 6,
-                ..UNLIMITED
-            },
-        );
+        let outcome = evaluate(&package, &checked, vec![q]);
         let ValueType::Collection(set_type) = &set else {
             panic!("a collection type");
         };
@@ -1174,26 +1250,16 @@ mod checked {
             format!("{outcome:?}"),
             format!(
                 "{:?}",
-                Outcome::<Value>::Refused(Refusal::CardinalityOutOfBound {
-                    violation: BoundViolation::AboveMaximum,
-                    kind: CollectionKind::Set,
-                    bound: set_type.bound().expect("the set type is bounded"),
-                    count: 2,
-                })
+                Outcome::<Value>::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::CardinalityOutOfBound {
+                        violation: BoundViolation::AboveMaximum,
+                        kind: CollectionKind::Set,
+                        bound: set_type.bound().expect("the set type is bounded"),
+                        count: 2,
+                    }
+                )))
             )
         );
-        assert_eq!(
-            crate::support::admitted_charge_points(&meter),
-            [
-                ChargePoint::CollectionVisit,
-                ChargePoint::CollectionVisit,
-                ChargePoint::CollectionMemberWalk,
-                ChargePoint::CollectionMemberTest,
-                ChargePoint::CollectionBound,
-            ]
-        );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 6);
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
     }
 
     #[trace("FSpec-TC-188", "FSpec-FR-143-AC-9")]
@@ -1242,7 +1308,7 @@ mod checked {
             only(body(binary(BinaryOperator::Add, b(), literal(1)))),
             CheckCause::OperandTypeMismatch {
                 operator: BinaryOperator::Add,
-                left_type: Box::new(ValueType::option(ValueType::Integer)),
+                left_type: Box::new(option_of(ValueType::Integer)),
                 right_type: Box::new(ValueType::Integer),
             }
         );
@@ -1263,8 +1329,8 @@ mod checked {
         ] {
             let mut fields = vec![("a", FieldValue::Present(int(1)))];
             fields.extend(slot.map(|slot| ("b", slot)));
-            let value = env.record(key("P"), fields).unwrap();
-            let (outcome, _) = evaluate(&package, &checked, vec![value], UNLIMITED);
+            let value = env.record_of(key("P"), fields).unwrap();
+            let outcome = evaluate(&package, &checked, vec![value]);
             assert_completed(&outcome, Value::Boolean(expected));
         }
     }
@@ -1290,7 +1356,7 @@ mod library_import {
             exports: if exports {
                 vec![(
                     "R".to_owned(),
-                    NodeKey::new(
+                    kernel::node_key(
                         "lib",
                         vec![filament_exact::PathSegment::Text(format!("{library}::R"))],
                         0,
@@ -1328,7 +1394,7 @@ mod library_import {
         // `resolve_libraries` unifies the diamond into a single selection
         // for `L` (TC-227 l04's own claim, re-demonstrated here over the
         // real `value::library`... boundary this test module exercises).
-        let lock = resolve_libraries(&root, &supplied).unwrap();
+        let lock = resolve_libraries(&root, &supplied, &bounds(), &storage()).unwrap();
         let l_selections: Vec<_> = lock
             .selections()
             .into_iter()
@@ -1349,35 +1415,37 @@ mod library_import {
 #[trace("FSpec-TC-194", "FSpec-FR-149-AC-25")]
 #[test]
 fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
-    use filament_exact::{FloatType, IeeeValue, IeeeWidth, UnionMember, VariantId};
+    use filament_exact::{FloatType, IeeeValue, IeeeWidth, UnionMember};
     use filament_semantic_value::declaration::UnionMemberDeclaration;
 
     let double = ValueType::Float(FloatType::exact(IeeeWidth::Binary64));
     let single = ValueType::Float(FloatType::exact(IeeeWidth::Binary32));
-    let env = TypeEnvironment::new(
+    let env = environment(
         [
             record(
                 "F",
                 vec![
-                    field("x", double.clone(), Presence::Required),
+                    field("x", copy_type(&double), Presence::Required),
                     field("y", ValueType::Integer, Presence::Required),
                 ],
             ),
             CompositeDeclaration::new(
                 key("T"),
                 "T",
-                CompositeShape::Tuple(vec![single.clone(), ValueType::Integer]),
+                CompositeShape::Tuple(vec![copy_type(&single), ValueType::Integer]),
             ),
             CompositeDeclaration::new(
                 key("U"),
                 "U",
                 CompositeShape::Union(vec![
                     UnionMemberDeclaration::from_verified(
-                        UnionMember::from_admitted(key("U"), "V").unwrap(),
-                        vec![double.clone()],
+                        UnionMember::construct(key("U"), "V".to_owned(), &bounds(), &storage())
+                            .unwrap(),
+                        vec![copy_type(&double)],
                     ),
                     UnionMemberDeclaration::from_verified(
-                        UnionMember::from_admitted(key("U"), "N").unwrap(),
+                        UnionMember::construct(key("U"), "N".to_owned(), &bounds(), &storage())
+                            .unwrap(),
                         vec![],
                     ),
                 ]),
@@ -1391,10 +1459,10 @@ fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
     let qnan = Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0000));
     let one = Value::Float(IeeeValue::binary64(0x3ff0_0000_0000_0000));
     let f = |x: &Value, y: i64| {
-        env.record(
+        env.record_of(
             key("F"),
             vec![
-                ("x", FieldValue::Present(x.clone())),
+                ("x", FieldValue::Present(copy(x))),
                 ("y", FieldValue::Present(int(y))),
             ],
         )
@@ -1415,7 +1483,7 @@ fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
     );
 
     let t = |bits: u32| {
-        env.tuple(
+        env.tuple_of(
             key("T"),
             vec![Value::Float(IeeeValue::binary32(bits)), int(1)],
         )
@@ -1426,34 +1494,34 @@ fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
         Ok(Outcome::Completed(true))
     );
 
-    let option = ValueType::option(double.clone());
-    let present = |value: &Value| OptionValue::present(double.clone(), value.clone()).unwrap();
+    let option = option_of(copy_type(&double));
+    let option_value = |value: Option<&Value>| {
+        OptionValue::construct(copy_type(&double), value.map(copy), &bounds(), &storage())
+            .completed()
+            .unwrap()
+    };
+    let present = |value: &Value| option_value(Some(value));
     assert_eq!(
         equal(&env, &option, &present(&qnan), &present(&qnan)),
         Ok(Outcome::Completed(false))
     );
     assert_eq!(
-        equal(
-            &env,
-            &option,
-            &OptionValue::none(double.clone()),
-            &OptionValue::none(double.clone())
-        ),
+        equal(&env, &option, &option_value(None), &option_value(None)),
         Ok(Outcome::Completed(true))
     );
 
-    let sequence = sequence_of(double.clone(), 0, 2);
+    let sequence = sequence_of(copy_type(&double), 0, 2);
     let seq = |values: Vec<Value>| {
         filament_exact::form_collection(
             &CollectionType::new(
                 CollectionKind::Sequence,
-                double.clone(),
+                copy_type(&double),
                 Some(CardinalityBound::new(0, 2).unwrap()),
             ),
             values,
-            &mut Meter::new(UNLIMITED),
+            &bounds(),
+            &storage(),
         )
-        .unwrap()
         .completed()
         .unwrap()
     };
@@ -1461,8 +1529,8 @@ fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
         equal(
             &env,
             &sequence,
-            &seq(vec![plus_zero.clone(), one.clone()]),
-            &seq(vec![minus_zero.clone(), one.clone()])
+            &seq(vec![copy(&plus_zero), copy(&one)]),
+            &seq(vec![copy(&minus_zero), copy(&one)])
         ),
         Ok(Outcome::Completed(true))
     );
@@ -1470,8 +1538,10 @@ fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
     let union = |value: &Value| {
         env.union(
             key("U"),
-            VariantId::new(key("U"), "V").unwrap(),
-            vec![value.clone()],
+            kernel::variant_id(key("U"), "V").unwrap(),
+            vec![copy(value)],
+            &bounds(),
+            &storage(),
         )
         .unwrap()
     };
@@ -1495,6 +1565,8 @@ fn float_leaf_record_union_option_and_sequence_compare_under_numeric_equal() {
             EqualityOperand::typed(composite("U")),
             EqualityOperand::typed(composite("U")),
             &EnumMemberIndex::default(),
+            &bounds(),
+            &storage(),
         )
         .is_ok());
 }
@@ -1507,7 +1579,7 @@ fn nan_leaf_and_signed_zero_leaf_cases() {
     use filament_exact::{FloatType, IeeeValue, IeeeWidth};
 
     let float = ValueType::Float(FloatType::exact(IeeeWidth::Binary64));
-    let env = TypeEnvironment::new(
+    let env = environment(
         [record(
             "FloatLeaf",
             vec![field("value", float, Presence::Required)],
@@ -1517,7 +1589,7 @@ fn nan_leaf_and_signed_zero_leaf_cases() {
     .unwrap();
     let record_type = composite("FloatLeaf");
     let value = |bits| {
-        env.record(
+        env.record_of(
             key("FloatLeaf"),
             vec![(
                 "value",
@@ -1541,9 +1613,11 @@ fn nan_leaf_and_signed_zero_leaf_cases() {
     );
     let not_equal = env.check_equality(
         EqualityOperator::NotEqual,
-        EqualityOperand::typed(record_type.clone()),
-        EqualityOperand::typed(record_type.clone()),
+        EqualityOperand::typed(copy_type(&record_type)),
+        EqualityOperand::typed(copy_type(&record_type)),
         &EnumMemberIndex::default(),
+        &bounds(),
+        &storage(),
     );
     assert_eq!(
         not_equal.map(|checked| {
@@ -1551,7 +1625,8 @@ fn nan_leaf_and_signed_zero_leaf_cases() {
                 &env,
                 &value(0x7ff8_0000_0000_0000),
                 &value(0x7ff8_0000_0000_0000),
-                &mut Meter::new(UNLIMITED),
+                &bounds(),
+                &storage(),
             )
         }),
         Ok(Outcome::Completed(true)),
