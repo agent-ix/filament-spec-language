@@ -1744,7 +1744,7 @@ pub struct ModelSystem<'a> {
     #[cfg(feature = "test-support")]
     canonical_encodes: std::sync::atomic::AtomicU64,
     /// FR-185's random parameters and rewards, as FR-187 reads them.
-    probabilistic: probabilistic::Tables,
+    probabilistic: probabilistic::Tables<'a>,
     /// FSpec FR-154's unit bounds on fields, each an invariant of every
     /// state, in ascending constraint order.
     member_bounds: Vec<fsl_semantics::model::state::MemberBound>,
@@ -3433,6 +3433,8 @@ impl<'a> ModelSystem<'a> {
             input.probabilistic,
             input.source_probabilistic,
             input.read_rewards,
+            bounds,
+            storage,
         )?;
         let system = Self {
             identity: input.operation_identity_limits(),

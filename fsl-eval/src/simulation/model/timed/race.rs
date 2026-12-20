@@ -155,7 +155,7 @@ pub struct TimedSample {
 }
 
 /// A timed sampling request refused before a sample can be completed.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum TimedSampleStop {
     /// A race could not be sampled.
     #[error(transparent)]
@@ -590,7 +590,7 @@ pub fn step_rewards(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<(Identifier, Value)>, TimedSampleStop> {
     let model = system.model_system();
-    if model.zero_rewards().is_empty() {
+    if !model.has_rewards() {
         return Ok(Vec::new());
     }
     let actions = model
@@ -601,8 +601,12 @@ pub fn step_rewards(
         .iter()
         .flat_map(|action| &action.draws)
         .find(|draw| draw.successors.iter().any(|(taken, _)| taken == transition))
-        .map(|draw| model.declared_rewards_of(transition.operation(), &draw.rewards))
-        .ok_or_else(|| TimedRaceStop::StateKey.into())
+        .ok_or_else(|| TimedSampleStop::from(TimedRaceStop::StateKey))
+        .and_then(|draw| {
+            model
+                .declared_rewards_of(transition.operation(), &draw.rewards, ctx)
+                .map_err(TimedSampleStop::from)
+        })
 }
 
 /// The enabled actions of a tick subject at `state`, restricted to the
