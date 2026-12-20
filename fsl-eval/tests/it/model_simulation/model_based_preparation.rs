@@ -4,20 +4,14 @@
 use super::*;
 #[path = "model_based_preparation/declaring_context.rs"]
 mod declaring_context;
-#[path = "model_based_preparation/fault_ownership.rs"]
-mod fault_ownership;
-use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
-use filament_exact::CancelCause;
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, CancelCause, Stop, StorageBudget};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     run_model_based_test, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestSubject, NativeAdmission,
     PackageModelInput, PendingClauseForm, PendingPackageForm, RootAdmission,
 };
-use fsl_package::input_preparation::InputPreparationStop;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
@@ -64,7 +58,6 @@ fn request<'a>(
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -75,12 +68,9 @@ fn request<'a>(
     }
 }
 
-fn with_input<T>(
-    world: &World,
-    work: u64,
-    cancel: &Cancel,
-    run: impl FnOnce(PackageModelInput<'_>, SharedBudget) -> T,
-) -> T {
+/// Run `run` over the model input of `world`'s genuine emission, bound to
+/// its original native context.
+fn with_input<T>(world: &World, run: impl FnOnce(PackageModelInput<'_>, SharedBudget) -> T) -> T {
     let emit = fsl_package::EmitLimits::fixture();
     let graph = world.package.checker_record();
     let selections = [fsl_package::temporal_clock_selection(
@@ -110,29 +100,18 @@ fn with_input<T>(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the emitted bytes admit unchanged");
-    let mut original = NativeJoinBudget::new(work, u64::MAX).with_read_storage_limit(u64::MAX);
-    original
-        .accounted_charge(
-            NativeJoinChargeKind::Work,
-            3,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "caller-prefix",
-            },
-        )
-        .expect("the caller's earlier sibling already spent three work units");
+    let mut original = NativeJoinBudget::unlimited();
     let supply = fsl_package::source_supply(&read, &mut original)
-        .expect("the same caller funds the real supply");
+        .expect("the same caller holds the real supply");
     let bare = supply
         .bare(&read, &mut original)
-        .expect("the same caller funds the admitted package view");
+        .expect("the same caller holds the admitted package view");
     let input = PackageModelInput::of_item_inputs_cancellable(
         &bare,
         None,
         &[],
         &world.packages,
         ModelNormalizationLimits::default(),
-        cancel,
         &mut original,
     )
     .expect("the original invocation constructs its model input");
@@ -149,18 +128,55 @@ fn with_input<T>(
     run(input, original)
 }
 
+/// Prepare `request` under the caller's `bounds` and `storage`.
+fn prepare_under(
+    input: &PackageModelInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Box<ModelBasedTestError>> {
+    input
+        .prepare_model_based_target(request, bounds, storage)
+        .map_err(Box::new)
+}
+
+/// Prepare `request` under the generous test route.
+fn prepare(
+    input: &PackageModelInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+) -> Result<(), Box<ModelBasedTestError>> {
+    prepare_under(
+        input,
+        request,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+}
+
 #[derive(Default)]
 struct CountAdmission(Cell<u64>);
 
 impl RootAdmission for CountAdmission {
-    fn parameter(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
+    fn parameter(
+        &self,
+        ty: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.parameter(ty, value)
+        NativeAdmission.parameter(ty, value, bounds, storage)
     }
 
-    fn value(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
+    fn value(
+        &self,
+        ty: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.value(ty, value)
+        NativeAdmission.value(ty, value, bounds, storage)
     }
 }
 
@@ -170,7 +186,7 @@ fn assert_unprepared(input: &PackageModelInput<'_>, request: &ModelBasedTestRequ
         ModelBasedTestInput::Package(input),
         request,
         &admission,
-        &Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .map_err(expect_model_request_refusal)
     .expect_err("a failed or stale preparation cannot authorize a test case");
@@ -183,22 +199,6 @@ fn assert_binding_refusal(refusal: ModelBasedTestRefusal) {
         (refusal.member, refusal.code, refusal.cause),
         ("package", "invalid_model_binding", "malformed-declaration"),
     );
-}
-
-fn stopped_consumer(
-    input: &PackageModelInput<'_>,
-    request: &ModelBasedTestRequest<'_>,
-) -> CheckedTraversalBudgetError {
-    let admission = CountAdmission::default();
-    let error = run_model_based_test(
-        ModelBasedTestInput::Package(input),
-        request,
-        &admission,
-        &Cancel::new(),
-    )
-    .expect_err("an original stopped lookup cannot complete an authority-miss decision");
-    assert_eq!(admission.0.get(), 0, "the stopped lookup admits no root");
-    native_stop(error)
 }
 
 fn classification_limit(error: ModelBasedTestError) -> fsl_foundation::diagnostic::LimitExceeded {
@@ -214,18 +214,27 @@ fn classification_limit(error: ModelBasedTestError) -> fsl_foundation::diagnosti
     limit
 }
 
-fn native_stop(error: ModelBasedTestError) -> CheckedTraversalBudgetError {
-    let ModelBasedTestError::PackageValueInput { failure, .. } = error else {
-        panic!("the native preparation boundary retains its original stop: {error:?}");
-    };
-    let PendingPackageForm::Preparation(failure) = *failure else {
-        panic!("the original package preparation owns this stop: {failure:?}");
-    };
-    match failure.stop() {
-        Some(InputPreparationStop::Native(original)) => original,
-        other => panic!("the original ledger and cancellation are retained: {other:?}"),
+/// The kernel stop a preparation or a run returned: either the run's own
+/// stop or the stop its native preparation owner retains.
+fn kernel_stop(error: ModelBasedTestError) -> Stop {
+    match error {
+        ModelBasedTestError::Stopped(stop) => *stop,
+        ModelBasedTestError::PackageValueInput { failure, .. } => {
+            let PendingPackageForm::Preparation(failure) = *failure else {
+                panic!("the original package preparation owns this stop: {failure:?}");
+            };
+            failure
+                .stop()
+                .cloned()
+                .unwrap_or_else(|| panic!("the preparation retains its kernel stop: {failure:?}"))
+        }
+        other => panic!("a stop is never an authorization miss: {other:?}"),
     }
 }
+
+const DEADLINE: Stop = Stop::Cancelled {
+    cause: CancelCause::Deadline,
+};
 
 #[trace("FR-752-AC-26")]
 #[test]
@@ -234,22 +243,18 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let high = request(&world, &initial, 10_000);
     let low = request(&world, &initial, 0);
-    let cold = with_input(&world, u64::MAX, &Cancel::new(), |input, _| {
+    let cold = with_input(&world, |input, _| {
         let limit = classification_limit(
-            input
-                .prepare_model_based_target(&low)
+            *prepare(&input, &low)
                 .expect_err("zero positions cannot classify the actual subject root"),
         );
         assert_unprepared(&input, &low);
         limit
     });
-    with_input(&world, u64::MAX, &Cancel::new(), |input, _| {
-        input
-            .prepare_model_based_target(&high)
-            .expect("the high bound prepares the actual claim");
+    with_input(&world, |input, _| {
+        prepare(&input, &high).expect("the high bound prepares the actual claim");
         let warm = classification_limit(
-            input
-                .prepare_model_based_target(&low)
+            *prepare(&input, &low)
                 .expect_err("the high success cannot replace low-bound classification"),
         );
         assert_eq!(
@@ -259,181 +264,82 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
         assert_eq!(warm.configured_bound(), 0);
         assert_eq!(warm.actual(), 1);
         assert_unprepared(&input, &low);
-        input
-            .prepare_model_based_target(&high)
+        prepare(&input, &high)
             .expect("a failed different tuple does not corrupt a valid high-bound target");
     });
 }
 
 #[trace("FR-752-AC-26")]
 #[test]
-fn a_cache_hit_spends_the_original_ledger_and_retains_its_first_unpaid_charge() {
+fn a_prepared_cache_hit_observes_the_callers_cancellation() {
     let mut world = temporal_world();
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let request = request(&world, &initial, 10_000);
-    let first_success_work = with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
-        input
-            .prepare_model_based_target(&request)
-            .expect("the initial target prepares");
-        let before = ledger.lock().unwrap().consumed();
-        input
-            .prepare_model_based_target(&request)
-            .expect("the exact cache hit is funded");
-        let after = ledger.lock().unwrap().consumed();
-        assert!(
-            after.work > before.work,
-            "a cache hit keeps its original native visit charge"
+    with_input(&world, |input, _| {
+        prepare(&input, &request).expect("the target prepares before cancellation");
+        let stop = kernel_stop(
+            *prepare_under(
+                &input,
+                &request,
+                &route::cancelled(CancelCause::Deadline),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect_err("an exact cache hit must still observe the caller's cancellation"),
         );
-        assert!(after.storage >= before.storage);
-        before.work
-    });
-    with_input(
-        &world,
-        first_success_work,
-        &Cancel::new(),
-        |input, ledger| {
-            input
-                .prepare_model_based_target(&request)
-                .expect("the exact measured original allowance completes the first preparation");
-            let paid_before = ledger.lock().unwrap().consumed();
-            assert_eq!(paid_before.work, first_success_work);
-            let stop = native_stop(
-                input
-                    .prepare_model_based_target(&request)
-                    .expect_err("the next cache-hit charge is unpaid on the original allowance"),
-            );
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus,
-            } = stop
-            else {
-                panic!("the original work denial remains typed: {stop:?}");
-            };
-            let original = ledger.lock().unwrap();
-            assert_eq!(bound, first_success_work);
-            assert_eq!(paid, paid_before);
-            assert_eq!(original.consumed(), paid);
-            assert_eq!(original.first_unpaid(), Some(denied));
-            assert_eq!(original.first_unpaid_locus(), Some(locus));
-            assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-            assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
-            drop(original);
-            assert_eq!(stopped_consumer(&input, &request), stop);
-            let original = ledger.lock().unwrap();
-            assert_eq!(
-                original.consumed(),
-                paid,
-                "the failed attempt creates no fresh allowance"
-            );
-            assert_eq!(original.first_unpaid(), Some(denied));
-        },
-    );
-}
-
-#[trace("FR-752-AC-26")]
-#[test]
-fn a_prepared_cache_hit_observes_the_original_cancellation_handle() {
-    let mut world = temporal_world();
-    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let request = request(&world, &initial, 10_000);
-    let cancel = Cancel::new();
-    with_input(&world, u64::MAX, &cancel, |input, ledger| {
-        input
-            .prepare_model_based_target(&request)
-            .expect("the target prepares before cancellation");
-        let paid_before = ledger.lock().unwrap().consumed();
-        cancel.cancel(CancelCause::Deadline);
-        let stop = native_stop(
-            input
-                .prepare_model_based_target(&request)
-                .expect_err("an exact cache hit must still observe the retained cancellation"),
-        );
-        let CheckedTraversalBudgetError::Cancelled { cause, paid, locus } = stop else {
-            panic!("cancellation is never relabeled as native exhaustion: {stop:?}");
-        };
-        assert_eq!(cause, CancelCause::Deadline);
-        assert_eq!(paid, paid_before);
-        assert_eq!(ledger.lock().unwrap().consumed(), paid_before);
-        assert_eq!(locus.source, NativeJoinLocusSource::Package);
-        let CheckedTraversalBudgetError::Cancelled { cause, paid, .. } =
-            stopped_consumer(&input, &request)
-        else {
-            panic!("the retained cancellation remains a native stop");
-        };
-        assert_eq!(cause, CancelCause::Deadline);
-        assert_eq!(paid, paid_before);
+        assert_eq!(stop, DEADLINE, "cancellation is never relabeled");
     });
 }
 
 #[trace("FR-752-AC-26")]
 #[test]
-fn a_direct_sole_entry_hit_uses_its_original_ledger_and_cancel_before_admission() {
+fn a_direct_sole_entry_hit_stops_on_its_callers_cancellation_or_storage_before_admission() {
     let mut world = temporal_world();
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let request = request(&world, &initial, 10_000);
-    let prepared_work = with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
-        input.prepare_model_based_target(&request).unwrap();
-        let before = ledger.lock().unwrap().consumed();
+    with_input(&world, |input, _| {
+        prepare(&input, &request).unwrap();
         let record = run_model_based_test(
             ModelBasedTestInput::Package(&input),
             &request,
             &NativeAdmission,
-            &Cancel::new(),
+            &mut route::root(&route::bounds()),
         )
         .expect("a genuine direct hit runs from the prepared original owner");
         assert_eq!(record.result, ModelBasedTestEvidence::Tested);
         assert_eq!(record.counts.generated, 1);
-        assert!(ledger.lock().unwrap().consumed().work > before.work);
-        before.work
     });
     for cancelled in [false, true] {
-        let original_cancel = Cancel::new();
-        let work = if cancelled { u64::MAX } else { prepared_work };
-        with_input(&world, work, &original_cancel, |input, ledger| {
-            input.prepare_model_based_target(&request).unwrap();
-            let paid_before = ledger.lock().unwrap().consumed();
-            if cancelled {
-                original_cancel.cancel(CancelCause::Deadline);
-            }
+        with_input(&world, |input, _| {
+            prepare(&input, &request).unwrap();
             let admission = CountAdmission::default();
-            let other_healthy_handle = Cancel::new();
-            let stop = native_stop(
+            let bounds = if cancelled {
+                route::cancelled(CancelCause::Deadline)
+            } else {
+                route::bounds()
+            };
+            let mut ctx = if cancelled {
+                route::root(&bounds)
+            } else {
+                route::root_with_storage(&bounds, 0)
+            };
+            let stop = kernel_stop(
                 run_model_based_test(
                     ModelBasedTestInput::Package(&input),
                     &request,
                     &admission,
-                    &other_healthy_handle,
+                    &mut ctx,
                 )
-                .expect_err("the direct hit cannot replace its original allowance or cancellation"),
+                .expect_err("the direct hit cannot run past its caller's stop"),
             );
-            assert_eq!(admission.0.get(), 0);
-            assert_eq!(other_healthy_handle.cause(), None);
-            match stop {
-                CheckedTraversalBudgetError::Cancelled { cause, paid, locus } if cancelled => {
-                    assert_eq!(cause, CancelCause::Deadline);
-                    assert_eq!(paid, paid_before);
-                    assert_eq!(locus.form, "prepared-model-target");
-                }
-                CheckedTraversalBudgetError::Exhausted {
-                    denied,
-                    bound,
-                    paid,
-                    locus,
-                } if !cancelled => {
-                    assert_eq!(bound, prepared_work);
-                    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-                    assert_eq!(denied.amount, 1);
-                    assert_eq!(paid, paid_before);
-                    assert_eq!(locus.form, "prepared-model-target");
-                    let original = ledger.lock().unwrap();
-                    assert_eq!(original.first_unpaid(), Some(denied));
-                    assert_eq!(original.first_unpaid_locus(), Some(locus));
-                }
-                other => panic!("the direct hit keeps the actual original stop: {other:?}"),
+            assert_eq!(admission.0.get(), 0, "the stop precedes root admission");
+            if cancelled {
+                assert_eq!(stop, DEADLINE);
+            } else {
+                assert!(
+                    matches!(stop, Stop::Physical(_)),
+                    "an empty owner is a storage stop: {stop:?}"
+                );
             }
-            assert_eq!(ledger.lock().unwrap().consumed(), paid_before);
         });
     }
 }
@@ -444,16 +350,14 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
     let mut world = temporal_world();
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let request = request(&world, &initial, 10_000);
-    with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
-        input
-            .prepare_model_based_target(&request)
-            .expect("the target prepares on its original owner");
+    with_input(&world, |input, ledger| {
+        prepare(&input, &request).expect("the target prepares on its original owner");
         let input = input.with_reference_budget(Arc::clone(&ledger), IdentityLimits::default());
         let record = run_model_based_test(
             ModelBasedTestInput::Package(&input),
             &request,
             &NativeAdmission,
-            &Cancel::new(),
+            &mut route::root(&route::bounds()),
         )
         .expect("reattaching the exact original handle and policy preserves authorization");
         assert_eq!(record.result, ModelBasedTestEvidence::Tested);
@@ -461,33 +365,26 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
         assert_eq!(record.clause_node, request.clause);
     });
     for change_identity_policy in [false, true] {
-        with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
-            input
-                .prepare_model_based_target(&request)
-                .expect("the original binding prepares");
-            let original_paid = ledger.lock().unwrap().consumed();
+        with_input(&world, |input, ledger| {
+            prepare(&input, &request).expect("the original binding prepares");
             let replacement = if change_identity_policy {
                 Arc::clone(&ledger)
             } else {
-                Arc::new(Mutex::new(NativeJoinBudget::new(u64::MAX, u64::MAX)))
+                Arc::new(Mutex::new(NativeJoinBudget::unlimited()))
             };
-            let replacement_paid = replacement.lock().unwrap().consumed();
             let policy = if change_identity_policy {
                 IdentityLimits::default().with_input_bytes(1_048_576)
             } else {
                 IdentityLimits::default()
             };
-            let input = input.with_reference_budget(Arc::clone(&replacement), policy);
-            let failure = input
-                .prepare_model_based_target(&request)
+            let input = input.with_reference_budget(replacement, policy);
+            let failure = *prepare(&input, &request)
                 .expect_err("a different ledger or identity policy cannot inherit preparation");
             let ModelBasedTestError::RequestRefused(refusal) = failure else {
                 panic!("rebinding is the specified package-binding refusal: {failure:?}");
             };
             assert_binding_refusal(*refusal);
             assert_unprepared(&input, &request);
-            assert_eq!(ledger.lock().unwrap().consumed(), original_paid);
-            assert_eq!(replacement.lock().unwrap().consumed(), replacement_paid);
         });
     }
 }

@@ -5,7 +5,7 @@
 use filament_exact::Rational;
 
 /// One branch of a chain state: a target state index and its probability.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedChainBranch {
     /// Index of the target state in [`TimedChain::states`].
     pub target: u32,
@@ -14,7 +14,7 @@ pub struct TimedChainBranch {
 }
 
 /// One state of a refuting chain.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedChainState {
     /// Lowercase hexadecimal of the state's FR-236 timed-state key: the model
     /// state and the exact clock valuation, before the state's delay.
@@ -33,7 +33,7 @@ pub struct TimedChainState {
 
 /// A finite chain that refutes an expected-elapsed bound, with the value its
 /// producer solved for the initial state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedChain {
     /// Index of the initial state.
     pub initial: u32,

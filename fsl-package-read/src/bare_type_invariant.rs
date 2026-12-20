@@ -15,24 +15,22 @@ use filament_canonical::Node;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::type_invariant::TypeSlot;
 use filament_contract_model::{
-    CheckedNativeTraversalBudget, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedReferenceTraversalError, CheckedTraversalBudgetError, ModelForm, NativeJoinBudget,
-    SelectedExactIdentity,
+    CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedReferenceTraversalError, ModelForm,
+    NativeJoinBudget, SelectedExactIdentity,
 };
-use filament_exact::Cancel;
+use filament_exact::Stop;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
-use crate::protocol_selection::SlotSelectionFailure;
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, UnsupportedView};
 
 /// The provider's typed failure of a funded table read: the original denial or
 /// cancellation of the caller's ledger, or the allocation it could not make.
-pub type BareFundingFailure = CheckedReferenceTraversalError<CheckedTraversalBudgetError>;
+pub type BareFundingFailure = CheckedReferenceTraversalError<Stop>;
 
 /// Why a package's invariants were not read.
 #[derive(Debug, thiserror::Error)]
@@ -102,23 +100,27 @@ impl BarePackage<'_> {
     pub fn type_invariants(
         &self,
         budget: &mut NativeJoinBudget,
-        cancel: &Cancel,
     ) -> Result<Vec<BareTypeInvariant>, BareTypeInvariantFailure> {
         let package = self.package();
-        let mut funded = CheckedNativeTraversalBudget::new(budget, cancel);
+        let bounds = &filament_contract_model::CheckedTraversalBudget::bounds(budget).clone();
+        let storage = &filament_contract_model::CheckedTraversalBudget::storage(budget).clone();
         let forms = package
-            .type_invariant_forms_with_budget(&mut funded)
+            .type_invariant_forms_with_budget(budget)
             .map_err(BareTypeInvariantFailure::Funding)?
             .ok_or(BareTypeInvariantFailure::Unavailable)?;
         if forms.is_empty() {
             return Ok(Vec::new());
         }
         let (_supply, identities) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
         let key = |id: &CheckedNodeId| {
             graph
-                .key(id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))
+                .key(id, bounds, storage)
+                .map_err(crate::BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))
         };
         let walker = BareWalker::new(
             package,
@@ -126,11 +128,14 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)
-        .map_err(BareSelectionFailure::from)?
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?
         .with_populations(self);
-        let world = self.world()?;
+        let world = self.world(bounds, storage)?;
         let owners: BTreeMap<&CheckedNodeId, &CheckedNodeOwner> = package
             .resolved_graph()
             .nodes
@@ -189,7 +194,12 @@ impl BarePackage<'_> {
                     },
                 )
                 .map_err(walk_failure)?;
-            if projection.has_unrepresented_types(world.types()) {
+            if projection
+                .has_unrepresented_types(world.types(), bounds, storage)
+                .map_err(crate::BareSelectionFailure::stopped(
+                    "bare-type-representation",
+                ))?
+            {
                 return Err(BareSelectionFailure::Unsupported(Box::new(
                     UnsupportedView::missing_type(package.name(), body),
                 ))

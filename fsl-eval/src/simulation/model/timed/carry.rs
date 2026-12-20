@@ -6,6 +6,12 @@ use super::super::encode;
 use super::*;
 use ix_trace_rs::implements;
 
+/// Clock resets a transition makes: the place and the value it is reset to.
+type Resets = Vec<(usize, Rational)>;
+/// Clock carries a transition makes: the post-state place and the pre-state
+/// place whose clock it keeps.
+type Carries = Vec<(usize, usize)>;
+
 enum Origin {
     Unreadable,
     Fresh,
@@ -26,6 +32,7 @@ impl TimedSystem<'_, '_> {
         resets: &mut Vec<(usize, Rational)>,
         (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<(usize, usize)>, ExpansionStop> {
         let mut carries = Vec::new();
         let Some(effect) = post.reached_by() else {
@@ -39,7 +46,7 @@ impl TimedSystem<'_, '_> {
                         // clocks, including at ranks occupied in the pre-state.
                         if self.has_nested_banks() {
                             for (to, place) in self.places.iter().enumerate() {
-                                visit(policy, 1)?;
+                                visit(policy)?;
                                 if place.is_nested_bank()
                                     && place.holds(receiver)
                                     && after.slots(place).and_then(|tuple| tuple.first())
@@ -48,10 +55,13 @@ impl TimedSystem<'_, '_> {
                                         .carried_clock(place.clock, &written.field, &written.field)
                                         .is_some()
                                 {
-                                    let value = clocks
+                                    let value = match clocks
                                         .iter()
                                         .find(|(clock, _)| *clock == place.clock)
-                                        .map_or_else(zero, |(_, value)| value.clone());
+                                    {
+                                        Some((_, value)) => copied(value, ctx)?,
+                                        None => zero(ctx)?,
+                                    };
                                     reserve(policy, resets, 1)?;
                                     resets.push((to, value));
                                 }
@@ -62,7 +72,7 @@ impl TimedSystem<'_, '_> {
                                 .ok()
                                 .and_then(|slot| self.place_at(receiver, *clock, &[slot]))
                             {
-                                resets.push((place, value.clone()));
+                                resets.push((place, copied(value, ctx)?));
                             }
                         }
                     }
@@ -91,7 +101,7 @@ impl TimedSystem<'_, '_> {
                                 carries.push((to, source));
                             } else if place.is_nested_bank() {
                                 reserve(policy, resets, 1)?;
-                                resets.push((to, zero()));
+                                resets.push((to, zero(ctx)?));
                             }
                         }
                     }
@@ -116,33 +126,13 @@ impl TimedSystem<'_, '_> {
         &self,
         receiver: &ObjectReference,
         states: TimedTransitionStates<'_, '_>,
-        resets: &mut Vec<(usize, Rational)>,
-        carries: &mut Vec<(usize, usize)>,
+        (resets, carries): (&mut Resets, &mut Carries),
         (before, after): (&Layout, &Layout),
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let TimedTransitionStates { state, post } = states;
-        if policy.is_none() && self.has_nested_banks() {
-            let cancel = self
-                .system
-                .plan_cancel_handle()
-                .or_else(|| self.system.probability_cancel.clone())
-                .unwrap_or_default();
-            return initial_nested::funded(
-                &mut self.system.evaluation_meter(),
-                &cancel,
-                |policy| {
-                    self.matched(
-                        receiver,
-                        TimedTransitionStates { state, post },
-                        resets,
-                        carries,
-                        (before, after),
-                        Some(policy),
-                    )
-                },
-            );
-        }
+        let policy = Some(funded);
         let written: Vec<&str> = post
             .reached_by()
             .map(|effect| {
@@ -156,7 +146,7 @@ impl TimedSystem<'_, '_> {
         let mut index = std::collections::BTreeMap::new();
         for (at, place) in self.places.iter().enumerate() {
             if place.is_nested_bank() {
-                visit(policy, 1)?;
+                visit(policy)?;
             }
             if let Some(tuple) = before.slots(place) {
                 if tuple.is_empty() {
@@ -170,12 +160,14 @@ impl TimedSystem<'_, '_> {
         }
         for (to, place) in self.places.iter().enumerate() {
             if place.is_nested_bank() {
-                visit(policy, 1)?;
+                visit(policy)?;
             }
             let Some(tuple) = after.slots(place) else {
                 continue;
             };
-            if tuple.is_empty() || (!place.is_nested_bank() && !self.live(place, post)) {
+            if tuple.is_empty()
+                || (!place.is_nested_bank() && !self.live_in_policy(place, post.state(), funded)?)
+            {
                 continue;
             }
             let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
@@ -186,7 +178,7 @@ impl TimedSystem<'_, '_> {
             {
                 continue;
             }
-            let source = match self.source_slots(place, state, post, tuple, policy)? {
+            let source = match self.source_slots(place, state, post, tuple, funded)? {
                 Origin::From(slots) if slots == tuple && before.slots(place) == Some(tuple) => {
                     continue
                 }
@@ -204,9 +196,11 @@ impl TimedSystem<'_, '_> {
                 }
                 // A clock that was live and is fresh now; one that was not
                 // live is zeroed with every newly live clock.
-                None if place.is_nested_bank() || self.live(place, state) => {
+                None if place.is_nested_bank()
+                    || self.live_in_policy(place, state.state(), funded)? =>
+                {
                     reserve(policy, resets, 1)?;
-                    resets.push((to, zero()));
+                    resets.push((to, zero(ctx)?));
                 }
                 None => {}
             }
@@ -224,13 +218,14 @@ impl TimedSystem<'_, '_> {
         state: &ModelSimState,
         post: &ModelSimState,
         tuple: &[usize],
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
     ) -> Result<Origin, ExpansionStop> {
+        let policy = Some(funded);
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
             return Ok(Origin::Unreadable);
         };
         let path = field.path();
-        visit(policy, path.len())?;
+        visit(policy)?;
         let through = path
             .iter()
             .rposition(|step| matches!(step, ClockPlaceStep::Slot(_)))
@@ -254,6 +249,7 @@ impl TimedSystem<'_, '_> {
                 .iter()
                 .find(|declared| declared.name == first)
                 .and_then(|declared| stored.fields.get(&declared.key))
+                .map(|value| &**value)
         }
         let typing = self.system.typing();
         let Some(mut post_value) = read(self.system, after, first) else {
@@ -269,9 +265,12 @@ impl TimedSystem<'_, '_> {
         for step in steps {
             match step {
                 ClockPlaceStep::Field(name) => {
-                    if let Some(component) = typing.component(post_value, name) {
-                        post_value = component;
-                        pre_value = pre_value.and_then(|value| typing.component(value, name));
+                    if let Some(next) = component(&typing, post_value, name, funded)? {
+                        post_value = next;
+                        pre_value = match pre_value {
+                            Some(value) => component(&typing, value, name, funded)?,
+                            None => None,
+                        };
                     } else {
                         // The stripped selected clock member is held beside
                         // each record. Its shape follows the outer element
@@ -279,7 +278,8 @@ impl TimedSystem<'_, '_> {
                         let (Some(&to), Some(&from), Some(shape)) = (
                             tuple.first(),
                             source.first(),
-                            self.system.selected_record_clock_shape(field, after, policy)?,
+                            self.system
+                                .selected_record_clock_shape(field, after, policy)?,
                         ) else {
                             return Ok(Origin::Unreadable);
                         };
@@ -288,7 +288,9 @@ impl TimedSystem<'_, '_> {
                             return Ok(Origin::Unreadable);
                         };
                         post_value = row;
-                        pre_value = self.system.selected_record_clock_shape(field, before, policy)?
+                        pre_value = self
+                            .system
+                            .selected_record_clock_shape(field, before, policy)?
                             .and_then(|shape| {
                                 super::super::clock_size::record_clock_shape_at(shape, from)
                             });
@@ -356,15 +358,15 @@ impl TimedSystem<'_, '_> {
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<Option<usize>, ExpansionStop> {
         let mut used = Vec::new();
-        visit(policy, before.len())?;
+        visit(policy)?;
         reserve(policy, &mut used, before.len())?;
         used.resize(before.len(), false);
         for (at, held) in after.iter().enumerate() {
-            visit(policy, 1)?;
+            visit(policy)?;
             let mut found = None;
             let mut held_key = None;
             for (index, candidate) in before.iter().enumerate() {
-                visit(policy, 1)?;
+                visit(policy)?;
                 if used[index] {
                     continue;
                 }

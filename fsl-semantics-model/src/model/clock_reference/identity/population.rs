@@ -1,229 +1,144 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Project authenticated P from an already admitted native place/v2 seed.
 
-use filament_canonical::{Node, Reservation, ReservationDenied};
-use filament_exact::IntegerDecimalBudget;
+use filament_canonical::Node;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
-use super::{hex_digit, DeclarationScope, IdentityError, PlaceIdentity};
+use super::{
+    allocation, hex_digit, unrepresentable, Admission, CodecReservation, DeclarationScope,
+    IdentityError, PlaceIdentity,
+};
 
-/// Original codec failure or caller-funded population projection refusal.
+/// The declaration-scope codec's error or the kernel stop of the caller's
+/// bounds and storage during a population projection.
 #[derive(Debug, thiserror::Error)]
 pub enum PopulationProjectionError {
-    /// The caller retains its first original work/storage/cancellation cause.
-    #[error("clock population projection denied by caller admission")]
-    Denied,
-    /// Actual native allocation failed after caller admission.
-    #[error("clock population allocation failed: {requested} bytes")]
-    Allocation {
-        /// Actual requested output block.
-        requested: usize,
-    },
-    /// A projection length cannot be represented by this platform.
-    #[error("clock population projection size overflow")]
-    SizeOverflow,
-    /// The original owner codec's malformed/admission evidence.
+    /// The caller's bounds or storage stopped the projection: cancellation,
+    /// the storage bound or the allocator.
+    #[error("clock population projection stopped: {0:?}")]
+    Stopped(Stop),
+    /// The declaration-scope codec's malformed or resource evidence.
     #[error(transparent)]
-    Identity(#[from] IdentityError),
+    Identity(IdentityError),
+}
+
+impl From<Stop> for PopulationProjectionError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<IdentityError> for PopulationProjectionError {
+    /// A codec stop stays a stop.
+    fn from(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Stopped(stop) => Self::Stopped(stop),
+            error => Self::Identity(error),
+        }
+    }
 }
 
 impl PlaceIdentity {
-    /// Project the ORIGINAL population from a genuine already-admitted native
-    /// Clock seed, such as the same ModelSystem's admitted initial states.
-    /// This operation does not authenticate a declaration or validate raw
-    /// place transport; raw inputs still use the ordinary full decode/admission.
+    /// Project the population from a genuine already-admitted native Clock
+    /// seed, such as the same ModelSystem's admitted initial states. This
+    /// operation does not authenticate a declaration or validate raw place
+    /// transport; raw inputs still use the ordinary full decode/admission.
     /// It deliberately does not decode owner/template/selectors or re-encode
     /// the complete place. The caller resolves this explicit scope through its
     /// admitted declaration authority, never equal-reference membership.
     ///
     /// # Errors
-    /// The original caller/native allocation refusal, length overflow or the
-    /// same declaration-scope codec's error for a malformed admitted seed.
+    /// The kernel stop of the caller's bounds or storage, or the same
+    /// declaration-scope codec's error for a malformed admitted seed.
     #[implements("FR-226-AC-13")]
     pub fn population_with(
         text: &str,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<DeclarationScope, PopulationProjectionError> {
-        work(budget, "place/v2/".len())?;
-        let encoded = text
-            .strip_prefix("place/v2/")
-            .ok_or(IdentityError::Malformed)?;
-        let mut end = 0_usize;
-        loop {
-            budget
-                .work(1)
-                .map_err(|_| PopulationProjectionError::Denied)?;
-            match encoded.as_bytes().get(end) {
-                Some(b'/') => break,
-                Some(_) => {
-                    end = end
-                        .checked_add(1)
-                        .ok_or(PopulationProjectionError::SizeOverflow)?
-                }
-                None => return Err(IdentityError::Malformed.into()),
-            }
-        }
-        let component = &encoded[..end];
-        if component.is_empty() || !component.len().is_multiple_of(2) {
-            return Err(IdentityError::Malformed.into());
-        }
-        let decoded = component.len() / 2;
-        let mut bytes = Vec::new();
-        budget
-            .reserve(decoded)
-            .map_err(|_| PopulationProjectionError::Denied)?;
-        bytes
-            .try_reserve_exact(decoded)
-            .map_err(|_| PopulationProjectionError::Allocation { requested: decoded })?;
-        for pair in component.as_bytes().as_chunks::<2>().0 {
-            budget
-                .work(2)
-                .map_err(|_| PopulationProjectionError::Denied)?;
-            bytes.push((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?);
-        }
-
-        // A genuine admitted P is a flat Source(4)/Model(3) string array.
-        // Fund the shared exact reader's two input passes before parsing it;
-        // its actual heap requests still go through the SAME caller below.
-        let parse = decoded
-            .checked_mul(2)
-            .ok_or(PopulationProjectionError::SizeOverflow)?;
-        work(budget, parse)?;
-        let max_input =
-            u64::try_from(decoded).map_err(|_| PopulationProjectionError::SizeOverflow)?;
-        let document = filament_canonical::read_exact_with_reservation(
-            &bytes,
-            max_input,
-            &mut ReaderAdmission(budget),
-        )
-        .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => {
-                PopulationProjectionError::Denied
-            }
-            filament_canonical::ReadError::Allocation { requested } => {
-                PopulationProjectionError::Allocation { requested }
-            }
-            original => PopulationProjectionError::Identity(IdentityError::Read(original)),
-        })?;
-        budget
-            .work(1)
-            .map_err(|_| PopulationProjectionError::Denied)?;
-        let root = document.root();
-        let Node::Array(mut items) = root.node() else {
-            return Err(IdentityError::Malformed.into());
-        };
-        let len = items.len();
-        if !matches!(len, 3 | 4) {
-            return Err(IdentityError::Malformed.into());
-        }
-        // Fixed capacity is the original declaration grammar's arity, not a
-        // configurable recursion/storage ceiling or a new JSON data model.
-        let mut parts = [root; 4];
-        for part in &mut parts[..len] {
-            budget
-                .work(1)
-                .map_err(|_| PopulationProjectionError::Denied)?;
-            *part = items.next().ok_or(IdentityError::Malformed)?;
-        }
-        work(budget, "source".len() + len)?;
-        DeclarationScope::read_parts_with(&parts[..len], |text| copy_text(text, budget))
-    }
-}
-
-struct ReaderAdmission<'budget, B: ?Sized>(&'budget mut B);
-
-impl<B: IntegerDecimalBudget + ?Sized> Reservation for ReaderAdmission<'_, B> {
-    #[implements("FR-226-AC-13")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.reserve(bytes).map_err(|_| ReservationDenied)
+        let admission = Admission::new(bounds, storage)?;
+        project(text, &admission).map_err(|error| match error {
+            PopulationProjectionError::Identity(error) => admission.cause(error).into(),
+            stopped @ PopulationProjectionError::Stopped(_) => stopped,
+        })
     }
 }
 
 #[implements("FR-226-AC-13")]
-fn work(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    len: usize,
-) -> Result<(), PopulationProjectionError> {
-    let units = u64::try_from(len).map_err(|_| PopulationProjectionError::SizeOverflow)?;
-    budget
-        .work(units)
-        .map_err(|_| PopulationProjectionError::Denied)
-}
-
-#[implements("FR-226-AC-13")]
-fn copy_text(
+fn project(
     text: &str,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-) -> Result<String, PopulationProjectionError> {
-    work(budget, text.len())?;
-    budget
-        .reserve(text.len())
-        .map_err(|_| PopulationProjectionError::Denied)?;
-    let mut copy = String::new();
-    copy.try_reserve_exact(text.len())
-        .map_err(|_| PopulationProjectionError::Allocation {
-            requested: text.len(),
-        })?;
-    copy.push_str(text);
-    Ok(copy)
+    admission: &Admission<'_>,
+) -> Result<DeclarationScope, PopulationProjectionError> {
+    admission.poll()?;
+    let encoded = text
+        .strip_prefix("place/v2/")
+        .ok_or(IdentityError::Malformed)?;
+    let mut end = 0_usize;
+    loop {
+        admission.poll()?;
+        match encoded.as_bytes().get(end) {
+            Some(b'/') => break,
+            Some(_) => end = end.checked_add(1).ok_or_else(unrepresentable)?,
+            None => return Err(IdentityError::Malformed.into()),
+        }
+    }
+    let component = &encoded[..end];
+    if component.is_empty() || !component.len().is_multiple_of(2) {
+        return Err(IdentityError::Malformed.into());
+    }
+    let decoded = component.len() / 2;
+    let mut bytes = Vec::new();
+    admission.reserve_vec(&mut bytes, decoded)?;
+    for pair in component.as_bytes().as_chunks::<2>().0 {
+        admission.poll()?;
+        bytes.push((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?);
+    }
+
+    // A genuine admitted P is a flat Source(4)/Model(3) string array. The
+    // exact reader's heap requests go through the same admission.
+    let max_input = u64::try_from(decoded).map_err(|_| unrepresentable())?;
+    let document = filament_canonical::read_exact_with_reservation(
+        &bytes,
+        max_input,
+        &mut CodecReservation(admission),
+    )
+    .map_err(|error| match error {
+        filament_canonical::ReadError::Allocation { requested } => {
+            PopulationProjectionError::Stopped(allocation(requested))
+        }
+        original => IdentityError::Read(original).into(),
+    })?;
+    admission.poll()?;
+    let root = document.root();
+    let Node::Array(mut items) = root.node() else {
+        return Err(IdentityError::Malformed.into());
+    };
+    let len = items.len();
+    if !matches!(len, 3 | 4) {
+        return Err(IdentityError::Malformed.into());
+    }
+    // Fixed capacity is the declaration grammar's arity, not a configurable
+    // recursion/storage ceiling or a new JSON data model.
+    let mut parts = [root; 4];
+    for part in &mut parts[..len] {
+        admission.poll()?;
+        *part = items.next().ok_or(IdentityError::Malformed)?;
+    }
+    DeclarationScope::read_parts_with(&parts[..len], |text| {
+        Ok(super::encoding::copy_text(text, admission)?)
+    })
 }
+
 #[cfg(test)]
 mod tests {
-    use filament_exact::{
-        Cancel, Charge, ChargePoint, Integer, ReservationDenied as ExactDenied, ScalarLimits,
-    };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use fsl_foundation::Setting;
+    use filament_exact::{CancelCause, PhysicalStop, StorageClass};
+    use fsl_semantics_value::test_context::context;
     use ix_trace_rs::trace;
 
     use super::super::{Carrier, CarrierLeaf, PathEntry, PlaceTemplate};
     use super::*;
 
-    struct Admission<'owner> {
-        owner: &'owner DiagnosticBudget,
-        denied: Option<BudgetStop>,
-    }
-    impl Admission<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ExactDenied> {
-            result.map_err(|stop| {
-                if self.denied.is_none() {
-                    self.denied = Some(stop);
-                }
-                ExactDenied
-            })
-        }
-    }
-    impl filament_exact::Reservation for Admission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ExactDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture reservation")),
-            )
-        }
-    }
-    impl IntegerDecimalBudget for Admission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ExactDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
-        }
-    }
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 1_000_000,
-        }
-    }
     fn model() -> DeclarationScope {
         DeclarationScope::Model {
             identity: "native-model".into(),
@@ -263,16 +178,10 @@ mod tests {
             let encoded = place(expected.clone(), "holder".into())
                 .encode(filament_canonical::Limits::new(65536))
                 .expect("native wellformed place identity");
-            let request = Cancel::new();
-            let _request_polls = request.count_charges();
-            let owner = DiagnosticBudget::new(65536, limits(100_000), &request);
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
+            let (bounds, storage) = context();
             assert_eq!(
-                PlaceIdentity::population_with(&encoded, &mut budget)
-                    .expect("funded original population"),
+                PlaceIdentity::population_with(&encoded, &bounds, &storage)
+                    .expect("bounded population projection"),
                 expected
             );
             assert_eq!(
@@ -281,78 +190,58 @@ mod tests {
                     .population,
                 expected
             );
-            assert!(owner.usage().retained_bytes > 0);
-            assert_eq!(request.charges(), 0);
-            assert_eq!(budget.denied, None);
+            assert_eq!(storage.live(), 0, "the projection's lease is released");
         }
     }
 
+    /// A storage bound smaller than the long owner component still admits
+    /// the projection: only the population component is decoded and held.
     #[trace("FR-226-AC-13")]
     #[test]
     fn population_projection_does_not_parse_or_allocate_the_other_components() {
-        let mut usage = Vec::new();
+        let (bounds, _) = context();
         for holder in ["h".to_owned(), "long-original-owner".repeat(1024)] {
             let encoded = place(model(), holder)
                 .encode(filament_canonical::Limits::new(100_000))
                 .expect("same admitted P with different owner component");
-            let owner = DiagnosticBudget::new(65536, limits(100_000), &Cancel::new());
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
+            let storage = StorageBudget::new(StorageClass::Builder, 4096);
             assert_eq!(
-                PlaceIdentity::population_with(&encoded, &mut budget).expect("P-only projection"),
+                PlaceIdentity::population_with(&encoded, &bounds, &storage)
+                    .expect("P-only projection"),
                 model()
             );
-            usage.push(owner.usage());
         }
-        assert_eq!(
-            usage[0], usage[1],
-            "projection work/storage depends only on the actual P component"
-        );
     }
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn zero_storage_work_and_malformed_native_seed_keep_distinct_causes() {
+    fn storage_cancellation_and_malformed_native_seed_keep_distinct_causes() {
         let encoded = place(model(), "holder".into())
             .encode(filament_canonical::Limits::new(65536))
             .expect("native fixture");
-        for (storage, work) in [(0, 100_000), (65536, 0)] {
-            let owner = DiagnosticBudget::new(storage, limits(work), &Cancel::new());
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
-            assert!(matches!(
-                PlaceIdentity::population_with(&encoded, &mut budget),
-                Err(PopulationProjectionError::Denied)
-            ));
-            match budget.denied {
-                Some(BudgetStop::Limit(stop)) => {
-                    assert_eq!(stop.setting(), Setting::AnalysisRetainedBytes)
-                }
-                Some(BudgetStop::Accounting(record)) => {
-                    assert_eq!(record.limit_kind, filament_exact::LimitKind::WorkUnits)
-                }
-                other => panic!("original caller stop: {other:?}"),
-            }
-        }
-        let owner = DiagnosticBudget::new(65536, limits(100_000), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
-        let malformed = encoded.replacen("5b", "5B", 1);
+        let (bounds, _) = context();
+        let empty = StorageBudget::new(StorageClass::Builder, 0);
         assert!(matches!(
-            PlaceIdentity::population_with(&malformed, &mut budget),
+            PlaceIdentity::population_with(&encoded, &bounds, &empty),
+            Err(PopulationProjectionError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        let (cancelled, storage) = context();
+        cancelled.cancel().cancel(CancelCause::Requested);
+        assert!(matches!(
+            PlaceIdentity::population_with(&encoded, &cancelled, &storage),
+            Err(PopulationProjectionError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ));
+        let malformed = encoded.replacen("5b", "5B", 1);
+        let (bounds, storage) = context();
+        assert!(matches!(
+            PlaceIdentity::population_with(&malformed, &bounds, &storage),
             Err(PopulationProjectionError::Identity(
                 IdentityError::Malformed
             ))
         ));
-        assert_eq!(
-            budget.denied, None,
-            "codec shape evidence cannot be replaced by a budget cause"
-        );
     }
 }

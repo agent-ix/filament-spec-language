@@ -19,10 +19,10 @@ use std::sync::{Mutex, RwLock};
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
-    EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, UniverseId, Value,
-    ValueType,
+    Bounds, EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, Stop,
+    StorageBudget, UniverseId, Value, ValueType,
 };
-use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as Json;
 
@@ -32,6 +32,8 @@ use filament_checked::model::timed::ClockPlaceStep;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
 use ix_trace_rs::implements;
 
+use super::key_budget::{KeyAdmission, KeyBounds, KeyRoute};
+
 pub(in crate::simulation) mod bounded;
 pub(crate) use bounded::write_value_into;
 use fsl_eval_kernel::EncCompareBudget;
@@ -40,6 +42,40 @@ pub(crate) use fsl_eval_kernel::{
 };
 
 mod projection;
+
+/// A raw model-state key error as the subject-level state-key error. A
+/// kernel stop stays a stop. Raw state projection builds no origins, model
+/// transitions or package evaluations, so those variants carry their own
+/// text as a refusal of the encoding rather than a stop.
+#[implements("FR-101-AC-2")]
+pub(crate) fn state_key_error(
+    error: super::key_budget::ModelKeyError,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+) -> crate::simulation::StateKeyError {
+    use super::key_budget::ModelKeyError;
+    use crate::simulation::StateKeyError;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    match error {
+        ModelKeyError::Stopped(stop) => StateKeyError::Stopped(stop),
+        ModelKeyError::Encoding(refusal) => StateKeyError::Encoding(refusal),
+        ModelKeyError::Unsupported(reason) => {
+            StateKeyError::Encoding(EncodingRefusal::NoEncoding(reason.to_owned()))
+        }
+        ModelKeyError::SizeOverflow => {
+            StateKeyError::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                fsl_foundation::setting::Setting::IdentityInputBytes,
+                identity.input_bytes,
+                u128::MAX,
+            )))
+        }
+        error @ (ModelKeyError::Fault(_)
+        | ModelKeyError::Origins(_)
+        | ModelKeyError::Transition(_)
+        | ModelKeyError::TransitionIdentity(_)) => {
+            StateKeyError::Encoding(EncodingRefusal::NoEncoding(error.to_string()))
+        }
+    }
+}
 
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
 pub struct ModelKey(
@@ -132,20 +168,14 @@ pub(super) fn declaration_text(key: &DeclarationKey, limits: Limits) -> Result<S
     DeclarationRecord::of_key(key).text(limits)
 }
 
-/// The same original declaration ordering projection, using the actual
-/// native caller's admission and explicit identity/cancellation authority.
-pub(super) fn declaration_text_with_budget(
+/// The same original declaration ordering projection, under the route's
+/// context and an explicit identity authority.
+pub(super) fn declaration_text_with_budget<'k>(
     key: &DeclarationKey,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn super::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &impl KeyRoute<'k>,
 ) -> Result<String, super::ModelKeyError> {
-    bounded::declaration_text(
-        DeclarationRecord::of_key(key),
-        identity,
-        &mut SingleOwnerRunBudget::new(budget),
-        cancel,
-    )
+    bounded::declaration_text(DeclarationRecord::of_key(key), identity, ctx)
 }
 
 pub(super) fn node_declaration_text(key: &NodeKey) -> Option<String> {
@@ -242,107 +272,188 @@ fn take_json(text: &str) -> Option<(Json, &str)> {
     Some((value, rest))
 }
 
+/// One identity piece read from canonical text: `Ok(None)` when the text is
+/// not the shape this module's encoder writes, `Err` when admitting the piece
+/// under the caller's bounds and storage stopped.
+type Parsed<T> = Result<Option<T>, Stop>;
+
 /// The effective identity [`write_effective`] wrote at the start of `text`,
 /// and the text after it. Reads one record level per loop iteration and
-/// refuses any other shape.
+/// refuses any other shape; each original declaration key is admitted under
+/// `storage` as it is read.
 #[ix_trace_rs::string_edge]
-fn take_effective(text: &str) -> Option<(EffectiveId, &str)> {
+fn take_effective<'t>(
+    text: &'t str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<(EffectiveId, &'t str)> {
     let mut rest = text;
     let mut originals = Vec::new();
     loop {
-        rest = rest.strip_prefix(r#"{"original":"#)?;
-        let (original, after) = take_json(rest)?;
-        let members = original.as_object()?;
-        if members.len() != 2 {
-            return None;
-        }
-        originals.push(OriginalDeclarationKey::new(
-            members.get("package")?.as_str()?,
-            members.get("node")?.as_str()?,
-        ));
-        rest = after.strip_prefix(r#","owner_effective_type":"#)?;
-        if let Some(after_null) = rest.strip_prefix("null") {
+        bounds.poll()?;
+        let Some(after) = rest.strip_prefix(r#"{"original":"#) else {
+            return Ok(None);
+        };
+        let Some((original, after)) = take_json(after) else {
+            return Ok(None);
+        };
+        let Some(members) = original.as_object().filter(|members| members.len() == 2) else {
+            return Ok(None);
+        };
+        let (Some(package), Some(node)) = (
+            members.get("package").and_then(Json::as_str),
+            members.get("node").and_then(Json::as_str),
+        ) else {
+            return Ok(None);
+        };
+        originals
+            .try_reserve(1)
+            .map_err(|_| allocation::<OriginalDeclarationKey>(1))?;
+        originals.push(OriginalDeclarationKey::construct(
+            String::from(package),
+            String::from(node),
+            bounds,
+            storage,
+        )?);
+        let Some(after) = after.strip_prefix(r#","owner_effective_type":"#) else {
+            return Ok(None);
+        };
+        if let Some(after_null) = after.strip_prefix("null") {
             rest = after_null;
             break;
         }
+        rest = after;
     }
     for _ in &originals {
-        rest = rest.strip_prefix('}')?;
+        let Some(after) = rest.strip_prefix('}') else {
+            return Ok(None);
+        };
+        rest = after;
     }
-    let mut id = None;
+    let mut id: Option<EffectiveId> = None;
     for original in originals.into_iter().rev() {
-        id = Some(EffectiveId::new(id, original));
+        id = Some(EffectiveId::construct(
+            id.as_ref(),
+            original,
+            bounds,
+            storage,
+        )?);
     }
-    Some((id?, rest))
+    Ok(id.map(|id| (id, rest)))
+}
+
+/// The stop a refused native allocation of `count` values of `T` reports.
+fn allocation<T>(count: usize) -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: count.saturating_mul(std::mem::size_of::<T>()),
+    })
 }
 
 /// The reference [`reference_enc`] wrote at the start of `text`, and the
 /// text after it: its canonical text names the members in sorted order, so
-/// the text is matched member by member.
+/// the text is matched member by member. The reference's identities are
+/// admitted under `storage`.
 #[ix_trace_rs::string_edge]
-fn take_reference(text: &str) -> Option<(ObjectReference, &str)> {
-    let rest = text.strip_prefix(r#"{"identity":"#)?;
-    let (identity, rest) = take_json(rest)?;
-    let rest = rest.strip_prefix(r#","object_type":"#)?;
-    let (object_type, rest) = take_effective(rest)?;
-    let rest = rest.strip_prefix(r#","type":"reference","universe":"#)?;
-    let (universe, rest) = take_json(rest)?;
-    let rest = rest.strip_prefix('}')?;
-    Some((
-        ObjectReference::new(
-            UniverseId::new(node_key_from_json(&universe).ok()?),
-            object_type,
-            filament_exact::ObjectId::new(identity.as_str()?).ok()?,
-        ),
-        rest,
-    ))
+fn take_reference<'t>(
+    text: &'t str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<(ObjectReference, &'t str)> {
+    let Some((identity, rest)) = text.strip_prefix(r#"{"identity":"#).and_then(take_json) else {
+        return Ok(None);
+    };
+    let Some(rest) = rest.strip_prefix(r#","object_type":"#) else {
+        return Ok(None);
+    };
+    let Some((object_type, rest)) = take_effective(rest, bounds, storage)? else {
+        return Ok(None);
+    };
+    let Some((universe, rest)) = rest
+        .strip_prefix(r#","type":"reference","universe":"#)
+        .and_then(take_json)
+    else {
+        return Ok(None);
+    };
+    let (Some(rest), Some(identity)) = (rest.strip_prefix('}'), identity.as_str()) else {
+        return Ok(None);
+    };
+    if identity.is_empty() {
+        return Ok(None);
+    }
+    let root = match node_key_from_json(&universe, bounds, storage) {
+        Ok(root) => root,
+        Err(Stop::Semantic(filament_exact::SemanticStop::NodeWire(_))) => return Ok(None),
+        Err(stop) => return Err(stop),
+    };
+    let universe = UniverseId::construct(root, bounds, storage)?;
+    let object = filament_exact::ObjectId::construct(String::from(identity), bounds, storage)?;
+    let reference = ObjectReference::construct(universe, object_type, object, bounds, storage)?;
+    Ok(Some((reference, rest)))
 }
 
-/// Read the native reference text written by [`reference_canonical_text`].
-/// Returns `None` for a malformed reference, universe or effective identity,
-/// unknown members, or trailing input. This establishes structural identity,
-/// not membership in any source model.
+/// Read the native reference text written by [`reference_canonical_text`],
+/// admitting its identities under `bounds` and `storage`. `Ok(None)` for a
+/// malformed reference, universe or effective identity, unknown members, or
+/// trailing input. This establishes structural identity, not membership in
+/// any source model.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
+///
+/// # Errors
+/// The kernel stop that ended admitting the reference's identities.
 #[ix_trace_rs::string_edge]
 #[implements("FR-196-AC-15")]
-pub fn parse_reference(text: &str) -> Option<ObjectReference> {
-    match take_reference(text)? {
-        (reference, "") => Some(reference),
+pub fn parse_reference(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<ObjectReference> {
+    Ok(match take_reference(text, bounds, storage)? {
+        Some((reference, "")) => Some(reference),
         _ => None,
-    }
+    })
 }
 
 /// A timed transition's `clock_place` argument split at the object it
 /// names: the text before the object's reference, the reference, and the
-/// text after it. `None` for any other text.
+/// text after it. `Ok(None)` for any other text.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
 #[ix_trace_rs::string_edge]
-pub(super) fn split_clock_place(text: &str) -> Option<(&str, ObjectReference, &str)> {
+pub(super) fn split_clock_place<'t>(
+    text: &'t str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<(&'t str, ObjectReference, &'t str)> {
     if !text.ends_with(r#","type":"clock_place"}"#) {
-        return None;
+        return Ok(None);
     }
     let marker = r#","object":"#;
-    let start = text.find(marker)? + marker.len();
-    let (reference, after) = take_reference(&text[start..])?;
-    Some((&text[..start], reference, after))
+    let Some(start) = text.find(marker).map(|at| at + marker.len()) else {
+        return Ok(None);
+    };
+    Ok(take_reference(&text[start..], bounds, storage)?
+        .map(|(reference, after)| (&text[..start], reference, after)))
 }
 
 /// The reference a parameter's canonical text names: the text of a reference,
-/// or of an option holding one. `Some(None)` is an absent option.
+/// or of an option holding one. `Ok(Some(None))` is an absent option.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
 #[ix_trace_rs::string_edge]
-pub(super) fn parse_optional_reference(text: &str) -> Option<Option<ObjectReference>> {
+pub(super) fn parse_optional_reference(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<Option<ObjectReference>> {
     if let Some(inner) = text
         .strip_prefix(r#"{"type":"option","value":"#)
         .and_then(|rest| rest.strip_suffix('}'))
     {
         return if inner == "null" {
-            Some(None)
+            Ok(Some(None))
         } else {
-            parse_reference(inner).map(Some)
+            Ok(parse_reference(inner, bounds, storage)?.map(Some))
         };
     }
-    parse_reference(text).map(Some)
+    Ok(parse_reference(text, bounds, storage)?.map(Some))
 }
 
 /// The declarations a value's typed canonical form reads: the package's
@@ -405,7 +516,9 @@ impl KeyNames {
         model: &StateModel,
         type_identity: &DeclarationKey,
         key: &str,
-    ) -> Option<KeyName> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<KeyName>, filament_exact::Stop> {
         if let Some(found) = self
             .references
             .read()
@@ -413,9 +526,15 @@ impl KeyNames {
             .get(type_identity)
             .and_then(|objects| objects.get(key))
         {
-            return Some(found.clone());
+            return Ok(Some(found.clone()));
         }
-        let reference = model.object_reference(type_identity, key).ok()?;
+        let reference = match model.object_reference(type_identity, key, bounds, storage) {
+            Ok(reference) => reference,
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                return Err(stop)
+            }
+            Err(_) => return Ok(None),
+        };
         let named = keyed_name(reference_enc(&reference));
         self.references
             .write()
@@ -423,7 +542,7 @@ impl KeyNames {
             .entry(type_identity.clone())
             .or_default()
             .insert(key.to_owned(), named.clone());
-        Some(named)
+        Ok(Some(named))
     }
 
     /// The population `population`'s name as a map key.
@@ -461,13 +580,29 @@ impl<'t> Typing<'t> {
     }
 
     /// The declared positions of a tuple type, when `key` names one.
-    pub(crate) fn tuple_types(&self, key: &filament_exact::NodeKey) -> Option<&[ValueType]> {
-        let declaration = self.types?.composite(key.clone())?;
-        match declaration.shape() {
-            filament_semantic_value::declaration::CompositeShape::Tuple(types) => Some(types),
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the declaration lookup under `bounds`.
+    pub(crate) fn tuple_types(
+        &self,
+        key: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&'t [ValueType]>, filament_exact::Stop> {
+        let Some(types) = self.types else {
+            return Ok(None);
+        };
+        let Some(declaration) = types.composite(key, bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(match declaration.shape() {
+            filament_semantic_value::declaration::CompositeShape::Tuple(types) => {
+                Some(types.as_slice())
+            }
             filament_semantic_value::declaration::CompositeShape::Record(_)
             | filament_semantic_value::declaration::CompositeShape::Union(_) => None,
-        }
+        })
     }
 
     /// The record, tuple and union types of `types` and the variant types
@@ -567,15 +702,37 @@ impl<'t> Typing<'t> {
     /// The present value of the record field or authored tuple position `name`.
     /// `value`; `None` when `value` is no record, the field is absent or
     /// its declaration is not in these types.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the declaration lookup under `bounds`.
     #[ix_trace_rs::string_edge]
-    pub(crate) fn component<'v>(&self, value: &'v Value, name: &str) -> Option<&'v Value> {
+    pub(crate) fn component<'v>(
+        &self,
+        value: &'v Value,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&'v Value>, filament_exact::Stop> {
         let Value::Composite(composite) = value else {
-            return None;
+            return Ok(None);
         };
-        let shape = self
-            .types?
-            .composite(composite.declaration().clone())
-            .map(CompositeDeclaration::shape)?;
+        let Some(types) = self.types else {
+            return Ok(None);
+        };
+        let Some(declaration) = types.composite(composite.declaration(), bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(self.component_in(composite, declaration.shape(), name))
+    }
+
+    /// The present slot of `composite` that `name` names under `shape`.
+    fn component_in<'v>(
+        &self,
+        composite: &'v filament_exact::CompositeValue,
+        shape: &CompositeShape,
+        name: &str,
+    ) -> Option<&'v Value> {
         let position = match shape {
             CompositeShape::Record(fields) => {
                 fields.iter().position(|field| field.name() == name)?
@@ -647,34 +804,81 @@ fn value_enc_with_decimal_mode(
 /// names; options and collections, which may hold any of these, element by
 /// element.
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
-    values_equal_selected(left, right, None).expect("ordinary equality has no diagnostic admission")
+    values_equal_in(left, right, None)
+        .expect("ordinary equality has no route admission to refuse it")
 }
 
+/// A route's execution context, the identity limits of its diagnostic keys and
+/// the builder storage an equality or a retained projection reserved under it,
+/// held until it drops.
+pub(in crate::simulation) struct Funded<'a> {
+    route: KeyBounds<'a>,
+    identity: Option<filament_semantic_value::identity_limits::IdentityLimits>,
+    admission: KeyAdmission<'a>,
+}
+
+impl<'a> Funded<'a> {
+    pub(in crate::simulation) fn new(
+        route: &impl KeyRoute<'a>,
+        identity: Option<filament_semantic_value::identity_limits::IdentityLimits>,
+    ) -> Self {
+        Self {
+            route: route.key_bounds(),
+            identity,
+            admission: KeyAdmission::new(route),
+        }
+    }
+
+    /// The identity limits the route's diagnostic keys are built under.
+    pub(super) fn identity(
+        &self,
+    ) -> Result<filament_semantic_value::identity_limits::IdentityLimits, super::ModelKeyError>
+    {
+        self.identity.ok_or(super::ModelKeyError::Unsupported(
+            "diagnostic identity limits",
+        ))
+    }
+
+    pub(super) const fn route(&self) -> &KeyBounds<'a> {
+        &self.route
+    }
+
+    pub(super) const fn admission(&self) -> &KeyAdmission<'a> {
+        &self.admission
+    }
+}
+
+/// [`values_equal`] under a route's context: every step observes
+/// cancellation and every work list grows only after its bytes are reserved
+/// from the builder budget.
+///
+/// # Errors
+///
+/// The kernel stop of a refused reservation or a cancellation, unchanged.
 pub(super) fn values_equal_selected(
     left: &Value,
     right: &Value,
-    walk: Option<&super::walk::Walk<'_, '_>>,
-) -> Result<bool, crate::simulation::ExpansionStop> {
+    funded: Option<&Funded<'_>>,
+) -> Result<bool, super::ModelKeyError> {
+    values_equal_in(left, right, funded)
+}
+
+fn values_equal_in(
+    left: &Value,
+    right: &Value,
+    funded: Option<&Funded<'_>>,
+) -> Result<bool, super::ModelKeyError> {
     // The pairs still to compare: a mismatch anywhere decides, so the order
     // does not matter and the work list replaces one native frame per
     // nesting level.
     let mut pairs = Vec::new();
-    equality_pairs_room(walk, &mut pairs, 1)?;
+    equality_pairs_room(funded, &mut pairs, 1)?;
     pairs.push((left, right));
     while let Some((left, right)) = pairs.pop() {
-        if let Some(walk) = walk {
-            walk.prepare_native_values(&mut |admission| {
-                let result = admission.work(1);
-                result.ok_or_else(|| {
-                    admission.stopped.take().unwrap_or_else(|| {
-                        super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                    })
-                })
-            })?;
-        }
+        equality_poll(funded)?;
         match (left, right) {
             (Value::Composite(left), Value::Composite(right)) => {
-                if !equality_nodes(walk, left.declaration(), right.declaration())?
+                if !equality_nodes(funded, left.declaration(), right.declaration())?
                     || left.slots().len() != right.slots().len()
                 {
                     return Ok(false);
@@ -682,7 +886,7 @@ pub(super) fn values_equal_selected(
                 for (left, right) in left.slots().iter().zip(right.slots()) {
                     match (left, right) {
                         (FieldValue::Present(left), FieldValue::Present(right)) => {
-                            equality_pairs_room(walk, &mut pairs, 1)?;
+                            equality_pairs_room(funded, &mut pairs, 1)?;
                             pairs.push((left, right));
                         }
                         (
@@ -694,9 +898,9 @@ pub(super) fn values_equal_selected(
                 }
             }
             (Value::Union(left), Value::Union(right)) => {
-                if !equality_nodes(walk, left.declaration(), right.declaration())?
+                if !equality_nodes(funded, left.declaration(), right.declaration())?
                     || !equality_text(
-                        walk,
+                        funded,
                         left.member().identifier(),
                         right.member().identifier(),
                     )?
@@ -704,34 +908,21 @@ pub(super) fn values_equal_selected(
                 {
                     return Ok(false);
                 }
-                equality_pairs_room(walk, &mut pairs, left.payload().len())?;
+                equality_pairs_room(funded, &mut pairs, left.payload().len())?;
                 pairs.extend(left.payload().iter().zip(right.payload()));
             }
             (Value::Enum(left), Value::Enum(right)) => {
-                if let Some(walk) = walk {
-                    walk.prepare_native_values(&mut |admission| {
-                        let ready = admission.enum_member_comparison_work(left, right);
-                        admission.required(ready)
-                    })?;
-                }
                 if left != right {
                     return Ok(false);
                 }
             }
             (Value::Option(left), Value::Option(right)) => {
-                if let Some(walk) = walk {
-                    walk.prepare_native_values(&mut |admission| {
-                        let ready = admission
-                            .type_comparison_work(left.payload_type(), right.payload_type());
-                        admission.required(ready)
-                    })?;
-                }
                 if left.payload_type() != right.payload_type() {
                     return Ok(false);
                 }
                 match (left.payload(), right.payload()) {
                     (Some(left), Some(right)) => {
-                        equality_pairs_room(walk, &mut pairs, 1)?;
+                        equality_pairs_room(funded, &mut pairs, 1)?;
                         pairs.push((left, right));
                     }
                     (None, None) => {}
@@ -739,21 +930,12 @@ pub(super) fn values_equal_selected(
                 }
             }
             (Value::Collection(left), Value::Collection(right)) => {
-                if let Some(walk) = walk {
-                    walk.prepare_native_values(&mut |admission| {
-                        let ready = admission.collection_type_comparison_work(
-                            left.collection_type(),
-                            right.collection_type(),
-                        );
-                        admission.required(ready)
-                    })?;
-                }
                 if left.collection_type() != right.collection_type()
                     || left.elements().len() != right.elements().len()
                 {
                     return Ok(false);
                 }
-                equality_pairs_room(walk, &mut pairs, left.elements().len())?;
+                equality_pairs_room(funded, &mut pairs, left.elements().len())?;
                 pairs.extend(left.elements().iter().zip(right.elements()));
             }
             (
@@ -773,16 +955,16 @@ pub(super) fn values_equal_selected(
                 | Value::Collection(_),
             ) => return Ok(false),
             _ => {
-                let equal = match walk {
-                    Some(walk) => projection::with_untyped_value(left, walk, |left| {
-                        projection::with_untyped_value(right, walk, |right| {
+                let equal = match funded {
+                    Some(funded) => projection::with_untyped_value(left, funded, |left| {
+                        projection::with_untyped_value(right, funded, |right| {
                             if matches!(
                                 (left, right),
                                 (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
                             ) {
                                 Ok(false)
                             } else {
-                                let mut budget = WalkEncCompare(walk);
+                                let mut budget = FundedEncCompare(funded);
                                 Ok(left.cmp_with_budget(right, &mut budget)?.is_eq())
                             }
                         })
@@ -804,146 +986,74 @@ pub(super) fn values_equal_selected(
     Ok(true)
 }
 
-#[implements("FR-226-AC-13")]
-pub(super) fn equality_work(
-    walk: Option<&super::walk::Walk<'_, '_>>,
-    units: u64,
-) -> Result<(), crate::simulation::ExpansionStop> {
-    if let Some(walk) = walk {
-        walk.prepare_native_values(&mut |admission| {
-            let result = admission.work(units);
-            result.ok_or_else(|| {
-                admission.stopped.take().unwrap_or_else(|| {
-                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                })
-            })
-        })?;
+/// Observe cancellation between equality steps.
+pub(super) fn equality_poll(funded: Option<&Funded<'_>>) -> Result<(), super::ModelKeyError> {
+    match funded {
+        Some(funded) => funded.admission.poll(),
+        None => Ok(()),
     }
-    Ok(())
 }
 
-fn equality_size_work(
-    walk: Option<&super::walk::Walk<'_, '_>>,
-    units: usize,
-) -> Result<(), crate::simulation::ExpansionStop> {
-    if let Some(walk) = walk {
-        walk.prepare_native_values(&mut |admission| {
-            let units = u64::try_from(units).map_err(|_| super::ModelKeyError::SizeOverflow)?;
-            let ready = admission.work(units);
-            admission.required(ready)
-        })?;
-    }
-    Ok(())
-}
-
-#[implements("FR-226-AC-13")]
 pub(super) fn compare_bytes(
-    walk: Option<&super::walk::Walk<'_, '_>>,
+    funded: Option<&Funded<'_>>,
     left: &[u8],
     right: &[u8],
-) -> Result<Ordering, crate::simulation::ExpansionStop> {
-    let Some(walk) = walk else {
-        return Ok(left.cmp(right));
-    };
-    walk.prepare_native_values(&mut |admission| {
-        let (mut left, mut right) = (left.iter(), right.iter());
-        loop {
-            let result = admission.work(1);
-            result.ok_or_else(|| {
-                admission.stopped.take().unwrap_or_else(|| {
-                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                })
-            })?;
-            match (left.next(), right.next()) {
-                (Some(left), Some(right)) => {
-                    let order = left.cmp(right);
-                    if !order.is_eq() {
-                        return Ok(order);
-                    }
-                }
-                (None, None) => return Ok(Ordering::Equal),
-                (Some(_), None) => return Ok(Ordering::Greater),
-                (None, Some(_)) => return Ok(Ordering::Less),
-            }
-        }
-    })
+) -> Result<Ordering, super::ModelKeyError> {
+    equality_poll(funded)?;
+    Ok(left.cmp(right))
 }
 
 fn compare_nodes(
-    walk: Option<&super::walk::Walk<'_, '_>>,
+    funded: Option<&Funded<'_>>,
     left: &NodeKey,
     right: &NodeKey,
-) -> Result<Ordering, crate::simulation::ExpansionStop> {
-    let Some(walk) = walk else {
-        return Ok(left.cmp(right));
-    };
-    walk.prepare_native_values(&mut |admission| {
-        let order = admission.node_order(left, right);
-        admission.required(order)
-    })
+) -> Result<Ordering, super::ModelKeyError> {
+    equality_poll(funded)?;
+    Ok(left.cmp(right))
 }
 
 fn equality_nodes(
-    walk: Option<&super::walk::Walk<'_, '_>>,
+    funded: Option<&Funded<'_>>,
     left: &NodeKey,
     right: &NodeKey,
-) -> Result<bool, crate::simulation::ExpansionStop> {
-    match walk {
-        Some(walk) => walk.prepare_native_values(&mut |admission| {
-            let result = admission.nodes_equal(left, right);
-            result.ok_or_else(|| {
-                admission.stopped.take().unwrap_or_else(|| {
-                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                })
-            })
-        }),
-        None => Ok(left == right),
-    }
-}
-
-fn equality_text(
-    walk: Option<&super::walk::Walk<'_, '_>>,
-    left: &str,
-    right: &str,
-) -> Result<bool, crate::simulation::ExpansionStop> {
-    if let Some(walk) = walk {
-        walk.prepare_native_values(&mut |admission| {
-            let ready = admission.text_comparison_work(left, right);
-            admission.required(ready)
-        })?;
-    }
+) -> Result<bool, super::ModelKeyError> {
+    equality_poll(funded)?;
     Ok(left == right)
 }
 
-fn equality_pairs_room<T>(
-    walk: Option<&super::walk::Walk<'_, '_>>,
-    pairs: &mut Vec<T>,
-    additional: usize,
-) -> Result<(), crate::simulation::ExpansionStop> {
-    if let Some(walk) = walk {
-        walk.prepare_native_values(&mut |admission| {
-            let result = admission.room(pairs, additional);
-            result.ok_or_else(|| {
-                admission.stopped.take().unwrap_or_else(|| {
-                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                })
-            })
-        })?;
-    }
-    Ok(())
+fn equality_text(
+    funded: Option<&Funded<'_>>,
+    left: &str,
+    right: &str,
+) -> Result<bool, super::ModelKeyError> {
+    equality_poll(funded)?;
+    Ok(left == right)
 }
 
-struct WalkEncCompare<'w, 's, 'a>(&'w super::walk::Walk<'s, 'a>);
+/// Make room for `additional` more entries, reserving the growth first when
+/// the walk runs under a route.
+pub(super) fn equality_pairs_room<T>(
+    funded: Option<&Funded<'_>>,
+    pairs: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), super::ModelKeyError> {
+    match funded {
+        Some(funded) => funded.admission.grow(pairs, additional),
+        None => Ok(()),
+    }
+}
 
-impl EncCompareBudget for WalkEncCompare<'_, '_, '_> {
-    type Error = crate::simulation::ExpansionStop;
+struct FundedEncCompare<'w, 'a>(&'w Funded<'a>);
 
-    fn work(&mut self, units: u64) -> Result<(), Self::Error> {
-        equality_work(Some(self.0), units)
+impl EncCompareBudget for FundedEncCompare<'_, '_> {
+    type Error = super::ModelKeyError;
+
+    fn work(&mut self, _: u64) -> Result<(), Self::Error> {
+        equality_poll(Some(self.0))
     }
 
-    fn size(&mut self, units: usize) -> Result<(), Self::Error> {
-        equality_size_work(Some(self.0), units)
+    fn size(&mut self, _: usize) -> Result<(), Self::Error> {
+        Ok(())
     }
 
     fn room<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), Self::Error> {
@@ -1045,20 +1155,19 @@ impl<'a> RunValueContext<'a> {
 /// Write one borrowed value using the supplied typed and identity context.
 ///
 /// The context groups the declarations and identity limit that determine the
-/// canonical value bytes. The budget and cancellation token remain operation
-/// inputs because they govern this individual write.
+/// canonical value bytes. The route's context stays an operation input because
+/// it governs this individual write.
 ///
 /// # Errors
-/// The original caller work/storage/cancellation refusal, a physical
+/// The kernel stop of a value limit, builder storage or cancellation, a physical
 /// allocation failure, or an unencodable admitted value.
 ///
-/// Every visit, identity copy, decimal conversion and buffer reservation is
-/// admitted before work. No retained encoding tree is constructed first.
-pub fn run_value_bytes(
+/// Every decimal conversion and buffer growth reserves its bytes first. No
+/// retained encoding tree is constructed.
+pub fn run_value_bytes<'k>(
     value: &Value,
     context: RunValueContext<'_>,
-    budget: &mut dyn RunValueBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &crate::context::EvalContext<'k>,
 ) -> Result<Vec<u8>, super::ModelKeyError> {
     let RunValueContext {
         types,
@@ -1073,75 +1182,8 @@ pub fn run_value_bytes(
             .with_enums(enums)
             .with_enum_members(enum_members),
         identity,
-        budget,
-        cancel,
+        ctx,
     )
-}
-
-/// Resource ownership for a borrowed typed result. A reference's owning
-/// declaration is selected before its identity is inspected or copied.
-pub trait RunValueBudget: super::ModelKeyBudget {
-    /// Enter the actual reference declaration's resource owner.
-    fn begin_reference(&mut self, reference: &ObjectReference) -> Result<(), super::ModelKeyError>;
-    /// Restore the prior owner after success or failure; this performs no work.
-    fn end_reference(&mut self);
-}
-
-/// A result whose existing caller budget already owns every reference.
-pub struct SingleOwnerRunBudget<'a>(&'a mut dyn super::ModelKeyBudget);
-
-impl<'a> SingleOwnerRunBudget<'a> {
-    /// Borrow the genuine caller budget without creating an allowance.
-    pub fn new(budget: &'a mut dyn super::ModelKeyBudget) -> Self {
-        Self(budget)
-    }
-}
-
-impl filament_exact::Reservation for SingleOwnerRunBudget<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.0.reserve(bytes)
-    }
-}
-impl filament_exact::IntegerDecimalBudget for SingleOwnerRunBudget<'_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.0.work(units)
-    }
-}
-impl super::ModelKeyBudget for SingleOwnerRunBudget<'_> {
-    #[implements("FR-226-AC-13")]
-    fn preserve_key_failure(&mut self, original: super::ModelKeyError) -> super::ModelKeyError {
-        self.0.preserve_key_failure(original)
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn permit_key_allocation(
-        &mut self,
-        requested: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.0.permit_key_allocation(requested)
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn initialize_key_storage(
-        &mut self,
-        initialized_bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.0.initialize_key_storage(initialized_bytes)
-    }
-
-    fn integer(
-        &mut self,
-        value: &filament_exact::Integer,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.0.integer(value)
-    }
-}
-impl RunValueBudget for SingleOwnerRunBudget<'_> {
-    fn begin_reference(&mut self, _: &ObjectReference) -> Result<(), super::ModelKeyError> {
-        // The caller's established single owner remains selected.
-        Ok(())
-    }
-    fn end_reference(&mut self) {}
 }
 
 /// The canonical declaration name of an admitted run type's structural key.
@@ -1198,24 +1240,30 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+/// One object's initial `record` (FR-120), projected under the route
+/// `funded` and read by `inspect` while its tree is still owned there.
+///
+/// # Errors
+///
+/// The route's stop or refusal, or the one `inspect` returns.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_object_enc(
-    model: &StateModel,
-    object: &fsl_semantics::model::state::StateObject,
+pub(super) fn with_initial_object_enc<T>(
+    source: (&StateModel, &fsl_semantics::model::state::StateObject),
     identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
-    projection::initial_object(
-        model,
-        object,
+    initial: (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, super::ModelKeyError>,
+) -> Result<T, super::ModelKeyError> {
+    projection::with_initial_object(
+        source,
         identity,
         typing,
         placeholder,
-        overrides,
-        renaming,
+        initial,
+        funded,
+        inspect,
     )
 }
 
@@ -1241,165 +1289,65 @@ pub(super) fn model_key_tree(model: &StateModel, state: &ModelState, typing: Typ
     projection::model_state(model, state, typing)
 }
 
+/// The initial state key tree of `state` (FR-120), projected under the route
+/// `funded` and read by `inspect` while it is still owned there.
+///
+/// # Errors
+///
+/// The route's stop or refusal, or the one `inspect` returns.
 #[implements("FR-120-AC-4")]
-pub(super) fn initial_model_key(
+pub(super) fn with_initial_model_key<T>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> ModelKey {
-    ModelKey(
-        ModelKeyValue::Tree(projection::initial_model_state(
-            model, state, typing, overrides, renaming,
-        )),
-        #[cfg(feature = "engine-probe")]
-        None,
-    )
+    initial: (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, super::ModelKeyError>,
+) -> Result<T, super::ModelKeyError> {
+    projection::with_initial_model_state(model, state, typing, initial, funded, inspect)
 }
 
 #[cfg(test)]
 mod tests {
-    use filament_canonical::{InitializedKind, WorkKind};
     use filament_exact::{
-        from_admitted, CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
-        UnitId, Uuid, ValueType,
+        CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp, UnitId, Uuid,
+        ValueType,
     };
     use ix_trace_rs::trace;
 
     use super::*;
 
-    struct TreeAdmission {
-        work: usize,
-        document_work: usize,
-        work_limit: usize,
-        deny_capacity: bool,
-        first_unpaid: Option<filament_canonical::ReservationRequest>,
-        after_denial: usize,
-        tasks: usize,
+    use crate::test_support::{built, context, copy, copy_type};
+
+    /// An owner roomy enough for the deep fixture identity chains.
+    fn roomy() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let (bounds, _) = context();
+        (
+            bounds,
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+        )
     }
 
-    impl TreeAdmission {
-        fn funded() -> Self {
-            Self {
-                work: 0,
-                document_work: 0,
-                work_limit: usize::MAX,
-                deny_capacity: false,
-                first_unpaid: None,
-                after_denial: 0,
-                tasks: 0,
-            }
-        }
+    /// The object reference `object` of fixture type `owned` in universe `[1]`.
+    fn reference_to(owned: EffectiveId, object: &str) -> ObjectReference {
+        let (bounds, storage) = context();
+        let object = built(filament_exact::ObjectId::construct(
+            object.to_owned(),
+            &bounds,
+            &storage,
+        ));
+        built(ObjectReference::construct(
+            crate::test_ids::universe_id([1]),
+            owned,
+            object,
+            &bounds,
+            &storage,
+        ))
     }
 
-    impl filament_canonical::Reservation for TreeAdmission {
-        fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-            self.request(filament_canonical::ReservationRequest::Capacity { bytes })
-        }
-
-        fn request(
-            &mut self,
-            request: filament_canonical::ReservationRequest,
-        ) -> Result<(), filament_canonical::ReservationDenied> {
-            if self.first_unpaid.is_some() {
-                self.after_denial += 1;
-                return Err(filament_canonical::ReservationDenied);
-            }
-            let denied = match request {
-                filament_canonical::ReservationRequest::Capacity { .. } => self.deny_capacity,
-                filament_canonical::ReservationRequest::Work { kind, units } => {
-                    match self.work.checked_add(units) {
-                        Some(next) if next <= self.work_limit => {
-                            self.work = next;
-                            if matches!(kind, WorkKind::DocumentVisit) {
-                                self.document_work += units;
-                            }
-                            false
-                        }
-                        _ => true,
-                    }
-                }
-                filament_canonical::ReservationRequest::Initialized {
-                    kind: InitializedKind::EncodeTask,
-                    bytes,
-                } => {
-                    self.tasks += bytes;
-                    false
-                }
-                _ => false,
-            };
-            if denied {
-                self.first_unpaid = Some(request);
-                Err(filament_canonical::ReservationDenied)
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    #[test]
-    #[trace("FR-120-AC-42", "FR-895-AC-57")]
-    fn funded_protocol_codec_rejects_legacy_json_and_diagnostic_without_hidden_allocation() {
-        use crate::simulation::protocol::ProtocolWireEncode;
-        // Actual owned legacy AST/diagnostic variants, constructed before
-        // counting. Ordinary native value projection does not produce Json.
-        let json = Enc::Json(serde_json::from_str("9999999999999999999999999999999999999999999999999999999999999999999999999999999999").expect("arbitrary-precision JSON number"));
-        let unavailable = Enc::Unencodable("known native boundary");
-        for value in [&json, &unavailable] {
-            let mut bytes = Vec::new();
-            let mut budget = TreeAdmission::funded();
-            let mut rejected = None;
-            let mut writer = Writer::with_reservation(&mut bytes, Limits::new(4096), &mut budget);
-            fsv_failing_allocator::begin_counting();
-            let result = value.encode_protocol_wire_into(&mut writer, &mut |reason| {
-                rejected = Some(reason);
-                Error::ReservationDenied { requested: 0 }
-            });
-            let allocations = fsv_failing_allocator::end_counting();
-            drop(writer);
-            assert!(matches!(result, Err(Error::ReservationDenied { .. })));
-            assert!(
-                rejected.is_some(),
-                "typed missing capability before legacy number/format path"
-            );
-            assert_eq!(allocations, 1, "only the original admitted Encode task stack allocates; no JSON literal copy or format diagnostic");
-            assert_eq!(budget.document_work, 1);
-            assert!(bytes.is_empty());
-        }
-    }
-
-    #[test]
-    #[trace("FR-120-AC-42", "FR-895-AC-57")]
-    fn funded_protocol_codec_denial_precedes_owner_visit_and_any_allocation() {
-        use crate::simulation::protocol::ProtocolWireEncode;
-        let value = held_ordering_value();
-        let mut bytes = Vec::new();
-        let mut budget = TreeAdmission {
-            deny_capacity: true,
-            ..TreeAdmission::funded()
-        };
-        let mut rejected = false;
-        let mut writer = Writer::with_reservation(&mut bytes, Limits::new(4096), &mut budget);
-        fsv_failing_allocator::begin_counting();
-        let result = value.encode_protocol_wire_into(&mut writer, &mut |_| {
-            rejected = true;
-            Error::ReservationDenied { requested: 0 }
-        });
-        let allocations = fsv_failing_allocator::end_counting();
-        drop(writer);
-        assert!(matches!(result, Err(Error::ReservationDenied { .. })));
-        assert_eq!(
-            allocations, 0,
-            "first working-storage refusal is before physical allocation"
-        );
-        assert_eq!(budget.document_work, 0);
-        assert_eq!(budget.after_denial, 0);
-        assert!(
-            !rejected,
-            "the original unpaid charge stops before unsupported-leaf inspection"
-        );
-        assert!(bytes.is_empty());
+    fn parsed(text: &str) -> Option<ObjectReference> {
+        let (bounds, storage) = roomy();
+        built(parse_reference(text, &bounds, &storage))
     }
 
     fn held_ordering_value() -> Enc {
@@ -1411,119 +1359,13 @@ mod tests {
 
     #[test]
     #[trace("FR-120-AC-42")]
-    fn enc_working_stack_is_admitted_before_output_or_traversal() {
+    fn enc_ordering_keeps_the_independent_original_bytes() {
         let value = held_ordering_value();
-        let mut output = Vec::new();
-        let mut admission = TreeAdmission {
-            deny_capacity: true,
-            ..TreeAdmission::funded()
-        };
-        let error = filament_canonical::encode_with_reservation(
-            &mut output,
-            &value,
-            Limits::new(100_000),
-            &mut admission,
-        )
-        .expect_err("the tree's first working stack is unfunded");
-        assert!(matches!(error, Error::ReservationDenied { .. }));
-        assert!(output.is_empty());
-        assert_eq!(admission.document_work, 0);
-        assert_eq!(admission.tasks, 0);
-        assert!(
-            matches!(admission.first_unpaid, Some(filament_canonical::ReservationRequest::Capacity { bytes }) if bytes > 0)
-        );
-        assert_eq!(admission.after_denial, 0);
-    }
-
-    #[test]
-    #[trace("FR-120-AC-42")]
-    fn enc_funded_ordering_keeps_the_independent_original_bytes() {
-        let value = held_ordering_value();
-        let mut output = Vec::new();
-        let mut admission = TreeAdmission::funded();
-        filament_canonical::encode_with_reservation(
-            &mut output,
-            &value,
-            Limits::new(100_000),
-            &mut admission,
-        )
-        .expect("all retained tree work and storage are funded");
+        let output = filament_canonical::to_vec(&value, Limits::new(100_000))
+            .expect("the tree encodes within the bound");
         assert_eq!(
             output,
             br#"{"entries":[{"key":"a","value":["x\n"]},{"key":"b","value":false}],"type":"map"}"#
-        );
-        assert!(admission.tasks > 0);
-        assert!(admission.work > 0);
-        assert_eq!(admission.first_unpaid, None);
-    }
-
-    #[test]
-    #[trace("FR-120-AC-42")]
-    fn enc_ordering_retains_duplicates_with_a_logarithmic_comparison_bound() {
-        let count = 256;
-        let mut values: Vec<_> = (0..count).map(|at| (count - at / 2, at)).collect();
-        let comparisons = std::cell::Cell::new(0);
-        let mut admission = TreeAdmission::funded();
-        let mut output = Vec::new();
-        {
-            let mut writer =
-                Writer::with_reservation(&mut output, Limits::new(100_000), &mut admission);
-            sort_admitted(
-                &mut values,
-                |_, _| 1,
-                |left, right| {
-                    comparisons.set(comparisons.get() + 1);
-                    left.0.cmp(&right.0)
-                },
-                &mut writer,
-            )
-            .expect("the existing ordering owner admits its full sort");
-        }
-        assert!(comparisons.get() <= 4 * count * 8);
-        for (position, value) in values.iter().enumerate() {
-            let original = count - 2 - position / 2 * 2 + position % 2;
-            assert_eq!(*value, (count - original / 2, original));
-        }
-        assert_eq!(admission.first_unpaid, None);
-    }
-
-    #[test]
-    #[trace("FR-120-AC-42")]
-    fn enc_ordering_denial_keeps_its_first_reservation_without_fallback() {
-        let value = Enc::Map(vec![
-            (held_ordering_value(), Enc::Bool(false)),
-            (Enc::text("z"), Enc::Bool(true)),
-        ]);
-        let mut funded = TreeAdmission::funded();
-        filament_canonical::encode_with_reservation(
-            &mut Vec::new(),
-            &value,
-            Limits::new(100_000),
-            &mut funded,
-        )
-        .expect("the same native input has a complete funded encoding");
-        let mut admission = TreeAdmission {
-            work_limit: funded.work / 2,
-            ..TreeAdmission::funded()
-        };
-        let error = filament_canonical::encode_with_reservation(
-            &mut Vec::new(),
-            &value,
-            Limits::new(100_000),
-            &mut admission,
-        )
-        .expect_err("the original working-order allowance is exhausted");
-        let Error::AdmissionDenied { request } = error else {
-            panic!("the original work denial must survive, got {error:?}");
-        };
-        assert_eq!(Some(request), admission.first_unpaid);
-        assert!(matches!(
-            admission.first_unpaid,
-            Some(filament_canonical::ReservationRequest::Work { .. })
-        ));
-        assert_eq!(
-            admission.after_denial, 0,
-            "a denied key must not retry the legacy unreserved encoder"
         );
     }
 
@@ -1580,7 +1422,9 @@ mod tests {
     fn uuid_and_timestamp_encode_in_their_typed_forms() {
         let uuid = Uuid::from_canonical_text("00112233-4455-6677-8899-aabbccddeeff")
             .expect("canonical UUID");
-        let timestamp = Timestamp::from_canonical_text("-1").expect("canonical timestamp");
+        let (bounds, storage) = context();
+        let timestamp =
+            Timestamp::from_canonical_text("-1", &bounds, &storage).expect("canonical timestamp");
         let typing = Typing::none();
 
         assert_eq!(
@@ -1603,17 +1447,21 @@ mod tests {
     #[test]
     fn uuid_and_timestamp_sets_encode_in_canonical_byte_order() {
         let uuid = |value| Value::Uuid(Uuid::from_canonical_text(value).expect("canonical UUID"));
+        let (bounds, storage) = context();
         let timestamp = |value| {
-            Value::Timestamp(Timestamp::from_canonical_text(value).expect("canonical timestamp"))
+            Value::Timestamp(
+                Timestamp::from_canonical_text(value, &bounds, &storage)
+                    .expect("canonical timestamp"),
+            )
         };
-        let ids = from_admitted(
+        let ids = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Uuid, None),
             vec![
                 uuid("00112233-4455-6677-8899-aabbccddeeff"),
                 uuid("00112233-4455-6677-8899-aabbccddeefe"),
             ],
         );
-        let times = from_admitted(
+        let times = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Timestamp, None),
             vec![timestamp("2"), timestamp("10")],
         );
@@ -1636,10 +1484,15 @@ mod tests {
     /// FR-120: a unit identity is written as its UnitId text.
     #[test]
     fn a_unit_encodes_as_its_identity_text() {
-        let unit = UnitId::compound(vec![
-            (crate::test_ids::node_key([1]), Integer::from(1_i64)),
-            (crate::test_ids::node_key([2]), Integer::from(-2_i64)),
-        ]);
+        let (bounds, storage) = context();
+        let unit = built(UnitId::from_compound_terms(
+            vec![
+                (crate::test_ids::node_key([1]), Integer::from(1_i64)),
+                (crate::test_ids::node_key([2]), Integer::from(-2_i64)),
+            ],
+            &bounds,
+            &storage,
+        ));
         let text = Enc::Object(vec![("unit", unit_enc(&unit))])
             .canonical_text(Limits::new(1024))
             .expect("a unit encodes");
@@ -1672,12 +1525,21 @@ mod tests {
 
     /// An effective identity owned through `depth` declarations.
     fn owned_chain(depth: usize) -> EffectiveId {
-        let mut id = None;
+        let (bounds, storage) = roomy();
+        let mut id: Option<EffectiveId> = None;
         for level in 0..=depth {
-            id = Some(EffectiveId::new(
-                id,
-                OriginalDeclarationKey::new("fixture", format!("Level{level}")),
+            let original = built(OriginalDeclarationKey::construct(
+                "fixture".to_owned(),
+                format!("Level{level}"),
+                &bounds,
+                &storage,
             ));
+            id = Some(built(EffectiveId::construct(
+                id.as_ref(),
+                original,
+                &bounds,
+                &storage,
+            )));
         }
         id.expect("a chain has a root")
     }
@@ -1686,25 +1548,17 @@ mod tests {
     /// level, and the reference it travels in round-trips.
     #[test]
     fn a_deep_owner_chain_round_trips_through_a_reference() {
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(5000),
-            filament_exact::ObjectId::new("object").expect("an object identity"),
-        );
+        let reference = reference_to(owned_chain(5000), "object");
         let text = reference_enc(&reference)
             .canonical_text(Limits::new(u64::MAX))
             .expect("the reference encodes");
-        assert_eq!(parse_reference(&text), Some(reference));
+        assert_eq!(parsed(&text), Some(reference));
     }
 
     #[trace("FR-196-AC-6", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn borrowed_reference_encoding_preserves_the_owner_schema() {
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(2),
-            filament_exact::ObjectId::new("object").unwrap(),
-        );
+        let reference = reference_to(owned_chain(2), "object");
         struct Borrowed<'a>(&'a ObjectReference);
         impl Encode for Borrowed<'_> {
             fn encode_into<S: Sink + ?Sized>(
@@ -1755,11 +1609,7 @@ mod tests {
                 writer.end_array()
             }
         }
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(2),
-            filament_exact::ObjectId::new("object").unwrap(),
-        );
+        let reference = reference_to(owned_chain(2), "object");
         let mut streamed = Vec::new();
         filament_canonical::encode_in_order_with_reservation(
             &mut streamed,
@@ -1778,20 +1628,16 @@ mod tests {
     /// reading.
     #[test]
     fn a_malformed_effective_identity_is_refused() {
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(2),
-            filament_exact::ObjectId::new("object").expect("an object identity"),
-        );
+        let reference = reference_to(owned_chain(2), "object");
         let text = reference_enc(&reference)
             .canonical_text(Limits::new(1 << 20))
             .expect("the reference encodes");
         // One closing brace short, an extra member, and a foreign shape.
         let short = text.replacen("null}}}", "null}}", 1);
-        assert!(parse_reference(&short).is_none());
+        assert!(parsed(&short).is_none());
         let extra = text.replacen(r#"{"node":"#, r#"{"extra":1,"node":"#, 1);
-        assert!(parse_reference(&extra).is_none());
-        assert!(parse_reference(r#"{"identity":"o","object_type":7}"#).is_none());
+        assert!(parsed(&extra).is_none());
+        assert!(parsed(r#"{"identity":"o","object_type":7}"#).is_none());
     }
 
     /// The declarations of FR-120-AC-16's `Tag { sku: Integer, note?:
@@ -1799,7 +1645,7 @@ mod tests {
     /// with the nullary member `none` and the member `tagged(Tag)` (`33…`),
     /// and the values `Tag { sku }`, `Pair(true, -3)` and `none`.
     pub(super) fn declared() -> (TypeEnvironment, impl Fn(i64) -> Value, Value, Value) {
-        use filament_exact::{from_admitted_slots, Presence, UnionMember, UnionValue};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::{
             CompositeDeclaration, FieldDeclaration, UnionMemberDeclaration,
         };
@@ -1808,8 +1654,9 @@ mod tests {
             crate::test_ids::node_key([0x22]),
             crate::test_ids::node_key([0x33]),
         );
-        let none = UnionMember::from_admitted(shape.clone(), "none").expect("a member name");
-        let types = TypeEnvironment::new(
+        let none = crate::test_support::union_member(shape.clone(), "none");
+        let (bounds, storage) = context();
+        let types = TypeEnvironment::bounded(
             [
                 CompositeDeclaration::new(
                     tag.clone(),
@@ -1834,10 +1681,13 @@ mod tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the declarations admit");
         let tag_value = move |sku: i64| {
-            from_admitted_slots(
+            crate::test_support::composite(
                 tag.clone(),
                 vec![
                     FieldValue::Present(Value::Integer(Integer::from(sku))),
@@ -1846,7 +1696,7 @@ mod tests {
                 .into_boxed_slice(),
             )
         };
-        let pair_value = from_admitted_slots(
+        let pair_value = crate::test_support::composite(
             pair,
             vec![
                 FieldValue::Present(Value::Boolean(true)),
@@ -1854,7 +1704,7 @@ mod tests {
             ]
             .into_boxed_slice(),
         );
-        let none_value = UnionValue::from_admitted(none, vec![]);
+        let none_value = crate::test_support::union(none, vec![]);
         (types, tag_value, pair_value, none_value)
     }
 
@@ -1908,15 +1758,15 @@ mod tests {
             )
         };
         let tag_type = ValueType::Composite(crate::test_ids::node_key([0x11]));
-        let option = filament_exact::OptionValue::from_admitted(tag_type.clone(), Some(tag(7)));
+        let option = crate::test_support::option(copy_type(&tag_type), Some(tag(7)));
         assert_eq!(
             value_enc(&option, typing)
                 .canonical_text(Limits::new(4096))
                 .expect("the option encodes"),
             format!(r#"{{"type":"option","value":{}}}"#, record("7"))
         );
-        let set = from_admitted(
-            CollectionType::new(CollectionKind::Set, tag_type.clone(), None),
+        let set = crate::test_support::collection(
+            CollectionType::new(CollectionKind::Set, copy_type(&tag_type), None),
             vec![tag(7), tag(10)],
         );
         assert_eq!(
@@ -1933,15 +1783,18 @@ mod tests {
         assert!(!values_equal(&tag(7), &tag(10)));
         // Options and collections of records, and enum members, compare
         // element by element and by variant and rank (SR-1646005).
-        let other = filament_exact::OptionValue::from_admitted(tag_type.clone(), Some(tag(10)));
-        assert!(values_equal(&option, &option.clone()));
+        let other = crate::test_support::option(copy_type(&tag_type), Some(tag(10)));
+        assert!(values_equal(&option, &copy(&option)));
         assert!(!values_equal(&option, &other));
-        assert!(values_equal(&set, &set.clone()));
+        assert!(values_equal(&set, &copy(&set)));
         let member = |rank| {
-            Value::Enum(filament_exact::EnumMember::new(
+            let (bounds, storage) = context();
+            Value::Enum(built(filament_exact::EnumMember::construct(
                 crate::test_ids::variant_id([0xfd]),
                 rank,
-            ))
+                &bounds,
+                &storage,
+            )))
         };
         assert!(values_equal(&member(0), &member(0)));
         assert!(!values_equal(&member(0), &member(1)));
@@ -1952,10 +1805,16 @@ mod tests {
     #[trace("TC-1195", "FR-120-AC-16")]
     #[test]
     fn a_quantity_encodes_its_rational_magnitude_and_unit() {
-        let unit = UnitId::declared(crate::test_ids::node_key([0xab]));
+        let unit = || UnitId::Declared(crate::test_ids::node_key([0xab]));
+        let (bounds, storage) = context();
         let quantity = Value::Quantity(Quantity::new(
-            Rational::new(Integer::from(3_i64), Integer::from(2_i64)).expect("nonzero"),
-            unit.clone(),
+            built(Rational::from_parts(
+                &Integer::from(3_i64),
+                &Integer::from(2_i64),
+                &bounds,
+                &storage,
+            )),
+            unit(),
         ));
         let text = value_enc(&quantity, Typing::none())
             .canonical_text(Limits::new(1024))
@@ -1965,7 +1824,7 @@ mod tests {
             format!(
                 r#"{{"denominator":"2","numerator":"3","type":"rational","unit":{}}}"#,
                 serde_json::to_string(
-                    &unit_identity_enc(&unit)
+                    &unit_identity_enc(&unit())
                         .canonical_text(Limits::new(1024))
                         .expect("unit identity text")
                 )
@@ -1981,7 +1840,13 @@ mod tests {
     fn decimal_values_keep_or_normalize_representation_by_context() {
         use filament_exact::{Decimal, Integer};
 
-        let decimal = Value::Decimal(Decimal::new(Integer::from(150_i64), 2));
+        let (bounds, storage) = context();
+        let decimal = Value::Decimal(built(Decimal::from_coefficient(
+            Integer::from(150_i64),
+            2,
+            &bounds,
+            &storage,
+        )));
         let typing = Typing::none();
         let retained = value_enc(&decimal, typing)
             .canonical_text(Limits::new(1024))
@@ -1992,19 +1857,21 @@ mod tests {
         );
 
         let decimal_type = ValueType::Decimal(
-            filament_exact::DecimalType::new(
+            built(filament_exact::DecimalType::from_bounds(
                 Integer::from(0_i64),
                 Integer::from(1000_i64),
                 0,
                 2,
                 filament_exact::RoundingMode::Exact,
-            )
+                &bounds,
+                &storage,
+            ))
             .expect("valid decimal type"),
         );
         for kind in [CollectionKind::Set, CollectionKind::Bag] {
-            let collection = from_admitted(
-                CollectionType::new(kind, decimal_type.clone(), None),
-                vec![decimal.clone()],
+            let collection = crate::test_support::collection(
+                CollectionType::new(kind, copy_type(&decimal_type), None),
+                vec![copy(&decimal)],
             );
             let text = value_enc(&collection, typing)
                 .canonical_text(Limits::new(1024))
@@ -2022,9 +1889,13 @@ mod tests {
             );
         }
 
-        let option_type = ValueType::option(decimal_type.clone());
-        let option = filament_exact::OptionValue::from_admitted(decimal_type, Some(decimal));
-        let nested = from_admitted(
+        let option_type = built(ValueType::option(
+            copy_type(&decimal_type),
+            &bounds,
+            &storage,
+        ));
+        let option = crate::test_support::option(decimal_type, Some(decimal));
+        let nested = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, option_type, None),
             vec![option],
         );
@@ -2048,9 +1919,12 @@ mod tests {
     #[trace("TC-1195", "FR-120-AC-18")]
     #[test]
     fn a_population_value_keeps_its_typed_refusal() {
-        let value = Value::Population(filament_exact::PopulationId::new(
+        let (bounds, storage) = context();
+        let value = Value::Population(built(filament_exact::PopulationId::construct(
             crate::test_ids::node_key([1]),
-        ));
+            &bounds,
+            &storage,
+        )));
         assert!(matches!(
             value_enc(&value, Typing::none()).canonical_text(Limits::new(1024)),
             Err(Error::Serialize(_))
@@ -2062,15 +1936,17 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-4")]
     #[test]
     fn an_option_value_encodes_as_an_option_object() {
-        let int = ValueType::Int(
-            filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(2_i64))
-                .expect("nonempty"),
-        );
-        let none = filament_exact::OptionValue::none(int.clone());
-        let some = filament_exact::OptionValue::from_admitted(
-            int,
-            Some(Value::Integer(Integer::from(1_i64))),
-        );
+        let int = ValueType::Int({
+            let (bounds, storage) = context();
+            built(filament_exact::IntegerInterval::construct(
+                Integer::from(0_i64),
+                Integer::from(2_i64),
+                &bounds,
+                &storage,
+            ))
+        });
+        let none = crate::test_support::option_none(copy_type(&int));
+        let some = crate::test_support::option(int, Some(Value::Integer(Integer::from(1_i64))));
         let text = |value: &Value| {
             untyped_value_enc(value)
                 .canonical_text(Limits::new(1024))
@@ -2385,8 +2261,7 @@ mod tests {
             let nest = |leaf: bool| {
                 let mut value = Value::Boolean(leaf);
                 for _ in 0..DEEP {
-                    value =
-                        filament_exact::OptionValue::from_admitted(ValueType::Boolean, Some(value));
+                    value = crate::test_support::option(ValueType::Boolean, Some(value));
                 }
                 value
             };
@@ -2527,7 +2402,7 @@ fn owned_parts(value: &Enc) -> OwnedEnc<'_> {
 /// Inspect directly owned encoding material with an admitted explicit stack.
 /// The identity writer and clone retain their original tariffs.
 pub(crate) trait EncOwnership {
-    /// Admit the owned encoding payload through the model's work budget.
+    /// Admit the owned encoding payload under the route's storage budget.
     fn admit_prefix_ownership(
         &self,
         scope: &super::OwnershipScope<'_>,
@@ -2558,14 +2433,14 @@ enum OwnershipTask<'a> {
 /// JSON, granting native authority, or accounting for the caller's inline row.
 ///
 /// # Errors
-/// Original typed work/storage/cancellation or scratch-allocation refusal.
+/// The kernel stop of a storage bound or cancellation, or a scratch-allocation
+/// refusal.
 #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
-pub fn admit_json_payload_ownership(
+pub fn admit_json_payload_ownership<'k>(
     value: &Json,
-    budget: &mut dyn super::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &crate::context::EvalContext<'k>,
 ) -> Result<(), super::ModelKeyError> {
-    let scope = super::OwnershipScope::new(budget, cancel);
+    let scope = super::OwnershipScope::new(ctx);
     admit_owned_payload(OwnershipTask::Json(value), &scope)
 }
 
@@ -2676,168 +2551,82 @@ fn admit_owned_payload(
 #[cfg(test)]
 mod json_ownership_tests {
     use super::*;
-    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+    use crate::simulation::model::key_budget::test_route;
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop};
     use ix_trace_rs::trace;
-
-    struct Budget {
-        work: u64,
-        physical: u128,
-        owned: u128,
-        work_limit: u64,
-        owned_limit: u128,
-        stopped: bool,
-        after_stop: usize,
-    }
-    impl Budget {
-        fn funded() -> Self {
-            Self {
-                work: 0,
-                physical: 0,
-                owned: 0,
-                work_limit: u64::MAX,
-                owned_limit: u128::MAX,
-                stopped: false,
-                after_stop: 0,
-            }
-        }
-    }
-    impl Reservation for Budget {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            if self.stopped {
-                self.after_stop += 1;
-                return Err(ReservationDenied);
-            }
-            self.physical = self
-                .physical
-                .checked_add(bytes as u128)
-                .ok_or(ReservationDenied)?;
-            Ok(())
-        }
-    }
-    impl IntegerDecimalBudget for Budget {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            if self.stopped {
-                self.after_stop += 1;
-                return Err(ReservationDenied);
-            }
-            match self.work.checked_add(units) {
-                Some(next) if next <= self.work_limit => {
-                    self.work = next;
-                    Ok(())
-                }
-                _ => {
-                    self.stopped = true;
-                    Err(ReservationDenied)
-                }
-            }
-        }
-    }
-    impl super::super::ModelKeyBudget for Budget {
-        fn integer(&mut self, _: &filament_exact::Integer) -> Result<(), ReservationDenied> {
-            panic!("owned JSON literal inspection must not parse a semantic Integer")
-        }
-        fn owned_storage(&mut self, units: u128) -> Result<(), super::super::ModelKeyError> {
-            if self.stopped {
-                self.after_stop += 1;
-                return Err(super::super::ModelKeyError::Denied);
-            }
-            match self.owned.checked_add(units) {
-                Some(next) if next <= self.owned_limit => {
-                    self.owned = next;
-                    Ok(())
-                }
-                _ => {
-                    self.stopped = true;
-                    Err(super::super::ModelKeyError::Denied)
-                }
-            }
-        }
-    }
 
     #[test]
     #[trace("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-58")]
-    fn json_payload_ownership_counts_actual_owned_fields_without_duplicate_inline_rows() {
+    fn json_payload_ownership_reserves_owned_fields_and_releases_them_after() {
         let value: Json = serde_json::from_str(
             r#"{"payload":["A",123456789012345678901234567890,null,true,{"x":"é"}]}"#,
         )
         .expect("actual arbitrary-precision JSON payload");
-        let cancel = Cancel::new();
-        // Two object containers, one array container, seven initialized entries,
-        // and owned buffers: payload=8, A=2, thirty-digit literal=31, x=2, é=3.
-        let mut budget = Budget {
-            owned_limit: 56,
-            ..Budget::funded()
-        };
-        admit_json_payload_ownership(&value, &mut budget, &cancel)
-            .expect("exact genuine logical payload allowance");
-        assert_eq!(budget.owned, 56);
-        assert!(
-            budget.physical > 0,
-            "admitted visitor scratch is separate from moved payload units"
+        let bounds = test_route::bounds(Cancel::new());
+        let ctx = test_route::context(&bounds, 1 << 20);
+        admit_json_payload_ownership(&value, &ctx).expect("a roomy builder budget admits it");
+        assert_eq!(
+            ctx.builder().live(),
+            0,
+            "the reservations end with the scope"
         );
         let wrapped = Enc::Json(value.clone());
-        let mut original = Budget::funded();
         wrapped
-            .admit_prefix_ownership(&super::super::OwnershipScope::new(&mut original, &cancel))
+            .admit_prefix_ownership(&super::super::OwnershipScope::new(&ctx))
             .expect("existing Enc owner route");
-        assert_eq!(
-            original.owned, 56,
-            "one identical original ownership decomposition"
-        );
-        assert_eq!(
-            original.physical, budget.physical,
-            "same task layout and working stack"
-        );
-        assert!(
-            original.work > budget.work,
-            "Enc route retains its original extra dispatch work"
-        );
     }
 
     #[test]
     #[trace("FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
-    fn json_payload_ownership_borrows_wide_number_metadata_and_stops_before_unpaid_work() {
-        let cancel = Cancel::new();
+    fn json_payload_ownership_borrows_wide_number_metadata_without_copying_it() {
+        let bounds = test_route::bounds(Cancel::new());
+        let ctx = test_route::context(&bounds, 1 << 20);
         for literal in ["7".to_owned(), "9".repeat(8000)] {
             let value: Json =
                 serde_json::from_str(&literal).expect("actual original number buffer");
-            let mut budget = Budget::funded();
             fsv_failing_allocator::begin_counting();
-            let result = admit_json_payload_ownership(&value, &mut budget, &cancel);
+            let result = admit_json_payload_ownership(&value, &ctx);
             let allocations = fsv_failing_allocator::end_counting();
             result.expect("borrowed metadata requires no numeric conversion");
-            assert_eq!(budget.owned, 1 + literal.len() as u128);
             assert_eq!(
                 allocations, 1,
                 "only the admitted task-stack allocation; no number copy or format"
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-895-AC-57", "FR-895-AC-58")]
+    fn json_payload_ownership_stops_on_the_builder_bound_before_any_allocation() {
         let value: Json =
             serde_json::from_str("123456789012345678901234567890").expect("owned original literal");
-        let mut work = Budget {
-            work_limit: 0,
-            ..Budget::funded()
-        };
+        let bounds = test_route::bounds(Cancel::new());
+        let ctx = test_route::context(&bounds, 0);
         fsv_failing_allocator::begin_counting();
-        let result = admit_json_payload_ownership(&value, &mut work, &cancel);
+        let result = admit_json_payload_ownership(&value, &ctx);
         let allocations = fsv_failing_allocator::end_counting();
-        assert_eq!(result, Err(super::super::ModelKeyError::Denied));
+        assert!(matches!(
+            result,
+            Err(super::super::ModelKeyError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        assert_eq!(allocations, 0);
+    }
+
+    #[test]
+    #[trace("FR-895-AC-57")]
+    fn json_payload_ownership_reports_the_observed_cancellation() {
+        let value: Json = serde_json::from_str("[1]").expect("small payload");
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let bounds = test_route::bounds(cancel);
+        let ctx = test_route::context(&bounds, 1 << 20);
         assert_eq!(
-            (allocations, work.physical, work.owned, work.after_stop),
-            (0, 0, 0, 0)
-        );
-        let mut storage = Budget {
-            owned_limit: 0,
-            ..Budget::funded()
-        };
-        assert_eq!(
-            admit_json_payload_ownership(&value, &mut storage, &cancel),
-            Err(super::super::ModelKeyError::Denied)
-        );
-        assert_eq!(storage.owned, 0);
-        assert_eq!(
-            storage.after_stop, 0,
-            "no inspection or callback after the original unpaid field"
+            admit_json_payload_ownership(&value, &ctx),
+            Err(super::super::ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
     }
 }

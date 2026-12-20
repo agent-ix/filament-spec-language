@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Imported clauses retain the same admitted owner as the model input.
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::Cancel;
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, StorageBudget};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::{
     BareImportedOperationClause, BarePackage, BareWorld, ImportedClauseFailure,
@@ -14,20 +14,17 @@ use super::super::ModelSystem;
 use super::{ModelCheckInput, PackageModelInput, PendingPackageForm};
 use crate::value::OperationClause;
 
-#[path = "imported/frame_lookup.rs"]
-mod frame_lookup;
-
 #[implements("FR-1039-AC-19", "FR-940-AC-77")]
 pub(super) fn state_clauses(
     package: &BarePackage<'_>,
     model: &StateModel,
     keys: &fsl_package_base::wire_id::WireGraph,
-    budget: Option<&mut NativeJoinBudget>,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<fsl_package_read::BareStateClauseDeclaration>, PendingPackageForm> {
     let mut preparation = InputPreparation::new(
-        budget,
-        cancel,
+        bounds,
+        storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "model-state-clause-declarations",
@@ -42,12 +39,12 @@ pub(super) fn prepare(
     model: &StateModel,
     world: &BareWorld,
     keys: &fsl_package_base::wire_id::WireGraph,
-    budget: Option<&mut NativeJoinBudget>,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<BareImportedOperationClause>, PendingPackageForm> {
     let mut preparation = InputPreparation::new(
-        budget,
-        cancel,
+        bounds,
+        storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "imported-operation-clauses",
@@ -121,8 +118,9 @@ impl PackageOperationFrame<'_> {
     pub fn evaluate(
         &self,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+        ctx: &crate::context::EvalContext<'_>,
     ) -> Result<crate::value::FrameEvaluation, filament_eval::CallFailure> {
-        crate::value::evaluate_bound_frame(&self.frame, self.operation.effect(), invocation)
+        crate::value::evaluate_bound_frame(&self.frame, self.operation.effect(), invocation, ctx)
     }
 }
 
@@ -137,18 +135,24 @@ impl PackageModelInput<'_> {
         &'a self,
         context: &'a filament_exact::EffectiveId,
         name: &str,
-        preparation: &mut InputPreparation<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<PackageOperationFrame<'a>>, PendingPackageForm> {
         use filament_checked::model::operation::OperationLookup;
 
-        let resolved = frame_lookup::resolve(
-            &self.operations,
-            self.world.types(),
-            &self.model.views,
-            context,
-            name,
-            preparation,
-        )?;
+        let mut preparation = InputPreparation::new(
+            bounds,
+            storage,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "frame-effective-operation",
+            },
+        );
+        let preparation = &mut preparation;
+        let selecting = preparation.copy_effective(context)?;
+        let resolved = self
+            .operations
+            .resolve(self.world.types(), selecting, name, bounds, storage)?;
         let OperationLookup::Declared {
             declaring,
             operation,
@@ -197,14 +201,14 @@ impl PackageModelInput<'_> {
         &self,
         clause: &BareImportedOperationClause,
         observations: &fsl_semantics::model::observation::OperationContractObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut crate::context::EvalContext<'_>,
     ) -> Result<filament_eval::Evaluation, filament_semantic_value::catalog::InternalFault> {
         OperationClause::Package {
             clause,
             world: &self.world,
             clocks: self.clock_declarations.as_ref(),
         }
-        .evaluate(observations, meter)
+        .evaluate(observations, ctx)
     }
 }
 

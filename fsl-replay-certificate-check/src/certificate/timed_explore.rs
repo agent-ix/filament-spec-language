@@ -18,14 +18,15 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Integer, PhysicalStop, Rational, RationalArithmetic, Stop};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem,
 };
-use fsl_eval::simulation::ExplorationLimits;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
+use fsl_eval::simulation::{ExplorationLimits, StateKeyError};
+use fsl_foundation::stop_record::{NotAStop, StopRecord};
 
+use crate::certificate::exact_ops::{copy_integer, growth, order, ratio, rational, whole};
 use crate::certificate::zone::{Zone, ZoneError};
 use crate::timed::model_constants;
 use ix_trace_rs::implements;
@@ -50,8 +51,11 @@ pub(crate) enum Closure {
 /// Why the exploration completed no value.
 #[derive(Debug)]
 pub(crate) enum ExploreStop {
-    /// The original caller cancelled this exploration.
-    Cancelled(CancelCause),
+    /// The route stopped this exploration: its cancel, its deadline or a bound.
+    Stopped(Box<StopRecord>),
+    /// An allocation or capacity failure of the kernel: a stop with no
+    /// bound record, carried unchanged.
+    Physical(Stop),
     /// The timed subject could not decide a step, invariant or urgency.
     Timed,
     /// A state has no canonical key.
@@ -62,15 +66,56 @@ pub(crate) enum ExploreStop {
     Graph,
 }
 
-impl From<ZoneError> for ExploreStop {
-    fn from(_: ZoneError) -> Self {
-        Self::Zone
+/// The stop of a kernel operation: the route's record of a bound stop, a
+/// physical failure unchanged, and a semantic refusal as `otherwise`, which
+/// establishes no value.
+fn kernel(exec: &EvalContext<'_>, stop: Stop, otherwise: ExploreStop) -> ExploreStop {
+    match exec.route().stop_record(stop) {
+        Ok(record) => ExploreStop::Stopped(record),
+        Err(NotAStop(Stop::Semantic(_))) => otherwise,
+        Err(NotAStop(stop)) => ExploreStop::Physical(stop),
     }
 }
 
-impl From<TimedStop> for ExploreStop {
-    fn from(_: TimedStop) -> Self {
-        Self::Timed
+fn zone_stop(exec: &EvalContext<'_>, error: ZoneError) -> ExploreStop {
+    match error {
+        ZoneError::Stopped(stop) => kernel(exec, stop, ExploreStop::Zone),
+        _ => ExploreStop::Zone,
+    }
+}
+
+fn timed_stop(exec: &EvalContext<'_>, error: TimedStop) -> ExploreStop {
+    match error {
+        TimedStop::PredicateStopped(stop) => kernel(exec, stop, ExploreStop::Timed),
+        TimedStop::Expansion(expansion) => match expansion.into_kernel_stop() {
+            Ok(stop) => kernel(exec, stop, ExploreStop::Timed),
+            Err(_) => ExploreStop::Timed,
+        },
+        TimedStop::PredicateAllocation { requested, .. } => {
+            ExploreStop::Physical(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: requested,
+            }))
+        }
+        _ => ExploreStop::Timed,
+    }
+}
+
+fn key_stop(exec: &EvalContext<'_>, error: StateKeyError) -> ExploreStop {
+    match error {
+        StateKeyError::Stopped(stop) => kernel(exec, stop, ExploreStop::StateKey),
+        StateKeyError::Encoding(_) => ExploreStop::StateKey,
+    }
+}
+
+fn model_key_stop(
+    exec: &EvalContext<'_>,
+    error: fsl_eval::simulation::model::ModelKeyError,
+) -> ExploreStop {
+    match error {
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+            kernel(exec, stop, ExploreStop::StateKey)
+        }
+        _ => ExploreStop::StateKey,
     }
 }
 
@@ -80,17 +125,17 @@ pub(crate) fn explore(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
     limits: &ExplorationLimits,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Closure, ExploreStop> {
-    poll(cancel)?;
+    poll(exec)?;
     if timed.is_free_delay() {
         // Every concrete state admits unbounded delay when the concrete
         // model has no time source, clock places, invariants or urgency.
         return Ok(Closure::Divergent);
     }
     match timed.tick_period() {
-        Some(_) => explore_ticks(timed, start, limits, cancel),
-        None => explore_zones(timed, start, limits, cancel),
+        Some(_) => explore_ticks(timed, start, limits, exec),
+        None => explore_zones(timed, start, limits, exec),
     }
 }
 
@@ -111,56 +156,73 @@ impl<K: Ord> Graph<K> {
         }
     }
 
-    /// The node of `key`, and whether it is new; `Err` past `max_states`.
-    fn node(&mut self, key: K, limits: &ExplorationLimits) -> Result<(usize, bool), Closure> {
+    /// The node of `key`, and whether it is new; the inner `Err` past
+    /// `max_states`. A new node is admitted against the route first.
+    fn node(
+        &mut self,
+        key: K,
+        limits: &ExplorationLimits,
+        exec: &EvalContext<'_>,
+    ) -> Result<Result<(usize, bool), Closure>, ExploreStop> {
         if let Some(&node) = self.keys.get(&key) {
-            return Ok((node, false));
+            return Ok(Ok((node, false)));
         }
         let node = self.out.len();
         if node >= limits.max_states {
-            return Err(Closure::Stopped {
+            return Ok(Err(Closure::Stopped {
                 states: true,
                 count: widen(node + 1),
-            });
+            }));
         }
+        growth(&mut self.out, 1, exec).map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
         self.keys.insert(key, node);
         self.out.push(Vec::new());
-        Ok((node, true))
+        Ok(Ok((node, true)))
     }
 
-    /// Record an edge; `Err` past `max_transitions`.
+    /// Record an edge; the inner `Err` past `max_transitions`.
     fn edge(
         &mut self,
         from: usize,
         to: usize,
         advances: bool,
         limits: &ExplorationLimits,
-    ) -> Result<(), Closure> {
+        exec: &EvalContext<'_>,
+    ) -> Result<Result<(), Closure>, ExploreStop> {
         self.transitions += 1;
         if self.transitions > limits.max_transitions {
-            return Err(Closure::Stopped {
+            return Ok(Err(Closure::Stopped {
                 states: false,
                 count: widen(self.transitions),
-            });
+            }));
         }
-        self.out[from].push((to, advances));
-        Ok(())
+        let leaving = self.out.get_mut(from).ok_or(ExploreStop::Graph)?;
+        growth(leaving, 1, exec).map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
+        leaving.push((to, advances));
+        Ok(Ok(()))
     }
 
     /// Whether some cycle passes through an edge along which time advances:
     /// one whose ends lie in one strongly connected component.
     #[implements("FR-237-AC-17")]
-    fn advancing_cycle(&self, cancel: &Cancel) -> Result<bool, ExploreStop> {
-        poll(cancel)?;
+    fn advancing_cycle(&self, exec: &EvalContext<'_>) -> Result<bool, ExploreStop> {
+        poll(exec)?;
+        let grow = |stop| kernel(exec, stop, ExploreStop::Graph);
         let count = self.out.len();
-        let mut edges = vec![Vec::new(); count];
-        let mut reverse = vec![Vec::new(); count];
+        let mut edges: Vec<Vec<usize>> = Vec::new();
+        let mut reverse: Vec<Vec<usize>> = Vec::new();
+        growth(&mut edges, count, exec).map_err(grow)?;
+        growth(&mut reverse, count, exec).map_err(grow)?;
+        edges.resize_with(count, Vec::new);
+        reverse.resize_with(count, Vec::new);
         for (from, leaving) in self.out.iter().enumerate() {
-            poll(cancel)?;
+            poll(exec)?;
             for &(to, _) in leaving {
-                poll(cancel)?;
+                poll(exec)?;
                 let predecessors = reverse.get_mut(to).ok_or(ExploreStop::Graph)?;
+                growth(predecessors, 1, exec).map_err(grow)?;
                 predecessors.push(from);
+                growth(&mut edges[from], 1, exec).map_err(grow)?;
                 edges[from].push(to);
             }
         }
@@ -168,56 +230,55 @@ impl<K: Ord> Graph<K> {
             &edges,
             &reverse,
             None,
-            &mut |_| poll(cancel),
+            &mut |_| poll(exec),
             || ExploreStop::Graph,
         )?;
-        let mut component = vec![usize::MAX; count];
+        let mut component: Vec<usize> = Vec::new();
+        growth(&mut component, count, exec).map_err(grow)?;
+        component.resize(count, usize::MAX);
         for (index, members) in found.iter().enumerate() {
             for &member in members {
-                poll(cancel)?;
-                component[member] = index;
+                poll(exec)?;
+                *component.get_mut(member).ok_or(ExploreStop::Graph)? = index;
             }
         }
         for (from, leaving) in self.out.iter().enumerate() {
-            poll(cancel)?;
+            poll(exec)?;
             for &(to, advances) in leaving {
-                poll(cancel)?;
+                poll(exec)?;
                 if advances && component[from] == component[to] {
                     return Ok(true);
                 }
             }
         }
-        poll(cancel)?;
+        poll(exec)?;
         Ok(false)
     }
 }
 
 #[implements("FR-237-AC-17")]
-fn poll(cancel: &Cancel) -> Result<(), ExploreStop> {
-    if let Some(cause) = cancel.tripped() {
-        return Err(ExploreStop::Cancelled(cause));
-    }
-    if cancel.poll() {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ExploreStop::Cancelled(cause));
-        }
-    }
-    Ok(())
+fn poll(exec: &EvalContext<'_>) -> Result<(), ExploreStop> {
+    exec.poll().map_err(ExploreStop::Stopped)
 }
 
 pub(crate) fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
-fn key_of(timed: &TimedSystem<'_, '_>, state: &ModelSimState) -> Result<Vec<u8>, ExploreStop> {
+fn key_of(
+    timed: &TimedSystem<'_, '_>,
+    state: &ModelSimState,
+    exec: &EvalContext<'_>,
+) -> Result<Vec<u8>, ExploreStop> {
     timed
         .system()
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            exec,
         )
         .map(|(bytes, _)| bytes)
-        .map_err(|_| ExploreStop::StateKey)
+        .map_err(|error| key_stop(exec, error))
 }
 
 /// Under a tick source: explicit timed states.
@@ -226,114 +287,142 @@ fn explore_ticks(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
     limits: &ExplorationLimits,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Closure, ExploreStop> {
-    let identity = |state: &TimedState| {
+    let identity = |state: &TimedState, exec: &EvalContext<'_>| {
         timed
-            .state_key(state)
+            .state_key(state, exec)
             .map(|key| key.as_bytes().to_vec())
-            .map_err(|_| ExploreStop::StateKey)
+            .map_err(|error| model_key_stop(exec, error))
     };
     let mut graph = Graph::new();
-    let mut stack = vec![start.clone()];
-    if let Err(stopped) = graph.node(identity(start)?, limits) {
+    let mut stack = Vec::new();
+    growth(&mut stack, 1, &*exec).map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
+    stack.push(start.clone());
+    if let Err(stopped) = graph.node(identity(start, exec)?, limits, exec)? {
         return Ok(stopped);
     }
     while let Some(state) = stack.pop() {
-        poll(cancel)?;
-        let (from, _) = match graph.node(identity(&state)?, limits) {
+        poll(exec)?;
+        let (from, _) = match graph.node(identity(&state, exec)?, limits, exec)? {
             Ok(found) => found,
             Err(stopped) => return Ok(stopped),
         };
-        let steps = timed.steps(&state)?;
+        let steps = timed
+            .steps(&state, exec)
+            .map_err(|error| timed_stop(exec, error))?;
         if steps.is_empty() {
             // A terminal state's stutter step is a tick (FR-231).
             return Ok(Closure::Divergent);
         }
         for (step, next) in steps {
-            poll(cancel)?;
-            let ticks = timed.tick_of(step.operation()) > zero();
-            let (to, new) = match graph.node(identity(&next)?, limits) {
+            poll(exec)?;
+            let ticks = timed
+                .tick_of(step.operation())
+                .is_some_and(super::exact_ops::is_positive);
+            let (to, new) = match graph.node(identity(&next, exec)?, limits, exec)? {
                 Ok(found) => found,
                 Err(stopped) => return Ok(stopped),
             };
-            if let Err(stopped) = graph.edge(from, to, ticks, limits) {
+            if let Err(stopped) = graph.edge(from, to, ticks, limits, exec)? {
                 return Ok(stopped);
             }
             if new {
+                growth(&mut stack, 1, &*exec)
+                    .map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
                 stack.push(next);
             }
         }
     }
-    Ok(if graph.advancing_cycle(cancel)? {
+    Ok(if graph.advancing_cycle(exec)? {
         Closure::Divergent
     } else {
         Closure::Locked
     })
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(filament_exact::Integer::zero())
-}
-
 /// The scale of a dense exploration: one factor that makes every constant
 /// of the model and every clock value of `start` an integer, and each
 /// clock's largest scaled constant.
 struct Scale {
-    factor: BigInt,
+    factor: Integer,
     /// One per clock place, then `z`'s.
     max: Vec<Option<Integer>>,
 }
 
 impl Scale {
     #[implements("FR-237-AC-4")]
-    fn of(timed: &TimedSystem<'_, '_>, start: &TimedState) -> Self {
+    fn of(
+        timed: &TimedSystem<'_, '_>,
+        start: &TimedState,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
         let constants = model_constants(timed);
-        let factor = constants
-            .iter()
-            .copied()
-            .chain(start.clocks().values())
-            .fold(BigInt::from(1), |factor, value| {
-                factor.lcm(value.denominator().as_big())
+        // lcm(f, d) = f * den(f / d): the reduced denominator of f / d is
+        // d / gcd(f, d).
+        let mut factor = Integer::one();
+        for value in constants.iter().copied().chain(start.clocks().values()) {
+            exec.bounds().poll()?;
+            let step = ratio(&factor, value.denominator(), exec)?;
+            factor = super::exact_ops::integer(
+                filament_exact::IntegerArithmetic::Multiply(&factor, step.denominator()),
+                exec,
+            )?;
+        }
+        let mut scaled_max: Option<Integer> = None;
+        for value in constants.iter().copied().chain(start.clocks().values()) {
+            let candidate = scaled(value, &factor, exec)?;
+            scaled_max = Some(match scaled_max {
+                Some(held)
+                    if order(&whole(&held, exec)?, &whole(&candidate, exec)?, exec)?.is_ge() =>
+                {
+                    held
+                }
+                _ => candidate,
             });
-        let scaled_max = constants
-            .iter()
-            .copied()
-            .chain(start.clocks().values())
-            .map(|value| scaled(value, &factor))
-            .max()
-            .unwrap_or_else(Integer::zero);
-        let mut max = vec![Some(scaled_max); timed.places().len()];
+        }
+        let scaled_max = scaled_max.unwrap_or_else(Integer::zero);
+        let mut max = Vec::new();
+        growth(&mut max, timed.places().len() + 1, exec)?;
+        for _ in timed.places() {
+            max.push(Some(copy_integer(&scaled_max, exec)?));
+        }
         // `z` is compared with 1 only.
-        max.push(Some(Integer::from_big(factor.clone())));
-        Self { factor, max }
+        max.push(Some(copy_integer(&factor, exec)?));
+        Ok(Self { factor, max })
     }
 }
 
 /// `value` in units of `1 / factor`, which `factor` makes exact.
-fn scaled(value: &Rational, factor: &BigInt) -> Integer {
-    Integer::from_big(value.numerator().as_big() * factor / value.denominator().as_big())
+fn scaled(value: &Rational, factor: &Integer, exec: &EvalContext<'_>) -> Result<Integer, Stop> {
+    let product = rational(
+        RationalArithmetic::Multiply(value, &whole(factor, exec)?),
+        exec,
+    )?;
+    copy_integer(product.numerator(), exec)
 }
 
 /// Intersect `zone` with `constraints`, place `p` the zone's clock `p + 1`.
 fn constrain(
     zone: &mut Zone,
     constraints: &[PlaceConstraint],
-    factor: &BigInt,
+    factor: &Integer,
+    exec: &EvalContext<'_>,
 ) -> Result<(), ZoneError> {
     for constraint in constraints {
         let clock = constraint.place() + 1;
-        let bound = scaled(constraint.bound(), factor);
-        let below = bound.neg();
+        let bound = scaled(constraint.bound(), factor, exec)?;
+        let below =
+            super::exact_ops::integer(filament_exact::IntegerArithmetic::Negate(&bound), exec)?;
         match constraint.op() {
-            ClockOp::Less => zone.constrain(clock, 0, &bound, true)?,
-            ClockOp::LessOrEqual => zone.constrain(clock, 0, &bound, false)?,
+            ClockOp::Less => zone.constrain(clock, 0, &bound, true, exec)?,
+            ClockOp::LessOrEqual => zone.constrain(clock, 0, &bound, false, exec)?,
             ClockOp::Equal => {
-                zone.constrain(clock, 0, &bound, false)?;
-                zone.constrain(0, clock, &below, false)?;
+                zone.constrain(clock, 0, &bound, false, exec)?;
+                zone.constrain(0, clock, &below, false, exec)?;
             }
-            ClockOp::GreaterOrEqual => zone.constrain(0, clock, &below, false)?,
-            ClockOp::Greater => zone.constrain(0, clock, &below, true)?,
+            ClockOp::GreaterOrEqual => zone.constrain(0, clock, &below, false, exec)?,
+            ClockOp::Greater => zone.constrain(0, clock, &below, true, exec)?,
         }
     }
     Ok(())
@@ -345,98 +434,152 @@ fn explore_zones(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
     limits: &ExplorationLimits,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Closure, ExploreStop> {
-    let scale = Scale::of(timed, start);
+    let scale =
+        Scale::of(timed, start, exec).map_err(|stop| kernel(exec, stop, ExploreStop::Zone))?;
     let factor = &scale.factor;
     let z = timed.places().len() + 1;
     // Let time pass at `state` within its invariants, then extrapolate.
-    let settle = |state: &ModelSimState, zone: &mut Zone| -> Result<(), ExploreStop> {
-        let invariants = timed.invariants(state)?;
-        constrain(zone, &invariants, factor)?;
-        if !timed.is_urgent(state)? {
+    let settle = |state: &ModelSimState,
+                  zone: &mut Zone,
+                  exec: &mut EvalContext<'_>|
+     -> Result<(), ExploreStop> {
+        let invariants = timed
+            .invariants(state, exec)
+            .map_err(|error| timed_stop(exec, error))?;
+        constrain(zone, &invariants, factor, exec).map_err(|error| zone_stop(exec, error))?;
+        if !timed
+            .is_urgent(state, exec)
+            .map_err(|error| timed_stop(exec, error))?
+        {
             zone.up();
-            constrain(zone, &invariants, factor)?;
+            constrain(zone, &invariants, factor, exec).map_err(|error| zone_stop(exec, error))?;
         }
-        zone.extrapolate(&scale.max)?;
+        zone.extrapolate(&scale.max, &*exec)
+            .map_err(|error| zone_stop(exec, error))?;
         Ok(())
     };
     // The point zone of `start`'s clocks, `z` at 0.
-    let mut zone = Zone::zero(z + 1);
+    let mut zone = Zone::zero(z + 1, &*exec).map_err(|error| zone_stop(exec, error))?;
     for (place, value) in start.clocks().values().iter().enumerate() {
-        zone.reset(place + 1, &scaled(value, factor))?;
+        let value =
+            scaled(value, factor, exec).map_err(|stop| kernel(exec, stop, ExploreStop::Zone))?;
+        zone.reset(place + 1, &value, &*exec)
+            .map_err(|error| zone_stop(exec, error))?;
     }
-    settle(start.discrete(), &mut zone)?;
+    settle(start.discrete(), &mut zone, exec)?;
     let mut graph: Graph<(Vec<u8>, Zone)> = Graph::new();
     let mut nodes: Vec<(ModelSimState, Zone)> = Vec::new();
-    match graph.node((key_of(timed, start.discrete())?, zone.clone()), limits) {
-        Ok(_) => nodes.push((start.discrete().clone(), zone)),
+    let keyed = zone.copy(&*exec).map_err(|error| zone_stop(exec, error))?;
+    match graph.node(
+        (key_of(timed, start.discrete(), exec)?, keyed),
+        limits,
+        exec,
+    )? {
+        Ok(_) => {
+            growth(&mut nodes, 1, &*exec).map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
+            nodes.push((start.discrete().clone(), zone));
+        }
         Err(stopped) => return Ok(stopped),
     }
     let mut next = 0;
-    while let Some((state, zone)) = nodes.get(next).cloned() {
-        poll(cancel)?;
+    while let Some((state, zone)) = nodes.get(next) {
+        poll(exec)?;
+        let state = state.clone();
+        let zone = zone.copy(&*exec).map_err(|error| zone_stop(exec, error))?;
         let from = next;
         next += 1;
-        if timed.is_quiescent(&state)? {
+        if timed
+            .is_quiescent(&state, exec)
+            .map_err(|error| timed_stop(exec, error))?
+        {
             return Ok(Closure::Divergent);
         }
         let mut targets: Vec<(ModelSimState, Zone, bool)> = Vec::new();
-        for step in timed.guarded_steps(&state)? {
-            poll(cancel)?;
-            let target = timed.invariants(step.post())?;
+        let steps = timed
+            .guarded_steps(&state, exec)
+            .map_err(|error| timed_stop(exec, error))?;
+        for step in steps {
+            poll(exec)?;
+            let target = timed
+                .invariants(step.post(), exec)
+                .map_err(|error| timed_stop(exec, error))?;
             for part in step.parts() {
-                poll(cancel)?;
-                let mut after = zone.clone();
-                constrain(&mut after, part, factor)?;
+                poll(exec)?;
+                let mut after = zone.copy(&*exec).map_err(|error| zone_stop(exec, error))?;
+                constrain(&mut after, part, factor, exec)
+                    .map_err(|error| zone_stop(exec, error))?;
                 if after.is_empty() {
                     continue;
                 }
-                let carries: Vec<_> = step
-                    .carries()
-                    .iter()
-                    .map(|(target, source)| (target + 1, source + 1))
-                    .collect();
-                let resets: Vec<_> = step
-                    .resets()
-                    .iter()
-                    .map(|(place, value)| (place + 1, scaled(value, factor)))
-                    .collect();
-                after.assign_clocks(&carries, &resets)?;
-                constrain(&mut after, &target, factor)?;
+                let mut carries = Vec::new();
+                growth(&mut carries, step.carries().len(), &*exec)
+                    .map_err(|stop| kernel(exec, stop, ExploreStop::Zone))?;
+                for (target, source) in step.carries() {
+                    carries.push((target + 1, source + 1));
+                }
+                let mut resets = Vec::new();
+                growth(&mut resets, step.resets().len(), &*exec)
+                    .map_err(|stop| kernel(exec, stop, ExploreStop::Zone))?;
+                for (place, value) in step.resets() {
+                    let value = scaled(value, factor, exec)
+                        .map_err(|stop| kernel(exec, stop, ExploreStop::Zone))?;
+                    resets.push((place + 1, value));
+                }
+                after
+                    .assign_clocks(&carries, &resets, &*exec)
+                    .map_err(|error| zone_stop(exec, error))?;
+                constrain(&mut after, &target, factor, exec)
+                    .map_err(|error| zone_stop(exec, error))?;
                 if after.is_empty() {
                     continue;
                 }
-                settle(step.post(), &mut after)?;
+                settle(step.post(), &mut after, exec)?;
+                growth(&mut targets, 1, &*exec)
+                    .map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
                 targets.push((step.post().clone(), after, false));
             }
         }
         // The silent step that resets `z` once a unit of time has passed.
-        let mut reset = zone.clone();
-        reset.constrain(0, z, &Integer::from_big(-factor.clone()), false)?;
+        let mut reset = zone.copy(&*exec).map_err(|error| zone_stop(exec, error))?;
+        let unit =
+            super::exact_ops::integer(filament_exact::IntegerArithmetic::Negate(factor), &*exec)
+                .map_err(|stop| kernel(exec, stop, ExploreStop::Zone))?;
+        reset
+            .constrain(0, z, &unit, false, &*exec)
+            .map_err(|error| zone_stop(exec, error))?;
         if !reset.is_empty() {
-            reset.reset(z, &Integer::zero())?;
-            settle(&state, &mut reset)?;
+            reset
+                .reset(z, &Integer::zero(), &*exec)
+                .map_err(|error| zone_stop(exec, error))?;
+            settle(&state, &mut reset, exec)?;
+            growth(&mut targets, 1, &*exec)
+                .map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
             targets.push((state.clone(), reset, true));
         }
         for (target, after, advances) in targets {
-            poll(cancel)?;
+            poll(exec)?;
             if after.is_empty() {
                 continue;
             }
-            let (to, new) = match graph.node((key_of(timed, &target)?, after.clone()), limits) {
-                Ok(found) => found,
-                Err(stopped) => return Ok(stopped),
-            };
-            if let Err(stopped) = graph.edge(from, to, advances, limits) {
+            let keyed = after.copy(&*exec).map_err(|error| zone_stop(exec, error))?;
+            let (to, new) =
+                match graph.node((key_of(timed, &target, exec)?, keyed), limits, exec)? {
+                    Ok(found) => found,
+                    Err(stopped) => return Ok(stopped),
+                };
+            if let Err(stopped) = graph.edge(from, to, advances, limits, exec)? {
                 return Ok(stopped);
             }
             if new {
+                growth(&mut nodes, 1, &*exec)
+                    .map_err(|stop| kernel(exec, stop, ExploreStop::Graph))?;
                 nodes.push((target, after));
             }
         }
     }
-    Ok(if graph.advancing_cycle(cancel)? {
+    Ok(if graph.advancing_cycle(exec)? {
         Closure::Divergent
     } else {
         Closure::Locked
@@ -450,7 +593,10 @@ mod cancellation_tests {
 
     use ix_trace_rs::trace;
 
-    use super::{Cancel, CancelCause, ExploreStop, Graph};
+    use super::{ExploreStop, Graph};
+    use crate::exec_fixture::Root;
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_foundation::stop_record::StopCause;
 
     #[test]
     #[trace("FR-237-AC-17")]
@@ -463,9 +609,11 @@ mod cancellation_tests {
                 CancelCause::Deadline => CancelCause::Requested,
             };
             cancel.cancel(other);
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
             let graph: Graph<usize> = Graph::new();
             assert!(
-                matches!(graph.advancing_cycle(&cancel), Err(ExploreStop::Cancelled(found)) if found == cause)
+                matches!(graph.advancing_cycle(&exec), Err(ExploreStop::Stopped(found)) if found.cause == StopCause::from(cause))
             );
             assert_eq!(cancel.tripped(), Some(cause));
         }
@@ -488,10 +636,12 @@ mod cancellation_tests {
                 }
             });
             original.set(cancel.clone()).expect("one original handle");
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
             let mut graph: Graph<usize> = Graph::new();
             graph.out.push(vec![(0, true)]);
             assert!(
-                matches!(graph.advancing_cycle(&cancel), Err(ExploreStop::Cancelled(found)) if found == cause)
+                matches!(graph.advancing_cycle(&exec), Err(ExploreStop::Stopped(found)) if found.cause == StopCause::from(cause))
             );
             assert_eq!(cancel.tripped(), Some(cause));
             assert_eq!(calls.load(Ordering::SeqCst), 4);

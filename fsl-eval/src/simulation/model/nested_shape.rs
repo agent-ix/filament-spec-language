@@ -22,7 +22,9 @@ pub(super) fn register(
     model: &StateModel,
     fields: &mut BTreeMap<DeclarationKey, Arc<Vec<StateField>>>,
     counts: &mut Vec<ClockCount>,
-) -> Vec<Rows> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<Rows>, filament_exact::Stop> {
     use ClockPlaceStep::{Field, Slot};
     let mut rows = Vec::new();
     for clock in input.timed_models.iter().flat_map(|model| model.clocks()) {
@@ -39,21 +41,30 @@ pub(super) fn register(
         let extent = (*outer)
             .max()
             .and_then(|max| CardinalityBound::new((*outer).min(), max).ok());
-        let length = (*inner)
-            .max()
-            .and_then(|max| {
-                IntegerInterval::new(Integer::from((*inner).min()), Integer::from(max)).ok()
-            })
-            .map_or(ValueType::Integer, ValueType::Int);
-        let value_type = ValueType::collection(CollectionType::new(
-            CollectionKind::Sequence,
-            length,
-            extent,
-        ));
+        let length = match (*inner).max() {
+            Some(max) if (*inner).min() <= max => ValueType::Int(IntegerInterval::construct(
+                Integer::from((*inner).min()),
+                Integer::from(max),
+                bounds,
+                storage,
+            )?),
+            _ => ValueType::Integer,
+        };
+        let value_type = ValueType::collection(
+            CollectionType::new(CollectionKind::Sequence, length, extent),
+            bounds,
+            storage,
+        )?;
         for (owner, declared) in fields.iter() {
             let conforms = model
                 .type_identity(owner)
-                .is_some_and(|identity| input.types.conforms(identity, clock.owner().clone()));
+                .map(|identity| {
+                    input
+                        .types
+                        .conforms(&identity, clock.owner(), bounds, storage)
+                })
+                .transpose()?
+                .unwrap_or(false);
             if !conforms
                 || declared.iter().any(|f| f.key == *clock.field())
                 || counts
@@ -67,7 +78,11 @@ pub(super) fn register(
                 StateField {
                     key: clock.field().clone(),
                     name: name.clone(),
-                    value_type: value_type.clone(),
+                    value_type: filament_exact::StorageBox::admitted(
+                        value_type.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
                     optional: false,
                 },
                 (*outer).min(),
@@ -85,5 +100,5 @@ pub(super) fn register(
             Arc::make_mut(declared).push(field.clone());
         }
     }
-    rows
+    Ok(rows)
 }

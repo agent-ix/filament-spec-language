@@ -3,19 +3,21 @@
 
 use std::collections::BTreeMap;
 
+use crate::context::EvalContext;
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::Meter;
+use filament_exact::{Bounds, Stop, StorageBudget, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 /// The admitted identity and ordered execution facts of an HP-1 model claim.
 ///
 /// This value retains no source expression, checked body or source arena.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ModelRelationDescriptor {
     occurrence: OccurrenceKey,
     name: String,
@@ -23,7 +25,7 @@ pub struct ModelRelationDescriptor {
     execution_aliases: Vec<String>,
     aliases: Vec<String>,
     identities: BTreeMap<String, String>,
-    parameters: Vec<(String, filament_exact::ValueType)>,
+    parameters: Vec<(String, ValueType)>,
 }
 
 struct RelationDescriptorParts {
@@ -33,7 +35,7 @@ struct RelationDescriptorParts {
     execution_aliases: Vec<String>,
     aliases: Vec<String>,
     identities: BTreeMap<String, String>,
-    parameters: Vec<(String, filament_exact::ValueType)>,
+    parameters: Vec<(String, ValueType)>,
 }
 
 impl ModelRelationDescriptor {
@@ -53,12 +55,20 @@ impl ModelRelationDescriptor {
     ///
     /// # Errors
     ///
-    /// Refuses a relation not owned by the package or an unselected alias.
+    /// Refuses a relation not owned by the package or an unselected alias; a
+    /// stop while copying its parameters is returned.
     pub fn of_source(
         package: &CheckedPackage,
         relation: &CheckedModelRelation,
-    ) -> Result<Self, InternalFault> {
-        let fault = || InternalFault::new("S6a", "relation-descriptor-owned-by-package");
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, AdmissionFailure> {
+        let fault = || {
+            AdmissionFailure::Fault(InternalFault::new(
+                "S6a",
+                "relation-descriptor-owned-by-package",
+            ))
+        };
         let selected = package
             .checked()
             .step_relations()
@@ -71,7 +81,7 @@ impl ModelRelationDescriptor {
         if selected.executions() != relation.executions()
             || selected.execution_aliases() != relation.execution_aliases()
             || selected.aliases() != relation.aliases()
-            || selected.body() != relation.body()
+            || !selected.body().identity().ptr_eq(relation.body().identity())
         {
             return Err(fault());
         }
@@ -97,7 +107,7 @@ impl ModelRelationDescriptor {
             execution_aliases: selected.execution_aliases().to_vec(),
             aliases: selected.aliases().to_vec(),
             identities,
-            parameters: selected.parameters().to_vec(),
+            parameters: copy_parameters(selected.parameters(), bounds, storage)?,
         }))
     }
 
@@ -105,13 +115,16 @@ impl ModelRelationDescriptor {
     ///
     /// # Errors
     ///
-    /// The emission's order evidence or execution bindings differ from S3.
+    /// The emission's order evidence or execution bindings differ from S3; a
+    /// stop is returned.
     pub fn of_source_form(
         package: &CheckedPackage,
         relation: &CheckedModelRelation,
         form: &fsl_package_read::model_relation_form::PackageModelRelationForm,
-    ) -> Result<Self, InternalFault> {
-        let selected = Self::of_source(package, relation)?;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, AdmissionFailure> {
+        let selected = Self::of_source(package, relation, bounds, storage)?;
         let aliases: Vec<_> = form
             .subjects()
             .iter()
@@ -141,10 +154,10 @@ impl ModelRelationDescriptor {
                 .map(|execution| execution.alias.as_ref())
                 .eq(selected.execution_aliases.iter().map(String::as_str))
         {
-            return Err(InternalFault::new(
+            return Err(AdmissionFailure::Fault(InternalFault::new(
                 "S6a",
                 "relation-source-form-matches-emission",
-            ));
+            )));
         }
         Ok(selected)
     }
@@ -157,8 +170,15 @@ impl ModelRelationDescriptor {
     pub fn of_package(
         package: &fsl_package_read::BarePackage<'_>,
         form: &fsl_package_read::model_relation_form::PackageModelRelationForm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, fsl_package_read::BareSelectionFailure> {
-        let projected = package.project_model_relation(form)?;
+        let projected = package.project_model_relation(form, bounds, storage)?;
+        let parameters = copy_parameters(projected.parameters(), bounds, storage).map_err(|stop| {
+            fsl_package_read::BareSelectionFailure::Slot(
+                fsl_package_read::SlotSelectionFailure::Stopped(stop),
+            )
+        })?;
         Ok(Self::from_parts(RelationDescriptorParts {
             occurrence: form.occurrence().clone(),
             name: form.name().to_owned(),
@@ -179,12 +199,12 @@ impl ModelRelationDescriptor {
                 .iter()
                 .map(|subject| (subject.alias.clone(), subject.identity.clone()))
                 .collect(),
-            parameters: projected.parameters().to_vec(),
+            parameters,
         }))
     }
 
     /// Receiver, result and argument types in execution-slot order.
-    pub fn parameters(&self) -> &[(String, filament_exact::ValueType)] {
+    pub fn parameters(&self) -> &[(String, ValueType)] {
         &self.parameters
     }
 
@@ -229,6 +249,18 @@ impl ModelRelationDescriptor {
     }
 }
 
+/// A bounded copy of execution-slot parameter types.
+fn copy_parameters(
+    parameters: &[(String, ValueType)],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(String, ValueType)>, Stop> {
+    parameters
+        .iter()
+        .map(|(name, value_type)| Ok((name.clone(), value_type.checked_copy(bounds, storage)?)))
+        .collect()
+}
+
 /// One execution-ordered labelled tuple and its pre/post observations.
 pub struct ModelRelationTuple<'a> {
     /// The operation, receiver and arguments of each execution.
@@ -245,7 +277,7 @@ pub(crate) fn evaluate_source(
     package: &CheckedPackage,
     relation: &ModelRelationDescriptor,
     tuple: ModelRelationTuple<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<crate::value::ModelRelationEvaluation, InternalFault> {
     crate::value::evaluate_model_relation_transitions(
         package,
@@ -254,6 +286,6 @@ pub(crate) fn evaluate_source(
         tuple.results,
         tuple.pre,
         tuple.post,
-        meter,
+        ctx,
     )
 }

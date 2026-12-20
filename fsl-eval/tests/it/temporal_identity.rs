@@ -8,14 +8,12 @@
 //! compared are the ones the call returns, not ones a test builds.
 
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::{Meter, ScalarLimits};
 use fsl_eval::temporal::evidence::{
     evaluate_temporal_evidence, CaptureFact, EvaluatedEvidence, Evicted, EvidenceCounter,
     EvidenceRequest, Payload, Receipt, Relation, TemporalEvidenceLimits,
 };
 use fsl_eval::temporal::{ClockCover, OrderKey, ProgressLedger, Valuation};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -181,7 +179,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
         )
         .expect_err("a differing binding is an admission error, never a result");
         assert_eq!(mismatched_dimension(failure), dimension);
-        assert!(meter.admitted_charges().is_empty(), "{dimension}");
     }
 
     // A timestamp unit that differs, and a fixed-sample epoch and unit that
@@ -200,7 +197,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("another timestamp unit");
     assert_eq!(mismatched_dimension(failure), "TimestampUnit");
-    assert!(meter.admitted_charges().is_empty());
 
     let mut asked = origin_request(&fixed);
     asked.binding.parameters =
@@ -214,7 +210,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("epoch and unit differ");
     assert_eq!(mismatched_dimension(failure), "Epoch");
-    assert!(meter.admitted_charges().is_empty());
 
     let event = event_env("on origin", BODY);
     let mut asked = origin_request(&event);
@@ -231,7 +226,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("another sequence authority");
     assert_eq!(mismatched_dimension(failure), "SequenceAuthority");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-522-AC-15 and AC-16: evaluating one request of each of the three
@@ -362,22 +356,6 @@ fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_res
             identity_of(&base_env, &one),
         ));
     }
-    // The meter's work-unit ceiling.
-    let metered = |work_units: u64| {
-        let mut meter = Meter::new(ScalarLimits {
-            work_units,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let result = evaluate_temporal_evidence(
-            &crate::temporal_activation::producer(),
-            &base_env.subject(&[]),
-            &base,
-            &mut meter,
-        )
-        .expect("a result");
-        result.result().result_identity.as_bytes().to_vec()
-    };
-    variants.push(("meter ceiling".to_owned(), metered(1_000_000)));
 
     for (name, identity) in &variants {
         assert_ne!(identity, &reference, "{name}");

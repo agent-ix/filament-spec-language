@@ -471,6 +471,7 @@ fn snapshot_with_invocation(
 
 /// What to run.
 struct Run {
+    input: String,
     unit: String,
     model: Option<String>,
     snapshots: DocumentProvision,
@@ -480,11 +481,23 @@ struct Run {
 }
 
 fn run(run: Run) -> Result<Observed, String> {
+    let started = std::time::Instant::now();
+    let input = run.input;
+    let input_bytes = run.unit.len();
     let packages = match &run.model {
         Some(model) => fsl_model_intake::package_input([model.as_bytes()])
             .map_err(|refusal| format!("the model package: {refusal:?}"))?,
         None => ModelPackageInput::new(),
     };
+    let mut accounting = default_accounting(run.work);
+    accounting.integer_bits = 1 << 30;
+    accounting.decimal_digits = 1 << 30;
+    accounting.scale_expansion = 1 << 30;
+    accounting.text_input_bytes = 1 << 30;
+    accounting.text_scalars = 1 << 30;
+    accounting.normalized_scalars = 1 << 30;
+    accounting.unit_edges = 1 << 30;
+    accounting.value_occurrences = 1 << 30;
     let request = ClauseRunRequest {
         clocks: Default::default(),
         package_name: "state-core".to_owned(),
@@ -500,9 +513,46 @@ fn run(run: Run) -> Result<Observed, String> {
         selection: run.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(run.work),
+        accounting,
     };
     let report = spine::run_clause(request).map_err(|error| format!("{error:?}"))?;
+    let elapsed_ns = started.elapsed().as_nanos();
+    let consumed = &report.usage.evaluation_consumed;
+    let kinds = [
+        filament_exact::LimitKind::IntegerBits,
+        filament_exact::LimitKind::DecimalDigits,
+        filament_exact::LimitKind::ScaleExpansion,
+        filament_exact::LimitKind::TextInputBytes,
+        filament_exact::LimitKind::TextScalars,
+        filament_exact::LimitKind::NormalizedScalars,
+        filament_exact::LimitKind::UnitEdges,
+        filament_exact::LimitKind::ValueOccurrences,
+    ];
+    let mut peaks = [None; 8];
+    for (kind, value) in consumed {
+        if let Some(index) = kinds.iter().position(|measured| *measured == *kind) {
+            assert!(peaks[index].is_none(), "duplicate Meter kind {kind:?}");
+            peaks[index] = Some(*value);
+        }
+    }
+    let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peaks;
+    let measurement = |value: Option<u64>| {
+        value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
+    };
+    println!(
+        "QSL4938 route=state_core_conformance input={input:?} classification={:?} accounting_size_cap={} work_cap={} input_bytes={input_bytes} timing_scope=clause_route_root integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
+        observe(&report.disposition),
+        1 << 30,
+        run.work,
+        measurement(integer_bits),
+        measurement(decimal_digits),
+        measurement(scale_expansion),
+        measurement(text_input_bytes),
+        measurement(text_scalars),
+        measurement(normalized_scalars),
+        measurement(unit_edges),
+        measurement(value_occurrences),
+    );
     Ok(observe(&report.disposition))
 }
 
@@ -546,7 +596,7 @@ fn state_unit(case: &Value) -> Result<(String, &'static str), String> {
     Ok((unit, clause))
 }
 
-fn run_state(case: &Value) -> Result<Settled, String> {
+fn run_state(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let (unit, clause) = state_unit(case)?;
     let identity = label("agent-ix", &format!("ix://example/config/snapshot/{id}"));
@@ -582,6 +632,7 @@ fn run_state(case: &Value) -> Result<Settled, String> {
         Some(other) => return Ok(Settled::Unsupported(format!("{id}: primitive {other}"))),
     };
     let actual = run(Run {
+        input: input.to_owned(),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::from([(identity, bytes)]),
@@ -599,7 +650,7 @@ fn artifact(reference: &Value) -> DocumentRef {
     )
 }
 
-fn run_invocation(case: &Value) -> Result<Settled, String> {
+fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let path = case["input"]["path"]
         .as_str()
@@ -671,6 +722,7 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
         .as_str()
         .unwrap_or("VersionUnchanged");
     let actual = run(Run {
+        input: input.to_owned(),
         unit: modern(&text("version-update.native")?),
         model: Some(model(&changed, !deleted.is_empty())?),
         snapshots,
@@ -738,7 +790,7 @@ fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     }
 }
 
-fn run_boundary(case: &Value) -> Result<Settled, String> {
+fn run_boundary(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let wanted = boundary_wanted(
         case["expectedDiagnostic"]
@@ -795,7 +847,9 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
                 "{id}: the fixture dereferences a removed object in the post snapshot of a future operation; a dangling parent in a current snapshot is a different input"
             )))
         }
-        "wrong-invocation" | "exhausted-evaluation" => return run_future_input(id, &wanted),
+        "wrong-invocation" | "exhausted-evaluation" => {
+            return run_future_input(id, &wanted, input)
+        }
         "unavailable-observation" => {
             return Ok(Settled::Unsupported(format!(
                 "{id}: the snapshot wire has no unavailable field value; only a whole missing document is unavailable"
@@ -813,7 +867,7 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
 
 /// The boundary cases over inputs the file calls future: each is the
 /// state or invocation case that carries the same defect.
-fn run_future_input(id: &str, wanted: &Observed) -> Result<Settled, String> {
+fn run_future_input(id: &str, wanted: &Observed, input: &str) -> Result<Settled, String> {
     let (unit, clause) = state_unit(&Value::Null)?;
     let identity = label("agent-ix", &format!("ix://example/config/snapshot/{id}"));
     let objects = |complete: bool, parent: Value| {
@@ -831,6 +885,7 @@ fn run_future_input(id: &str, wanted: &Observed) -> Result<Settled, String> {
         }
     };
     let actual = run(Run {
+        input: input.to_owned(),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
@@ -998,7 +1053,7 @@ fn g14_typing_snapshot(state: &Value, identity: &DocumentRef) -> Vec<u8> {
 /// The request the fixture's post-anchor cases describe, using FSL's
 /// invocation and snapshot documents rather than testing the JSON fixture as
 /// if it were itself an FSL input.
-fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, String> {
+fn run_typing_invocation(case: &Value, expression: &str, input: &str) -> Result<Observed, String> {
     let id = id_of(case)?;
     let hypotheses = case["hypotheses"]
         .as_object()
@@ -1104,6 +1159,7 @@ fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, Str
     let may_delete = deleted_self && hypotheses["framePermitsDeletion"] == true
         || id == "same-pre-value-guard" && !deleted.is_empty();
     run(Run {
+        input: input.to_owned(),
         unit,
         // The packet's invocation hypotheses permit `parent` to change
         // between these observations. The ConfigVersion example's default
@@ -1120,7 +1176,7 @@ fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, Str
 /// Exercise cancellation through the public clause-run adapter that carries
 /// the caller's cancellation handle. The proposed fixture explicitly cancels
 /// before its expression begins.
-fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, String> {
+fn run_cancelled_typing(_case: &Value, expression: &str, input: &str) -> Result<Observed, String> {
     let unit = format!(
         "{}\nfunction Case using v(): Boolean pure {{ {expression} }}\n",
         modern(&text("parent-order.native")?)
@@ -1152,6 +1208,7 @@ fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, Str
         cancel,
     };
     run(Run {
+        input: input.to_owned(),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::new(),
@@ -1194,7 +1251,7 @@ fn is_g14_typing_case(id: &str) -> bool {
 /// `versionNumber` and `parent`. The judgment is the compile result; an
 /// accepted case is then evaluated over a snapshot of its stated
 /// hypotheses.
-fn run_typing(case: &Value) -> Result<Settled, String> {
+fn run_typing(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let expression = case["expression"]
         .as_str()
@@ -1219,7 +1276,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         _ => {}
     }
     if case["anchor"] == "post" {
-        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"))?;
+        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"), input)?;
         if id == "deleted-post-self"
             && actual == Observed::Refused("invalid_runtime_input".to_owned())
         {
@@ -1235,7 +1292,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
     let g14 = is_g14_typing_case(id);
     let hypotheses = case["hypotheses"].as_object().ok_or("hypotheses")?;
     if hypotheses.get("cancelledBeforeExpression") == Some(&Value::Bool(true)) {
-        let actual = run_cancelled_typing(case, expression)?;
+        let actual = run_cancelled_typing(case, expression, input)?;
         return Ok(compare(&typing_expected(case)?, &actual));
     }
     if hypotheses
@@ -1319,6 +1376,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         WORK
     };
     let actual = run(Run {
+        input: input.to_owned(),
         unit,
         model: Some(package),
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),
@@ -1380,14 +1438,14 @@ fn typing_expected(case: &Value) -> Result<Observed, String> {
     }
 }
 
-fn run_reference(case: &Value) -> Result<Settled, String> {
+fn run_reference(case: &Value, _input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     Ok(Settled::Unsupported(format!(
         "{id}: FSL has no reader that computes a semantic reference from an artifact reference"
     )))
 }
 
-type Runner = fn(&Value) -> Result<Settled, String>;
+type Runner = fn(&Value, &str) -> Result<Settled, String>;
 
 fn runner_for(file: &str) -> Runner {
     match file {
@@ -1407,7 +1465,8 @@ fn run_all(files: &[File]) -> Vec<(String, Settled)> {
         let run = runner_for(file.name);
         for case in &file.cases {
             let id = id_of(case).unwrap_or("?");
-            let settled = run(case).unwrap_or_else(Settled::Error);
+            let input = format!("{}/{id}", file.name);
+            let settled = run(case, &input).unwrap_or_else(Settled::Error);
             results.push((format!("{}/{id}", file.name), settled));
         }
     }
@@ -1562,7 +1621,8 @@ fn unreachable_unknown_name_is_still_refused_as_ill_typed() {
         .expect("the pinned fixture contains unreachable-unknown-name");
     assert_eq!(case["expected"]["diagnostic"], "ill_typed");
     assert_eq!(
-        run_typing(case).expect("the unreachable-name case runs"),
+        run_typing(case, "typing/unreachable-unknown-name")
+            .expect("the unreachable-name case runs"),
         Settled::Matched,
         "FSL agrees with the pinned standard's expected refusal"
     );
@@ -1622,7 +1682,8 @@ fn model_expectation_mutations_are_not_misreported_as_fsl_diagnostics() {
             .unwrap_or_else(|| panic!("the pinned fixture contains {id}"));
         assert_eq!(case["expectedDiagnostic"], diagnostic);
         assert_eq!(
-            run_boundary(case).expect("the model-mutation case is classified"),
+            run_boundary(case, &format!("boundary/{id}"))
+                .expect("the model-mutation case is classified"),
             Settled::Unsupported(format!(
                 "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
             )),
@@ -1644,7 +1705,8 @@ fn unbounded_integer_model_expectation_is_not_a_state_core_input() {
         .expect("the pinned fixture contains unbounded-integer");
     assert_eq!(case["expectedDiagnostic"], "unbounded_domain");
     assert_eq!(
-        run_boundary(case).expect("the unbounded-integer case is classified"),
+        run_boundary(case, "boundary/unbounded-integer")
+            .expect("the unbounded-integer case is classified"),
         Settled::Unsupported(
             "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain".to_owned()
         )
@@ -1664,7 +1726,7 @@ fn duplicate_object_uses_the_standard_refusal_code() {
         .expect("the pinned fixture contains duplicate-object");
     assert_eq!(case["expected"]["diagnostic"], "duplicate_object");
     assert_eq!(
-        run_state(case).expect("the duplicate-object case runs"),
+        run_state(case, "state/duplicate-object").expect("the duplicate-object case runs"),
         Settled::Matched,
         "FSL agrees with the pinned standard's duplicate-object refusal"
     );
@@ -1720,7 +1782,7 @@ fn an_altered_expectation_is_a_mismatch_for_every_matched_case_of_each_file() {
             }
             let changed = altered(case);
             assert_ne!(&changed, case, "{id}: the alteration changed nothing");
-            let result = run(&changed);
+            let result = run(&changed, &id);
             assert!(
                 matches!(result, Ok(Settled::Mismatch(_))),
                 "{id}: an altered expectation was not reported as a mismatch: {result:?}"

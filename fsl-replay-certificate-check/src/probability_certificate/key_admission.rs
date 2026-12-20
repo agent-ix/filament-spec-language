@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One borrowed caller scope for model identity work, storage and representation.
 
-use super::ProbabilityDocumentError;
-use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
-    ReservationDenied,
-};
+use super::{ProbabilityCheck, ProbabilityDocumentError};
+use filament_canonical::ReservationDenied;
+use filament_exact::{Bounds, Cancel, Integer, StorageBudget};
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::setting::Setting;
@@ -34,18 +32,18 @@ impl StorageMark {
 /// handle. Identity byte limits remain the owner operation's separate argument.
 /// Transient working storage may be refunded back to a `StorageMark` taken from
 /// this view; a refund never raises the count or refunds earlier reservations.
-pub struct ProbabilityKeyAdmission<'a> {
-    meter: &'a mut Meter,
+pub struct ProbabilityKeyAdmission<'a, 'c> {
+    meter: &'a ProbabilityCheck<'c>,
     storage: &'a mut u64,
     storage_bound: u64,
     cancel: &'a Cancel,
     stopped: Option<ProbabilityDocumentError>,
 }
 
-impl<'a> ProbabilityKeyAdmission<'a> {
+impl<'a, 'c> ProbabilityKeyAdmission<'a, 'c> {
     /// Borrow the real accounting state for one or more qualified key operations.
     pub fn new(
-        meter: &'a mut Meter,
+        meter: &'a ProbabilityCheck<'c>,
         storage: &'a mut u64,
         storage_bound: u64,
         cancel: &'a Cancel,
@@ -57,6 +55,34 @@ impl<'a> ProbabilityKeyAdmission<'a> {
             cancel,
             stopped: None,
         }
+    }
+
+    /// The check this admission counts against, and its evaluation context.
+    pub fn meter(&self) -> &'a ProbabilityCheck<'c> {
+        self.meter
+    }
+
+    /// The kernel bounds and working storage of the check.
+    pub fn bounds(&self) -> (&'a Bounds, &'a StorageBudget) {
+        (self.meter.bounds(), self.meter.storage())
+    }
+
+    /// The refusal an admission denial recorded, if one was, taken once.
+    pub fn take_stop(&mut self) -> Option<ProbabilityDocumentError> {
+        self.stopped.take()
+    }
+
+    /// The refusal an admission denial recorded, or `KeyDenied` when none was
+    /// recorded.
+    pub fn denied(&mut self) -> ProbabilityDocumentError {
+        self.stopped
+            .take()
+            .unwrap_or(ProbabilityDocumentError::KeyDenied)
+    }
+
+    /// A kernel stop as the error that carries its record.
+    pub fn stop_error(&self, stop: filament_exact::Stop) -> ProbabilityDocumentError {
+        self.meter.stop_error(stop)
     }
 
     /// The original cancellation handle used by every operation in this view.
@@ -110,8 +136,7 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         value: &impl filament_canonical::Encode,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        let cancel = self.cancel;
-        super::ModelKeyScope::new(identity, self, cancel).encode(value)
+        super::ModelKeyScope::new(identity, self.meter.bounds(), self.meter.storage()).encode(value)
     }
 
     /// Read canonical identity bytes under this same cumulative admission.
@@ -121,13 +146,137 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<filament_canonical::Document, ModelKeyError> {
-        let cancel = self.cancel;
-        super::ModelKeyScope::new(identity, self, cancel).read(bytes)
+        super::ModelKeyScope::new(identity, self.meter.bounds(), self.meter.storage()).read(bytes)
     }
 
     /// Resolve a key refusal, using the original caller cause on admission denial.
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
+        self.meter.key_refusal(error)
+    }
+
+    /// Resolve expansion failures without discarding the model owner's key cause.
+    pub fn expansion_refusal(
+        &mut self,
+        error: fsl_eval::simulation::model::ModelKeyExpansionError,
+    ) -> ProbabilityDocumentError {
+        match error {
+            fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => self.refusal(error),
+            fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop) => {
+                match stop.kernel {
+                    Some(kernel) => self.stop_error(*kernel),
+                    None => ProbabilityDocumentError::Build(Box::new(
+                        crate::ExactProbBuildIssue::Expansion(stop),
+                    )),
+                }
+            }
+        }
+    }
+
+    fn deny(&mut self, error: ProbabilityDocumentError) -> ReservationDenied {
+        if self.stopped.is_none() {
+            self.stopped = Some(error);
+        }
+        ReservationDenied
+    }
+
+    fn poll(&mut self) -> Result<(), ReservationDenied> {
+        self.cancel.poll();
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(self.deny(ProbabilityDocumentError::Cancelled(cause)));
+        }
+        Ok(())
+    }
+
+    fn visit_edges(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.poll()?;
+        let edges = usize::try_from(units).unwrap_or(usize::MAX);
+        self.meter
+            .visit_edges(edges)
+            .map_err(|stop| self.deny(stop))
+    }
+}
+
+impl ProbabilityKeyAdmission<'_, '_> {
+    /// Reserve `bytes` of working storage in this admission's prefix.
+    #[implements("FR-204-AC-45")]
+    pub fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        let bytes = u64::try_from(bytes)
+            .map_err(|_| self.deny(ProbabilityDocumentError::KeySizeOverflow))?;
+        self.reserve_storage(bytes)
+    }
+
+    /// Count `units` of work as state and edge visits.
+    pub fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.visit_edges(units)
+    }
+
+    /// Apply the check's integer bound before inspecting a constructed scalar.
+    pub fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+        self.poll()?;
+        let bits = value.magnitude_bits();
+        let bound = self.meter.bounds().limits().integer_bits;
+        if bits > bound {
+            return Err(self.deny(ProbabilityDocumentError::Limit {
+                limit: super::ProbabilityDocumentLimit::RationalBits,
+                bound,
+                actual: bits,
+            }));
+        }
+        Ok(())
+    }
+}
+
+impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        ProbabilityKeyAdmission::reserve(self, bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn release_to_refunds_to_an_earlier_mark_and_never_raises_the_count() {
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1000,
+            storage_bytes: 1000,
+            states: 10,
+            edges: 10,
+            scalar_bits: 64,
+            state_edge_visits: 1000,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
+        let mut storage = 0;
+        let mut admission = ProbabilityKeyAdmission::new(&meter, &mut storage, 1000, &cancel);
+        admission.reserve_storage(100).unwrap();
+        let low = admission.storage_mark();
+        admission.reserve_storage(50).unwrap();
+        let high = admission.storage_mark();
+        admission.reserve_storage(25).unwrap();
+        admission.release_to(low.retaining(10));
+        assert_eq!(admission.storage_mark(), low.retaining(10));
+        admission.release_to(high);
+        assert_eq!(
+            admission.storage_mark(),
+            low.retaining(10),
+            "a mark above the current count leaves it unchanged"
+        );
+        admission.release_to(low);
+        assert_eq!(*admission.storage, 100);
+    }
+}
+
+impl ProbabilityCheck<'_> {
+    /// A model key refusal as the document error: a kernel stop keeps its
+    /// stop record, every other refusal its own cause.
+    #[must_use]
+    pub fn key_refusal(&self, error: ModelKeyError) -> ProbabilityDocumentError {
         use ReferenceOriginProjectionError as OriginError;
 
         let allocation = |requested| {
@@ -141,11 +290,9 @@ impl<'a> ProbabilityKeyAdmission<'a> {
             )))
         };
         match error {
-            ModelKeyError::Denied | ModelKeyError::Origins(OriginError::Denied) => self
-                .stopped
-                .take()
-                .unwrap_or(ProbabilityDocumentError::KeyDenied),
-            ModelKeyError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
+            ModelKeyError::Stopped(stop) | ModelKeyError::Origins(OriginError::Stopped(stop)) => {
+                self.stop_error(stop)
+            }
             ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
             ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
             ModelKeyError::Fault(_) => ProbabilityDocumentError::Build(Box::new(
@@ -176,113 +323,5 @@ impl<'a> ProbabilityKeyAdmission<'a> {
                 IdentityRefusal::Allocation { requested } => allocation(requested),
             },
         }
-    }
-
-    /// Resolve expansion failures without discarding the model owner's key cause.
-    pub fn expansion_refusal(
-        &mut self,
-        error: fsl_eval::simulation::model::ModelKeyExpansionError,
-    ) -> ProbabilityDocumentError {
-        match error {
-            fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => self.refusal(error),
-            fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop) => {
-                match self.cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Expansion(stop),
-                    )),
-                }
-            }
-        }
-    }
-
-    fn deny(&mut self, error: ProbabilityDocumentError) -> ReservationDenied {
-        if self.stopped.is_none() {
-            self.stopped = Some(error);
-        }
-        ReservationDenied
-    }
-
-    fn poll(&mut self) -> Result<(), ReservationDenied> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.deny(ProbabilityDocumentError::Cancelled(cause)));
-        }
-        Ok(())
-    }
-
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
-        self.poll()?;
-        self.meter.charge(charge).map_err(|error| {
-            let error = match self.cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            };
-            self.deny(error)
-        })
-    }
-}
-
-impl Reservation for ProbabilityKeyAdmission<'_> {
-    #[implements("FR-204-AC-45")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let bytes = u64::try_from(bytes)
-            .map_err(|_| self.deny(ProbabilityDocumentError::KeySizeOverflow))?;
-        self.reserve_storage(bytes)
-    }
-}
-impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        Reservation::reserve(self, bytes).map_err(|_| filament_canonical::ReservationDenied)
-    }
-}
-
-impl IntegerDecimalBudget for ProbabilityKeyAdmission<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
-    }
-}
-impl ModelKeyBudget for ProbabilityKeyAdmission<'_> {
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
-    }
-}
-
-impl fsl_eval::simulation::model::ModelRestoreBudget for ProbabilityKeyAdmission<'_> {
-    fn meter(&mut self) -> &mut filament_exact::Meter {
-        self.meter
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-204-AC-45")]
-    #[test]
-    fn release_to_refunds_to_an_earlier_mark_and_never_raises_the_count() {
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(crate::AccountingLimits::default().0);
-        let mut storage = 0;
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1000, &cancel);
-        admission.reserve_storage(100).unwrap();
-        let low = admission.storage_mark();
-        admission.reserve_storage(50).unwrap();
-        let high = admission.storage_mark();
-        admission.reserve_storage(25).unwrap();
-        admission.release_to(low.retaining(10));
-        assert_eq!(admission.storage_mark(), low.retaining(10));
-        admission.release_to(high);
-        assert_eq!(
-            admission.storage_mark(),
-            low.retaining(10),
-            "a mark above the current count leaves it unchanged"
-        );
-        admission.release_to(low);
-        assert_eq!(*admission.storage, 100);
     }
 }

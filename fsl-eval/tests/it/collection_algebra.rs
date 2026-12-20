@@ -11,34 +11,22 @@ use filament_exact::{
     TextProfile, TextType,
 };
 use filament_exact::{
-    construct_collection, form_collection, CollectionType, Deferred, FieldValue, OptionValue,
-    Value, ValueType,
+    construct_collection, form_collection, member_equal, CollectionType, Deferred, FieldValue,
+    OptionValue, Value, ValueType,
 };
 use filament_exact::{
-    CardinalityBound, ChargePoint, CollectionKind, Incomplete, Integer, LimitKind, Meter, ObjectId,
-    ObjectReference, Outcome, Refusal, ScalarLimits, UniverseId,
+    Bounds, CardinalityBound, CollectionKind, Integer, LimitKind, ObjectReference, Outcome,
+    Refusal, SemanticStop, Stop, UniverseId,
 };
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration,
-    ObjectTypeDeclaration, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, EqualityCheckError, EqualityOperand, EqualityOperator,
+    FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::{kernel, route};
 
 fn key(label: &str) -> NodeKey {
     crate::support::ids::node_key(label.as_bytes())
@@ -52,6 +40,32 @@ fn object_type(label: &str) -> EffectiveId {
 
 fn int(value: i64) -> Value {
     Value::Integer(Integer::from(value))
+}
+
+/// A copy of `value` under the roomy fixture bounds.
+fn copy(value: &Value) -> Value {
+    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn copy_type(value_type: &ValueType) -> ValueType {
+    kernel::built(value_type.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn copy_collection_type(collection_type: &CollectionType) -> CollectionType {
+    kernel::built(collection_type.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn copy_types(types: &TypeEnvironment) -> TypeEnvironment {
+    kernel::built(types.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// `Collection<..>` of `collection_type` as a value type.
+fn collection_value_type(collection_type: CollectionType) -> ValueType {
+    kernel::built(ValueType::collection(
+        collection_type,
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
 }
 
 fn collection_type(
@@ -71,21 +85,22 @@ fn integers(kind: CollectionKind, maximum: u64) -> CollectionType {
     collection_type(kind, ValueType::Integer, 0, maximum)
 }
 
-/// Evaluate the constructor `kind[values]` against `collection_type`.
+/// Evaluate the constructor `kind[values]` against `collection_type` under
+/// `bounds`.
 fn construct(
     collection_type: &CollectionType,
     values: Vec<Value>,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Outcome<Value> {
     let elements: Vec<Deferred<'_>> = values
         .into_iter()
-        .map(|value| -> Deferred<'_> { Box::new(move |_: &mut Meter| Outcome::Completed(value)) })
+        .map(|value| -> Deferred<'_> { Box::new(move |_: &Bounds| Outcome::Completed(value)) })
         .collect();
-    construct_collection(collection_type, elements, meter)
+    construct_collection(collection_type, elements, bounds, &kernel::storage())
 }
 
 fn completed(collection_type: &CollectionType, values: Vec<Value>) -> Value {
-    match construct(collection_type, values, &mut Meter::new(UNLIMITED)) {
+    match construct(collection_type, values, &route::bounds()) {
         Outcome::Completed(value) => value,
         other => panic!("construction completes, not {other:?}"),
     }
@@ -102,19 +117,33 @@ fn values(values: &[i64]) -> Vec<Value> {
     values.iter().copied().map(int).collect()
 }
 
+fn check_equality(
+    env: &TypeEnvironment,
+    operator: EqualityOperator,
+    left: &ValueType,
+    right: &ValueType,
+) -> Result<filament_semantic_value::declaration::CheckedEquality, EqualityCheckError> {
+    env.check_equality(
+        operator,
+        EqualityOperand::typed(copy_type(left)),
+        EqualityOperand::typed(copy_type(right)),
+        &EnumMemberIndex::default(),
+        &kernel::bounds(),
+        &kernel::storage(),
+    )
+}
+
 fn equal(env: &TypeEnvironment, value_type: &ValueType, left: &Value, right: &Value) -> bool {
-    let checked = env
-        .check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(value_type.clone()),
-            EqualityOperand::typed(value_type.clone()),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
-    match checked.evaluate(env, left, right, &mut Meter::new(UNLIMITED)) {
+    let checked = check_equality(env, EqualityOperator::Equal, value_type, value_type).unwrap();
+    match checked.evaluate(env, left, right, &kernel::bounds(), &kernel::storage()) {
         Outcome::Completed(result) => result,
         other => panic!("equality completes, not {other:?}"),
     }
+}
+
+/// The kernel refusal stop.
+fn refused(refusal: Refusal) -> Outcome<Value> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal)))
 }
 
 fn out_of_bound(
@@ -132,25 +161,49 @@ fn out_of_bound(
     }
 }
 
-fn incomplete(
-    limit_kind: LimitKind,
-    limit: u64,
-    consumed: u64,
-    next_charge: i64,
-    charge_point: ChargePoint,
-) -> Outcome<Value> {
-    Outcome::Incomplete(Incomplete {
-        limit_kind,
-        limit,
-        consumed,
-        next_charge: Integer::from(next_charge),
-        charge_point,
-    })
+/// Roomy route bounds with one value limit set to `bound`.
+fn only(limit: LimitKind, bound: u64) -> Bounds {
+    let mut limits = route::LIMITS;
+    match limit {
+        LimitKind::ValueOccurrences => limits.value_occurrences = bound,
+        LimitKind::IntegerBits => limits.integer_bits = bound,
+        other => panic!("no fixture sets {other:?}"),
+    }
+    route::bounds_of(limits)
 }
 
-/// `Debug` comparison: completed values carry no `PartialEq`.
+/// Whether `left` and `right` are the same value under the kernel member
+/// equality. A value's `Debug` names only its kind, so no rendering
+/// comparison tells two values of one kind apart.
+pub(crate) fn same_value(left: &Value, right: &Value) -> bool {
+    matches!(
+        member_equal(left, right, &kernel::bounds(), &kernel::storage()),
+        Outcome::Completed(true)
+    )
+}
+
+/// Whether `left` and `right` hold the same values in the same order.
+pub(crate) fn same_values(left: &[Value], right: &[Value]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same_value(l, r))
+}
+
+/// Whether two outcomes are the same: completed values under
+/// [`same_value`], stops by their record.
+pub(crate) fn same_outcome(left: &Outcome<Value>, right: &Outcome<Value>) -> bool {
+    match (left, right) {
+        (Outcome::Completed(left), Outcome::Completed(right)) => same_value(left, right),
+        (Outcome::Stopped(left), Outcome::Stopped(right)) => {
+            format!("{left:?}") == format!("{right:?}")
+        }
+        _ => false,
+    }
+}
+
 fn assert_outcome(actual: &Outcome<Value>, expected: &Outcome<Value>) {
-    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+    assert!(
+        same_outcome(actual, expected),
+        "{actual:?} is not {expected:?}"
+    );
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-1")]
@@ -164,7 +217,7 @@ fn c01_permutation_changes_only_sequence_and_ordered_set_equality() {
         (CollectionKind::OrderedSet, 2, vec![1, 2], vec![2, 1], false),
     ] {
         let declared = integers(kind, maximum);
-        let value_type = ValueType::collection(declared.clone());
+        let value_type = collection_value_type(copy_collection_type(&declared));
         let left = completed(&declared, values(&left));
         let right = completed(&declared, values(&right));
         assert_eq!(
@@ -178,61 +231,40 @@ fn c01_permutation_changes_only_sequence_and_ordered_set_equality() {
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-2")]
 #[test]
 fn c02_duplicates_are_kept_by_sequence_and_bag_and_coalesced_by_sets() {
-    let represented = |kind, occurrences: &[i64]| {
+    let represents = |kind, occurrences: &[i64], list: &[i64]| {
         let value = completed(&integers(kind, 3), values(occurrences));
-        format!("{:?}", elements(&value))
+        same_values(elements(&value), &values(list))
     };
-    let expect = |list: &[i64]| format!("{:?}", values(list));
-    assert_eq!(
-        represented(CollectionKind::Sequence, &[1, 1, 2]),
-        expect(&[1, 1, 2])
-    );
-    assert_eq!(
-        represented(CollectionKind::Set, &[1, 1, 2]),
-        expect(&[1, 2])
-    );
+    assert!(represents(CollectionKind::Sequence, &[1, 1, 2], &[1, 1, 2]));
+    assert!(represents(CollectionKind::Set, &[1, 1, 2], &[1, 2]));
     // A bag lists each occurrence: `1` twice, `2` once.
-    assert_eq!(
-        represented(CollectionKind::Bag, &[1, 1, 2]),
-        expect(&[1, 1, 2])
-    );
-    assert_eq!(
-        represented(CollectionKind::OrderedSet, &[2, 1, 2]),
-        expect(&[2, 1])
-    );
+    assert!(represents(CollectionKind::Bag, &[1, 1, 2], &[1, 1, 2]));
+    assert!(represents(CollectionKind::OrderedSet, &[2, 1, 2], &[2, 1]));
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-3")]
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-5")]
 #[test]
-fn c03_bound_violations_refuse_after_the_bound_charge() {
+fn c03_bound_violations_refuse_with_the_counted_members() {
     let set = integers(CollectionKind::Set, 2);
     assert_eq!(elements(&completed(&set, values(&[1, 1, 2]))).len(), 2);
 
-    let mut meter = Meter::new(UNLIMITED);
     assert_outcome(
-        &construct(&set, values(&[1, 2, 3]), &mut meter),
-        &Outcome::Refused(out_of_bound(BoundViolation::AboveMaximum, &set, 3)),
+        &construct(&set, values(&[1, 2, 3]), &route::bounds()),
+        &refused(out_of_bound(BoundViolation::AboveMaximum, &set, 3)),
     );
-    assert_eq!(
-        crate::support::admitted_charge_points(&meter).last(),
-        Some(&ChargePoint::CollectionBound)
-    );
-    assert!(!crate::support::admitted_charge_points(&meter)
-        .contains(&ChargePoint::CollectionResultRetain));
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
 
     let bag = integers(CollectionKind::Bag, 2);
     assert_outcome(
-        &construct(&bag, values(&[1, 1, 2]), &mut Meter::new(UNLIMITED)),
-        &Outcome::Refused(out_of_bound(BoundViolation::AboveMaximum, &bag, 3)),
+        &construct(&bag, values(&[1, 1, 2]), &route::bounds()),
+        &refused(out_of_bound(BoundViolation::AboveMaximum, &bag, 3)),
     );
     let sequence = collection_type(CollectionKind::Sequence, ValueType::Integer, 1, 3);
     let refusal = out_of_bound(BoundViolation::BelowMinimum, &sequence, 0);
     assert_eq!(refusal.code(), Some("cardinality_out_of_bound"));
     assert_outcome(
-        &construct(&sequence, vec![], &mut Meter::new(UNLIMITED)),
-        &Outcome::Refused(refusal),
+        &construct(&sequence, vec![], &route::bounds()),
+        &refused(refusal),
     );
     assert_eq!(BoundViolation::BelowMinimum.as_str(), "below-minimum");
     assert_eq!(BoundViolation::AboveMaximum.as_str(), "above-maximum");
@@ -246,12 +278,12 @@ fn c03_bound_violations_refuse_after_the_bound_charge() {
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-5")]
 #[test]
 fn c03b_bound_counting_is_occurrences_or_unique_members_per_kind() {
-    let occurrences = values(&[1, 1, 2]);
+    let occurrences = || values(&[1, 1, 2]);
     for kind in CollectionKind::ALL {
         let counted = if kind.is_unique() { 2 } else { 3 };
         let admitting = collection_type(kind, ValueType::Integer, counted, counted);
         assert_eq!(
-            elements(&completed(&admitting, occurrences.clone())).len(),
+            elements(&completed(&admitting, occurrences())).len(),
             usize::try_from(counted).unwrap()
         );
 
@@ -265,9 +297,22 @@ fn c03b_bound_counting_is_occurrences_or_unique_members_per_kind() {
             BoundViolation::AboveMaximum
         };
         assert_outcome(
-            &construct(&refusing, occurrences.clone(), &mut Meter::new(UNLIMITED)),
-            &Outcome::Refused(out_of_bound(violation, &refusing, counted)),
+            &construct(&refusing, occurrences(), &route::bounds()),
+            &refused(out_of_bound(violation, &refusing, counted)),
         );
+    }
+}
+
+/// `Option<Integer>` holding `payload`, or `none`.
+fn integer_option(payload: Option<i64>) -> Value {
+    match OptionValue::construct(
+        ValueType::Integer,
+        payload.map(int),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ) {
+        Outcome::Completed(option) => option,
+        other => panic!("the option forms: {other:?}"),
     }
 }
 
@@ -276,49 +321,44 @@ fn c03b_bound_counting_is_occurrences_or_unique_members_per_kind() {
 fn c04_canonical_order_is_key_order() {
     let set = integers(CollectionKind::Set, 3);
     for source in [[3, 1, 2], [2, 3, 1]] {
-        assert_eq!(
-            format!("{:?}", elements(&completed(&set, values(&source)))),
-            format!("{:?}", values(&[1, 2, 3]))
-        );
+        assert!(same_values(
+            elements(&completed(&set, values(&source))),
+            &values(&[1, 2, 3])
+        ));
     }
 
     let options = collection_type(
         CollectionKind::Set,
-        ValueType::option(ValueType::Integer),
+        kernel::option_type(ValueType::Integer),
         0,
         2,
     );
-    let none = OptionValue::none(ValueType::Integer);
-    let one = OptionValue::present(ValueType::Integer, int(1)).unwrap();
-    assert_eq!(
-        format!(
-            "{:?}",
-            elements(&completed(&options, vec![one.clone(), none.clone()]))
-        ),
-        format!("{:?}", [none, one])
-    );
+    assert!(same_values(
+        elements(&completed(
+            &options,
+            vec![integer_option(Some(1)), integer_option(None)]
+        )),
+        &[integer_option(None), integer_option(Some(1))]
+    ));
 
-    let text_type = TextType::new(0, 4, TextProfile::BinaryUtf8).unwrap();
-    let text = |payload: &str| match admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).unwrap(),
-        &text_type,
-        &mut Meter::new(UNLIMITED),
-    ) {
-        Outcome::Completed(text) => Value::Text(text),
-        other => panic!("text admits, not {other:?}"),
+    let text_type = || TextType::new(0, 4, TextProfile::BinaryUtf8).unwrap();
+    let text = |payload: &str| {
+        let (bounds, storage) = (kernel::bounds(), kernel::storage());
+        let payload = kernel::built(TextPayload::construct(payload, None, &bounds, &storage));
+        match admit_text(&payload, &text_type(), &bounds, &storage) {
+            Outcome::Completed(text) => Value::Text(text),
+            other => panic!("text admits, not {other:?}"),
+        }
     };
-    let texts = collection_type(CollectionKind::Set, ValueType::Text(text_type), 0, 2);
-    assert_eq!(
-        format!(
-            "{:?}",
-            elements(&completed(&texts, vec![text("b"), text("a")]))
-        ),
-        format!("{:?}", [text("a"), text("b")])
-    );
+    let texts = collection_type(CollectionKind::Set, ValueType::Text(text_type()), 0, 2);
+    assert!(same_values(
+        elements(&completed(&texts, vec![text("b"), text("a")])),
+        &[text("a"), text("b")]
+    ));
 }
 
 fn holder_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    kernel::type_environment(
         [
             CompositeDeclaration::new(
                 key("Holder"),
@@ -352,17 +392,30 @@ fn universe_id(tag: &str) -> UniverseId {
     crate::support::ids::universe_id(tag.as_bytes())
 }
 
-fn holder(env: &TypeEnvironment, universe: &str, identity: &str) -> Value {
-    let reference = ObjectReference::new(
+fn reference(universe: &str, identity: &str) -> ObjectReference {
+    kernel::object_reference(
         universe_id(universe),
         object_type("M::Obj"),
-        ObjectId::new(identity).unwrap(),
-    );
+        kernel::object_id(identity).unwrap(),
+    )
+}
+
+fn holder(env: &TypeEnvironment, universe: &str, identity: &str) -> Value {
     env.record(
         key("Holder"),
-        vec![("r", FieldValue::Present(Value::Reference(reference)))],
+        vec![(
+            "r",
+            FieldValue::Present(Value::Reference(reference(universe, identity))),
+        )],
+        &kernel::bounds(),
+        &kernel::storage(),
     )
     .unwrap()
+}
+
+fn admits_type(env: &TypeEnvironment, value_type: &ValueType) -> bool {
+    env.try_check_type(value_type, &kernel::bounds(), &kernel::storage())
+        .is_ok()
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-4")]
@@ -377,11 +430,11 @@ fn c06_reference_holders_and_ieee_elements_are_admitted() {
         0,
         2,
     );
-    let (h1, h2) = (holder(&env, "u1", "h1"), holder(&env, "u1", "h2"));
-    let hs = completed(&holders, vec![h2.clone(), h1.clone()]);
-    assert_eq!(format!("{:?}", elements(&hs)), format!("{:?}", [h1, h2]));
-    let hs_type = ValueType::collection(holders);
-    assert!(env.try_check_type(&hs_type).is_ok());
+    let h = |identity| holder(&env, "u1", identity);
+    let hs = completed(&holders, vec![h("h2"), h("h1")]);
+    assert!(same_values(elements(&hs), &[h("h1"), h("h2")]));
+    let hs_type = collection_value_type(holders);
+    assert!(admits_type(&env, &hs_type));
     assert!(equal(&env, &hs_type, &hs, &hs));
 
     let floats = collection_type(
@@ -392,7 +445,7 @@ fn c06_reference_holders_and_ieee_elements_are_admitted() {
     );
     let records = collection_type(CollectionKind::Bag, ValueType::Composite(key("F")), 0, 2);
     for declared in [floats, records] {
-        assert!(env.try_check_type(&ValueType::collection(declared)).is_ok());
+        assert!(admits_type(&env, &collection_value_type(declared)));
     }
 }
 
@@ -413,41 +466,37 @@ fn set_of_float64_compares_by_bit_identity() {
         0,
         2,
     );
-    let set_type = ValueType::collection(floats.clone());
-    assert!(env.try_check_type(&set_type).is_ok());
+    let set_type = collection_value_type(copy_collection_type(&floats));
+    assert!(admits_type(&env, &set_type));
     let records = collection_type(CollectionKind::Bag, ValueType::Composite(key("F")), 0, 2);
-    assert!(env.try_check_type(&ValueType::collection(records)).is_ok());
+    assert!(admits_type(&env, &collection_value_type(records)));
 
     let bits = |b: u64| Value::Float(IeeeValue::binary64(b));
-    let (plus_zero, minus_zero) = (bits(0), bits(0x8000_0000_0000_0000));
-    let (qnan, qnan2) = (bits(0x7ff8_0000_0000_0000), bits(0x7ff8_0000_0000_0001));
+    let plus_zero = || bits(0);
+    let minus_zero = || bits(0x8000_0000_0000_0000);
+    let qnan = || bits(0x7ff8_0000_0000_0000);
+    let qnan2 = || bits(0x7ff8_0000_0000_0001);
     let set = |values: Vec<Value>| completed(&floats, values);
     assert!(equal(
         &env,
         &set_type,
-        &set(vec![qnan.clone()]),
-        &set(vec![qnan.clone()])
+        &set(vec![qnan()]),
+        &set(vec![qnan()])
     ));
     assert!(!equal(
         &env,
         &set_type,
-        &set(vec![plus_zero.clone()]),
-        &set(vec![minus_zero.clone()])
+        &set(vec![plus_zero()]),
+        &set(vec![minus_zero()])
     ));
-    let not_equal = env
-        .check_equality(
-            EqualityOperator::NotEqual,
-            EqualityOperand::typed(set_type.clone()),
-            EqualityOperand::typed(set_type.clone()),
-            &EnumMemberIndex::default(),
-        )
-        .unwrap();
+    let not_equal = check_equality(&env, EqualityOperator::NotEqual, &set_type, &set_type).unwrap();
     assert_eq!(
         not_equal.evaluate(
             &env,
-            &set(vec![plus_zero.clone()]),
-            &set(vec![minus_zero.clone()]),
-            &mut Meter::new(UNLIMITED),
+            &set(vec![plus_zero()]),
+            &set(vec![minus_zero()]),
+            &kernel::bounds(),
+            &kernel::storage(),
         ),
         Outcome::Completed(true),
         "sets containing +0 and -0 are not equal"
@@ -455,125 +504,86 @@ fn set_of_float64_compares_by_bit_identity() {
     assert!(equal(
         &env,
         &set_type,
-        &set(vec![plus_zero.clone(), minus_zero.clone()]),
-        &set(vec![minus_zero, plus_zero])
+        &set(vec![plus_zero(), minus_zero()]),
+        &set(vec![minus_zero(), plus_zero()])
     ));
-    assert!(!equal(&env, &set_type, &set(vec![qnan]), &set(vec![qnan2])));
+    assert!(!equal(
+        &env,
+        &set_type,
+        &set(vec![qnan()]),
+        &set(vec![qnan2()])
+    ));
 }
 
+/// Set construction keeps the first occurrence of each member, in key order.
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-7")]
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-8")]
 #[test]
-fn c07_set_construction_charges_membership_comparisons_in_retention_order() {
+fn c07_set_construction_keeps_each_member_once() {
     let set = integers(CollectionKind::Set, 3);
-    let mut meter = Meter::new(UNLIMITED);
-    let outcome = construct(&set, values(&[1, 2, 1]), &mut meter);
+    let outcome = construct(&set, values(&[1, 2, 1]), &route::bounds());
     let Outcome::Completed(value) = outcome else {
         panic!("construction completes");
     };
-    assert_eq!(
-        format!("{:?}", elements(&value)),
-        format!("{:?}", values(&[1, 2]))
-    );
-    assert_eq!(
-        crate::support::admitted_charge_points(&meter),
-        [
-            ChargePoint::CollectionElement,
-            ChargePoint::CollectionElement,
-            ChargePoint::CollectionElement,
-            ChargePoint::CollectionMemberWalk,
-            ChargePoint::CollectionMemberTest,
-            ChargePoint::CollectionMemberWalk,
-            ChargePoint::CollectionMemberTest,
-            ChargePoint::CollectionBound,
-            ChargePoint::CollectionResultRetain,
-        ]
-    );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 11);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 3);
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 3);
+    assert!(same_values(elements(&value), &values(&[1, 2])));
 }
 
+/// A construction stopped by the caller's bounds exposes no collection: a
+/// value-occurrence bound below the three formed occurrences stops naming
+/// that bound, and a cancelled handle stops with its cause.
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-7")]
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-8")]
 #[test]
-fn c08_denied_construction_charges_expose_no_collection() {
+fn c08_a_stopped_construction_exposes_no_collection() {
     let set = integers(CollectionKind::Set, 3);
-    for (limits, expected) in [
-        (
-            ScalarLimits {
-                work_units: 4,
-                ..UNLIMITED
-            },
-            incomplete(
-                LimitKind::WorkUnits,
-                4,
-                3,
-                2,
-                ChargePoint::CollectionMemberWalk,
-            ),
+    let short = construct(
+        &set,
+        values(&[1, 2, 1]),
+        &only(LimitKind::ValueOccurrences, 1),
+    );
+    assert!(
+        matches!(
+            short,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                bound: 1,
+                ..
+            })
         ),
-        (
-            ScalarLimits {
-                work_units: 10,
-                ..UNLIMITED
-            },
-            incomplete(
-                LimitKind::WorkUnits,
-                10,
-                10,
-                1,
-                ChargePoint::CollectionResultRetain,
-            ),
-        ),
-        (
-            ScalarLimits {
-                value_occurrences: 2,
-                ..UNLIMITED
-            },
-            incomplete(
-                LimitKind::ValueOccurrences,
-                2,
-                2,
-                3,
-                ChargePoint::CollectionResultRetain,
-            ),
-        ),
-    ] {
-        assert_outcome(
-            &construct(&set, values(&[1, 2, 1]), &mut Meter::new(limits)),
-            &expected,
-        );
-    }
+        "{short:?}"
+    );
+    let cancelled = construct(
+        &set,
+        values(&[1, 2, 1]),
+        &route::cancelled(filament_exact::CancelCause::Requested),
+    );
+    assert!(
+        matches!(cancelled, Outcome::Stopped(Stop::Cancelled { .. })),
+        "{cancelled:?}"
+    );
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-7")]
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-8")]
 #[test]
-fn c09_sequence_and_rejected_set_charge_exact_work() {
+fn c09_a_sequence_completes_and_a_set_over_its_bound_refuses() {
     let sequence = integers(CollectionKind::Sequence, 3);
-    let mut meter = Meter::new(UNLIMITED);
     assert!(matches!(
-        construct(&sequence, values(&[1, 1]), &mut meter),
+        construct(&sequence, values(&[1, 1]), &route::bounds()),
         Outcome::Completed(_)
     ));
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 4);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 3);
 
     let set = integers(CollectionKind::Set, 1);
-    let mut meter = Meter::new(UNLIMITED);
     assert_outcome(
-        &construct(&set, values(&[1, 2]), &mut meter),
-        &Outcome::Refused(out_of_bound(BoundViolation::AboveMaximum, &set, 2)),
+        &construct(&set, values(&[1, 2]), &route::bounds()),
+        &refused(out_of_bound(BoundViolation::AboveMaximum, &set, 2)),
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-6")]
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-7")]
 #[test]
-fn c10_reference_holder_sets_charge_pairs_and_refuse_foreign_universes() {
+fn c10_reference_holder_sets_coalesce_and_refuse_foreign_universes() {
     let env = holder_environment();
     let holders = collection_type(
         CollectionKind::Set,
@@ -581,24 +591,15 @@ fn c10_reference_holder_sets_charge_pairs_and_refuse_foreign_universes() {
         0,
         3,
     );
-    let (h1, h2) = (holder(&env, "u1", "h1"), holder(&env, "u1", "h2"));
-    let mut meter = Meter::new(UNLIMITED);
-    let Outcome::Completed(value) = construct(
-        &holders,
-        vec![h1.clone(), h2.clone(), h1.clone()],
-        &mut meter,
-    ) else {
+    let h = |identity| holder(&env, "u1", identity);
+    let Outcome::Completed(value) =
+        construct(&holders, vec![h("h1"), h("h2"), h("h1")], &route::bounds())
+    else {
         panic!("construction completes");
     };
-    assert_eq!(
-        format!("{:?}", elements(&value)),
-        format!("{:?}", [&h1, &h2])
-    );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 17);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 5);
+    assert!(same_values(elements(&value), &[h("h1"), h("h2")]));
 
     let hx = holder(&env, "u2", "hx");
-    let mut meter = Meter::new(UNLIMITED);
     // `coalesce` tests each later candidate (`hx`, universe `u2`) against an
     // already-retained member (`h1`, universe `u1`) via
     // `member_equal_stop(candidate, member, ..)`, whose `plan_pairs(member,
@@ -606,34 +607,26 @@ fn c10_reference_holder_sets_charge_pairs_and_refuse_foreign_universes() {
     // candidate `supplied` (`required` is the universe already in
     // force, `supplied` the one tested against it).
     assert_outcome(
-        &construct(&holders, vec![h1, hx], &mut meter),
-        &Outcome::Refused(Refusal::ForeignReference {
+        &construct(&holders, vec![h("h1"), hx], &route::bounds()),
+        &refused(Refusal::ForeignReference {
             required: universe_id("u1"),
             supplied: universe_id("u2"),
         }),
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 6);
-    assert!(!crate::support::admitted_charge_points(&meter)
-        .contains(&ChargePoint::CollectionMemberTest));
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-3")]
 #[test]
 fn c11_the_bound_is_part_of_the_collection_type() {
     let env = TypeEnvironment::default();
-    let x = ValueType::collection(integers(CollectionKind::Set, 2));
-    let s = ValueType::collection(integers(CollectionKind::Set, 3));
-    assert_eq!(
-        env.check_equality(
-            EqualityOperator::Equal,
-            EqualityOperand::typed(x),
-            EqualityOperand::typed(s),
-            &EnumMemberIndex::default(),
-        ),
-        Err(IllTyped {
+    let x = collection_value_type(integers(CollectionKind::Set, 2));
+    let s = collection_value_type(integers(CollectionKind::Set, 3));
+    assert!(matches!(
+        check_equality(&env, EqualityOperator::Equal, &x, &s),
+        Err(EqualityCheckError::IllTyped(IllTyped {
             cause: IllTypedCause::TypeMismatch
-        })
-    );
+        }))
+    ));
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-2")]
@@ -644,12 +637,15 @@ fn formed_occurrences_outside_the_element_type_refuse_at_their_index() {
     let refused = form_collection(
         &set,
         vec![int(1), Value::Boolean(true)],
-        &mut Meter::new(UNLIMITED),
-    )
-    .unwrap_err();
+        &kernel::bounds(),
+        &kernel::storage(),
+    );
     // `form_collection` is `filament_exact`'s own function now, so
     // its refusal is the kernel's own `Component`, not FSL's name-keyed one.
-    assert_eq!(refused.component, filament_exact::Component::Element(1));
+    let Outcome::Stopped(Stop::Semantic(SemanticStop::Construction(refusal))) = refused else {
+        panic!("a construction refusal, not {refused:?}");
+    };
+    assert_eq!(refusal.component, filament_exact::Component::Element(1));
 }
 
 /// Rows that need the FR-145/FR-146 checker and evaluator boundary.
@@ -675,7 +671,7 @@ mod checked {
     }
 
     fn literal(value: i64) -> Expression {
-        Expression::integer(Integer::from(value))
+        Expression::integer(value)
     }
 
     fn equal(left: Expression, right: Expression) -> Expression {
@@ -711,7 +707,7 @@ mod checked {
         package.checker_record().check_expression(
             parameters
                 .iter()
-                .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+                .map(|(name, value_type)| ((*name).to_owned(), copy_type(value_type)))
                 .collect(),
             expression,
             None,
@@ -734,32 +730,26 @@ mod checked {
         }
     }
 
-    /// The completed value and the admitted charges of one evaluation.
+    /// The completed value of one evaluation and the dispatch steps it took.
     fn evaluate(
         package: &CheckedPackage,
         parameters: &[(&str, ValueType)],
         expression: &Expression,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-    ) -> (Value, Vec<ChargePoint>) {
+    ) -> (Value, u64) {
         let checked = check(package, parameters, expression).unwrap();
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let evaluation = package
-            .evaluate(&checked, arguments, objects, &mut meter)
+            .evaluate(&checked, arguments, objects, &mut ctx)
             .unwrap();
         match evaluation.outcome {
             FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) => {
-                (value, crate::support::admitted_charge_points(&meter))
+                (value, ctx.stop_record(None).steps)
             }
             other => panic!("a completed value, not {other:?}"),
         }
-    }
-
-    fn visits(charges: &[ChargePoint]) -> usize {
-        charges
-            .iter()
-            .filter(|charge| **charge == ChargePoint::CollectionVisit)
-            .count()
     }
 
     fn owners() -> OwnerSelection {
@@ -784,27 +774,47 @@ mod checked {
             vec!["Example".to_owned(), label.to_owned()],
             ordered,
             members.iter().map(|member| (*member).to_owned()).collect(),
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap()
     }
 
     fn admit(label: &str, ordered: bool, members: &[&str]) -> EnumBinding {
         let preimage = declaration_preimage(label, ordered, members);
-        let key = preimage.key().unwrap();
-        let declaration = AdmittedEnumDeclaration::admit(preimage, key, &owners()).unwrap();
+        let key = preimage.key(&kernel::bounds(), &kernel::storage()).unwrap();
+        let declaration = AdmittedEnumDeclaration::admit(
+            preimage,
+            key,
+            &owners(),
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .unwrap();
         let members = members
             .iter()
             .map(|case| {
-                let member = EnumMemberPreimage::new(declaration.key(), *case).unwrap();
-                let key = member.key().unwrap();
-                declaration.admit_member(&member, key).unwrap()
+                let member = EnumMemberPreimage::new(
+                    declaration.key(),
+                    *case,
+                    &kernel::bounds(),
+                    &kernel::storage(),
+                )
+                .unwrap();
+                let key = member.key(&kernel::bounds(), &kernel::storage()).unwrap();
+                declaration
+                    .admit_member(&member, key, &kernel::bounds(), &kernel::storage())
+                    .unwrap()
             })
             .collect();
-        EnumBinding {
-            name: label.to_owned(),
+        EnumBinding::new(
+            label.to_owned(),
             declaration,
             members,
-        }
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .unwrap()
     }
 
     fn member(binding: &EnumBinding, case: &str) -> Value {
@@ -813,19 +823,22 @@ mod checked {
             .iter()
             .find(|member| member.case() == case)
             .unwrap();
-        Value::Enum(filament_exact::EnumMember::new(
+        Value::Enum(kernel::enum_member(
             member.variant(),
             u32::try_from(member.position()).unwrap(),
         ))
     }
 
     fn formed(value_type: &CollectionType, values: Vec<Value>) -> Value {
-        filament_exact::form_collection(value_type, values, &mut Meter::new(UNLIMITED))
-            .unwrap()
+        filament_exact::form_collection(value_type, values, &kernel::bounds(), &kernel::storage())
             .completed()
             .unwrap()
     }
 
+    /// FR-144-AC-9 and TC-409 by held order: the unordered `Color` set holds
+    /// `blue, green, red` (identifier bytes, not the formed order `red, blue,
+    /// green`) and the ordered `Level` set `high, low` (declaration order, not
+    /// the formed order `low, high`); `exists` finds each member.
     #[trace("FSpec-TC-189", "FSpec-FR-144-AC-7")]
     #[trace("FSpec-TC-189", "FSpec-FR-144-AC-9")]
     // Also TC-409 steps 3-4 (FR-088-AC-11): a real kernel Set formed from
@@ -857,34 +870,54 @@ mod checked {
         );
         let l = formed(&levels, vec![member(&level, "low"), member(&level, "high")]);
         let parameters = [
-            ("c", ValueType::collection(colors)),
-            ("l", ValueType::collection(levels)),
+            ("c", collection_value_type(colors)),
+            ("l", collection_value_type(levels)),
         ];
-        for (source, case, expected_visits) in [
-            ("c", "Color::blue", 1),
-            ("c", "Color::red", 3),
-            ("l", "Level::high", 1),
+        // A set's members are held, and so visited, in key order: `Color`
+        // by case-identifier bytes, `Level` by declaration position.
+        assert!(same_values(
+            elements(&c),
+            &[
+                member(&color, "blue"),
+                member(&color, "green"),
+                member(&color, "red")
+            ]
+        ));
+        assert!(same_values(
+            elements(&l),
+            &[member(&level, "high"), member(&level, "low")]
+        ));
+        for (source, case) in [
+            ("c", "Color::blue"),
+            ("c", "Color::red"),
+            ("l", "Level::high"),
+            ("l", "Level::low"),
         ] {
-            let (value, charges) = evaluate(
+            let (value, _) = evaluate(
                 &package,
                 &parameters,
                 &exists(source, equal(name("x"), name(case))),
-                vec![c.clone(), l.clone()],
+                vec![copy(&c), copy(&l)],
                 &ObjectEnvironment::default(),
             );
-            assert_eq!(format!("{value:?}"), format!("{:?}", Value::Boolean(true)));
-            assert_eq!(visits(&charges), expected_visits, "{case}");
+            assert!(matches!(&value, Value::Boolean(true)), "{case}");
         }
 
         // Reordering the source cases leaves one admitted declaration: an
         // unordered declaration node retains its members sorted, so a
         // declaration position never reaches the key.
         let reordered = declaration_preimage("Color", false, &["green", "red", "blue"]);
+        let reordered_key = reordered
+            .key(&kernel::bounds(), &kernel::storage())
+            .unwrap();
         assert!(matches!(
             AdmittedEnumDeclaration::admit(
-                reordered.clone(),
-                reordered.key().unwrap(),
-                &owners())
+                reordered,
+                reordered_key,
+                &owners(),
+                &kernel::bounds(),
+                &kernel::storage(),
+            )
             .unwrap_err(),
             fsl_semantics::value::NominalRefusal::Graph(invalid)
                 if invalid.cause == SemanticGraphCause::UnsortedUnorderedMembers
@@ -914,7 +947,7 @@ mod checked {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = types.clone();
+            declarations.types = copy_types(&types);
             declarations.models = vec![crate::support::model::object_model(
                 "collection-algebra",
                 "M::Obj",
@@ -923,45 +956,43 @@ mod checked {
             declarations
         });
         let holder_type = ValueType::Composite(key("Holder"));
-        let holders = collection_type(CollectionKind::Set, holder_type.clone(), 0, 2);
+        let holders = collection_type(
+            CollectionKind::Set,
+            ValueType::Composite(key("Holder")),
+            0,
+            2,
+        );
         let (h1, h2) = (holder(&types, "u1", "h1"), holder(&types, "u1", "h2"));
-        let hs = formed(&holders, vec![h2.clone(), h1.clone()]);
+        let hs = formed(&holders, vec![copy(&h2), copy(&h1)]);
         let objects = ObjectEnvironment::new(
             ObjectClosure::new(
                 &types,
-                ["h1", "h2"].map(|identity| {
-                    (
-                        ObjectReference::new(
-                            universe_id("u1"),
-                            object_type("M::Obj"),
-                            ObjectId::new(identity).unwrap(),
-                        ),
-                        Vec::new(),
-                    )
-                }),
+                ["h1", "h2"].map(|identity| (reference("u1", identity), Vec::new())),
                 &[],
+                &kernel::bounds(),
+                &kernel::storage(),
             )
             .unwrap(),
         );
-        let parameters = [("hs", ValueType::collection(holders)), ("h1", holder_type)];
+        let parameters = [("hs", collection_value_type(holders)), ("h1", holder_type)];
         let run = |expression: Expression| {
             evaluate(
                 &package,
                 &parameters,
                 &expression,
-                vec![hs.clone(), h1.clone()],
+                vec![copy(&hs), copy(&h1)],
                 &objects,
             )
             .0
         };
-        let ordered = format!("{:?}", [h1.clone(), h2.clone()]);
+        let ordered = [copy(&h1), copy(&h2)];
         let mapped = run(Expression::query(
             BinderQuery::Map,
             "x".to_owned(),
             name("hs"),
             name("x"),
         ));
-        assert_eq!(format!("{:?}", elements(&mapped)), ordered);
+        assert!(same_values(elements(&mapped), &ordered));
         let converted = run(Expression::convert(
             TypeForm::collection(CollectionKind::Sequence, crate::support::type_form::SPAN)
                 .with_arguments(vec![crate::support::type_form::named_type_form("Holder")])
@@ -972,19 +1003,16 @@ mod checked {
             panic!("a collection");
         };
         assert_eq!(sequence.collection_type().kind(), CollectionKind::Sequence);
-        assert_eq!(format!("{:?}", sequence.elements()), ordered);
-        assert_eq!(
-            format!("{:?}", run(Expression::size(name("hs"), None))),
-            format!("{:?}", int(2))
-        );
+        assert!(same_values(sequence.elements(), &ordered));
+        assert!(same_value(
+            &run(Expression::size(name("hs"), None)),
+            &int(2)
+        ));
         for expression in [
             Expression::contains(name("hs"), name("h1")),
             equal(name("hs"), name("hs")),
         ] {
-            assert_eq!(
-                format!("{:?}", run(expression)),
-                format!("{:?}", Value::Boolean(true))
-            );
+            assert!(matches!(&run(expression), Value::Boolean(true)));
         }
     }
 
@@ -1006,7 +1034,7 @@ mod checked {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = types.clone();
+            declarations.types = copy_types(&types);
             declarations.models = vec![crate::support::model::object_model(
                 "collection-algebra",
                 "M::Obj",
@@ -1015,29 +1043,28 @@ mod checked {
             declarations
         });
         let holder_type = ValueType::Composite(key("Holder"));
-        let holders = collection_type(CollectionKind::Set, holder_type.clone(), 0, 2);
+        let holders = collection_type(
+            CollectionKind::Set,
+            ValueType::Composite(key("Holder")),
+            0,
+            2,
+        );
         let h1 = holder(&types, "u1", "h1");
         let probe = holder(&types, "u2", "h1");
         let hs = formed(&holders, vec![h1]);
         let objects = ObjectEnvironment::new(
             ObjectClosure::new(
                 &types,
-                [("u1", "h1"), ("u2", "h1")].map(|(universe, identity)| {
-                    (
-                        ObjectReference::new(
-                            universe_id(universe),
-                            object_type("M::Obj"),
-                            ObjectId::new(identity).unwrap(),
-                        ),
-                        Vec::new(),
-                    )
-                }),
+                [("u1", "h1"), ("u2", "h1")]
+                    .map(|(universe, identity)| (reference(universe, identity), Vec::new())),
                 &[],
+                &kernel::bounds(),
+                &kernel::storage(),
             )
             .unwrap(),
         );
         let parameters = [
-            ("hs", ValueType::collection(holders)),
+            ("hs", collection_value_type(holders)),
             ("item", holder_type),
         ];
         let checked = check(
@@ -1046,15 +1073,15 @@ mod checked {
             &Expression::contains(name("hs"), name("item")),
         )
         .unwrap();
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let evaluation = package
-            .evaluate(&checked, vec![hs, probe], &objects, &mut meter)
+            .evaluate(&checked, vec![hs, probe], &objects, &mut ctx)
             .unwrap();
         match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Refused(Refusal::ForeignReference {
-                required,
-                supplied,
-            })) => {
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::ForeignReference { required, supplied },
+            )))) => {
                 assert_eq!(required, universe_id("u1"));
                 assert_eq!(supplied, universe_id("u2"));
             }
@@ -1072,14 +1099,14 @@ mod checked {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types =
-                TypeEnvironment::new([crate::support::ids::declared_type()], []).unwrap();
+                kernel::type_environment([crate::support::ids::declared_type()], []).unwrap();
             declarations
         });
         let x_type = collection_type(CollectionKind::Set, ValueType::Integer, 0, 2);
         let s_type = collection_type(CollectionKind::Set, ValueType::Integer, 0, 3);
         let parameters = [
-            ("x", ValueType::collection(x_type.clone())),
-            ("s", ValueType::collection(s_type.clone())),
+            ("x", collection_value_type(copy_collection_type(&x_type))),
+            ("s", collection_value_type(copy_collection_type(&s_type))),
         ];
         assert_eq!(
             ill_typed(&package, &parameters, &equal(name("x"), name("s"))),
@@ -1088,7 +1115,9 @@ mod checked {
         let widened = Expression::let_in(
             "y".to_owned(),
             Expression::convert(
-                crate::support::type_form::type_form(&ValueType::collection(s_type.clone())),
+                crate::support::type_form::type_form(&collection_value_type(copy_collection_type(
+                    &s_type,
+                ))),
                 name("x"),
             ),
             equal(name("y"), name("s")),
@@ -1107,7 +1136,7 @@ mod checked {
             ],
             &ObjectEnvironment::default(),
         );
-        assert_eq!(format!("{value:?}"), format!("{:?}", Value::Boolean(true)));
+        assert!(matches!(&value, Value::Boolean(true)), "{value:?}");
     }
 
     #[trace("FSpec-TC-189", "FSpec-FR-144-AC-10")]
@@ -1120,7 +1149,7 @@ mod checked {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types =
-                TypeEnvironment::new([crate::support::ids::declared_type()], []).unwrap();
+                kernel::type_environment([crate::support::ids::declared_type()], []).unwrap();
             declarations
         });
         let set = || literal_collection(CollectionKind::Set, &[2, 1]);
@@ -1146,7 +1175,7 @@ mod checked {
         );
 
         let s_type = collection_type(CollectionKind::Set, ValueType::Integer, 0, 2);
-        let parameters = [("s", ValueType::collection(s_type.clone()))];
+        let parameters = [("s", collection_value_type(copy_collection_type(&s_type)))];
         let (value, _) = evaluate(
             &package,
             &parameters,
@@ -1154,7 +1183,7 @@ mod checked {
             vec![formed(&s_type, values(&[1, 2]))],
             &ObjectEnvironment::default(),
         );
-        assert_eq!(format!("{value:?}"), format!("{:?}", Value::Boolean(true)));
+        assert!(matches!(&value, Value::Boolean(true)), "{value:?}");
         assert_eq!(
             ill_typed(
                 &package,
@@ -1172,17 +1201,16 @@ mod checked {
 /// FSpec FR-144 "Indexing" and "Map values": a source map is read by `m[k]`,
 /// `contains(m, k)` and `size(m)`, evaluated against supplied map values.
 mod map_source {
-    use super::UNLIMITED;
+    use crate::support::{kernel, route};
     use filament_eval::{FamilyOutcome, FamilyResult};
     use filament_exact::{
-        from_admitted_map, CardinalityBound, Integer, IntegerInterval, LimitKind, MapType, Meter,
-        Outcome, Undefined, Value, ValueType,
+        from_admitted_map, CardinalityBound, Integer, MapType, Outcome, SemanticStop, Stop,
+        Undefined, Value, ValueType,
     };
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
     use fsl_package::CheckedPackage;
-    use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use ix_trace_rs::trace;
 
@@ -1215,7 +1243,7 @@ mod map_source {
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        PackageDeclarations::assemble(
+        crate::support::kernel::assemble(
             parsed.source().reference().clone(),
             "fixture".to_owned(),
             unit,
@@ -1237,9 +1265,10 @@ mod map_source {
     }
 
     fn map(entries: &[(i64, i64)]) -> Value {
-        let key = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(3_i64)).unwrap(),
-        );
+        let key = ValueType::Int(kernel::built(kernel::interval(
+            Integer::from(0_i64),
+            Integer::from(3_i64),
+        )));
         let map_type = MapType::new(
             key,
             ValueType::Integer,
@@ -1252,37 +1281,32 @@ mod map_source {
                 .iter()
                 .map(|(key, value)| (integer(*key), integer(*value)))
                 .collect(),
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .expect("distinct keys")
     }
 
     fn call(package: &CheckedPackage, name: &str, arguments: Vec<Value>) -> Outcome<Value> {
-        call_metered(package, name, arguments).0
-    }
-
-    /// The outcome of `name(arguments)` and the work units it charged.
-    fn call_metered(
-        package: &CheckedPackage,
-        name: &str,
-        arguments: Vec<Value>,
-    ) -> (Outcome<Value>, u64) {
-        let mut meter = Meter::new(UNLIMITED);
-        meter.enable_charge_accounting();
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let evaluation = package
             .call(
-                &QualifiedName::unqualified(name).expect("an identifier"),
+                &QualifiedName::unqualified(
+                    name,
+                    &crate::support::kernel::bounds(),
+                    &crate::support::kernel::storage(),
+                )
+                .expect("an identifier"),
                 arguments,
                 &ObjectEnvironment::default(),
-                &mut meter,
+                &mut ctx,
             )
             .expect("the call runs");
         let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
             panic!("a kernel outcome, not {:?}", evaluation.outcome);
         };
-        let work = meter
-            .take_charge_accounting()
-            .map_or(0, |accounting| accounting.amount(LimitKind::WorkUnits));
-        (outcome, work)
+        outcome
     }
 
     fn whole(outcome: Outcome<Value>) -> i64 {
@@ -1290,10 +1314,7 @@ mod map_source {
             Outcome::Completed(Value::Integer(value)) => {
                 i64::try_from(value.to_u64().expect("a small non-negative integer")).expect("fits")
             }
-            Outcome::Completed(_)
-            | Outcome::Undefined(_)
-            | Outcome::Refused(_)
-            | Outcome::Incomplete(_) => {
+            Outcome::Completed(_) | Outcome::Stopped(_) => {
                 panic!("a completed Integer")
             }
         }
@@ -1302,10 +1323,7 @@ mod map_source {
     fn truth(outcome: Outcome<Value>) -> bool {
         match outcome {
             Outcome::Completed(Value::Boolean(value)) => value,
-            Outcome::Completed(_)
-            | Outcome::Undefined(_)
-            | Outcome::Refused(_)
-            | Outcome::Incomplete(_) => {
+            Outcome::Completed(_) | Outcome::Stopped(_) => {
                 panic!("a completed Boolean")
             }
         }
@@ -1334,10 +1352,15 @@ mod map_source {
         );
         let evaluation = linked
             .call(
-                &QualifiedName::unqualified("duplicate").expect("an identifier"),
+                &QualifiedName::unqualified(
+                    "duplicate",
+                    &crate::support::kernel::bounds(),
+                    &crate::support::kernel::storage(),
+                )
+                .expect("an identifier"),
                 vec![],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("the function evaluation is delivered");
         let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = evaluation.outcome
@@ -1360,10 +1383,10 @@ mod map_source {
         };
         let entries = actual.entries();
         assert_eq!(entries.len(), 2);
-        assert_eq!(whole(Outcome::Completed(entries[0].0.clone())), 1);
-        assert_eq!(whole(Outcome::Completed(entries[0].1.clone())), 10);
-        assert_eq!(whole(Outcome::Completed(entries[1].0.clone())), 2);
-        assert_eq!(whole(Outcome::Completed(entries[1].1.clone())), 20);
+        assert_eq!(whole(Outcome::Completed(super::copy(&entries[0].0))), 1);
+        assert_eq!(whole(Outcome::Completed(super::copy(&entries[0].1))), 10);
+        assert_eq!(whole(Outcome::Completed(super::copy(&entries[1].0))), 2);
+        assert_eq!(whole(Outcome::Completed(super::copy(&entries[1].1))), 20);
     }
 
     /// Direct kernel evaluation runs no linking proof, so an index with no
@@ -1376,11 +1399,15 @@ mod map_source {
             whole(call(&kernel, "raw", vec![map(&[(1, 10)]), integer(1)])),
             10
         );
-        let (absent, absent_work) = call_metered(&kernel, "raw", vec![map(&[(1, 10)]), integer(2)]);
-        assert!(matches!(absent, Outcome::Undefined(Undefined::NoElement)));
-        // FR-144-AC-34: an absent key charges neither `collection.element` nor
-        // `collection.result-retain`: a present read pays one work unit for each.
-        let (_, present_work) = call_metered(&kernel, "raw", vec![map(&[(1, 10)]), integer(1)]);
-        assert_eq!(present_work, absent_work + 2);
+        let absent = call(&kernel, "raw", vec![map(&[(1, 10)]), integer(2)]);
+        assert!(
+            matches!(
+                absent,
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                    Undefined::NoElement
+                )))
+            ),
+            "{absent:?}"
+        );
     }
 }

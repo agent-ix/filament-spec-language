@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source adaptation of TC-187's authored unit diagnostic vectors.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational, StorageBox};
 use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
 use fsl_semantics::check::{
     AssemblyCause, AssemblyLimits, AssemblyRefusal, PackageDeclarations, TopologyFault,
     TopologyRetained,
 };
 use ix_trace_rs::trace;
+
+use crate::support::kernel::{self, bounds, built, storage};
+
+/// `value` in a storage box under the roomy fixture limits.
+fn boxed(value: Rational) -> StorageBox<Rational> {
+    built(StorageBox::admitted(value, &bounds(), &storage()))
+}
 
 fn vector(id: &str) -> &'static QualificationVector {
     QUALIFICATION_VECTORS
@@ -89,7 +96,8 @@ fn assemble_refusal(documents: &[(&str, &str)]) -> (Vec<String>, AssemblyRefusal
         Vec::new(),
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
+        &bounds(),
+        &storage(),
     )
     .expect_err("the authored vector contains a refusing unit graph");
     (texts, refusal)
@@ -189,8 +197,8 @@ fn u11e_both_vector_scales_adapt_to_the_same_exact_source_diagnostic() {
                         name: "m".to_owned(),
                         key: None,
                     },
-                    TopologyRetained::Scale(Rational::from_integer(Integer::from(2_i64))),
-                    TopologyRetained::Offset(Rational::from_integer(Integer::zero())),
+                    TopologyRetained::Scale(boxed(kernel::whole(Integer::from(2_i64)))),
+                    TopologyRetained::Offset(boxed(kernel::whole(Integer::zero()))),
                 ],
             },
         );
@@ -366,7 +374,7 @@ fn u11q_adapts_each_document_order_and_reports_its_first_defect() {
                     name: "z".to_owned(),
                     key: None,
                 },
-                TopologyRetained::Scale(Rational::from_integer(Integer::zero())),
+                TopologyRetained::Scale(boxed(kernel::whole(Integer::zero()))),
             ],
         },
     );

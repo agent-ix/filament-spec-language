@@ -130,7 +130,7 @@ impl Record {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
     ) -> Result<Self, ProbabilityDocumentError> {
         let text = std::str::from_utf8(bytes)
@@ -246,13 +246,23 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     Ok(())
 }
 
-struct Admission<'a> {
+struct Admission<'a, 'c> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'c>,
     storage: &'a mut u64,
 }
-impl Admission<'_> {
+impl Admission<'_, '_> {
+    fn identifier(&self, text: &str) -> Result<Identifier, ProbabilityDocumentError> {
+        Identifier::construct(text.to_owned(), self.meter.bounds(), self.meter.storage()).map_err(
+            |stop| match stop {
+                filament_exact::Stop::Semantic(_) => {
+                    ProbabilityDocumentError::MalformedMember("objective")
+                }
+                other => self.meter.stop_error(other),
+            },
+        )
+    }
     fn work(&mut self, amount: u64) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
         let mut admission = ProbabilityKeyAdmission::new(
@@ -261,8 +271,7 @@ impl Admission<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        filament_exact::IntegerDecimalBudget::work(&mut admission, amount)
-            .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
+        crate::ProbabilityKeyAdmission::work(&mut admission, amount).map_err(|_| admission.denied())
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
@@ -271,8 +280,8 @@ impl Admission<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        filament_exact::Reservation::reserve(&mut admission, bytes)
-            .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
+        crate::ProbabilityKeyAdmission::reserve(&mut admission, bytes)
+            .map_err(|_| admission.denied())
     }
     fn bytes(&mut self, record: &Record) -> Result<Vec<u8>, ProbabilityDocumentError> {
         project_node_key(&record.declaration, self)?;
@@ -280,20 +289,21 @@ impl Admission<'_> {
         self.encoded(record)
     }
     fn declaration(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
-        let mut admission = ProbabilityKeyAdmission::new(
+        let admission = ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
             self.limits.storage_bytes,
             self.cancel,
         );
-        fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission).map_err(
-            |error| match error {
-                fsl_foundation::node_wire::NodeWireError::Denied => {
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
+        let (bounds, storage) = admission.bounds();
+        fsl_foundation::node_wire::node_key_from_text(text, bounds, storage).map_err(|stop| {
+            match stop {
+                filament_exact::Stop::Semantic(_) => {
+                    ProbabilityDocumentError::MalformedMember("objective")
                 }
-                _ => ProbabilityDocumentError::MalformedMember("objective"),
-            },
-        )
+                other => admission.stop_error(other),
+            }
+        })
     }
     fn grow<T>(&mut self, rows: &mut Vec<T>) -> Result<(), ProbabilityDocumentError> {
         if rows.len() == rows.capacity() {
@@ -315,27 +325,25 @@ impl Admission<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        struct Reserve<'a, 'b>(&'a mut ProbabilityKeyAdmission<'b>);
-        impl filament_canonical::Reservation for Reserve<'_, '_> {
+        struct Reserve<'a, 'b, 'c>(&'a mut ProbabilityKeyAdmission<'b, 'c>);
+        impl filament_canonical::Reservation for Reserve<'_, '_, '_> {
             fn reserve(
                 &mut self,
                 bytes: usize,
             ) -> Result<(), filament_canonical::ReservationDenied> {
-                filament_exact::IntegerDecimalBudget::work(
+                crate::ProbabilityKeyAdmission::work(
                     self.0,
                     u64::try_from(bytes).unwrap_or(u64::MAX),
                 )
                 .map_err(|_| filament_canonical::ReservationDenied)?;
-                filament_exact::Reservation::reserve(self.0, bytes)
+                crate::ProbabilityKeyAdmission::reserve(self.0, bytes)
                     .map_err(|_| filament_canonical::ReservationDenied)
             }
         }
         let result =
             writer::encode_admitted(value, self.limits.bytes, &mut Reserve(&mut admission));
         result.map_err(|error| match error {
-            Error::ReservationDenied { .. } => {
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
-            }
+            Error::ReservationDenied { .. } => admission.denied(),
             Error::Limit(limit) => {
                 exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
             }
@@ -343,7 +351,7 @@ impl Admission<'_> {
         })
     }
 }
-impl NodeIdentitySink for Admission<'_> {
+impl NodeIdentitySink for Admission<'_, '_> {
     type Error = ProbabilityDocumentError;
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.work(1)
@@ -385,7 +393,7 @@ pub(super) fn checked(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
     checked_with_control(
@@ -405,7 +413,7 @@ pub(super) fn checked_with_control(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &Control<'_>,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
@@ -421,7 +429,7 @@ pub(super) fn records(
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &Control<'_>,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
@@ -466,8 +474,7 @@ pub(super) fn records(
             kind: constraint.kind(),
             granularity: constraint.granularity(),
             declaration,
-            name: Identifier::new(operation.name())
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
+            name: cx.identifier(operation.name())?,
         };
         control.phase(BoundedFairProbabilityPhase::Metadata)?;
         let bytes = cx.bytes(&record)?;
@@ -528,7 +535,7 @@ pub(super) fn non_target_fair_end_component_states(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<std::collections::BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
@@ -539,7 +546,7 @@ pub(super) fn non_target_fair_end_component_states(
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let binding = claim_binding(system, claim)?;
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     let workload = claim_workload(system, claim)?;
     Ok(fair_end_component_keys(
@@ -578,7 +585,7 @@ pub(super) fn fair_end_component_keys(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     expand: Option<&std::collections::BTreeSet<ProbabilityProductKey>>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ProbabilityDocumentError> {
@@ -651,28 +658,31 @@ pub(super) fn fair_end_component_keys(
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-        let actions =
-            match system.actions_with_budget(&state, identity_limits, &mut admission, cancel) {
-                Ok(Ok(actions)) => actions,
-                Ok(Err(_)) => return Err(ProbabilityDocumentError::Unsupported),
-                Err(error) => {
-                    return Err(match error {
-                        ModelKeyExpansionError::Key(error) => admission.refusal(error),
-                        ModelKeyExpansionError::Expansion(stop) => match cancel.tripped() {
-                            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                            None => ProbabilityDocumentError::Build(Box::new(
-                                crate::ExactProbBuildIssue::Expansion(stop),
-                            )),
-                        },
-                    });
-                }
-            };
+        let actions = match system.actions_with_budget(
+            &state,
+            identity_limits,
+            &mut admission.meter().ctx_mut(),
+        ) {
+            Ok(Ok(actions)) => actions,
+            Ok(Err(_)) => return Err(ProbabilityDocumentError::Unsupported),
+            Err(error) => {
+                return Err(match error {
+                    ModelKeyExpansionError::Key(error) => admission.refusal(error),
+                    ModelKeyExpansionError::Expansion(stop) => match cancel.tripped() {
+                        Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+                        None => ProbabilityDocumentError::Build(Box::new(
+                            crate::ExactProbBuildIssue::Expansion(stop),
+                        )),
+                    },
+                });
+            }
+        };
         let mut rows = Vec::new();
         let mut enabled = Vec::new();
         for action in actions {
             let mut successors = BTreeSet::new();
             for draw in action.draws {
-                if draw.probability == rational(0) {
+                if draw.probability.is_zero() {
                     continue;
                 }
                 for (_, successor) in draw.successors {
@@ -682,16 +692,14 @@ pub(super) fn fair_end_component_keys(
                         .state_key_bytes_with_budget(
                             &successor,
                             identity_limits,
-                            &mut admission,
-                            cancel,
+                            &admission.meter().ctx(),
                         )
                         .map_err(|error| admission.refusal(error))?;
                     let successor_key = model_product_key_with_budget(
                         reference,
                         &bytes,
                         identity_limits,
-                        &mut admission,
-                        cancel,
+                        &admission.meter().ctx(),
                     )
                     .map_err(|error| admission.refusal(error))?;
                     successors.insert(
@@ -706,7 +714,14 @@ pub(super) fn fair_end_component_keys(
             }
             let identity = action.identity;
             if !enabled.contains(&identity) {
-                enabled.push(identity.clone());
+                enabled.push(
+                    fsl_replay_base::product_action::copy_identity(
+                        &identity,
+                        meter.bounds(),
+                        meter.storage(),
+                    )
+                    .map_err(|stop| meter.stop_error(stop))?,
+                );
             }
             rows.push(FairGraphAction {
                 identity: Some(identity),
@@ -738,7 +753,14 @@ pub(super) fn fair_end_component_keys(
             for node in &nodes {
                 for action in &node.enabled {
                     if action.operation == operation_text && !identities.contains(action) {
-                        identities.push(action.clone());
+                        identities.push(
+                            fsl_replay_base::product_action::copy_identity(
+                                action,
+                                meter.bounds(),
+                                meter.storage(),
+                            )
+                            .map_err(|stop| meter.stop_error(stop))?,
+                        );
                     }
                 }
             }
@@ -795,7 +817,7 @@ pub(super) fn reconstructed_components(
     universe: std::collections::BTreeSet<usize>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     reconstructed_components_by(
@@ -822,7 +844,7 @@ pub(super) fn reconstructed_components_by<I: PartialEq>(
     matches_operation: impl Fn(&I, &str) -> bool,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     use filament_semantic_value::fairness::FairnessKind;
@@ -932,7 +954,7 @@ pub(super) fn reconstructed_components_by<I: PartialEq>(
 fn retain_disabled_states(
     candidate: &std::collections::BTreeSet<usize>,
     enabled: &[bool],
-    refinement: &mut Admission<'_>,
+    refinement: &mut Admission<'_, '_>,
 ) -> Result<std::collections::BTreeSet<usize>, ProbabilityDocumentError> {
     debug_assert_eq!(candidate.len(), enabled.len());
     let mut retained = std::collections::BTreeSet::new();
@@ -949,7 +971,7 @@ fn retain_disabled_states(
 fn maximal_mecs<I>(
     nodes: &[FairGraphState<I>],
     initial: std::collections::BTreeSet<usize>,
-    refinement: &mut Admission<'_>,
+    refinement: &mut Admission<'_, '_>,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     use std::collections::{BTreeSet, VecDeque};
     let mut pending = VecDeque::from([initial]);
@@ -1016,7 +1038,7 @@ fn maximal_mecs<I>(
 fn fair_sccs(
     adjacency: &[Vec<usize>],
     states: &std::collections::BTreeSet<usize>,
-    refinement: &mut Admission<'_>,
+    refinement: &mut Admission<'_, '_>,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     let mut reverse = vec![Vec::new(); adjacency.len()];
     for from in states {
@@ -1057,7 +1079,7 @@ pub(super) fn same(
     offered: &[Record],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     let mut cx = Admission {
@@ -1090,12 +1112,14 @@ pub(super) fn admit_encoding(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut cx = Admission {
         limits,
         cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     for record in records {
@@ -1109,7 +1133,7 @@ pub(super) fn read(
     records: &[Box<serde_json::value::RawValue>],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<Record>, ProbabilityDocumentError> {
     let mut cx = Admission {
@@ -1137,8 +1161,7 @@ pub(super) fn read(
                 _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
             },
             declaration: cx.declaration(wire.target.declaration.get())?,
-            name: Identifier::new(wire.target.name)
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
+            name: cx.identifier(wire.target.name)?,
         };
         if wire.target.kind != "operation" {
             return Err(ProbabilityDocumentError::MalformedMember("objective"));
@@ -1160,15 +1183,13 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn limits() -> ProbabilityDocumentLimits {
-        let mut accounting = crate::AccountingLimits::default().0;
-        accounting.work_units = u64::MAX;
         ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 64_000_000,
             states: 128,
             edges: 1024,
             scalar_bits: 128,
-            accounting,
+            state_edge_visits: u64::MAX,
         }
     }
 
@@ -1225,14 +1246,16 @@ mod tests {
                 whole: true,
                 identity: None,
             };
-            let mut meter = filament_exact::Meter::new(limits().accounting);
+            let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let result = reconstructed_components(
                 &nodes,
                 &[obligation],
                 [0, 1].into_iter().collect(),
                 limits(),
                 &cancel,
-                &mut meter,
+                meter,
                 &mut 0,
             )
             .unwrap();
@@ -1254,19 +1277,21 @@ mod tests {
         }];
         let cancel = Cancel::new();
         let mut limits = limits();
-        limits.accounting.work_units = 0;
-        let mut meter = filament_exact::Meter::new(limits.accounting);
+        limits.state_edge_visits = 0;
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
 
         assert!(matches!(
             maximal_mecs(&nodes, [0].into_iter().collect(), &mut admission),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 
@@ -1298,12 +1323,14 @@ mod tests {
             }
         });
         slot.set(cancel.clone()).expect("initialize once");
-        let mut meter = filament_exact::Meter::new(limits().accounting).with_cancel(cancel.clone());
+        let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits: limits(),
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
 
@@ -1325,18 +1352,20 @@ mod tests {
         let enabled = [true, false, true];
         let cancel = Cancel::new();
         let mut bounded = limits();
-        bounded.accounting.work_units = 2;
-        let mut meter = filament_exact::Meter::new(bounded.accounting);
+        bounded.state_edge_visits = 2;
+        let own_bounds = ProbabilityBounds::new(&bounded, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits: bounded,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         assert!(matches!(
             retain_disabled_states(&candidate, &enabled, &mut admission),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
 
         let slot = Arc::new(OnceLock::<Cancel>::new());
@@ -1353,12 +1382,14 @@ mod tests {
         });
         slot.set(cancel.clone()).expect("initialize once");
         let limits = limits();
-        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         assert!(matches!(
@@ -1394,12 +1425,14 @@ mod tests {
                     name: Identifier::new("tick").unwrap(),
                 };
                 let cancel = Cancel::new();
-                let mut meter = filament_exact::Meter::new(limits().accounting);
+                let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 let mut storage = 0;
                 let bytes = Admission {
                     limits: limits(),
                     cancel: &cancel,
-                    meter: &mut meter,
+                    meter,
                     storage: &mut storage,
                 }
                 .bytes(&record)
@@ -1407,13 +1440,13 @@ mod tests {
                 let raw =
                     serde_json::value::RawValue::from_string(String::from_utf8(bytes).unwrap())
                         .unwrap();
-                let records = read(&[raw], limits(), &cancel, &mut meter, &mut storage).unwrap();
+                let records = read(&[raw], limits(), &cancel, meter, &mut storage).unwrap();
                 assert!(same(
                     std::slice::from_ref(&record),
                     &records,
                     limits(),
                     &cancel,
-                    &mut meter,
+                    meter,
                     &mut storage
                 )
                 .unwrap());
@@ -1422,33 +1455,37 @@ mod tests {
                     match cap {
                         0 => bound.bytes = 32,
                         1 => bound.storage_bytes = 0,
-                        2 => bound.accounting.work_units = 10,
+                        2 => bound.state_edge_visits = 10,
                         _ => unreachable!(),
                     }
-                    let mut meter = filament_exact::Meter::new(bound.accounting);
+                    let own_bounds = ProbabilityBounds::new(&bound, &Cancel::new());
+                    let own_check = ProbabilityCheck::start(&own_bounds);
+                    let meter = &own_check;
                     let mut storage = 0;
                     assert!(matches!(
                         Admission {
                             limits: bound,
                             cancel: &cancel,
-                            meter: &mut meter,
+                            meter,
                             storage: &mut storage
                         }
                         .bytes(&record),
                         Err(ProbabilityDocumentError::Limit { .. }
-                            | ProbabilityDocumentError::Accounting(_))
+                            | ProbabilityDocumentError::Stopped(_))
                     ));
                 }
                 let text =
                     fsl_foundation::node_wire::node_key_to_text(&record.declaration).unwrap();
                 let mut bound = limits();
                 bound.storage_bytes = 0;
-                let mut meter = filament_exact::Meter::new(bound.accounting);
+                let own_bounds = ProbabilityBounds::new(&bound, &Cancel::new());
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 assert!(matches!(
                     Admission {
                         limits: bound,
                         cancel: &cancel,
-                        meter: &mut meter,
+                        meter,
                         storage: &mut 0
                     }
                     .declaration(&text),
@@ -1460,11 +1497,13 @@ mod tests {
                 for cause in [CancelCause::Requested, CancelCause::Deadline] {
                     let cancel = Cancel::new();
                     cancel.cancel(cause);
-                    let mut meter = filament_exact::Meter::new(limits().accounting);
+                    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+                    let own_check = ProbabilityCheck::start(&own_bounds);
+                    let meter = &own_check;
                     assert!(matches!(Admission {
                             limits: limits(),
                             cancel: &cancel,
-                            meter: &mut meter,
+                            meter,
                             storage: &mut 0
                         }
                         .declaration(&text), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause));

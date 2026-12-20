@@ -3,9 +3,10 @@
 //! `box-shape`, `initial`, `picard`, `successor`, `jump`, `coverage`,
 //! `claim`.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock, HybridHorizon,
 };
@@ -14,9 +15,11 @@ use ix_trace_rs::implements;
 use super::super::expand::Exp;
 use super::super::interval::{Interval, Tri};
 use super::super::trace::zero;
+use super::super::{HybridCheck, HybridReplayRefusal};
 use super::claim::{span, CapStatus, ClaimEval, Reading};
 use super::machine::{
-    advance, bound_form, conjuncts, hull_boxes, tube, within, Bx, Machine, ModeX, ModelX, Stop,
+    advance, bound_form, conjuncts, copy_box, hull_boxes, tube, whole_box, within, Bx, Machine,
+    ModeX, ModelX, Stop,
 };
 use super::wire::WireStep;
 use super::{names, reject, shaped, step_pointer, At, Fail, ProofCoverage, Rule};
@@ -49,7 +52,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(steps: Vec<St>) -> Self {
+    fn new(steps: Vec<St>, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
         let mut dw: Vec<Dwell> = Vec::new();
         for (k, step) in steps.iter().enumerate() {
             let starts = k == 0 || step.from.is_some() || step.mode != steps[k - 1].mode;
@@ -69,15 +72,19 @@ impl Layout {
         let mut s: Vec<(Rational, Rational)> = Vec::with_capacity(steps.len());
         for dwell in &dw {
             for k in dwell.first..=dwell.last {
-                s.push(if k == dwell.first {
+                let start = if k == dwell.first {
                     match dwell.from {
                         None => (zero(), zero()),
-                        Some(_) => steps[k].time.clone(),
+                        Some(_) => (meter.copy(&steps[k].time.0)?, meter.copy(&steps[k].time.1)?),
                     }
                 } else {
                     let (lo, hi) = &s[k - 1];
-                    (lo.add(&steps[k - 1].h), hi.add(&steps[k - 1].h))
-                });
+                    (
+                        meter.add(lo, &steps[k - 1].h)?,
+                        meter.add(hi, &steps[k - 1].h)?,
+                    )
+                };
+                s.push(start);
             }
         }
         let jump_dwell = dw
@@ -85,23 +92,28 @@ impl Layout {
             .enumerate()
             .filter_map(|(d, dwell)| dwell.from.map(|from| (from, d)))
             .collect();
-        Self {
+        Ok(Self {
             st: steps,
             dw,
             s,
             jump_dwell,
-        }
+        })
     }
 
     /// The covered instants `C` of step `k`: `[S.lower, S.upper + h]`, no
     /// upper end for the last step of a closing dwell.
-    fn covered(&self, k: usize, closing: bool) -> (Rational, Option<Rational>) {
+    fn covered(
+        &self,
+        k: usize,
+        closing: bool,
+        meter: &HybridCheck<'_>,
+    ) -> Result<(Rational, Option<Rational>), HybridReplayRefusal> {
         let (lo, hi) = &self.s[k];
         let last = self.dw.iter().any(|d| d.last == k);
         if closing && last {
-            (lo.clone(), None)
+            Ok((meter.copy(lo)?, None))
         } else {
-            (lo.clone(), Some(hi.add(&self.st[k].h)))
+            Ok((meter.copy(lo)?, Some(meter.add(hi, &self.st[k].h)?)))
         }
     }
 }
@@ -113,11 +125,14 @@ struct Ending {
     closes: bool,
 }
 
-fn interval_of(time: &(Rational, Rational)) -> Interval {
-    Interval {
-        lower: Some(time.0.clone()),
-        upper: Some(time.1.clone()),
-    }
+fn interval_of(
+    time: &(Rational, Rational),
+    meter: &HybridCheck<'_>,
+) -> Result<Interval, HybridReplayRefusal> {
+    Ok(Interval {
+        lower: Some(meter.copy(&time.0)?),
+        upper: Some(meter.copy(&time.1)?),
+    })
 }
 
 /// The contracted advance of step `k`: `None` when empty.
@@ -130,7 +145,7 @@ fn next_box(
     let step = &lay.st[k];
     let mode: &ModeX = &mx.modes[step.mode];
     let rates = machine.rates(mode, &step.ap)?;
-    let advanced = advance(&step.bx, &step.h, &rates);
+    let advanced = advance(&step.bx, &step.h, &rates, machine.meter())?;
     machine.contract(&[&mode.invariant], advanced)
 }
 
@@ -140,15 +155,21 @@ fn endings(
     lay: &Layout,
     horizon: &Rational,
 ) -> Result<Vec<Ending>, Fail> {
+    let meter = machine.meter();
     let mut out = Vec::new();
     for dwell in &lay.dw {
         let pointer = step_pointer(dwell.last);
         let last = &lay.st[dwell.last];
-        let reaches = lay.s[dwell.last].0.add(&last.h) >= *horizon;
+        let reaches =
+            meter.compare(&meter.add(&lay.s[dwell.last].0, &last.h)?, horizon)? != Ordering::Less;
         let next = next_box(machine, mx, lay, dwell.last).at(&pointer)?;
         let (empties, closes) = match next {
             None => (true, false),
-            Some(next) => (false, last.h > zero() && within(&next, &last.bx)),
+            Some(next) => (
+                false,
+                meter.compare(&last.h, &zero())? == Ordering::Greater
+                    && within(&next, &last.bx, meter)?,
+            ),
         };
         out.push(Ending {
             reaches,
@@ -159,8 +180,18 @@ fn endings(
     Ok(out)
 }
 
-fn contains(time: &(Rational, Rational), need: &Interval) -> bool {
-    matches!((&need.lower, &need.upper), (Some(l), Some(u)) if time.0 <= *l && time.1 >= *u)
+fn contains(
+    time: &(Rational, Rational),
+    need: &Interval,
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
+    Ok(match (&need.lower, &need.upper) {
+        (Some(l), Some(u)) => {
+            meter.compare(&time.0, l)? != Ordering::Greater
+                && meter.compare(&time.1, u)? != Ordering::Less
+        }
+        _ => false,
+    })
 }
 
 /// Prove that every endpoint lies on a fixed invariant face with strictly
@@ -197,12 +228,24 @@ fn forced_flow_end(
         }
         let limit = machine.num(bound, endpoint)?;
         let rate = machine.num(&mode.rates[i], region)?;
+        let meter = machine.meter();
+        let at_least = |a: Option<&Rational>, b: Option<&Rational>, order: Ordering| match (a, b) {
+            (Some(a), Some(b)) => Ok::<bool, HybridReplayRefusal>(meter.compare(a, b)? != order),
+            _ => Ok(false),
+        };
+        let zero = zero();
         let upper = matches!(op, CompareOp::Le | CompareOp::Eq)
-            && matches!((&endpoint[i].lower, &limit.upper), (Some(face), Some(limit)) if face >= limit)
-            && rate.lower.as_ref().is_some_and(|r| r > &zero());
+            && at_least(endpoint[i].lower.as_ref(), limit.upper.as_ref(), Ordering::Less)?
+            && match rate.lower.as_ref() {
+                Some(r) => meter.compare(r, &zero)? == Ordering::Greater,
+                None => false,
+            };
         let lower = matches!(op, CompareOp::Ge | CompareOp::Eq)
-            && matches!((&endpoint[i].upper, &limit.lower), (Some(face), Some(limit)) if face <= limit)
-            && rate.upper.as_ref().is_some_and(|r| r < &zero());
+            && at_least(endpoint[i].upper.as_ref(), limit.lower.as_ref(), Ordering::Greater)?
+            && match rate.upper.as_ref() {
+                Some(r) => meter.compare(r, &zero)? == Ordering::Less,
+                None => false,
+            };
         if upper || lower {
             return Ok(true);
         }
@@ -257,14 +300,15 @@ pub(super) fn narrowed_over(
             continue;
         }
         let value = machine.num(c, first_bx)?;
-        let numerator = value.add(&first_bx[x].neg());
-        let quotient = numerator.div(&r);
-        let shifted = quotient.add(&interval_of(s_first));
+        let meter = machine.meter();
+        let numerator = value.add(&first_bx[x].neg(meter)?, meter)?;
+        let quotient = numerator.div(&r, meter)?;
+        let shifted = quotient.add(&interval_of(s_first, meter)?, meter)?;
         let window = Interval {
             lower: Some(zero()),
-            upper: Some(horizon.clone()),
+            upper: Some(meter.copy(horizon)?),
         };
-        return Ok(Some(shifted.intersect(&window)));
+        return Ok(Some(shifted.intersect(&window, meter)?));
     }
     Ok(None)
 }
@@ -301,25 +345,27 @@ pub(super) fn check(
 ) -> Result<(), Fail> {
     let variable_names = names(model);
     let n = mx.n;
+    let meter = machine.meter();
     // 1: box-shape
     let mut typed = Vec::with_capacity(steps.len());
     for (k, step) in steps.iter().enumerate() {
-        let Some(bx) = shaped(&step.bx, &variable_names) else {
+        machine.visit_box().at(&step_pointer(k))?;
+        let Some(bx) = shaped(&step.bx, &variable_names, meter)? else {
             return reject(Rule::BoxShape, format!("{}/box", step_pointer(k)));
         };
-        let Some(ap) = shaped(&step.apriori, &variable_names) else {
+        let Some(ap) = shaped(&step.apriori, &variable_names, meter)? else {
             return reject(Rule::BoxShape, format!("{}/apriori", step_pointer(k)));
         };
         typed.push(St {
             mode: step.mode,
-            h: step.step.clone(),
-            time: (step.time.lower.clone(), step.time.upper.clone()),
+            h: meter.copy(&step.step)?,
+            time: (meter.copy(&step.time.lower)?, meter.copy(&step.time.upper)?),
             bx,
             ap,
             from: step.from,
         });
     }
-    let lay = Layout::new(typed);
+    let lay = Layout::new(typed, meter)?;
     let Some(coverage) = coverage else {
         return reject(Rule::Coverage, step_pointer(0));
     };
@@ -329,7 +375,7 @@ pub(super) fn check(
     // 2: initial
     for dwell in lay.dw.iter().filter(|dwell| dwell.from.is_none()) {
         let first = &lay.st[dwell.first];
-        if first.time != (zero(), first.h.clone()) {
+        if !first.time.0.is_zero() || first.time.1 != first.h {
             return reject(Rule::Initial, step_pointer(dwell.first));
         }
     }
@@ -346,7 +392,7 @@ pub(super) fn check(
         let defined = machine.defined(condition, &hull).at(&at)?.is_yes()
             && machine.defined(invariant, &hull).at(&at)?.is_yes();
         match dwell {
-            Some(dwell) if defined && within(&hull, &lay.st[dwell.first].bx) => {}
+            Some(dwell) if defined && within(&hull, &lay.st[dwell.first].bx, meter)? => {}
             _ => return reject(Rule::Initial, at),
         }
     }
@@ -367,13 +413,13 @@ pub(super) fn check(
     for dwell in &lay.dw {
         for k in dwell.first + 1..=dwell.last {
             let at = step_pointer(k);
-            let expected = (lay.s[k].0.clone(), lay.s[k].1.add(&lay.st[k].h));
-            if lay.st[k].time != expected {
+            let expected = meter.add(&lay.s[k].1, &lay.st[k].h)?;
+            if lay.st[k].time.0 != lay.s[k].0 || lay.st[k].time.1 != expected {
                 return reject(Rule::Successor, at);
             }
             let next = next_box(machine, mx, &lay, k - 1).at(&at)?;
             if let Some(next) = next {
-                if !within(&next, &lay.st[k].bx) {
+                if !within(&next, &lay.st[k].bx, meter)? {
                     return reject(Rule::Successor, at);
                 }
             }
@@ -389,9 +435,13 @@ pub(super) fn check(
         let mode = &mx.modes[dwell.mode];
         for (t, transition) in mode.transitions.iter().enumerate() {
             let target = &mx.modes[transition.target];
-            let scope: Vec<usize> = (dwell.first..=dwell.last)
-                .filter(|k| lay.s[*k].0 <= *horizon)
-                .collect();
+            let mut scope: Vec<usize> = Vec::new();
+            for (k, sample) in lay.s.iter().enumerate().take(dwell.last + 1).skip(dwell.first) {
+                if meter.compare(&sample.0, horizon)? != Ordering::Greater {
+                    meter.growth(&mut scope, 1)?;
+                    scope.push(k);
+                }
+            }
             for k in &scope {
                 let at = step_pointer(*k);
                 if !machine
@@ -414,6 +464,7 @@ pub(super) fn check(
                             return reject(Rule::Jump, at);
                         }
                     }
+                    meter.growth(&mut fired, 1)?;
                     fired.push((*k, post));
                 }
             }
@@ -425,10 +476,15 @@ pub(super) fn check(
             };
             let j = lay.dw[*jump_dwell].first;
             let at = step_pointer(j);
-            let mut posts = fired.iter().map(|(_, post)| post.clone());
-            let seed = posts.next().unwrap_or_default();
-            let hull = posts.fold(seed, |acc, post| hull_boxes(&acc, &post));
-            if !within(&hull, &lay.st[j].bx) {
+            let mut posts = fired.iter().map(|(_, post)| post);
+            let mut hull = match posts.next() {
+                Some(seed) => copy_box(seed, meter)?,
+                None => Vec::new(),
+            };
+            for post in posts {
+                hull = hull_boxes(&hull, post, meter)?;
+            }
+            if !within(&hull, &lay.st[j].bx, meter)? {
                 return reject(Rule::Jump, at);
             }
             let need = match narrowed(machine, mx, &lay, dwell, t, horizon).at(&at)? {
@@ -437,23 +493,27 @@ pub(super) fn check(
                     let mut low: Option<Rational> = None;
                     let mut high: Option<Rational> = Some(zero());
                     for (k, _) in &fired {
-                        let (lo, hi) = lay.covered(*k, ends[d].closes);
-                        low = Some(low.map_or(lo.clone(), |l| l.min(lo)));
+                        let (lo, hi) = lay.covered(*k, ends[d].closes, meter)?;
+                        low = Some(match low {
+                            None => lo,
+                            Some(l) => meter.min(&l, &lo)?,
+                        });
                         high = match (high, hi) {
-                            (Some(a), Some(b)) => Some(a.max(b)),
+                            (Some(a), Some(b)) => Some(meter.max(&a, &b)?),
                             _ => None,
                         };
                     }
                     Some(Interval {
                         lower: low,
-                        upper: Some(
-                            high.map_or_else(|| horizon.clone(), |h| h.min(horizon.clone())),
-                        ),
+                        upper: Some(match high {
+                            None => meter.copy(horizon)?,
+                            Some(h) => meter.min(&h, horizon)?,
+                        }),
                     })
                 }
             };
             if let Some(need) = need {
-                if !contains(&lay.st[j].time, &need) {
+                if !contains(&lay.st[j].time, &need, meter)? {
                     return reject(Rule::Jump, at);
                 }
             }
@@ -487,7 +547,7 @@ pub(super) fn check(
         if coverage.exhaustive.contains(&BoundDimension::Time) && dwell.depth == jumps {
             for (offset, step) in lay.s[dwell.first..=dwell.last].iter().enumerate() {
                 let k = dwell.first + offset;
-                if step.0 <= *horizon && can_fire(machine, k)? {
+                if meter.compare(&step.0, horizon)? != Ordering::Greater && can_fire(machine, k)? {
                     return reject(Rule::Coverage, step_pointer(k));
                 }
             }
@@ -498,8 +558,12 @@ pub(super) fn check(
             }
             for k in dwell.first..=dwell.last {
                 if can_fire(machine, k)? {
-                    let (_, upper) = lay.covered(k, end.closes);
-                    if upper.is_none_or(|u| u > *horizon) {
+                    let (_, upper) = lay.covered(k, end.closes, meter)?;
+                    let beyond = match &upper {
+                        None => true,
+                        Some(u) => meter.compare(u, horizon)? == Ordering::Greater,
+                    };
+                    if beyond {
                         return reject(Rule::Coverage, step_pointer(k));
                     }
                 }
@@ -523,13 +587,14 @@ fn claim_rule(
 ) -> Result<(), Fail> {
     let root = "/certificate";
     let n = mx.n;
+    let meter = machine.meter();
     let Some(horizon) = &claim.horizon else {
         return reject(Rule::Claim, root);
     };
     if !matches!(claim.activation, HybridActivation::Origin) {
         return reject(Rule::Claim, root);
     }
-    if !coverage.covers_horizon(claim.clock, horizon) {
+    if !coverage.covers_horizon(claim.clock, horizon, meter)? {
         return reject(Rule::Coverage, step_pointer(0));
     }
     let eval = ClaimEval::build(machine, claim, n).at(root)?;
@@ -540,7 +605,7 @@ fn claim_rule(
         if let Some(hull) = machine.hull(&[condition, invariant], n).at(root)? {
             initial = Some(match initial {
                 None => hull,
-                Some(previous) => hull_boxes(&previous, &hull),
+                Some(previous) => hull_boxes(&previous, &hull, meter)?,
             });
         }
     }
@@ -548,7 +613,7 @@ fn claim_rule(
         return reject(Rule::Claim, root);
     };
     let (ctx, status) = eval
-        .context(machine, &initial, &vec![Interval::whole(); n])
+        .context(machine, &initial, &whole_box(n, meter)?)
         .at(root)?;
     if !matches!(status, CapStatus::Ok) {
         return reject(Rule::Claim, root);
@@ -564,14 +629,14 @@ fn claim_rule(
         let at = step_pointer(k);
         let mode = &mx.modes[step.mode];
         let rates = machine.rates(mode, &step.ap).at(&at)?;
-        let region = tube(&step.bx, &step.h, &rates);
+        let region = tube(&step.bx, &step.h, &rates, meter)?;
         let inside = machine.tri(&mode.invariant, &region).at(&at)? == Tri::True;
         let last_of = lay.dw.iter().position(|d| d.last == k);
         let ending = last_of.is_some_and(|d| ends[d].empties || ends[d].closes);
         let reaches = last_of.is_some_and(|d| ends[d].reaches);
         let is_last_of_dwell = last_of.is_some_and(|d| lay.dw[d].last == k);
         let has_jump_child_at_endpoint = if let Some(dwell) = last_of.filter(|_| is_last_of_dwell) {
-            let endpoint = lay.s[k].0.add(&step.h);
+            let endpoint = meter.add(&lay.s[k].0, &step.h)?;
             let source_end_is_exact = lay.s[k].0 == lay.s[k].1;
             lay.jump_dwell.get(&(dwell, 0)).is_some_and(|child_index| {
                 let child = &lay.dw[*child_index];
@@ -612,7 +677,7 @@ fn claim_rule(
     let region_end: Rational;
     let spans = match (claim.clock, horizon) {
         (HybridClock::ModelTime, HybridHorizon::Seconds(r)) => {
-            region_end = r.clone();
+            region_end = meter.copy(r)?;
             for (k, step) in lay.st.iter().enumerate() {
                 let at = step_pointer(k);
                 let vals = eval.atoms_over(machine, &step.ap, &ctx).at(&at)?;
@@ -621,7 +686,8 @@ fn claim_rule(
                     .iter()
                     .position(|d| d.first <= k && k <= d.last)
                     .unwrap_or(0);
-                let (lo, hi) = lay.covered(k, closing[d] && !mandatory_jump[k]);
+                let (lo, hi) = lay.covered(k, closing[d] && !mandatory_jump[k], meter)?;
+                meter.growth(&mut readings, 1)?;
                 readings.push(Reading {
                     step: k,
                     segment: 0,
@@ -631,20 +697,19 @@ fn claim_rule(
                     vals,
                 });
             }
-            vec![span(&zero(), r)]
+            vec![span(&zero(), r, meter)?]
         }
         (HybridClock::ModelSteps, HybridHorizon::Positions(count)) => {
             let positions = usize::try_from(*count).unwrap_or(usize::MAX);
-            region_end =
-                Rational::from_integer(Integer::from(i64::try_from(*count).unwrap_or(i64::MAX)));
-            let point = |p: usize| {
-                Rational::from_integer(Integer::from(i64::try_from(p).unwrap_or(i64::MAX)))
-            };
+            region_end = meter.rational_u64(*count)?;
             let mut spans = Vec::new();
             for p in 0..=positions {
-                spans.push(span(&point(p), &point(p)));
+                let at = meter.rational_usize(p)?;
+                meter.growth(&mut spans, 1)?;
+                spans.push(span(&at, &at, meter)?);
             }
             for p in 0..=positions {
+                let instant = meter.rational_usize(p)?;
                 for (d, dwell) in lay.dw.iter().enumerate() {
                     let first = dwell.first;
                     let mut sources: Vec<(usize, bool)> = Vec::new();
@@ -674,11 +739,12 @@ fn claim_rule(
                             &lay.st[k].bx
                         };
                         let vals = eval.atoms_over(machine, state, &ctx).at(&at)?;
+                        meter.growth(&mut readings, 1)?;
                         readings.push(Reading {
                             step: k,
                             segment: p,
-                            lo: point(p),
-                            hi: Some(point(p)),
+                            lo: meter.copy(&instant)?,
+                            hi: Some(meter.copy(&instant)?),
                             hi_closed: true,
                             vals,
                         });
@@ -690,31 +756,29 @@ fn claim_rule(
         _ => return reject(Rule::Claim, root),
     };
     let all: Vec<usize> = (0..readings.len()).collect();
-    let (_, _, value) = eval.value(&readings, &all, &spans, None);
-    let in_region = |reading: &Reading| reading.lo <= region_end;
+    let (_, _, value) = eval.value(&readings, &all, &spans, None, meter)?;
     let bad = |reading: &Reading| {
         reading
             .vals
             .iter()
             .any(|(tri, def)| !def.is_yes() || *tri != Tri::True)
     };
-    let defined = readings
-        .iter()
-        .filter(|reading| in_region(reading))
-        .all(|reading| reading.vals.iter().all(|(_, def)| def.is_yes()));
+    let mut defined = true;
+    let mut first_bad: Option<usize> = None;
+    let mut first_read: Option<usize> = None;
+    for reading in &readings {
+        if meter.compare(&reading.lo, &region_end)? == Ordering::Greater {
+            continue;
+        }
+        defined &= reading.vals.iter().all(|(_, def)| def.is_yes());
+        first_read = Some(first_read.map_or(reading.step, |step| step.min(reading.step)));
+        if bad(reading) {
+            first_bad = Some(first_bad.map_or(reading.step, |step| step.min(reading.step)));
+        }
+    }
     if value == Tri::True && defined {
         return Ok(());
     }
-    let first_bad = readings
-        .iter()
-        .filter(|reading| in_region(reading) && bad(reading))
-        .map(|reading| reading.step)
-        .min();
-    let first_read = readings
-        .iter()
-        .filter(|reading| in_region(reading))
-        .map(|reading| reading.step)
-        .min();
     reject(
         Rule::Claim,
         step_pointer(first_bad.or(first_read).unwrap_or(0)),

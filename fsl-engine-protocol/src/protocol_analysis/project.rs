@@ -301,9 +301,17 @@ fn project_inner<O: ProjectionOperations>(
             std::borrow::Cow::Borrowed(request) => {
                 fsl_replay_engine::protocol_analysis::arena::copy_observation_node_funded(
                     &request.role,
-                    output.as_deref_mut().expect("native request owner"),
+                    output.expect("native request owner"),
                 )
-                .map_err(ProjectionRefusal::Retention)?
+                .map_err(|error| match error {
+                    fsl_replay_engine::protocol_analysis::arena::ArenaError::Admission(failure) => {
+                        copy::retention(failure)
+                    }
+                    fsl_replay_engine::protocol_analysis::arena::ArenaError::ValueCopy(stop) => {
+                        ProjectionRefusal::Retention(stop)
+                    }
+                    _ => ProjectionRefusal::Inconsistent("a node copy refused outside its storage"),
+                })?
             }
         };
         return Err(ProjectionRefusal::UnknownRole(role));

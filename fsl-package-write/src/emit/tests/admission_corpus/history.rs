@@ -51,7 +51,7 @@ fn history_refusals(
     unit: &str,
     documents: &[Vec<u8>],
 ) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = crate::emit::tests::model_input(documents.iter().map(Vec::as_slice)).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(

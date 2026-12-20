@@ -61,7 +61,7 @@ impl Lowering<'_> {
                 let semantic_type =
                     self.binder_type(&ValueType::Reference(over.object().clone()), None, &over_at)?;
                 let parameter = self.parameter(over.name(), 0, semantic_type.clone(), &over_at)?;
-                self.record(semantic_type.clone(), OccurrenceRole::Type, over_at);
+                self.record(semantic_type.clone(), OccurrenceRole::Type, over_at)?;
                 scope.push(Binder {
                     slot: 0,
                     parameter: parameter.clone().into(),
@@ -84,15 +84,14 @@ impl Lowering<'_> {
                 )
             })
             .transpose()?;
-        let target =
-            self.state_predicate(
-                target,
-                claim.target_slot_names(),
-                Site::Target,
-                input.index,
-                boolean.clone(),
-                &scope,
-            )?;
+        let target = self.state_predicate(
+            target,
+            claim.target_slot_names(),
+            Site::Target,
+            input.index,
+            boolean.clone(),
+            &scope,
+        )?;
 
         let kind = self.text_literal(
             match claim.form().view() {
@@ -122,7 +121,7 @@ impl Lowering<'_> {
                 MemberTerm::bound("target", target),
             ]),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim_at);
+        self.record(key.clone(), OccurrenceRole::Claim, claim_at)?;
         Ok(LoweredStateGraphClaim { key, boolean })
     }
 
@@ -155,7 +154,7 @@ impl Lowering<'_> {
                     None,
                     BodyTerm::literal(boolean, LiteralValue::Boolean(true)),
                 )?;
-                self.record(key.clone(), OccurrenceRole::Expression, at);
+                self.record(key.clone(), OccurrenceRole::Expression, at)?;
                 Ok(LeafTerm::reference(key))
             }
         }

@@ -11,9 +11,9 @@ use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
 use filament_exact::NodeKey;
 use filament_exact::{
-    BoundViolation, CardinalityBound, ChargePoint, CollectionKind, Incomplete, Integer,
-    IntegerInterval, LimitKind, Meter, ObjectId, ObjectReference, Outcome, Refusal, ScalarLimits,
-    Undefined, UnitId, UniverseId,
+    BoundViolation, Bounds, CancelCause, CardinalityBound, CollectionKind, Integer,
+    IntegerInterval, ObjectReference, Outcome, Refusal, SemanticStop, Stop, Undefined, UnitId,
+    UniverseId,
 };
 use filament_exact::{
     CarriedQuantityType, DecimalType, Quantity, QuantityCarrier, Rational, RationalDomain,
@@ -37,25 +37,53 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::collection_algebra::same_value;
+use crate::support::{kernel, route};
 
-fn work_limit(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        work_units,
-        ..UNLIMITED
-    }
+/// A copy of `value` under the roomy fixture bounds.
+fn copy(value: &Value) -> Value {
+    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn copy_type(value_type: &ValueType) -> ValueType {
+    kernel::built(value_type.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn copy_types(types: &TypeEnvironment) -> TypeEnvironment {
+    kernel::built(types.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// A proved-interval end.
+fn boxed(value: impl Into<Integer>) -> filament_exact::StorageBox<Integer> {
+    kernel::built(filament_exact::StorageBox::admitted(
+        value.into(),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
+}
+
+fn copy_collection_type(collection_type: &CollectionType) -> CollectionType {
+    kernel::built(collection_type.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// `collection_type` as a value type.
+fn collection_value(collection_type: CollectionType) -> ValueType {
+    kernel::built(ValueType::collection(
+        collection_type,
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
+}
+
+/// A pre-cancelled handle: every evaluation under it stops with the cause
+/// and exposes no value.
+fn cancelled() -> Bounds {
+    route::cancelled(CancelCause::Requested)
+}
+
+/// The kernel undefined stop.
+fn undefined(undefined: Undefined) -> Outcome<Value> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(undefined)))
 }
 
 fn key(label: &str) -> NodeKey {
@@ -77,7 +105,10 @@ fn ints(values: &[i64]) -> Vec<Value> {
 }
 
 fn int_type(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap())
+    ValueType::Int(kernel::built(kernel::interval(
+        Integer::from(lower),
+        Integer::from(upper),
+    )))
 }
 
 fn collection_type(
@@ -94,7 +125,11 @@ fn collection_type(
 }
 
 fn of(kind: CollectionKind, element: ValueType, minimum: u64, maximum: u64) -> ValueType {
-    ValueType::collection(collection_type(kind, element, minimum, maximum))
+    kernel::built(ValueType::collection(
+        collection_type(kind, element, minimum, maximum),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
 }
 
 fn integers(kind: CollectionKind, minimum: u64, maximum: u64) -> ValueType {
@@ -106,7 +141,7 @@ fn name(spelling: &str) -> Expression {
 }
 
 fn literal(value: i64) -> Expression {
-    Expression::integer(Integer::from(value))
+    Expression::integer(value)
 }
 
 fn binary(operator: BinaryOperator, left: Expression, right: Expression) -> Expression {
@@ -217,7 +252,7 @@ fn check_as(
 ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     let parameters = parameters
         .iter()
-        .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+        .map(|(name, value_type)| ((*name).to_owned(), copy_type(value_type)))
         .collect();
     package.checker_record().check_expression(
         parameters,
@@ -247,17 +282,19 @@ fn collection(value_type: &ValueType, values: Vec<Value>) -> Value {
     let ValueType::Collection(collection_type) = value_type else {
         panic!("a collection type");
     };
-    filament_exact::form_collection(collection_type, values, &mut Meter::new(UNLIMITED))
-        .unwrap()
-        .completed()
-        .unwrap()
+    filament_exact::form_collection(
+        collection_type,
+        values,
+        &kernel::bounds(),
+        &kernel::storage(),
+    )
+    .completed()
+    .unwrap()
 }
 
+/// One evaluation's outcome.
 struct Run {
     outcome: Outcome<Value>,
-    work: u64,
-    results: u64,
-    visits: u64,
 }
 
 fn run(
@@ -265,14 +302,14 @@ fn run(
     parameters: &[(&str, ValueType)],
     expression: &Expression,
     arguments: Vec<Value>,
-    limits: ScalarLimits,
+    bounds: Bounds,
 ) -> Run {
     run_in(
         package,
         parameters,
         expression,
         arguments,
-        limits,
+        bounds,
         &ObjectEnvironment::default(),
     )
 }
@@ -282,40 +319,37 @@ fn run_in(
     parameters: &[(&str, ValueType)],
     expression: &Expression,
     arguments: Vec<Value>,
-    limits: ScalarLimits,
+    bounds: Bounds,
     objects: &ObjectEnvironment,
 ) -> Run {
     let checked = check(package, parameters, expression).unwrap();
-    evaluate_checked(package, &checked, arguments, limits, objects)
+    evaluate_checked(package, &checked, arguments, bounds, objects)
 }
 
 fn evaluate_checked(
     package: &CheckedPackage,
     checked: &ExpressionRecord,
     arguments: Vec<Value>,
-    limits: ScalarLimits,
+    bounds: Bounds,
     objects: &ObjectEnvironment,
 ) -> Run {
-    let mut meter = Meter::new(limits);
-    let evaluation = package
-        .evaluate(checked, arguments, objects, &mut meter)
-        .unwrap();
+    let mut ctx = route::root(&bounds);
+    // A handle cancelled before the evaluation stops it before admission;
+    // the call failure carries the cause the kernel stop names.
+    let evaluation = match package.evaluate(checked, arguments, objects, &mut ctx) {
+        Ok(evaluation) => evaluation,
+        Err(filament_eval::CallFailure::Cancelled(cause)) => {
+            return Run {
+                outcome: Outcome::Stopped(Stop::Cancelled { cause }),
+            };
+        }
+        Err(failure) => panic!("the evaluation is admitted: {failure:?}"),
+    };
     let outcome = match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => outcome,
         other => panic!("expected FamilyOutcome::Evaluated(_), got {other:?}"),
     };
-    Run {
-        outcome,
-        work: meter.consumed(LimitKind::WorkUnits),
-        results: meter.consumed(LimitKind::ResultUnits),
-        visits: meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| charge.point == ChargePoint::CollectionVisit)
-            .count()
-            .try_into()
-            .expect("the test visit log fits in u64"),
-    }
+    Run { outcome }
 }
 
 fn completed(run: &Run) -> &Value {
@@ -337,50 +371,47 @@ fn index_reads_ordered_collection_elements_and_returns_no_element_out_of_range()
         let collection_type = integers(kind, 0, 3);
         let good = run(
             &package,
-            &[("c", collection_type.clone())],
+            &[("c", copy_type(&collection_type))],
             &Expression::index(name("c"), literal(good_index)),
             vec![collection(&collection_type, ints(&values))],
-            UNLIMITED,
+            route::bounds(),
         );
-        assert_eq!(
-            format!("{:?}", completed(&good)),
-            format!("{:?}", int(expected))
-        );
-        assert_eq!((good.work, good.results), (2, 1));
+        assert!(same_value(completed(&good), &int(expected)));
 
         for bad_index in bad_indexes {
             let checked = check(
                 &package,
-                &[("c", collection_type.clone())],
+                &[("c", copy_type(&collection_type))],
                 &Expression::index(name("c"), literal(bad_index)),
             )
             .expect("Kernel checks leave the index obligation to evaluation");
-            let mut meter = Meter::new(UNLIMITED);
+            let bounds = route::bounds();
+            let mut ctx = route::root(&bounds);
             let evaluation = package
                 .evaluate(
                     &checked,
                     vec![collection(&collection_type, ints(&values))],
                     &ObjectEnvironment::default(),
-                    &mut meter,
+                    &mut ctx,
                 )
                 .unwrap();
             assert!(matches!(
                 evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoElement))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::NoElement)
+                )))
             ));
             assert_eq!(
                 evaluation.location.as_ref(),
                 Some(checked.term().body().root().location())
             );
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
-            assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
         }
     }
 }
 
 fn elements(value: &Value) -> Vec<Value> {
     match value {
-        Value::Collection(collection) => collection.elements().to_vec(),
+        Value::Collection(collection) => collection.elements().iter().map(copy).collect(),
         other => panic!("a collection, not {other:?}"),
     }
 }
@@ -388,7 +419,9 @@ fn elements(value: &Value) -> Vec<Value> {
 /// The integer a value is, or a failed test.
 fn integer_of(value: &Value) -> Integer {
     match value {
-        Value::Integer(integer) => integer.clone(),
+        Value::Integer(integer) => {
+            kernel::built(integer.checked_copy(&kernel::bounds(), &kernel::storage()))
+        }
         other => panic!("an integer, not {other:?}"),
     }
 }
@@ -407,15 +440,12 @@ fn assert_elements(run: &Run, expected: &[i64]) {
     assert_eq!(held, expected);
 }
 
-fn incomplete(consumed_and_limit: u64, next_charge: i64, charge_point: ChargePoint) -> String {
+/// The cancellation stop of [`cancelled`], spelled.
+fn cancelled_stop() -> String {
     format!(
         "{:?}",
-        Outcome::<Value>::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: consumed_and_limit,
-            consumed: consumed_and_limit,
-            next_charge: Integer::from(next_charge),
-            charge_point,
+        Outcome::<Value>::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
         })
     )
 }
@@ -433,17 +463,17 @@ fn q01_map_keeps_the_source_kind_and_derives_its_bound() {
     ];
     for (kind, minimum, source, expected, result_minimum) in cases {
         let source_type = integers(kind, minimum, 2);
-        let checked = check(&package, &[("c", source_type.clone())], &body).unwrap();
+        let checked = check(&package, &[("c", copy_type(&source_type))], &body).unwrap();
         assert_eq!(
             checked.term().body().root().value_type(),
             &integers(kind, result_minimum, 2)
         );
         let result = run(
             &package,
-            &[("c", source_type.clone())],
+            &[("c", copy_type(&source_type))],
             &body,
             vec![collection(&source_type, ints(&source))],
-            UNLIMITED,
+            route::bounds(),
         );
         assert_elements(&result, &expected);
     }
@@ -459,17 +489,17 @@ fn q02_filter_keeps_multiplicity_and_first_occurrence_order() {
         "b",
         binary(BinaryOperator::Equal, name("x"), literal(1)),
     );
-    let checked = check(&package, &[("b", bag.clone())], &kept).unwrap();
+    let checked = check(&package, &[("b", copy_type(&bag))], &kept).unwrap();
     assert_eq!(
         checked.term().body().root().value_type(),
         &integers(CollectionKind::Bag, 0, 3)
     );
     let result = run(
         &package,
-        &[("b", bag.clone())],
+        &[("b", copy_type(&bag))],
         &kept,
         vec![collection(&bag, ints(&[1, 1, 2]))],
-        UNLIMITED,
+        route::bounds(),
     );
     assert_elements(&result, &[1, 1]);
 
@@ -479,17 +509,17 @@ fn q02_filter_keeps_multiplicity_and_first_occurrence_order() {
         "o",
         binary(BinaryOperator::NotEqual, name("x"), literal(1)),
     );
-    let checked = check(&package, &[("o", ordered.clone())], &dropped).unwrap();
+    let checked = check(&package, &[("o", copy_type(&ordered))], &dropped).unwrap();
     assert_eq!(
         checked.term().body().root().value_type(),
         &integers(CollectionKind::OrderedSet, 0, 3)
     );
     let result = run(
         &package,
-        &[("o", ordered.clone())],
+        &[("o", copy_type(&ordered))],
         &dropped,
         vec![collection(&ordered, ints(&[2, 1, 3]))],
-        UNLIMITED,
+        route::bounds(),
     );
     assert_elements(&result, &[2, 3]);
 }
@@ -520,17 +550,17 @@ fn q03_flatten_admits_kinds_and_derives_bounds() {
     ];
     for (kind, inner, expected) in cases {
         let inner_type = integers(kind, 0, 2);
-        let outer_type = of(kind, inner_type.clone(), 0, 2);
+        let outer_type = of(kind, copy_type(&inner_type), 0, 2);
         let inner = inner
             .iter()
             .map(|values| collection(&inner_type, ints(values)))
             .collect();
         let result = run(
             &package,
-            &[("c", outer_type.clone())],
+            &[("c", copy_type(&outer_type))],
             &flatten,
             vec![collection(&outer_type, inner)],
-            UNLIMITED,
+            route::bounds(),
         );
         assert_elements(&result, &expected);
     }
@@ -593,27 +623,28 @@ fn q04_empty_fold_uses_identity_and_empty_reduce_is_undefined_or_refused() {
         let empty = || vec![collection(&source, Vec::new())];
         let folded = run(
             &package,
-            &[("e", source.clone())],
+            &[("e", copy_type(&source))],
             &fold,
             empty(),
-            UNLIMITED,
+            route::bounds(),
         );
-        assert_eq!(format!("{:?}", completed(&folded)), format!("{:?}", int(0)));
-        assert_eq!((folded.work, folded.results), (1, 1));
+        assert!(same_value(completed(&folded), &int(0)));
 
-        let checked = check(&package, &[("e", source.clone())], &reduce).unwrap();
-        let mut meter = Meter::new(UNLIMITED);
+        let checked = check(&package, &[("e", copy_type(&source))], &reduce).unwrap();
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let evaluation = package
-            .evaluate(&checked, empty(), &ObjectEnvironment::default(), &mut meter)
+            .evaluate(&checked, empty(), &ObjectEnvironment::default(), &mut ctx)
             .unwrap();
         assert!(matches!(
             evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::EmptyReduction))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::EmptyReduction
+            ))))
         ));
         // FR-090-OQ-3 (ruled option A): `Evaluation.location` carries the
         // locus alongside `FamilyOutcome`.
         assert!(evaluation.location.is_some());
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 
     let linked = {
@@ -649,8 +680,8 @@ fn q04_empty_fold_uses_identity_and_empty_reduce_is_undefined_or_refused() {
         *refusal.cause,
         CheckCause::Unproved(Obligation::NonemptyReduction {
             size: Box::new(ProvedInterval {
-                lower: Some(Integer::from(0_i64)),
-                upper: Some(Integer::from(2_i64)),
+                lower: Some(boxed(0_i64)),
+                upper: Some(boxed(2_i64)),
             }),
         })
     );
@@ -691,7 +722,7 @@ fn q05_set_and_bag_steps_must_be_in_the_syntactic_catalog() {
     );
     let package = package(TypeEnvironment::default(), vec![add]);
     let set = integers(CollectionKind::Set, 0, 3);
-    let parameters = [("s", set.clone())];
+    let parameters = [("s", copy_type(&set))];
     let fold = |step: Expression, identity: Expression| {
         accumulate(Accumulation::Fold, "Total", "s", step, Some(identity))
     };
@@ -704,9 +735,9 @@ fn q05_set_and_bag_steps_must_be_in_the_syntactic_catalog() {
         &parameters,
         &sum,
         vec![collection(&set, ints(&[1, 2, 3]))],
-        UNLIMITED,
+        route::bounds(),
     );
-    assert_eq!(format!("{:?}", completed(&result)), format!("{:?}", int(6)));
+    assert!(same_value(completed(&result), &int(6)));
     check(
         &package,
         &parameters,
@@ -792,7 +823,7 @@ fn q05_set_and_bag_steps_must_be_in_the_syntactic_catalog() {
 fn fold_over_a_set_of_non_integer_elements_follows_the_ruling() {
     let package = plain();
     let set_type = of(CollectionKind::Set, ValueType::Boolean, 0, 3);
-    let parameters = [("s", set_type.clone())];
+    let parameters = [("s", copy_type(&set_type))];
     let fold = accumulate(
         Accumulation::Fold,
         "Flag",
@@ -814,12 +845,9 @@ fn fold_over_a_set_of_non_integer_elements_follows_the_ruling() {
                 &set_type,
                 values.into_iter().map(Value::Boolean).collect(),
             )],
-            UNLIMITED,
+            route::bounds(),
         );
-        assert_eq!(
-            format!("{:?}", completed(&result)),
-            format!("{:?}", Value::Boolean(false))
-        );
+        assert!(matches!(&completed(&result), Value::Boolean(false)));
     }
 }
 
@@ -861,7 +889,7 @@ fn q06_conversions_record_static_loss_and_check_the_target_bound() {
     ];
     for (source, target, values, expected, discarded) in cases {
         let expression = convert(target, "a");
-        let parameters = [("a", source.clone())];
+        let parameters = [("a", copy_type(&source))];
         let checked = check(&package, &parameters, &expression).unwrap();
         let losses: Vec<CollectionLoss> = checked.term().body().root().losses();
         assert_eq!(losses.len(), 1);
@@ -871,7 +899,7 @@ fn q06_conversions_record_static_loss_and_check_the_target_bound() {
             &parameters,
             &expression,
             vec![collection(&source, ints(&values))],
-            UNLIMITED,
+            route::bounds(),
         );
         assert_elements(&result, &expected);
     }
@@ -880,18 +908,20 @@ fn q06_conversions_record_static_loss_and_check_the_target_bound() {
     let target = collection_type(CollectionKind::Set, ValueType::Integer, 0, 1);
     let result = run(
         &package,
-        &[("e", source.clone())],
-        &convert(ValueType::collection(target.clone()), "e"),
+        &[("e", copy_type(&source))],
+        &convert(collection_value(copy_collection_type(&target)), "e"),
         vec![collection(&source, ints(&[1, 2]))],
-        UNLIMITED,
+        route::bounds(),
     );
     assert!(matches!(
         result.outcome,
-        Outcome::Refused(Refusal::CardinalityOutOfBound {
-            violation: BoundViolation::AboveMaximum,
-            count: 2,
-            ..
-        })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound {
+                violation: BoundViolation::AboveMaximum,
+                count: 2,
+                ..
+            }
+        )))
     ));
 
     assert_eq!(
@@ -911,16 +941,12 @@ fn q07_map_charges_visits_then_membership_formation() {
     let set = integers(CollectionKind::Set, 0, 3);
     let body = query(BinderQuery::Map, "s", literal(0));
     let arguments = || vec![collection(&set, ints(&[1, 2, 3]))];
-    let parameters = [("s", set.clone())];
-    let result = run(&package, &parameters, &body, arguments(), UNLIMITED);
+    let parameters = [("s", copy_type(&set))];
+    let result = run(&package, &parameters, &body, arguments(), route::bounds());
     assert_elements(&result, &[0]);
-    assert_eq!((result.work, result.results), (11, 2));
 
-    let limited = run(&package, &parameters, &body, arguments(), work_limit(10));
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(10, 1, ChargePoint::CollectionResultRetain)
-    );
+    let limited = run(&package, &parameters, &body, arguments(), cancelled());
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -929,30 +955,23 @@ fn q07_map_charges_visits_then_membership_formation() {
 fn q08_exists_stops_at_the_first_witness_and_filter_exposes_no_partial_result() {
     let package = plain();
     let sequence = integers(CollectionKind::Sequence, 0, 3);
-    let parameters = [("q", sequence.clone())];
+    let parameters = [("q", copy_type(&sequence))];
     let arguments = || vec![collection(&sequence, ints(&[1, 2, 3]))];
     let exists = query(
         BinderQuery::Exists,
         "q",
         binary(BinaryOperator::Equal, name("x"), literal(2)),
     );
-    let result = run(&package, &parameters, &exists, arguments(), UNLIMITED);
-    assert_eq!(
-        format!("{:?}", completed(&result)),
-        format!("{:?}", Value::Boolean(true))
-    );
-    assert_eq!((result.work, result.results), (13, 3));
+    let result = run(&package, &parameters, &exists, arguments(), route::bounds());
+    assert!(matches!(&completed(&result), Value::Boolean(true)));
 
     let filter = query(
         BinderQuery::Filter,
         "q",
         binary(BinaryOperator::Equal, name("x"), literal(1)),
     );
-    let limited = run(&package, &parameters, &filter, arguments(), work_limit(7));
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(7, 2, ChargePoint::EqualityPlanForm)
-    );
+    let limited = run(&package, &parameters, &filter, arguments(), cancelled());
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -961,7 +980,7 @@ fn q09_sequence_to_set_conversion_coalesces_with_membership_charges() {
     let package = plain();
     let sequence = integers(CollectionKind::Sequence, 0, 3);
     let expression = convert(integers(CollectionKind::Set, 0, 3), "q");
-    let parameters = [("q", sequence.clone())];
+    let parameters = [("q", copy_type(&sequence))];
     let checked = check(&package, &parameters, &expression).unwrap();
     assert_eq!(
         checked.term().body().root().losses()[0].discarded,
@@ -972,14 +991,13 @@ fn q09_sequence_to_set_conversion_coalesces_with_membership_charges() {
         &parameters,
         &expression,
         vec![collection(&sequence, ints(&[1, 2, 1]))],
-        UNLIMITED,
+        route::bounds(),
     );
     assert_elements(&result, &[1, 2]);
-    assert_eq!((result.work, result.results), (11, 3));
 }
 
 fn holder_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    kernel::type_environment(
         [CompositeDeclaration::new(
             key("Holder"),
             "Holder",
@@ -1003,10 +1021,10 @@ fn universe_id(tag: &str) -> UniverseId {
 }
 
 fn object(identity: &str) -> ObjectReference {
-    ObjectReference::new(
+    kernel::object_reference(
         universe_id("u1"),
         object_type("M::Obj"),
-        ObjectId::new(identity).unwrap(),
+        kernel::object_id(identity).unwrap(),
     )
 }
 
@@ -1015,6 +1033,8 @@ fn holder(types: &TypeEnvironment, identity: &str) -> Value {
         .record(
             key("Holder"),
             vec![("r", FieldValue::Present(Value::Reference(object(identity))))],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap()
 }
@@ -1028,82 +1048,67 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
             &types,
             [(object("h1"), Vec::new()), (object("h2"), Vec::new())],
             &[],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap(),
     );
-    let package = package(types.clone(), Vec::new());
+    let package = package(copy_types(&types), Vec::new());
     let holder_type = ValueType::Composite(key("Holder"));
-    let set = of(CollectionKind::Set, holder_type.clone(), 0, 2);
+    let set = of(CollectionKind::Set, copy_type(&holder_type), 0, 2);
     let (h1, h2) = (holder(&types, "h1"), holder(&types, "h2"));
     let parameters = [
-        ("hs", set.clone()),
-        ("h1", holder_type.clone()),
+        ("hs", copy_type(&set)),
+        ("h1", copy_type(&holder_type)),
         ("h2", holder_type),
     ];
     let arguments = || {
         vec![
-            collection(&set, vec![h2.clone(), h1.clone()]),
-            h1.clone(),
-            h2.clone(),
+            collection(&set, vec![copy(&h2), copy(&h1)]),
+            copy(&h1),
+            copy(&h2),
         ]
     };
     let contains = |item: &str| Expression::contains(name("hs"), name(item));
-    let true_value = format!("{:?}", Value::Boolean(true));
-
     let second = run_in(
         &package,
         &parameters,
         &contains("h2"),
         arguments(),
-        UNLIMITED,
+        route::bounds(),
         &objects,
     );
-    assert_eq!(format!("{:?}", completed(&second)), true_value);
-    assert_eq!((second.work, second.results), (13, 1));
+    assert!(matches!(completed(&second), Value::Boolean(true)));
 
     let first = run_in(
         &package,
         &parameters,
         &contains("h1"),
         arguments(),
-        UNLIMITED,
+        route::bounds(),
         &objects,
     );
-    assert_eq!(format!("{:?}", completed(&first)), true_value);
-    assert_eq!(first.work, 7);
+    assert!(matches!(completed(&first), Value::Boolean(true)));
 
     let limited = run_in(
         &package,
         &parameters,
         &contains("h2"),
         arguments(),
-        work_limit(3),
+        cancelled(),
         &objects,
     );
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 3,
-                consumed: 0,
-                next_charge: Integer::from(4_i64),
-                charge_point: ChargePoint::CollectionMemberWalk,
-            })
-        )
-    );
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 
     let size = run_in(
         &package,
         &parameters,
         &Expression::size(name("hs"), None),
         arguments(),
-        UNLIMITED,
+        route::bounds(),
         &objects,
     );
-    assert_eq!(format!("{:?}", completed(&size)), format!("{:?}", int(2)));
-    assert_eq!((size.work, size.results), (1, 1));
+    assert!(same_value(completed(&size), &int(2)));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -1111,7 +1116,7 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
 fn q11_fold_charges_visit_step_and_one_accumulator_retain() {
     let package = plain();
     let sequence = integers(CollectionKind::Sequence, 0, 2);
-    let parameters = [("q", sequence.clone())];
+    let parameters = [("q", copy_type(&sequence))];
     let fold = accumulate(
         Accumulation::Fold,
         "Total",
@@ -1120,15 +1125,11 @@ fn q11_fold_charges_visit_step_and_one_accumulator_retain() {
         Some(literal(0)),
     );
     let arguments = || vec![collection(&sequence, ints(&[1, 2]))];
-    let result = run(&package, &parameters, &fold, arguments(), UNLIMITED);
-    assert_eq!(format!("{:?}", completed(&result)), format!("{:?}", int(3)));
-    assert_eq!((result.work, result.results), (9, 3));
+    let result = run(&package, &parameters, &fold, arguments(), route::bounds());
+    assert!(same_value(completed(&result), &int(3)));
 
-    let limited = run(&package, &parameters, &fold, arguments(), work_limit(8));
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(8, 1, ChargePoint::CollectionResultRetain)
-    );
+    let limited = run(&package, &parameters, &fold, arguments(), cancelled());
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
 fn sum(result_type: &str, source: &str, summand: Expression) -> Expression {
@@ -1150,7 +1151,7 @@ fn check_linked(
 ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     let parameters = parameters
         .iter()
-        .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+        .map(|(name, value_type)| ((*name).to_owned(), copy_type(value_type)))
         .collect();
     package.checker_record().check_expression(
         parameters,
@@ -1166,40 +1167,35 @@ fn check_linked(
 fn q12_sum_charges_visits_additions_and_one_scalar_retain() {
     let package = plain();
     let sequence = of(CollectionKind::Sequence, int_type(0, 2), 0, 3);
-    let parameters = [("q", sequence.clone())];
+    let parameters = [("q", copy_type(&sequence))];
     let total = sum("Total", "q", name("x"));
     let result = run(
         &package,
         &parameters,
         &total,
         vec![collection(&sequence, ints(&[1, 2]))],
-        UNLIMITED,
+        route::bounds(),
     );
-    assert_eq!(format!("{:?}", completed(&result)), format!("{:?}", int(3)));
+    assert!(same_value(completed(&result), &int(3)));
     // Two visits, one integer addition, then the scalar retain.
-    assert_eq!((result.work, result.results), (6, 2));
 
     let empty = run(
         &package,
         &parameters,
         &total,
         vec![collection(&sequence, Vec::new())],
-        UNLIMITED,
+        route::bounds(),
     );
-    assert_eq!(format!("{:?}", completed(&empty)), format!("{:?}", int(0)));
-    assert_eq!((empty.work, empty.results), (1, 1));
+    assert!(same_value(completed(&empty), &int(0)));
 
     let limited = run(
         &package,
         &parameters,
         &total,
         vec![collection(&sequence, ints(&[1, 2]))],
-        work_limit(5),
+        cancelled(),
     );
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(5, 1, ChargePoint::CollectionResultRetain)
-    );
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-6")]
@@ -1221,12 +1217,12 @@ fn q13_sum_proves_every_prefix_inside_its_domain_for_every_order() {
                 .as_ref(),
             &CheckCause::Unproved(Obligation::Range {
                 required: Box::new(ProvedInterval {
-                    lower: Some(Integer::from(0_i64)),
-                    upper: Some(Integer::from(30_i64)),
+                    lower: Some(boxed(0_i64)),
+                    upper: Some(boxed(30_i64)),
                 }),
                 proved: Box::new(ProvedInterval {
-                    lower: Some(Integer::from(-3_i64)),
-                    upper: Some(Integer::from(6_i64)),
+                    lower: Some(boxed(-3_i64)),
+                    upper: Some(boxed(6_i64)),
                 }),
                 operand: OperandText::default(),
             })
@@ -1236,88 +1232,80 @@ fn q13_sum_proves_every_prefix_inside_its_domain_for_every_order() {
     let sequence = of(CollectionKind::Sequence, int_type(0, 2), 0, 3);
     let over = run(
         &package,
-        &[("q", sequence.clone())],
+        &[("q", copy_type(&sequence))],
         &sum("Tiny", "q", name("x")),
         vec![collection(&sequence, ints(&[2, 2, 2]))],
-        UNLIMITED,
+        route::bounds(),
     );
     // FR-096: a running total outside `N` is undefined, never refused.
-    assert!(matches!(
-        over.outcome,
-        Outcome::Undefined(Undefined::SumOutOfDomain)
-    ));
+    assert_eq!(
+        format!("{:?}", over.outcome),
+        format!("{:?}", undefined(Undefined::SumOutOfDomain))
+    );
     assert_eq!(
         ill_typed(&package, &[("q", sequence)], &sum("Flag", "q", name("x"))),
         IllTypedCause::TypeMismatch
     );
 }
 
-/// A collection literal's `form` call keeps an `Incomplete` outcome intact:
-/// a meter denied at `collection.result-retain` stops the literal
-/// `Incomplete`, not refused.
+/// A collection literal under a cancelled handle stops with the cause and
+/// exposes no collection, not a refusal.
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-5")]
 #[test]
-fn q14_collection_literal_formation_stops_incomplete_at_result_retain() {
+fn q14_collection_literal_formation_stops_on_a_cancelled_handle() {
     let package = plain();
     let literal = Expression::collection(CollectionKind::Set, vec![name("a"), name("b")]);
     let parameters = [("a", ValueType::Integer), ("b", ValueType::Integer)];
     let expected = integers(CollectionKind::Set, 0, 2);
     let checked = check_as(&package, &parameters, &literal, Some(&expected)).unwrap();
-    let evaluate = |limits| {
+    let evaluate = |bounds| {
         evaluate_checked(
             &package,
             &checked,
             vec![int(2), int(1)],
-            limits,
+            bounds,
             &ObjectEnvironment::default(),
         )
     };
-    let result = evaluate(UNLIMITED);
+    let result = evaluate(route::bounds());
     assert_elements(&result, &[1, 2]);
-    assert_eq!((result.work, result.results), (7, 3));
 
-    let limited = evaluate(work_limit(6));
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(6, 1, ChargePoint::CollectionResultRetain)
-    );
+    let limited = evaluate(cancelled());
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
-/// A sequence-to-set conversion's `form` call keeps an `Incomplete` outcome
-/// intact at `collection.result-retain`.
+/// A sequence-to-set conversion under a cancelled handle stops with the
+/// cause and exposes no collection.
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-5")]
 #[test]
-fn q15_sequence_to_set_conversion_stops_incomplete_at_result_retain() {
+fn q15_sequence_to_set_conversion_stops_on_a_cancelled_handle() {
     let package = plain();
     let sequence = integers(CollectionKind::Sequence, 0, 3);
     let expression = convert(integers(CollectionKind::Set, 0, 3), "q");
-    let parameters = [("q", sequence.clone())];
+    let parameters = [("q", copy_type(&sequence))];
     let limited = run(
         &package,
         &parameters,
         &expression,
         vec![collection(&sequence, ints(&[1, 2, 1]))],
-        work_limit(10),
+        cancelled(),
     );
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(10, 1, ChargePoint::CollectionResultRetain)
-    );
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
-/// `flatten`'s `form` call keeps an `Incomplete` outcome intact at
-/// `collection.result-retain`.
+/// `flatten` under a cancelled handle stops with the cause and exposes no
+/// collection.
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-5")]
 #[test]
-fn q16_flatten_stops_incomplete_at_result_retain() {
+fn q16_flatten_stops_on_a_cancelled_handle() {
     let package = plain();
     let inner_type = integers(CollectionKind::Sequence, 0, 2);
-    let outer_type = of(CollectionKind::Sequence, inner_type.clone(), 0, 2);
+    let outer_type = of(CollectionKind::Sequence, copy_type(&inner_type), 0, 2);
     let flatten = Expression::flatten(name("c"));
-    let parameters = [("c", outer_type.clone())];
+    let parameters = [("c", copy_type(&outer_type))];
     let arguments = || {
         let inner = vec![
             collection(&inner_type, ints(&[1, 2])),
@@ -1325,20 +1313,22 @@ fn q16_flatten_stops_incomplete_at_result_retain() {
         ];
         vec![collection(&outer_type, inner)]
     };
-    let result = run(&package, &parameters, &flatten, arguments(), UNLIMITED);
-    assert_elements(&result, &[1, 2, 2]);
-    assert_eq!((result.work, result.results), (7, 4));
-
-    let limited = run(&package, &parameters, &flatten, arguments(), work_limit(6));
-    assert_eq!(
-        format!("{:?}", limited.outcome),
-        incomplete(6, 1, ChargePoint::CollectionResultRetain)
+    let result = run(
+        &package,
+        &parameters,
+        &flatten,
+        arguments(),
+        route::bounds(),
     );
+    assert_elements(&result, &[1, 2, 2]);
+
+    let limited = run(&package, &parameters, &flatten, arguments(), cancelled());
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
 /// The unbounded `K<element>` (ADR-014 N-3).
 fn unbounded(kind: CollectionKind, element: ValueType) -> ValueType {
-    ValueType::collection(CollectionType::new(kind, element, None))
+    collection_value(CollectionType::new(kind, element, None))
 }
 
 #[trace("FSpec-FR-335-AC-6", "FSpec-FR-346")]
@@ -1353,26 +1343,21 @@ fn forall_over_a_concrete_unbounded_set_visits_it() {
     );
     let counterexample = run(
         &package,
-        &[("values", source_type.clone())],
+        &[("values", copy_type(&source_type))],
         &forall,
         vec![collection(&source_type, (0..1_000).map(int).collect())],
-        UNLIMITED,
+        route::bounds(),
     );
     assert!(!boolean_of(completed(&counterexample)));
-    assert_eq!(
-        counterexample.visits, 501,
-        "stop at the first counterexample"
-    );
 
     let all_true = run(
         &package,
-        &[("values", source_type.clone())],
+        &[("values", copy_type(&source_type))],
         &forall,
         vec![collection(&source_type, (0..100).map(int).collect())],
-        UNLIMITED,
+        route::bounds(),
     );
     assert!(boolean_of(completed(&all_true)));
-    assert_eq!(all_true.visits, 100);
 
     let exists = query(
         BinderQuery::Exists,
@@ -1381,28 +1366,21 @@ fn forall_over_a_concrete_unbounded_set_visits_it() {
     );
     let witness = run(
         &package,
-        &[("values", source_type.clone())],
+        &[("values", copy_type(&source_type))],
         &exists,
         vec![collection(&source_type, (0..100).map(int).collect())],
-        UNLIMITED,
+        route::bounds(),
     );
     assert!(boolean_of(completed(&witness)));
-    assert_eq!(witness.visits, 8, "stop after the first witness");
 
     let limited = run(
         &package,
-        &[("values", source_type.clone())],
+        &[("values", copy_type(&source_type))],
         &forall,
         vec![collection(&source_type, (0..100).map(int).collect())],
-        work_limit(0),
+        cancelled(),
     );
-    assert!(matches!(
-        limited.outcome,
-        Outcome::Incomplete(Incomplete {
-            charge_point: ChargePoint::CollectionVisit,
-            ..
-        })
-    ));
+    assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
 }
 
 #[trace("FSpec-FR-335-AC-6")]
@@ -1413,16 +1391,15 @@ fn forall_over_a_bounded_collection_still_enumerates() {
     let expression = query(BinderQuery::Forall, "values", name("x"));
     let result = run(
         &package,
-        &[("values", source_type.clone())],
+        &[("values", copy_type(&source_type))],
         &expression,
-        vec![collection(&source_type, vec![Value::Boolean(true); 5])],
-        UNLIMITED,
+        vec![collection(
+            &source_type,
+            (0..5).map(|_| Value::Boolean(true)).collect(),
+        )],
+        route::bounds(),
     );
-    assert_eq!(
-        format!("{:?}", completed(&result)),
-        format!("{:?}", Value::Boolean(true))
-    );
-    assert_eq!(result.work, 6);
+    assert!(matches!(&completed(&result), Value::Boolean(true)));
 }
 
 #[trace("FSpec-FR-145-AC-10")]
@@ -1485,7 +1462,7 @@ fn remove_one_result_bound_needs_contains() {
     let source = of(CollectionKind::Set, ValueType::Integer, 2, 4);
     let removed = check(
         &package,
-        &[("values", source.clone())],
+        &[("values", copy_type(&source))],
         &Expression::remove_one(name("values"), literal(5)),
     )
     .unwrap();
@@ -1503,7 +1480,7 @@ fn remove_one_result_bound_needs_contains() {
 fn tc_441_map_and_flat_map_over_an_unbounded_source_are_unbounded() {
     let package = plain();
     let source_type = unbounded(CollectionKind::Sequence, int_type(0, 9));
-    let parameters = [("c", source_type.clone())];
+    let parameters = [("c", copy_type(&source_type))];
     let mapped = query(BinderQuery::Map, "c", literal(0));
     let checked = check(&package, &parameters, &mapped).unwrap();
     assert_eq!(
@@ -1515,7 +1492,7 @@ fn tc_441_map_and_flat_map_over_an_unbounded_source_are_unbounded() {
         &parameters,
         &mapped,
         vec![collection(&source_type, ints(&[1, 2, 3, 4, 5]))],
-        UNLIMITED,
+        route::bounds(),
     );
     assert_elements(&result, &[0, 0, 0, 0, 0]);
 
@@ -1538,7 +1515,7 @@ fn tc_441_map_and_flat_map_over_an_unbounded_source_are_unbounded() {
 fn tc_441_filter_over_an_unbounded_source_is_unbounded() {
     let package = plain();
     let source_type = unbounded(CollectionKind::Bag, ValueType::Integer);
-    let parameters = [("b", source_type.clone())];
+    let parameters = [("b", copy_type(&source_type))];
     let kept = query(
         BinderQuery::Filter,
         "b",
@@ -1551,7 +1528,7 @@ fn tc_441_filter_over_an_unbounded_source_is_unbounded() {
         &parameters,
         &kept,
         vec![collection(&source_type, ints(&[1, 2, 1, 3]))],
-        UNLIMITED,
+        route::bounds(),
     );
     assert_elements(&result, &[1, 1]);
 }
@@ -1567,11 +1544,11 @@ fn tc_441_flatten_is_unbounded_when_either_level_is() {
     let unbounded_inner = unbounded(CollectionKind::Sequence, ValueType::Integer);
     let cases = [
         (
-            unbounded(CollectionKind::Sequence, bounded_inner.clone()),
+            unbounded(CollectionKind::Sequence, copy_type(&bounded_inner)),
             unbounded(CollectionKind::Sequence, ValueType::Integer),
         ),
         (
-            of(CollectionKind::Sequence, unbounded_inner.clone(), 0, 2),
+            of(CollectionKind::Sequence, copy_type(&unbounded_inner), 0, 2),
             unbounded(CollectionKind::Sequence, ValueType::Integer),
         ),
         (
@@ -1584,7 +1561,7 @@ fn tc_441_flatten_is_unbounded_when_either_level_is() {
         ),
     ];
     for (outer, expected) in cases {
-        let checked = check(&package, &[("c", outer.clone())], &flatten).unwrap();
+        let checked = check(&package, &[("c", copy_type(&outer))], &flatten).unwrap();
         assert_eq!(
             checked.term().body().root().value_type(),
             &expected,
@@ -1610,11 +1587,11 @@ fn tc_441_an_unbounded_source_has_no_proved_size_maximum() {
             .as_ref(),
         &CheckCause::Unproved(Obligation::Range {
             required: Box::new(ProvedInterval {
-                lower: Some(Integer::from(0_i64)),
-                upper: Some(Integer::from(30_i64)),
+                lower: Some(boxed(0_i64)),
+                upper: Some(boxed(30_i64)),
             }),
             proved: Box::new(ProvedInterval {
-                lower: Some(Integer::from(0_i64)),
+                lower: Some(boxed(0_i64)),
                 upper: None,
             }),
             operand: OperandText::default(),
@@ -1630,20 +1607,20 @@ struct SumRun {
     location: Option<Location>,
     sum: Location,
     summand: Location,
-    charges: Vec<ChargePoint>,
 }
 
 fn run_three_sum(source: ValueType, values: &[i64]) -> SumRun {
     let package = plain();
-    let parameters = [("q", source.clone())];
+    let parameters = [("q", copy_type(&source))];
     let checked = check(&package, &parameters, &sum("Three", "q", name("x"))).unwrap();
-    let mut meter = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let evaluation = package
         .evaluate(
             &checked,
             vec![collection(&source, ints(values))],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
         )
         .unwrap();
     SumRun {
@@ -1653,13 +1630,11 @@ fn run_three_sum(source: ValueType, values: &[i64]) -> SumRun {
         summand: checked.term().body().root().children()[1]
             .location()
             .clone(),
-        charges: crate::support::admitted_charge_points(&meter),
     }
 }
 
 /// TC-500 step 1 (FR-096-AC-14): `sum<Three>` over `2, 2` leaves `Int[0, 3]`
-/// at its one addition: undefined at the `sum` node, not refused, with the
-/// addition's `arithmetic` charge the last and no `result-retain`.
+/// at its one addition: undefined at the `sum` node, not refused.
 #[trace("TC-500", "FR-096-AC-14")]
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-6")]
 #[test]
@@ -1668,21 +1643,15 @@ fn tc_500_a_running_total_outside_the_domain_is_undefined_at_the_sum_node() {
     assert!(
         matches!(
             run.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            ))))
         ),
         "{:?}",
         run.outcome
     );
     assert_eq!(run.location.as_ref(), Some(&run.sum));
     assert_ne!(run.sum, run.summand);
-    assert_eq!(
-        run.charges.last(),
-        Some(&ChargePoint::IntegerArithmeticArithmetic)
-    );
-    assert!(!run
-        .charges
-        .contains(&ChargePoint::IntegerArithmeticResultRetain));
-    assert!(!run.charges.contains(&ChargePoint::CollectionResultRetain));
 }
 
 /// TC-500 step 2 (FR-096-AC-14): the same `sum` over `1, 2` completes with
@@ -1693,7 +1662,7 @@ fn tc_500_a_running_total_inside_the_domain_completes() {
     let run = run_three_sum(of(CollectionKind::Sequence, int_type(0, 3), 0, 2), &[1, 2]);
     match run.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
-            assert_eq!(format!("{value:?}"), format!("{:?}", int(3)));
+            assert!(same_value(&value, &int(3)), "{value:?}");
         }
         other => panic!("a completed 3, not {other:?}"),
     }
@@ -1701,8 +1670,7 @@ fn tc_500_a_running_total_inside_the_domain_completes() {
 
 /// TC-500 step 3 (FR-096-AC-14): a seed outside `Int[0, 3]` (`5`, from a
 /// `Sequence<Int[0, 9]>`) is undefined at the summand node, before any
-/// addition is charged, even though the next summand would bring the total
-/// back.
+/// addition, even though the next summand would bring the total back.
 #[trace("TC-500", "FR-096-AC-14")]
 #[test]
 fn tc_500_a_seed_outside_the_domain_is_undefined_at_the_summand_node() {
@@ -1710,18 +1678,14 @@ fn tc_500_a_seed_outside_the_domain_is_undefined_at_the_summand_node() {
     assert!(
         matches!(
             run.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            ))))
         ),
         "{:?}",
         run.outcome
     );
     assert_eq!(run.location.as_ref(), Some(&run.summand));
-    assert!(!run.charges.iter().any(|point| matches!(
-        point,
-        ChargePoint::IntegerArithmeticOperands
-            | ChargePoint::IntegerArithmeticArithmetic
-            | ChargePoint::IntegerArithmeticResultRetain
-    )));
 }
 
 fn count(result_type: &str, source: &str, predicate: Expression) -> Expression {
@@ -1740,7 +1704,9 @@ fn count(result_type: &str, source: &str, predicate: Expression) -> Expression {
 /// refusal names, or a failed test.
 fn refused_domain(outcome: &Outcome<Value>) -> IntegerInterval {
     match outcome {
-        Outcome::Refused(Refusal::IntegerOutOfDomain { target }) => (**target).clone(),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain {
+            target,
+        }))) => kernel::built(target.checked_copy(&kernel::bounds(), &kernel::storage())),
         other => panic!("an IntegerOutOfDomain refusal, not {other:?}"),
     }
 }
@@ -1752,7 +1718,7 @@ fn refused_domain(outcome: &Outcome<Value>) -> IntegerInterval {
 #[test]
 fn coerce_and_count_refusals_carry_the_declared_domain() {
     let package = plain();
-    let three = IntegerInterval::spanning(Integer::from(0_i64), Integer::from(3_i64));
+    let three = kernel::built(kernel::interval(Integer::from(0_i64), Integer::from(3_i64)));
 
     let parameters = [("a", ValueType::Integer)];
     let checked = check_as(&package, &parameters, &name("a"), Some(&int_type(0, 3))).unwrap();
@@ -1760,7 +1726,7 @@ fn coerce_and_count_refusals_carry_the_declared_domain() {
         &package,
         &checked,
         vec![int(7)],
-        UNLIMITED,
+        route::bounds(),
         &ObjectEnvironment::default(),
     );
     assert_eq!(refused_domain(&coerced.outcome), three);
@@ -1771,12 +1737,15 @@ fn coerce_and_count_refusals_carry_the_declared_domain() {
             &checked,
             vec![int(7)],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
-    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
-        package.checker_record().region(location)
-    })
+    let record = fsl_eval::value::refusal_record(
+        &evaluation,
+        |location| package.checker_record().region(location),
+        &fsl_foundation::diagnostic::Spelling::new(&kernel::bounds(), &kernel::storage()),
+    )
+    .expect("the record spells")
     .expect("integer_out_of_domain has a record");
     assert_eq!(
         (record.code().code(), record.code().cause()),
@@ -1790,10 +1759,13 @@ fn coerce_and_count_refusals_carry_the_declared_domain() {
     let source = of(CollectionKind::Sequence, ValueType::Boolean, 0, 5);
     let counted = run(
         &package,
-        &[("q", source.clone())],
+        &[("q", copy_type(&source))],
         &count("Three", "q", name("x")),
-        vec![collection(&source, vec![Value::Boolean(true); 5])],
-        UNLIMITED,
+        vec![collection(
+            &source,
+            (0..5).map(|_| Value::Boolean(true)).collect(),
+        )],
+        route::bounds(),
     );
     assert_eq!(refused_domain(&counted.outcome), three);
 }
@@ -1806,29 +1778,28 @@ fn coerce_and_count_refusals_carry_the_declared_domain() {
 fn tc_500_an_empty_sum_whose_domain_excludes_zero_is_undefined_at_the_sum_node() {
     let package = plain();
     let source = of(CollectionKind::Sequence, int_type(1, 3), 0, 2);
-    let parameters = [("q", source.clone())];
+    let parameters = [("q", copy_type(&source))];
     let checked = check(&package, &parameters, &sum("Positive", "q", name("x"))).unwrap();
-    let mut meter = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let evaluation = package
         .evaluate(
             &checked,
             vec![collection(&source, ints(&[]))],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
         )
         .unwrap();
     assert!(matches!(
         evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::SumOutOfDomain
+        ))))
     ));
     assert_eq!(
         evaluation.location.as_ref(),
         Some(checked.term().body().root().location())
     );
-    assert!(!crate::support::admitted_charge_points(&meter)
-        .contains(&ChargePoint::CollectionResultRetain));
-    assert!(!crate::support::admitted_charge_points(&meter)
-        .contains(&ChargePoint::IntegerArithmeticArithmetic));
 }
 
 /// FSpec FR-041's example domain: `Amount` 1..20, `N = 5`, `Total` 0..100 and
@@ -1841,10 +1812,10 @@ fn run_amounts(expression: &Expression, values: &[i64]) -> Run {
     let source = amounts();
     run(
         &plain(),
-        &[("q", source.clone())],
+        &[("q", copy_type(&source))],
         expression,
         vec![collection(&source, ints(values))],
-        UNLIMITED,
+        route::bounds(),
     )
 }
 
@@ -1877,7 +1848,7 @@ fn fr041_the_amounts_example_keeps_duplicate_occurrences_and_its_exact_aggregate
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-2")]
 #[test]
 fn fr041_an_empty_domain_yields_the_declared_query_identities() {
-    let empty = |expression: &Expression| completed(&run_amounts(expression, &[])).clone();
+    let empty = |expression: &Expression| copy(completed(&run_amounts(expression, &[])));
     let always = binary(BinaryOperator::Equal, literal(1), literal(1));
     assert!(boolean_of(&empty(&query(
         BinderQuery::Forall,
@@ -1936,7 +1907,7 @@ fn fr041_a_wrong_domain_refuses_and_six_items_are_not_admitted_to_the_total() {
         "q",
         of(
             CollectionKind::Sequence,
-            ValueType::Quantity(UnitId::declared(key("metre"))),
+            ValueType::Quantity(UnitId::Declared(key("metre"))),
             0,
             5,
         ),
@@ -1953,15 +1924,15 @@ fn fr041_a_wrong_domain_refuses_and_six_items_are_not_admitted_to_the_total() {
     let formed = filament_exact::form_collection(
         five_type,
         ints(&[1, 1, 1, 1, 1, 1]),
-        &mut Meter::new(UNLIMITED),
-    )
-    .unwrap();
-    let Outcome::Refused(Refusal::CardinalityOutOfBound {
+        &kernel::bounds(),
+        &kernel::storage(),
+    );
+    let Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::CardinalityOutOfBound {
         violation,
         kind,
         bound,
         count,
-    }) = formed
+    }))) = formed
     else {
         panic!("six items refuse the cardinality bound, not {formed:?}");
     };
@@ -1974,22 +1945,45 @@ fn fr041_a_wrong_domain_refuses_and_six_items_are_not_admitted_to_the_total() {
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-4")]
 #[test]
 fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
-    let work = |expression: &Expression, values: &[i64]| run_amounts(expression, values).work;
-    let exists = query(BinderQuery::Exists, "q", is_two());
+    // An occurrence a form reaches but should not read is poisoned: `q[100]`
+    // is the undefined `no-element` outcome, so reading it stops the query.
+    let poison = || {
+        binary(
+            BinaryOperator::Equal,
+            Expression::index(name("q"), literal(100)),
+            literal(1),
+        )
+    };
+    let when = |condition: Expression, then: Expression, otherwise: Expression| {
+        Expression::if_then_else(condition, then, otherwise)
+    };
+    let no_element = format!("{:?}", undefined(Undefined::NoElement));
+    let outcome = |expression: &Expression, values: &[i64]| run_amounts(expression, values).outcome;
+    let rendered =
+        |expression: &Expression, values: &[i64]| format!("{:?}", outcome(expression, values));
+    // `exists` stops at its first witness: the poisoned 3s after a leading 2
+    // are never read, while a leading 3 is.
+    let exists = query(
+        BinderQuery::Exists,
+        "q",
+        when(is_two(), Expression::boolean(true), poison()),
+    );
+    assert!(matches!(
+        outcome(&exists, &[2, 3, 3]),
+        Outcome::Completed(Value::Boolean(true))
+    ));
+    assert_eq!(rendered(&exists, &[3, 3, 2]), no_element);
+    // `forall` stops at its first false occurrence.
     let forall = query(
         BinderQuery::Forall,
         "q",
-        binary(BinaryOperator::Greater, name("x"), literal(2)),
+        when(is_two(), Expression::boolean(false), poison()),
     );
-    let contains = Expression::contains(name("q"), literal(2));
-    for stopping in [&exists, &contains] {
-        // The decisive occurrence is first: later occurrences cost nothing.
-        assert_eq!(work(stopping, &[2, 3, 3]), work(stopping, &[2]));
-        assert!(work(stopping, &[3, 3, 2]) > work(stopping, &[2, 3, 3]));
-    }
-    // `forall` stops at its first false occurrence.
-    assert_eq!(work(&forall, &[2, 3, 3]), work(&forall, &[2]));
-    assert!(work(&forall, &[3, 3, 2]) > work(&forall, &[2, 3, 3]));
+    assert!(matches!(
+        outcome(&forall, &[2, 3, 3]),
+        Outcome::Completed(Value::Boolean(false))
+    ));
+    assert_eq!(rendered(&forall, &[3, 3, 2]), no_element);
     // filter, map, count and sum retain every reached occurrence, duplicates
     // included, each read through its own binding of `x`.
     let values = [2, 2, 3];
@@ -2022,29 +2016,63 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         ))),
         Integer::from(7_i64)
     );
-    // filter, map, count and sum visit every occurrence they reach.
+    // filter, map, count and sum visit every occurrence they reach: a poison
+    // on the last occurrence alone stops each of them.
+    let last_poisoned = || {
+        when(
+            binary(BinaryOperator::Equal, name("x"), literal(3)),
+            poison(),
+            Expression::boolean(true),
+        )
+    };
     let reaching = [
-        query(BinderQuery::Filter, "q", is_two()),
-        query(BinderQuery::Map, "q", name("x")),
-        count("Tiny", "q", is_two()),
-        sum("Hundred", "q", name("x")),
+        query(BinderQuery::Filter, "q", last_poisoned()),
+        query(BinderQuery::Map, "q", last_poisoned()),
+        count("Tiny", "q", last_poisoned()),
+        sum(
+            "Hundred",
+            "q",
+            when(
+                binary(BinaryOperator::Equal, name("x"), literal(3)),
+                Expression::index(name("q"), literal(100)),
+                name("x"),
+            ),
+        ),
     ];
     for expression in &reaching {
-        assert!(work(expression, &[2, 2, 3]) > work(expression, &[2, 2]));
-        assert!(work(expression, &[2, 2]) > work(expression, &[2]));
+        assert_eq!(rendered(expression, &[2, 2, 3]), no_element);
+        assert!(matches!(
+            run_amounts(expression, &[2, 2]).outcome,
+            Outcome::Completed(_)
+        ));
     }
 }
 
-/// An `Incomplete` outcome of a query's domain reaches the enclosing query,
-/// aggregate and membership test: none reads it as an empty domain, and none
-/// completes.
+/// A stopped query domain reaches the enclosing query, aggregate and
+/// membership test: none reads it as an empty domain, and none completes.
 #[trace("FSpec-TC-041", "FSpec-FR-041-AC-5")]
 #[test]
-fn fr041_an_incomplete_domain_is_never_read_as_empty_or_aggregated() {
+fn fr041_a_stopped_domain_is_never_read_as_empty_or_aggregated() {
     let package = plain();
     let source = amounts();
-    let parameters = [("q", source.clone())];
-    let domain = || query(BinderQuery::Filter, "q", is_two());
+    let parameters = [("q", copy_type(&source))];
+    // The filter domain is undefined at its last occurrence: `q[100]` has no
+    // element.
+    let domain = || {
+        query(
+            BinderQuery::Filter,
+            "q",
+            Expression::if_then_else(
+                binary(BinaryOperator::Equal, name("x"), literal(3)),
+                binary(
+                    BinaryOperator::Equal,
+                    Expression::index(name("q"), literal(100)),
+                    literal(1),
+                ),
+                is_two(),
+            ),
+        )
+    };
     let declared = |name: &str| fsl_forms::DeclaredName {
         name: name.to_owned(),
         span: fsl_foundation::Span { start: 0, end: 0 },
@@ -2075,29 +2103,35 @@ fn fr041_an_incomplete_domain_is_never_read_as_empty_or_aggregated() {
         ),
         Expression::sum(declared("Hundred"), "x".to_owned(), domain(), name("x")),
     ];
-    let arguments = || vec![collection(&source, ints(&[2, 2, 3]))];
-    // The least work that forms the whole domain.
-    let domain_work = run(&package, &parameters, &domain(), arguments(), UNLIMITED).work;
-    assert!(domain_work > 0);
+    let arguments = |values: &[i64]| vec![collection(&source, ints(values))];
+    let no_element = format!("{:?}", undefined(Undefined::NoElement));
     for expression in &over_domain {
-        // With enough work the expression completes.
-        let whole = run(&package, &parameters, expression, arguments(), UNLIMITED);
+        // Without the poisoned occurrence the expression completes.
+        let whole = run(
+            &package,
+            &parameters,
+            expression,
+            arguments(&[2, 2]),
+            route::bounds(),
+        );
         assert!(matches!(whole.outcome, Outcome::Completed(_)));
-        // With too little work to form its domain it stays incomplete.
-        for limit in 0..domain_work {
-            let stopped = run(
-                &package,
-                &parameters,
-                expression,
-                arguments(),
-                work_limit(limit),
-            );
-            assert!(
-                matches!(stopped.outcome, Outcome::Incomplete(_)),
-                "limit {limit}: {:?}",
-                stopped.outcome
-            );
-        }
+        // A domain that stops stops the expression with the same outcome.
+        let stopped = run(
+            &package,
+            &parameters,
+            expression,
+            arguments(&[2, 2, 3]),
+            route::bounds(),
+        );
+        assert_eq!(format!("{:?}", stopped.outcome), no_element);
+        let cancelled_run = run(
+            &package,
+            &parameters,
+            expression,
+            arguments(&[2, 2]),
+            cancelled(),
+        );
+        assert_eq!(format!("{:?}", cancelled_run.outcome), cancelled_stop());
     }
 }
 
@@ -2107,42 +2141,54 @@ fn fr041_an_incomplete_domain_is_never_read_as_empty_or_aggregated() {
 
 fn integer_carrier(lower: i64, upper: i64) -> QuantityCarrier {
     QuantityCarrier::Integer {
-        domain: IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap(),
+        domain: kernel::built(kernel::interval(Integer::from(lower), Integer::from(upper))),
         rounding: RoundingMode::Exact,
     }
 }
 
 fn decimal_carrier(rounding: RoundingMode) -> QuantityCarrier {
     QuantityCarrier::Decimal(
-        DecimalType::new(
+        DecimalType::from_bounds(
             Integer::from(-500_i64),
             Integer::from(500_i64),
             2,
             2,
             rounding,
+            &kernel::bounds(),
+            &kernel::storage(),
         )
+        .unwrap()
         .unwrap(),
     )
 }
 
 fn rational_carrier() -> QuantityCarrier {
     let interval = |lower: i64, upper: i64| {
-        IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap()
+        kernel::built(kernel::interval(Integer::from(lower), Integer::from(upper)))
     };
-    QuantityCarrier::Rational(RationalDomain::new(interval(-3, 7), interval(1, 12)).unwrap())
+    QuantityCarrier::Rational(
+        RationalDomain::construct(
+            interval(-3, 7),
+            interval(1, 12),
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .unwrap(),
+    )
 }
 
 fn carried(carrier: QuantityCarrier) -> ValueType {
-    ValueType::carried_quantity(CarriedQuantityType::new(
-        UnitId::declared(key("metre")),
-        carrier,
+    kernel::built(ValueType::carried_quantity(
+        CarriedQuantityType::new(UnitId::Declared(key("metre")), carrier),
+        &kernel::bounds(),
+        &kernel::storage(),
     ))
 }
 
 fn metres(numerator: i64, denominator: i64) -> Value {
     Value::Quantity(Quantity::new(
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap(),
-        UnitId::declared(key("metre")),
+        kernel::rational(Integer::from(numerator), Integer::from(denominator)).unwrap(),
+        UnitId::Declared(key("metre")),
     ))
 }
 
@@ -2150,12 +2196,11 @@ struct CarriedRun {
     outcome: FamilyOutcome<Value>,
     location: Option<Location>,
     sum: Location,
-    meter: Meter,
 }
 
 /// `sum<alias>(x in q: x)` over `values` (numerator, denominator pairs), under
-/// `limits`.
-fn run_carried(alias: &str, values: &[(i64, i64)], limits: ScalarLimits) -> CarriedRun {
+/// `bounds`.
+fn run_carried(alias: &str, values: &[(i64, i64)], bounds: Bounds) -> CarriedRun {
     let package = plain();
     let (_, element) = aliases()
         .into_iter()
@@ -2164,7 +2209,7 @@ fn run_carried(alias: &str, values: &[(i64, i64)], limits: ScalarLimits) -> Carr
     let source = of(CollectionKind::Sequence, element, 0, 4);
     let checked = check(
         &package,
-        &[("q", source.clone())],
+        &[("q", copy_type(&source))],
         &sum(alias, "q", name("x")),
     )
     .unwrap();
@@ -2175,23 +2220,32 @@ fn run_carried(alias: &str, values: &[(i64, i64)], limits: ScalarLimits) -> Carr
     };
     // The kernel's constructor does not admit a carried element; `form` is the
     // one the evaluator builds its sequences with.
-    let argument = filament_exact::form(source_type, values, &mut Meter::new(UNLIMITED))
+    let argument = filament_exact::form(source_type, values, &kernel::bounds(), &kernel::storage())
         .completed()
         .expect("the carried sequence forms");
-    let mut meter = Meter::new(limits);
-    let evaluation = package
-        .evaluate(
-            &checked,
-            vec![argument],
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
-        .unwrap_or_else(|failure| panic!("{alias} over {values_debug:?}: {failure:?}"));
+    let mut ctx = route::root(&bounds);
+    let evaluation = package.evaluate(
+        &checked,
+        vec![argument],
+        &ObjectEnvironment::default(),
+        &mut ctx,
+    );
+    let evaluation = match evaluation {
+        Ok(evaluation) => evaluation,
+        // A handle cancelled before the evaluation stops it before admission.
+        Err(filament_eval::CallFailure::Cancelled(cause)) => {
+            return CarriedRun {
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })),
+                location: None,
+                sum: checked.term().body().root().location().clone(),
+            };
+        }
+        Err(failure) => panic!("{alias} over {values_debug:?}: {failure:?}"),
+    };
     CarriedRun {
         outcome: evaluation.outcome,
         location: evaluation.location,
         sum: checked.term().body().root().location().clone(),
-        meter,
     }
 }
 
@@ -2205,102 +2259,97 @@ fn completed_quantity(run: &CarriedRun) -> &Rational {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    kernel::rational(Integer::from(numerator), Integer::from(denominator)).unwrap()
 }
 
-/// FR-142-AC-34 (TC-187 U46): `2 m, -1 m, 3 m` over `Li` is `4 m` after
-/// fourteen work units and three result units; thirteen work units stop it
-/// at `collection.result-retain` and three integer bits at the first
-/// addition's `unit.rational-arithmetic`.
+/// FR-142-AC-34 (TC-187 U46): `2 m, -1 m, 3 m` over `Li` is `4 m`; an
+/// integer-bit bound of 2 admits the operands and stops the fold at the
+/// `4 m` total naming that bound, and a cancelled handle stops it with the
+/// cause and no value.
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-34")]
 #[trace("FR-517-AC-20", "TC-1312")]
 #[test]
-fn a_carried_fold_adds_and_charges_the_unit_addition_schedule() {
+fn a_carried_fold_adds_and_stops_on_the_callers_bounds() {
     let values = [(2, 1), (-1, 1), (3, 1)];
-    let run = run_carried("Li", &values, UNLIMITED);
+    let run = run_carried("Li", &values, route::bounds());
     assert_eq!(completed_quantity(&run), &ratio(4, 1));
-    assert_eq!(run.meter.consumed(LimitKind::WorkUnits), 14);
-    assert_eq!(run.meter.consumed(LimitKind::ResultUnits), 3);
 
-    let limited = |limits: ScalarLimits| match run_carried("Li", &values, limits).outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => incomplete,
-        other => panic!("an incomplete outcome, not {other:?}"),
-    };
-    let work = limited(ScalarLimits {
-        work_units: 13,
-        ..UNLIMITED
+    let narrow = route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 2,
+        ..route::LIMITS
     });
-    assert_eq!(
-        (work.limit_kind, work.consumed, work.charge_point),
-        (
-            LimitKind::WorkUnits,
-            13,
-            ChargePoint::CollectionResultRetain
-        )
+    let bits = run_carried("Li", &values, narrow).outcome;
+    assert!(
+        matches!(
+            bits,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 2,
+                ..
+            }))
+        ),
+        "{bits:?}"
     );
-    let bits = limited(ScalarLimits {
-        integer_bits: 3,
-        ..UNLIMITED
-    });
-    assert_eq!(
-        (bits.limit_kind, bits.consumed, bits.charge_point),
-        (
-            LimitKind::IntegerBits,
-            2,
-            ChargePoint::UnitRationalArithmetic
-        )
+    let stopped = run_carried("Li", &values, cancelled()).outcome;
+    assert!(
+        matches!(
+            stopped,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ),
+        "{stopped:?}"
     );
 }
 
 /// FR-142-AC-35 (TC-187 U47): `3 m, 3 m, -2 m` is undefined at the second
-/// addition after six work units, with no result unit, although the final
-/// `4 m` is inside; `5 m, 0 m` and `-3 m, -2 m` are `5 m` and `-5 m`.
+/// addition, although the final `4 m` is inside; `5 m, 0 m` and `-3 m, -2 m`
+/// are `5 m` and `-5 m`.
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-35")]
 #[trace("FR-517-AC-20", "TC-1312")]
 #[test]
 fn a_carried_total_outside_the_carrier_is_undefined_at_its_addition() {
-    let run = run_carried("Li", &[(3, 1), (3, 1), (-2, 1)], UNLIMITED);
+    let run = run_carried("Li", &[(3, 1), (3, 1), (-2, 1)], route::bounds());
     assert!(
         matches!(
             run.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            ))))
         ),
         "{:?}",
         run.outcome
     );
     assert_eq!(run.location.as_ref(), Some(&run.sum));
-    assert_eq!(run.meter.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(run.meter.consumed(LimitKind::ResultUnits), 0);
     assert_eq!(
-        completed_quantity(&run_carried("Li", &[(5, 1), (0, 1)], UNLIMITED)),
+        completed_quantity(&run_carried("Li", &[(5, 1), (0, 1)], route::bounds())),
         &ratio(5, 1)
     );
     assert_eq!(
-        completed_quantity(&run_carried("Li", &[(-3, 1), (-2, 1)], UNLIMITED)),
+        completed_quantity(&run_carried("Li", &[(-3, 1), (-2, 1)], route::bounds())),
         &ratio(-5, 1)
     );
 }
 
-/// FR-142-AC-36 (TC-187 U48): an empty `Li` sum is `0 m` after one scalar
-/// retain; an empty sum over `Int[1, 5]` is undefined with no charge.
+/// FR-142-AC-36 (TC-187 U48): an empty `Li` sum is `0 m`; an empty sum over
+/// `Int[1, 5]` is undefined.
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-36")]
 #[trace("FR-517-AC-20", "TC-1312")]
 #[test]
 fn an_empty_carried_sum_is_the_carriers_zero_or_undefined() {
-    let run = run_carried("Li", &[], UNLIMITED);
+    let run = run_carried("Li", &[], route::bounds());
     assert_eq!(completed_quantity(&run), &ratio(0, 1));
-    assert_eq!(run.meter.consumed(LimitKind::WorkUnits), 1);
-    assert_eq!(run.meter.consumed(LimitKind::ResultUnits), 1);
-    let run = run_carried("Lp", &[], UNLIMITED);
+    let run = run_carried("Lp", &[], route::bounds());
     assert!(
         matches!(
             run.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            ))))
         ),
         "{:?}",
         run.outcome
     );
-    assert_eq!(run.meter.consumed(LimitKind::WorkUnits), 0);
 }
 
 /// FR-142-AC-37 (TC-187 U49): a decimal carrier's fold never rounds, under
@@ -2310,21 +2359,21 @@ fn an_empty_carried_sum_is_the_carriers_zero_or_undefined() {
 #[test]
 fn a_carried_decimal_fold_never_rounds() {
     for alias in ["Ld", "Lx"] {
-        let run = run_carried(alias, &[(5, 4), (5, 2)], UNLIMITED);
+        let run = run_carried(alias, &[(5, 4), (5, 2)], route::bounds());
         assert_eq!(completed_quantity(&run), &ratio(15, 4), "{alias}");
-        assert_eq!(run.meter.consumed(LimitKind::WorkUnits), 8, "{alias}");
-        assert_eq!(run.meter.consumed(LimitKind::ResultUnits), 2, "{alias}");
-        let run = run_carried(alias, &[(4, 1), (2, 1)], UNLIMITED);
+        let run = run_carried(alias, &[(4, 1), (2, 1)], route::bounds());
         assert!(
             matches!(
                 run.outcome,
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::SumOutOfDomain)
+                )))
             ),
             "{alias}: {:?}",
             run.outcome
         );
         assert_eq!(
-            completed_quantity(&run_carried(alias, &[], UNLIMITED)),
+            completed_quantity(&run_carried(alias, &[], route::bounds())),
             &ratio(0, 1),
             "{alias}"
         );
@@ -2340,9 +2389,8 @@ fn a_carried_decimal_fold_never_rounds() {
 #[trace("FR-517-AC-20", "TC-1312")]
 #[test]
 fn an_empty_carried_rational_sum_is_zero() {
-    let run = run_carried("Lr", &[], UNLIMITED);
+    let run = run_carried("Lr", &[], route::bounds());
     assert_eq!(completed_quantity(&run), &ratio(0, 1));
-    assert_eq!(run.meter.consumed(LimitKind::WorkUnits), 1);
 }
 
 /// `undefined_expression`/`unproved-range` with these required and proved
@@ -2350,12 +2398,12 @@ fn an_empty_carried_rational_sum_is_zero() {
 fn unproved_count(required: (i64, i64), proved: (i64, Option<i64>)) -> CheckCause {
     CheckCause::Unproved(Obligation::Range {
         required: Box::new(ProvedInterval {
-            lower: Some(Integer::from(required.0)),
-            upper: Some(Integer::from(required.1)),
+            lower: Some(boxed(required.0)),
+            upper: Some(boxed(required.1)),
         }),
         proved: Box::new(ProvedInterval {
-            lower: Some(Integer::from(proved.0)),
-            upper: proved.1.map(Integer::from),
+            lower: Some(boxed(proved.0)),
+            upper: proved.1.map(boxed),
         }),
         operand: OperandText::default(),
     })
@@ -2429,16 +2477,19 @@ fn q14_count_kernel_refusal_records_its_domain_at_the_count() {
     let source = of(CollectionKind::Sequence, ValueType::Boolean, 0, 5);
     let checked = check(
         &package,
-        &[("q", source.clone())],
+        &[("q", copy_type(&source))],
         &count("Three", "q", name("x")),
     )
     .expect("kernel checking leaves the final count membership to evaluation");
     let evaluation = package
         .evaluate(
             &checked,
-            vec![collection(&source, vec![Value::Boolean(true); 5])],
+            vec![collection(
+                &source,
+                (0..5).map(|_| Value::Boolean(true)).collect(),
+            )],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     let FamilyOutcome::Evaluated(outcome) = &evaluation.outcome else {
@@ -2449,15 +2500,18 @@ fn q14_count_kernel_refusal_records_its_domain_at_the_count() {
     };
     assert_eq!(
         refused_domain(outcome),
-        IntegerInterval::spanning(0_i64.into(), 3_i64.into())
+        kernel::built(kernel::interval(0_i64.into(), 3_i64.into()))
     );
     assert_eq!(
         evaluation.location.as_ref(),
         Some(checked.term().body().root().location())
     );
-    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
-        package.checker_record().region(location)
-    })
+    let record = fsl_eval::value::refusal_record(
+        &evaluation,
+        |location| package.checker_record().region(location),
+        &fsl_foundation::diagnostic::Spelling::new(&kernel::bounds(), &kernel::storage()),
+    )
+    .expect("the record spells")
     .expect("a refused count carries its record");
     assert_eq!(
         (record.code().code(), record.code().cause()),

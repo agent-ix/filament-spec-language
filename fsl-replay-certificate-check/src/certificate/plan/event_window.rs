@@ -2,7 +2,7 @@
 //! Independently read one bounded event-position window on a plan.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::Meter;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
 use fsl_eval::temporal::{
@@ -28,7 +28,7 @@ pub(super) fn read(
     instances: &[ModelInstance],
     states: &[ModelSimState],
     closed: bool,
-    meter: &mut Meter,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, RuleStop> {
     let clause: &CheckedTemporalClause = prepared.clause();
     let (always, lower, upper, atom) = plan_event_window(clause).ok_or_else(|| {
@@ -49,9 +49,9 @@ pub(super) fn read(
         let captures = if clause.captures().is_empty() {
             Vec::new()
         } else {
-            native(&letters, letters.begin_position(initial))?;
+            native(&letters, letters.begin_position(initial, exec))?;
             let (fixed, values) =
-                native(&letters, letters.capture_values(instance, initial, meter))?;
+                native(&letters, letters.capture_values(instance, initial, exec))?;
             match fixed {
                 CaptureReading::Fixed => values,
                 CaptureReading::Undefined { cause, .. } => {
@@ -69,12 +69,12 @@ pub(super) fn read(
         let mut undefined = None;
         for (position, state) in positions {
             if position != 0 || clause.captures().is_empty() {
-                native(&letters, letters.begin_position(state))?;
+                native(&letters, letters.begin_position(state, exec))?;
             }
             let reading = if captures.is_empty() {
-                letters.atom(atom, instance, state, meter)
+                letters.atom(atom, instance, state, exec)
             } else {
-                letters.atom_under(atom, instance, state, &captures, meter)
+                letters.atom_under(atom, instance, state, &captures, exec)
             };
             // Read all represented letters through the horizon. The final
             // state's one reading also governs every closed stutter position.

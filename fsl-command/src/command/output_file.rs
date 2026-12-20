@@ -15,13 +15,139 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 const TEMPORARY_ATTEMPTS: usize = 64;
 
 /// Create `path` holding `bytes`, never replacing what is there.
+#[cfg(test)]
 pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_new_file_with(
+    write_new_file_cancellable(path, bytes, &filament_exact::Cancel::new(), &|| {}, &|| {})
+}
+
+/// Stage the whole output under the caller's staging checkpoints, then
+/// sample the publication decision once and atomically make it visible.
+pub(super) fn write_new_file_cancellable(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &filament_exact::Cancel,
+    staging_checkpoint: &dyn Fn(),
+    publication_checkpoint: &dyn Fn(),
+) -> Result<()> {
+    write_new_file_with_cancel(
         path,
         bytes,
+        cancel,
+        publication_checkpoint,
         |temporary, target| std::fs::hard_link(temporary, target),
-        |file, bytes| file.write_all(bytes).and_then(|()| file.sync_all()),
+        |file, bytes| {
+            for block in bytes.chunks(64 * 1024) {
+                staging_checkpoint();
+                if cancel.cause().is_some() {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                file.write_all(block)?;
+            }
+            staging_checkpoint();
+            if cancel.cause().is_some() {
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            file.sync_all()
+        },
     )
+}
+
+/// A complete package output staged alongside its target before the joint
+/// handoff/package publication decision.
+pub(super) struct StagedFile {
+    file: tempfile::NamedTempFile,
+    path: std::path::PathBuf,
+}
+
+impl StagedFile {
+    pub(super) fn publish(&self) -> Result<()> {
+        rename_noreplace(self.file.path(), &self.path).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                RunCause::OutputExists {
+                    path: self.path.clone(),
+                }
+            } else {
+                RunCause::Io {
+                    path: self.path.clone(),
+                    error,
+                }
+            }
+        })
+    }
+
+    /// The handoff could not be published. Remove only the output this
+    /// invocation created and never an unrelated replacement at that path.
+    pub(super) fn rollback(&self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(held), Ok(target)) =
+                (self.file.as_file().metadata(), self.path.symlink_metadata())
+            {
+                if held.dev() == target.dev() && held.ino() == target.ino() {
+                    let _ = std::fs::remove_file(&self.path);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn stage_new_file(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &filament_exact::Cancel,
+) -> Result<StagedFile> {
+    super::poll_cancel(cancel)?;
+    if path.symlink_metadata().is_ok() {
+        return Err(RunCause::OutputExists {
+            path: path.to_owned(),
+        });
+    }
+    let io = |error| RunCause::Io {
+        path: path.to_owned(),
+        error,
+    };
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
+    for block in bytes.chunks(64 * 1024) {
+        super::poll_cancel(cancel)?;
+        file.write_all(block).map_err(io)?;
+    }
+    file.as_file().sync_all().map_err(io)?;
+    super::poll_cancel(cancel)?;
+    Ok(StagedFile {
+        file,
+        path: path.to_owned(),
+    })
+}
+
+/// Replace a checkpoint atomically once the complete staged state has been
+/// written. Cancellation leaves any previous checkpoint intact.
+pub(super) fn replace_checkpoint(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &filament_exact::Cancel,
+    checkpoint: &dyn Fn(),
+) -> Result<()> {
+    let io = |error| RunCause::Io {
+        path: path.to_owned(),
+        error,
+    };
+    super::poll_cancel(cancel)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
+    for block in bytes.chunks(64 * 1024) {
+        super::poll_cancel(cancel)?;
+        staged.write_all(block).map_err(io)?;
+    }
+    staged.as_file().sync_all().map_err(io)?;
+    checkpoint();
+    super::poll_cancel(cancel)?;
+    staged.persist(path).map_err(|error| io(error.error))?;
+    Ok(())
 }
 
 /// [`write_new_file`] with the link and write steps injected. `write` puts the
@@ -30,14 +156,34 @@ pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
 /// `link` runs. `link` attaches the temporary file to `path` and fails when
 /// `path` exists, so the target is untouched on every failure and never holds
 /// a partial file. When `link` fails for another reason, such as a
-/// filesystem without hard links, the bytes are written to a target this call
-/// creates exclusively, and that target is removed again if the write fails.
+/// filesystem without hard links, the staging file is atomically renamed
+/// without replacing an existing target.
+#[cfg(test)]
 fn write_new_file_with(
     path: &Path,
     bytes: &[u8],
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
     write: impl Fn(&mut std::fs::File, &[u8]) -> io::Result<()>,
 ) -> Result<()> {
+    write_new_file_with_cancel(
+        path,
+        bytes,
+        &filament_exact::Cancel::new(),
+        &|| {},
+        link,
+        write,
+    )
+}
+
+fn write_new_file_with_cancel(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &filament_exact::Cancel,
+    publication_checkpoint: &dyn Fn(),
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    write: impl Fn(&mut std::fs::File, &[u8]) -> io::Result<()>,
+) -> Result<()> {
+    super::poll_cancel(cancel)?;
     let io = |error| RunCause::Io {
         path: path.to_path_buf(),
         error,
@@ -58,14 +204,26 @@ fn write_new_file_with(
     // This call created `temporary`, so it alone removes it, on every path.
     let staged = write(&mut file, bytes);
     drop(file);
+    // A staging stop or write error has no completed output to publish.
+    if let Err(cause) = super::poll_cancel(cancel) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(cause);
+    }
     if let Err(error) = staged {
         let _ = std::fs::remove_file(&temporary);
         return Err(io(error));
     }
+    // The completed file has been written and synced. This is the sole
+    // publication decision. Cancellation after the link leaves the file.
+    publication_checkpoint();
+    if let Err(cause) = super::poll_cancel(cancel) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(cause);
+    }
     let outcome = match link(&temporary, path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(exists()),
-        Err(_) => write_exclusively(path, bytes, write).map_err(|error| {
+        Err(_) => rename_noreplace(&temporary, path).map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 exists()
             } else {
@@ -105,23 +263,23 @@ fn create_temporary(
     Err(last)
 }
 
-/// Fallback: create `path` itself, fail if it exists, and remove it again when
-/// the write fails, since this call created it.
-fn write_exclusively(
-    path: &Path,
-    bytes: &[u8],
-    write: impl Fn(&mut std::fs::File, &[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    let written = write(&mut file, bytes);
-    if written.is_err() {
-        drop(file);
-        let _ = std::fs::remove_file(path);
-    }
-    written
+/// Fallback on a filesystem where hard links are unavailable. Platforms
+/// without an atomic no-replace move refuse publication.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn rename_noreplace(stage: &Path, target: &Path) -> io::Result<()> {
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        stage,
+        rustix::fs::CWD,
+        target,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(|error| io::Error::from_raw_os_error(error.raw_os_error()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn rename_noreplace(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]
@@ -187,10 +345,10 @@ mod tests {
     }
 
     /// FR-810: a link step that fails for a reason other than the target
-    /// existing falls back to an exclusive create of the target.
+    /// existing falls back to an atomic no-replace move.
     #[test]
     #[ix_trace_rs::trace("TC-2297", "FR-810-AC-2")]
-    fn a_failed_link_falls_back_to_an_exclusive_create() {
+    fn a_failed_link_falls_back_to_an_atomic_move() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("out.json");
         write_new_file_with(
@@ -225,35 +383,53 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
         assert_eq!(directory_names(directory.path()), ["out.json"]);
     }
-    /// FR-810: a write that fails after the link fell back removes the target
-    /// this call created, leaving the directory empty.
+    /// A deadline that expires while staging leaves the directory empty.
     #[test]
     #[ix_trace_rs::trace("TC-2297", "FR-810-AC-2")]
-    fn a_failed_fallback_write_leaves_nothing() {
+    fn a_cancelled_staged_write_leaves_nothing() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("out.json");
-        // The staging write succeeds only for the temporary file; the
-        // fallback target is the second file written.
-        let calls = std::cell::Cell::new(0);
-        let error = write_new_file_with(
+        let cancel = filament_exact::Cancel::new();
+        let error = write_new_file_with_cancel(
             &target,
             b"bytes",
-            |_, _| Err(io::Error::from(io::ErrorKind::Unsupported)),
+            &cancel,
+            &|| {},
+            |_, _| panic!("cancelled output cannot be published"),
             |file, bytes| {
-                calls.set(calls.get() + 1);
-                if calls.get() == 1 {
-                    plain_write(file, bytes)
-                } else {
-                    failing_write(file, bytes)
-                }
+                plain_write(file, bytes)?;
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+                Ok(())
             },
         )
         .unwrap_err();
-        let RunCause::Io { path, .. } = &error else {
-            panic!("{error}");
-        };
-        assert_eq!(path, &target);
+        assert!(
+            matches!(error, RunCause::SpineRun(refusal) if matches!(*refusal, fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Deadline)))
+        );
         assert!(directory_names(directory.path()).is_empty());
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-276-AC-7", "FR-810-AC-2")]
+    fn cancellation_after_publication_preserves_the_finished_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("out.json");
+        let cancel = filament_exact::Cancel::new();
+        write_new_file_with_cancel(
+            &target,
+            b"completed",
+            &cancel,
+            &|| {},
+            |temporary, target| {
+                std::fs::hard_link(temporary, target)?;
+                cancel.cancel(filament_exact::CancelCause::Requested);
+                Ok(())
+            },
+            plain_write,
+        )
+        .expect("publication already completed");
+        assert_eq!(std::fs::read(target).unwrap(), b"completed");
+        assert_eq!(directory_names(directory.path()), ["out.json"]);
     }
 
     /// FR-810: a failed staging write removes the temporary file, reports the

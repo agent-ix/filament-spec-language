@@ -3,10 +3,11 @@
 //! declaration identity before any provider can supply evidence.
 
 use super::{
-    parameter_domain, ApplicationObservationOptions, Assignment, BarePackage, BudgetStop,
-    CallFailure, Cancel, CheckedPackage, ClaimForm, Evaluator, FamilyOutcome, InternalFault, Meter,
-    NodeKey, ObjectEnvironment, Outcome, PackageSelection, QualifiedName, ReproducedViolation,
-    TargetParameter, Value, ValueCheckSelection, ValueTarget, ValueType, Violation,
+    carried, copy_values, label, parameter_domain, unread, ApplicationObservationOptions,
+    Assignment, BarePackage, Bounds, CallFailure, CheckedPackage, ClaimForm, EvalContext,
+    Evaluator, FamilyOutcome, InternalFault, NodeKey, ObjectEnvironment, Outcome, PackageSelection,
+    QualifiedName, QualifiedNameError, ReproducedViolation, Stop, StorageBudget, TargetParameter,
+    Value, ValueCheckSelection, ValueTarget, ValueType, Violation,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_contract_model::CheckedNodeId;
@@ -17,14 +18,15 @@ use fsl_package::AnalysisView;
 use fsl_replay_base::witness::WitnessValue;
 use ix_trace_rs::implements;
 
-use crate::execute::{argument, checked_package_enum_declarations, ReplayRefusal};
+use crate::execute::{argument, checked_package_enum_declarations, stop_refusal, ReplayRefusal};
 
-type ReplayResult = (Result<Option<ReproducedViolation>, BudgetStop>, u64, bool);
+type ReplayResult = (Result<Option<ReproducedViolation>, label::Stop>, u64, bool);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum Body {
     Boolean(bool),
-    Integer(filament_exact::Integer),
+    /// An integer literal; only its kind is read, so its value is not kept.
+    Integer,
     ParameterEquality,
     Other,
 }
@@ -34,9 +36,7 @@ impl Body {
     fn read<C: Copy>(body: &NodeKind<C, CheckedLiteral>, parameter: impl Fn(C) -> bool) -> Self {
         match body {
             NodeKind::Literal(CheckedLiteral(Value::Boolean(value))) => Self::Boolean(*value),
-            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
-                Self::Integer(value.clone())
-            }
+            NodeKind::Literal(CheckedLiteral(Value::Integer(_))) => Self::Integer,
             NodeKind::Equality(EqualityOperator::Equal, _, x, y)
                 if parameter(*x) && parameter(*y) =>
             {
@@ -47,7 +47,7 @@ impl Body {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Function {
     key: NodeKey,
     name: QualifiedName,
@@ -73,7 +73,7 @@ impl Eq for Function {}
 /// A single checked obligation over the property's entire declared domain.
 /// The base covers minimal elements. Each non-base element must have a
 /// predecessor, with strict rank descent on every step and a lower bound.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct InductionObligation {
     identity: NodeKey,
     domain: ValueType,
@@ -123,6 +123,8 @@ pub(super) fn source(
     package: &CheckedPackage,
     form: ClaimForm,
     property: &NodeKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<Box<InductionObligation>>, ValueCheckSelection> {
     if form != ClaimForm::Clause {
         return Ok(None);
@@ -131,50 +133,66 @@ pub(super) fn source(
     let Some(declaration) = graph.inductions().iter().find(|i| i.property() == property) else {
         return Ok(None);
     };
-    let missing = ValueCheckSelection::MissingNode;
+    let missing = || ValueCheckSelection::MissingNode;
     let functions = graph.checked().functions();
-    let read = |key: &NodeKey| {
-        let function = functions.function_by_identity(key)?;
+    // A role that does not read is missing; a stop of the caller's bounds
+    // while it is read is carried.
+    let read = |key: &NodeKey| -> Result<Function, ValueCheckSelection> {
+        let function = functions.function_by_identity(key).ok_or_else(missing)?;
         let parameters = graph
             .semantic_graph()
-            .node(key.clone())?
-            .function_parameters()?;
+            .node(key.clone())
+            .and_then(|node| node.function_parameters())
+            .ok_or_else(missing)?;
         if parameters.len() != function.parameters().len() {
-            return None;
+            return Err(missing());
         }
-        Some(Function {
-            key: key.clone(),
-            name: QualifiedName::unqualified(function.name()).ok()?,
-            body: Body::read(function.body().kind(), |id| {
-                let operand = function.body().at(id);
-                matches!(operand.kind(), NodeKind::Local(0))
-                    && matches!(parameters.as_slice(), [only] if graph.checked().node_key(operand) == Some(only))
-            }),
-            parameters: parameters
-                .into_iter()
-                .zip(function.parameters())
-                .map(|(node, (_, ty))| TargetParameter {
+        let name =
+            QualifiedName::unqualified(function.name(), bounds, storage).map_err(|error| {
+                match error {
+                    QualifiedNameError::Stopped(stop) => ValueCheckSelection::Stopped(stop),
+                    QualifiedNameError::Invalid(_) => missing(),
+                }
+            })?;
+        let body = Body::read(function.body().kind(), |id| {
+            let operand = function.body().at(id);
+            matches!(operand.kind(), NodeKind::Local(0))
+                && matches!(parameters.as_slice(), [only] if graph.checked().node_key(operand) == Some(only))
+        });
+        let parameters = parameters
+            .into_iter()
+            .zip(function.parameters())
+            .map(|(node, (_, ty))| {
+                Ok(TargetParameter {
                     node,
-                    domain: parameter_domain(ty, graph.scope().types()),
+                    domain: parameter_domain(ty, graph.scope().types(), bounds, storage)?,
                 })
-                .collect(),
+            })
+            .collect::<Result<_, Stop>>()
+            .map_err(ValueCheckSelection::Stopped)?;
+        Ok(Function {
+            key: key.clone(),
+            name,
+            body,
+            parameters,
         })
     };
     let domain = functions
         .function_by_identity(property)
         .and_then(|f| f.parameters().first())
-        .ok_or(missing.clone())?
+        .ok_or_else(missing)?
         .1
-        .clone();
+        .checked_copy(bounds, storage)
+        .map_err(ValueCheckSelection::Stopped)?;
     Ok(Some(Box::new(InductionObligation {
         identity: graph
-            .induction_identity(declaration)
-            .map_err(|_| missing.clone())?,
+            .induction_identity(declaration, bounds, storage)
+            .map_err(ValueCheckSelection::Stopped)?,
         domain,
-        property: read(property).ok_or(missing.clone())?,
-        base: read(declaration.base()).ok_or(missing.clone())?,
-        step: read(declaration.step()).ok_or(missing.clone())?,
-        order: read(declaration.order()).ok_or(missing)?,
+        property: read(property)?,
+        base: read(declaration.base())?,
+        step: read(declaration.step())?,
+        order: read(declaration.order())?,
     })))
 }
 
@@ -182,11 +200,17 @@ fn missing() -> PackageSelection {
     PackageSelection::Selection(ValueCheckSelection::MissingNode)
 }
 
+fn stopped(stop: Stop) -> PackageSelection {
+    PackageSelection::Selection(ValueCheckSelection::Stopped(stop))
+}
+
 #[implements("FSpec-FR-347-AC-1", "FSpec-FR-347-AC-2")]
 pub(super) fn admitted(
     view: &BarePackage<'_>,
     form: ClaimForm,
     property: &CheckedNodeId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<Box<InductionObligation>>, PackageSelection> {
     if form != ClaimForm::Clause {
         return Ok(None);
@@ -195,7 +219,12 @@ pub(super) fn admitted(
     let Some((identity, body)) = unique_declaration(view, property)? else {
         return Ok(None);
     };
-    let world = view.world().map_err(|_| missing())?;
+    let world = view
+        .world(bounds, storage)
+        .map_err(|failure| match unread(failure) {
+            PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => stopped(stop),
+            _ => missing(),
+        })?;
     let read = |key: &CheckedNodeId| {
         let declaration = nodes
             .iter()
@@ -210,8 +239,8 @@ pub(super) fn admitted(
             .filter(|f| &f.node == key)
             .ok_or_else(missing)?;
         let projection = view
-            .project_value_function(&function)
-            .map_err(PackageSelection::Unread)?
+            .project_value_function(&function, bounds, storage)
+            .map_err(unread)?
             .ok_or_else(missing)?;
         let selected = projection.selected_function().ok_or_else(missing)?;
         let domain = selected
@@ -219,18 +248,35 @@ pub(super) fn admitted(
             .first()
             .ok_or_else(missing)?
             .value_type
-            .clone();
+            .checked_copy(bounds, storage)
+            .map_err(stopped)?;
+        let name =
+            QualifiedName::unqualified(selected.name, bounds, storage).map_err(
+                |error| match error {
+                    QualifiedNameError::Stopped(stop) => stopped(stop),
+                    QualifiedNameError::Invalid(_) => missing(),
+                },
+            )?;
+        let parameters = selected
+            .parameters
+            .iter()
+            .map(|parameter| {
+                Ok(TargetParameter {
+                    node: parameter.node.clone(),
+                    domain: parameter_domain(
+                        &parameter.value_type,
+                        world.types(),
+                        bounds,
+                        storage,
+                    )?,
+                })
+            })
+            .collect::<Result<_, Stop>>()
+            .map_err(stopped)?;
         let function = Function {
             key: selected.node.clone(),
-            name: QualifiedName::unqualified(selected.name).map_err(|_| missing())?,
-            parameters: selected
-                .parameters
-                .iter()
-                .map(|parameter| TargetParameter {
-                    node: parameter.node.clone(),
-                    domain: parameter_domain(&parameter.value_type, world.types()),
-                })
-                .collect(),
+            name,
+            parameters,
             body: Body::read(
                 &projection
                     .nodes
@@ -254,7 +300,10 @@ pub(super) fn admitted(
     // The V2 reader has checked all four signatures against this domain.
     let (property, domain) = read(property)?;
     Ok(Some(Box::new(InductionObligation {
-        identity: view.node_key(identity).ok_or_else(missing)?,
+        identity: view
+            .node_key(identity, bounds, storage)
+            .map_err(stopped)?
+            .ok_or_else(missing)?,
         domain,
         property,
         base: read(body.base())?.0,
@@ -294,10 +343,14 @@ impl ValueTarget<'_> {
     /// target's checked world. A union uses its sealed key on the wire.
     ///
     /// # Errors
-    /// Returns a refusal if the checked type environment is unavailable.
+    /// Returns a refusal if the checked type environment is unavailable, or
+    /// the route's stop while it is read.
     #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
-    pub fn induction_declarations(&self) -> Result<Vec<NodeKey>, ReplayRefusal> {
-        self.with_induction_types(|types, enums| {
+    pub fn induction_declarations(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<NodeKey>, ReplayRefusal> {
+        self.with_induction_types(ctx, |types, enums| {
             let declarations =
                 types
                     .composites()
@@ -315,25 +368,35 @@ impl ValueTarget<'_> {
     /// domain. Both step operands spend one supplied-value conversion budget.
     ///
     /// # Errors
-    /// Preserves typed conversion, cancellation and accounting refusals.
+    /// Preserves typed conversion refusals; a stop of the route is carried.
     #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
     pub fn induction_values(
         &self,
         values: &[WitnessValue],
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Value>, ReplayRefusal> {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ReplayRefusal::Cancelled(cause));
-        }
+        ctx.poll().map_err(ReplayRefusal::Stopped)?;
         let invalid = || ReplayRefusal::Input(InputRefusal::WrongValueKind { parameter: 0 });
         let induction = self.induction().ok_or_else(invalid)?;
         if !matches!(values, [_] | [_, _]) {
             return Err(invalid());
         }
-        let domains = vec![induction.domain().clone(); values.len()];
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .map_err(ReplayRefusal::Supplied)?;
-        self.with_induction_types(|types, enums| {
+        let mut domains = Vec::with_capacity(values.len());
+        for _ in values {
+            domains.push(
+                induction
+                    .domain()
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| stop_refusal(ctx, stop))?,
+            );
+        }
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            ctx.bounds().clone(),
+            ctx.builder().clone(),
+        )
+        .map_err(ReplayRefusal::Supplied)?;
+        self.with_induction_types(ctx, |types, enums| {
             // An authored value induction carries no model instance or
             // reference universe. Never infer one from a witness.
             argument::convert_arguments_from_projection(
@@ -341,7 +404,6 @@ impl ValueTarget<'_> {
                 enums,
                 &domains,
                 values,
-                &self.limits.0,
                 &mut run,
                 &argument::ReferenceModel::unselected(),
             )
@@ -357,6 +419,7 @@ impl ValueTarget<'_> {
                 argument::Stopped::Supplied(SuppliedFailure::Fault(fault)) => {
                     ReplayRefusal::Fault(fault)
                 }
+                argument::Stopped::Kernel(stop) => stop_refusal(ctx, stop),
             })
         })
     }
@@ -364,6 +427,7 @@ impl ValueTarget<'_> {
     #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
     fn with_induction_types<T>(
         &self,
+        ctx: &EvalContext<'_>,
         read: impl FnOnce(&TypeEnvironment, Vec<argument::EnumDeclaration>) -> Result<T, ReplayRefusal>,
     ) -> Result<T, ReplayRefusal> {
         match self.evaluator {
@@ -378,7 +442,15 @@ impl ValueTarget<'_> {
                         "selected-package-has-type-supply",
                     ))
                 };
-                let world = view.world().map_err(|_| fault())?;
+                let world =
+                    view.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
+                        match unread(failure) {
+                            PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => {
+                                stop_refusal(ctx, stop)
+                            }
+                            _ => fault(),
+                        }
+                    })?;
                 let mut enums = Vec::new();
                 for package in std::iter::once(view).chain(view.dependency_views()) {
                     let rows = package.supply().ok_or_else(fault)?.identities;
@@ -395,47 +467,56 @@ impl ValueTarget<'_> {
         self.induction.as_deref()
     }
 
-    /// Reconstruct from the admitted graph independently of a provider's selection.
+    /// Reconstruct from the admitted graph independently of a provider's
+    /// selection, reading the admitted package under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop a bounded read raised; it decides no match.
     #[implements("FSpec-FR-347-AC-2")]
-    pub fn matches_admitted_induction(&self, view: &BarePackage<'_>) -> bool {
+    pub fn matches_admitted_induction(
+        &self,
+        view: &BarePackage<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let (Evaluator::Source(package), Some(expected)) = (self.evaluator, self.induction())
         else {
-            return false;
+            return Ok(false);
         };
         let Some(function) = view.value_function(&self.name.render_dotted()) else {
-            return false;
+            return Ok(false);
         };
         let Ok(Some((id, body))) = unique_declaration(view, &function.node) else {
-            return false;
+            return Ok(false);
         };
-        if view.node_key(id).as_ref() != Some(expected.identity())
+        if view.node_key(id, bounds, storage)?.as_ref() != Some(expected.identity())
             || !view
-                .value_function_clause(&function)
+                .value_function_clause(&function, bounds, storage)?
                 .is_some_and(|c| c.occurrences.contains(&self.claim))
         {
-            return false;
+            return Ok(false);
         }
         // The source-side read has no evaluator supply. Bind every role
         // and every parameter domain directly to the admitted graph.
         let graph = package.checker_record().semantic_graph();
-        [
+        for (id, role) in [
             (body.property(), &expected.property),
             (body.base(), &expected.base),
             (body.step(), &expected.step),
             (body.order(), &expected.order),
-        ]
-        .into_iter()
-        .all(|(id, role)| {
+        ] {
             let Some(function) = view.value_function(&role.name.render_dotted()) else {
-                return false;
+                return Ok(false);
             };
-            if &function.node != id || view.node_key(id).as_ref() != Some(&role.key) {
-                return false;
+            if &function.node != id
+                || view.node_key(id, bounds, storage)?.as_ref() != Some(&role.key)
+            {
+                return Ok(false);
             }
-            let Some(parameters) = view.value_parameter_nodes(&function) else {
-                return false;
+            let Some(parameters) = view.value_parameter_nodes(&function, bounds, storage)? else {
+                return Ok(false);
             };
-            parameters.len() == role.parameters.len()
+            let matched = parameters.len() == role.parameters.len()
                 && parameters
                     .iter()
                     .zip(&role.parameters)
@@ -446,21 +527,35 @@ impl ValueTarget<'_> {
                                 .and_then(|p| p.semantic_type())
                                 .as_ref()
                                 == Some(domain)
-                    })
-        })
+                    });
+            if !matched {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Recheck the original package when the selected target owns its read.
+    ///
+    /// # Errors
+    /// The kernel stop the re-selection raised; it decides no match.
     #[implements("FSpec-FR-347-AC-2")]
-    pub fn matches_package_induction(&self) -> bool {
+    pub fn matches_package_induction(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let (Evaluator::Package(view), Some(expected)) = (self.evaluator, self.induction()) else {
-            return false;
+            return Ok(false);
         };
         let Some(function) = view.value_function(&self.name.render_dotted()) else {
-            return false;
+            return Ok(false);
         };
-        ValueTarget::select_package(view, &function, &self.claim)
-            .is_ok_and(|selected| selected.induction() == Some(expected))
+        match ValueTarget::select_package(view, &function, &self.claim, bounds, storage) {
+            Ok(selected) => Ok(selected.induction() == Some(expected)),
+            Err(PackageSelection::Selection(ValueCheckSelection::Stopped(stop))) => Err(stop),
+            Err(_) => Ok(false),
+        }
     }
 
     /// A structural proof closed without sampling. The base covers the
@@ -473,13 +568,14 @@ impl ValueTarget<'_> {
                 || (i.domain == ValueType::Integer && i.property.body == Body::ParameterEquality))
                 && i.base.body == Body::Boolean(true)
                 && i.step.body == Body::Boolean(false)
-                && matches!(i.order.body, Body::Integer(_))
+                && matches!(i.order.body, Body::Integer)
         })
     }
 
     /// Replay a provider's exact assignments in declaration order. The
     /// result carries consumed function cases and the case-limit flag,
-    /// including on a failed reproduction or an accounting stop.
+    /// including on a failed reproduction or a stop of the route, which is
+    /// carried as the stop it is.
     ///
     /// # Errors
     /// Returns an internal fault if the evaluator violates its checked invariants.
@@ -487,22 +583,24 @@ impl ValueTarget<'_> {
     pub fn replay_induction(
         &self,
         bindings: &[(NodeKey, Value)],
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         function_case_limit: u64,
     ) -> Result<ReplayResult, InternalFault> {
-        if let Some(cause) = cancel.tripped() {
-            return Ok((Err(BudgetStop::Cancelled(cause)), 0, false));
+        if let Some(cause) = ctx.bounds().cancel().tripped() {
+            return Ok((Err(label::Stop::Cancelled(cause)), 0, false));
         }
         let Some(obligation) = self.induction() else {
             return Ok((Ok(None), 0, false));
         };
-        let Some((parameters, assignment)) = obligation.assignment(bindings) else {
-            return Ok((Ok(None), 0, false));
-        };
+        let (parameters, assignment) =
+            match obligation.assignment(bindings, ctx.bounds(), ctx.builder()) {
+                Ok(Some(found)) => found,
+                Ok(None) => return Ok((Ok(None), 0, false)),
+                Err(stop) => return Ok((Err(carried(ctx, stop, None)?), 0, false)),
+            };
         let mut replay = Replay {
             evaluator: self.evaluator,
-            meter: Meter::new(self.limits.0).with_cancel(cancel.clone()),
-            cancel,
+            ctx: &mut *ctx,
             remaining: function_case_limit,
         };
         let result = replay.reproduce(obligation, &assignment);
@@ -510,7 +608,12 @@ impl ValueTarget<'_> {
         match result {
             Ok(true) => Ok((
                 Ok(Some(ReproducedViolation {
-                    package_wire: self.assignment_wire(parameters, &assignment),
+                    package_wire: self.assignment_wire(
+                        parameters,
+                        &assignment,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ),
                     assignment,
                     violation: Violation { undefined: None },
                 })),
@@ -526,45 +629,57 @@ impl ValueTarget<'_> {
 }
 
 impl InductionObligation {
+    /// The assignment `bindings` give the base or step parameters, each value
+    /// admitted by the domain and copied under the caller's bounds.
     #[implements("FSpec-FR-347-AC-3")]
     fn assignment(
         &self,
         bindings: &[(NodeKey, Value)],
-    ) -> Option<(&[TargetParameter], Assignment)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(&[TargetParameter], Assignment)>, Stop> {
         let parameters = match bindings {
             [_] => self.base_parameters(),
             [_, _] => self.step_parameters(),
-            _ => return None,
+            _ => return Ok(None),
         };
         // Equal cardinality plus a unique binding for each declared node
         // excludes mixed, duplicate and extra keys without overwriting any.
-        let assignment = parameters
-            .iter()
-            .map(|parameter| {
-                let mut found = bindings.iter().filter(|(node, _)| node == &parameter.node);
-                let (_, value) = found.next()?;
-                (found.next().is_none() && self.domain.admits(value)).then(|| value.clone())
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some((parameters, assignment))
+        let mut assignment = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            let mut found = bindings.iter().filter(|(node, _)| node == &parameter.node);
+            let Some((_, value)) = found.next() else {
+                return Ok(None);
+            };
+            if found.next().is_some() || !self.domain.admits(value, bounds, storage)? {
+                return Ok(None);
+            }
+            assignment.push(value.checked_copy(bounds, storage)?);
+        }
+        Ok(Some((parameters, assignment)))
     }
 }
 
 enum Halt {
     CaseLimit,
-    Stop(BudgetStop),
+    Stop(label::Stop),
     Fault(InternalFault),
     Unreproduced,
 }
 
-struct Replay<'p, 'c> {
+impl From<InternalFault> for Halt {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+struct Replay<'p, 'c, 'e> {
     evaluator: Evaluator<'p>,
-    meter: Meter,
-    cancel: &'c Cancel,
+    ctx: &'c mut EvalContext<'e>,
     remaining: u64,
 }
 
-impl Replay<'_, '_> {
+impl Replay<'_, '_, '_> {
     #[implements("FSpec-FR-347-AC-3")]
     fn reproduce(&mut self, i: &InductionObligation, args: &[Value]) -> Result<bool, Halt> {
         let predicate =
@@ -595,15 +710,17 @@ impl Replay<'_, '_> {
         if self.remaining == 0 {
             return Err(Halt::CaseLimit);
         }
+        let arguments = match copy_values(arguments, self.ctx.bounds(), self.ctx.builder()) {
+            Ok(arguments) => arguments,
+            Err(stop) => return Err(Halt::Stop(carried(self.ctx, stop, None)?)),
+        };
         let call = self.evaluator.call_observing_applications(
             &function.name,
-            arguments.to_vec(),
+            arguments,
             &ObjectEnvironment::default().with_unresolved_references(),
-            &mut self.meter,
+            self.ctx,
             ApplicationObservationOptions {
                 function_case_limit: self.remaining,
-                max_events: 0,
-                max_size_requests: 0,
             },
         );
         self.remaining = self.remaining.saturating_sub(call.function_evaluations);
@@ -614,7 +731,10 @@ impl Replay<'_, '_> {
         let evaluation = match call.evaluation {
             Ok(evaluation) => evaluation,
             Err(CallFailure::Cancelled(cause)) => {
-                return Err(Halt::Stop(BudgetStop::Cancelled(cause)))
+                return Err(Halt::Stop(label::Stop::Cancelled(cause)))
+            }
+            Err(CallFailure::Storage { stop, .. }) => {
+                return Err(Halt::Stop(carried(self.ctx, stop, None)?))
             }
             Err(CallFailure::Fault(fault)) if !call.unavailable_imported_call => {
                 return Err(Halt::Fault(fault))
@@ -623,16 +743,23 @@ impl Replay<'_, '_> {
         };
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
-            FamilyOutcome::Evaluated(Outcome::Incomplete(stop)) => {
-                Err(Halt::Stop(BudgetStop::Accounting(stop)))
+            // A semantic stop is the function's own answer: not a
+            // reproduction. Every other stop is the route's and is carried.
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(_))) => {
+                Err(Halt::Unreproduced)
             }
+            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(Halt::Stop(carried(
+                self.ctx,
+                stop,
+                evaluation.stop.as_deref(),
+            )?)),
             _ => Err(Halt::Unreproduced),
         }
     }
 
     fn poll(&self) -> Result<(), Halt> {
-        match self.cancel.tripped() {
-            Some(cause) => Err(Halt::Stop(BudgetStop::Cancelled(cause))),
+        match self.ctx.bounds().cancel().tripped() {
+            Some(cause) => Err(Halt::Stop(label::Stop::Cancelled(cause))),
             None => Ok(()),
         }
     }

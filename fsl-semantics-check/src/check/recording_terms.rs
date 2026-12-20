@@ -147,7 +147,19 @@ pub fn package_deadline(lower: u64, upper: u64) -> CheckedDeadline {
     construct::checked_deadline(lower, upper)
 }
 
-/// The key binder a source recording keeps for a FIFO channel.
-pub fn recording_fifo_binder(fifo: &CheckedFifoOrdering) -> CheckedBinder {
-    construct::checked_binder(fifo.binder().to_owned(), fifo.value_type().clone())
+/// The key binder a source recording keeps for a FIFO channel, its type
+/// copied under `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The [`filament_exact::Stop`] of copying the type.
+pub fn recording_fifo_binder(
+    fifo: &CheckedFifoOrdering,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedBinder, filament_exact::Stop> {
+    Ok(construct::checked_binder(
+        fifo.binder().to_owned(),
+        fifo.value_type().checked_copy(bounds, storage)?,
+    ))
 }

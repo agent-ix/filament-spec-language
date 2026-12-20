@@ -81,7 +81,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             family_projection::FamilyProjectionError,
         ),
     > {
-        family_projection::project(original, &mut self.producers.borrow_mut())
+        family_projection::project(original, self.owner)
     }
 
     /// Reserve/initialize the real request-root slot before frontier work.
@@ -119,9 +119,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
 // The checkpoint's genuine original-owner preparer is shared immediately.
 // Tests retain their existing diagnostics::prepare_source_points spelling.
 pub(super) use super::point_preparation::prepare_source_points;
-pub(super) use super::point_preparation::{
-    add_source_body_points, finish_point_construction, point_fault, point_overflow,
-};
+pub(super) use super::point_preparation::{add_source_body_points, point_fault, point_overflow};
 
 /// Own the actual field roots after the guarded native owner visitor returns.
 /// The same request ledger pins their payload; these are the separately funded
@@ -144,10 +142,10 @@ impl PreparedFieldProducts<'_> {
         super::admission::ProjectionStop,
     > {
         let mut references = Vec::new();
-        super::driver::work(self.owner, 1)?;
+        super::driver::work(self.owner)?;
         let mut kept = self.kept.iter();
         loop {
-            super::driver::work(self.owner, 1)?;
+            super::driver::work(self.owner)?;
             let Some(fields) = kept.next() else {
                 return Ok(references);
             };
@@ -168,7 +166,6 @@ pub(super) fn prepare_field_products<'owner>(
     producers: &mut Producers<'_>,
 ) -> Result<PreparedFieldProducts<'owner>, super::native::Stop> {
     use super::admission::ProjectionStop;
-    use filament_exact::{Charge, ChargePoint, Integer};
     use std::sync::Arc;
 
     if !producers.shares_owner_with(owner) {
@@ -185,9 +182,11 @@ pub(super) fn prepare_field_products<'owner>(
         kept: Vec::new(),
     };
     model.try_for_each_prepared_field_product(
-        &mut |units| {
+        &mut |_| {
             owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+                .bounds()
+                .poll()
+                .map_err(fsl_foundation::budget::BudgetStop::from)
                 .map_err(|original| {
                     super::native::Stop::Projection(ProjectionStop::Owned(original))
                 })
@@ -196,10 +195,10 @@ pub(super) fn prepare_field_products<'owner>(
             // Dedup ONLY actual shared storage under already held strong Arcs.
             // This is a retention-root list, never H compatibility, identity,
             // semantic equality, or a value/occurrence membership inference.
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let mut held = prepared.kept.iter();
             loop {
-                super::driver::work(owner, 1)?;
+                super::driver::work(owner)?;
                 let Some(existing) = held.next() else { break };
                 if Arc::ptr_eq(existing, fields) {
                     return Ok(());
@@ -207,7 +206,7 @@ pub(super) fn prepare_field_products<'owner>(
             }
             producers.retain_state_fields(fields)?;
             owner.retain(8).map_err(ProjectionStop::Owned)?;
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let fields = Arc::clone(fields);
             field_setup_slot(owner, &mut prepared.kept)?;
             prepared.kept.push(fields);
@@ -260,7 +259,7 @@ fn field_setup_slot<T>(
     values: &mut Vec<T>,
 ) -> Result<(), super::admission::ProjectionStop> {
     use super::admission::ProjectionStop;
-    super::driver::work(owner, 1)?;
+    super::driver::work(owner)?;
     let slot = u64::try_from(std::mem::size_of::<T>()).map_err(|_| super::driver::overflow())?;
     // Initialized length is charged even when allocator capacity is spare.
     owner.retain(slot).map_err(ProjectionStop::Owned)?;
@@ -271,7 +270,7 @@ fn field_setup_slot<T>(
             .ok_or_else(super::driver::overflow)?;
         // This zero-work check is the SAME original owner's cancellation /
         // first-stop boundary. Physical capacity is not another retained fee.
-        super::driver::work(owner, 0)?;
+        super::driver::work(owner)?;
         values
             .try_reserve_exact(1)
             .map_err(|original| ProjectionStop::VecReservation {
@@ -400,7 +399,7 @@ pub(super) fn prepare_wire_points<'table, 'authority, Where>(
     };
     // Fixed final indexed moves are admitted before native work can stop.
     // Their actual keys/Where products remain in the aligned ready columns.
-    super::driver::work(owner, 4).map_err(|original| SetupStop::native(original.into()))?;
+    super::driver::work(owner).map_err(|original| SetupStop::native(original.into()))?;
     let result = points
         .try_for_each_occurrence(owner, &mut |index, occurrence| {
             if index != prepared.ready.len() {
@@ -419,7 +418,7 @@ pub(super) fn prepare_wire_points<'table, 'authority, Where>(
             prepared.ready.push(point);
             let node = match occurrence {
                 Some((node, _)) => {
-                    super::driver::work(owner, 1)
+                    super::driver::work(owner)
                         .map_err(|original| SetupStop::native(original.into()))?;
                     owner.retain(8).map_err(|original| {
                         SetupStop::native(super::native::Stop::Projection(
@@ -458,7 +457,6 @@ pub(super) fn prepare_package_points<'a>(
     ),
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
@@ -478,22 +476,22 @@ pub(super) fn prepare_package_points<'a>(
         owner,
     )
     .map_err(super::native::Stop::Frame)?;
-    super::driver::work(owner, 1)?;
+    super::driver::work(owner)?;
     let mut slots = prepared.0.iter();
     loop {
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let Some(slot) = slots.next() else { break };
-        add_package_projection_points(&mut points, &slot.projection, producers, session)?;
+        add_package_projection_points(&mut points, &slot.projection, owner)?;
     }
-    super::driver::work(owner, 1)?;
+    super::driver::work(owner)?;
     let mut clauses = prepared.1.iter();
     loop {
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let Some(clause) = clauses.next() else { break };
-        add_package_projection_points(&mut points, clause.clause.projection(), producers, session)?;
+        add_package_projection_points(&mut points, clause.clause.projection(), owner)?;
     }
     visit_program_rows(owner, || prepared.2.iter(), &mut |projection| {
-        add_package_projection_points(&mut points, projection, producers, session)
+        add_package_projection_points(&mut points, projection, owner)
     })?;
     Ok(points)
 }
@@ -506,42 +504,25 @@ pub(super) fn prepare_package_points<'a>(
 fn add_package_projection_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
     projection: &'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
-    producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
+    owner: &DiagnosticBudget,
 ) -> Result<(), super::native::Stop> {
-    use crate::simulation::model::ModelKeyError;
-
-    let mut point_failure = None;
-    let built = producers.construct_value(
-        &mut |_meter, _session, admission| {
-            let mut index = 0usize;
-            loop {
-                admission.work(1).map_err(|_| ModelKeyError::Denied)?;
-                if projection.kind(index).is_none() {
-                    return Ok(None);
-                }
-                if let Some(location) = projection.location(index) {
-                    let occurrence = projection
-                        .occurrence(index)
-                        .map(|original| (original.node(), original.origin()));
-                    if let Some((node, _)) = occurrence {
-                        admission
-                            .retain_node_input(node)
-                            .map_err(|_| ModelKeyError::Denied)?;
-                    }
-                    if let Err(original) =
-                        points.push_package(projection, index, location, occurrence)
-                    {
-                        point_failure = Some(original);
-                        return Err(ModelKeyError::Denied.into());
-                    }
-                }
-                index = index.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;
-            }
-        },
-        session,
-    );
-    finish_point_construction(built, point_failure)
+    // The rows borrow the projection's own keys and origins; nothing is copied.
+    let mut index = 0usize;
+    loop {
+        super::driver::work(owner)?;
+        if projection.kind(index).is_none() {
+            return Ok(());
+        }
+        if let Some(location) = projection.location(index) {
+            let occurrence = projection
+                .occurrence(index)
+                .map(|original| (original.node(), original.origin()));
+            points
+                .push_package(projection, index, location, occurrence)
+                .map_err(super::native::Stop::Frame)?;
+        }
+        index = index.checked_add(1).ok_or_else(point_overflow)?;
+    }
 }
 
 /// Prepare every actual source body the ORIGINAL Program can execute. This
@@ -554,11 +535,10 @@ pub(super) fn prepare_program_source_points<'a>(
     program: &super::super::program::Program<'a>,
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
-    let mut points = prepare_source_points(graph, &[], owner, producers, session)?;
+    let mut points = prepare_source_points(graph, &[], owner, producers)?;
     visit_program_source_bodies(program, owner, &mut |body| {
-        add_source_body_points(&mut points, graph, body, owner, producers, session)
+        add_source_body_points(&mut points, graph, body, owner, producers)
     })?;
     Ok(points)
 }
@@ -587,7 +567,7 @@ fn visit_program_source_bodies<'a>(
             CaptureInitializer::Package(_) => Err(source_program_point_fault()),
         },
     )?;
-    super::driver::work(owner, 1)?;
+    super::driver::work(owner)?;
     if let Some(activation) = &program.activation {
         match &activation.guard {
             Some(ActivationGuard::Source(body)) => add(body)?,
@@ -694,11 +674,11 @@ fn visit_program_source_bodies<'a>(
             None => Ok(()),
         },
     )?;
-    super::driver::work(owner, 1)?;
+    super::driver::work(owner)?;
     if let Some(body) = program.finish.constraint {
         add(body)?;
     }
-    super::driver::work(owner, 1)?;
+    super::driver::work(owner)?;
     match &program.terminal {
         Terminal::SourceWhen(body) => add(body)?,
         Terminal::PackageWhen(_) => return Err(source_program_point_fault()),
@@ -753,10 +733,10 @@ fn visit_program_rows<T, I: Iterator<Item = T>, E: From<super::admission::Projec
     original: impl FnOnce() -> I,
     visit: &mut impl FnMut(T) -> Result<(), E>,
 ) -> Result<(), E> {
-    super::driver::work(owner, 1).map_err(E::from)?;
+    super::driver::work(owner).map_err(E::from)?;
     let mut rows = original();
     loop {
-        super::driver::work(owner, 1).map_err(E::from)?;
+        super::driver::work(owner).map_err(E::from)?;
         let Some(row) = rows.next() else {
             return Ok(());
         };
@@ -820,10 +800,10 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut held = self.contracts.iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(previous) = held.next() else { break };
             if std::sync::Arc::ptr_eq(previous, contracts) {
                 return Ok(());
@@ -842,10 +822,10 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut held = self.references.iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(previous) = held.next() else { break };
             if std::ptr::eq(*previous, reference) {
                 return Ok(());
@@ -864,10 +844,10 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut held = self.nodes.iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(previous) = held.next() else { break };
             // This deduplicates only the same borrowed root location. Native
             // backing sharing/admission remains exclusively ledger-owned.
@@ -893,10 +873,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
         facts.try_for_each_node_with_work(
-            &mut |units| {
-                let units = usize::try_from(units).map_err(|_| point_overflow())?;
-                super::driver::work(owner, units).map_err(super::native::Stop::Projection)
-            },
+            &mut |_| super::driver::work(owner).map_err(super::native::Stop::Projection),
             &mut |node| self.node(node, producers),
         )
     }
@@ -959,10 +936,10 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         let owner = self.owner;
         // Exact repeated borrow of one original root, never an assertion that
         // different native wrappers have equal or shared payload storage.
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut held = self.values.iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(previous) = held.next() else { break };
             if std::ptr::eq(*previous, value) {
                 return Ok(());
@@ -981,10 +958,10 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut held = self.types.iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(previous) = held.next() else { break };
             if std::ptr::eq(*previous, value) {
                 return Ok(());
@@ -1017,10 +994,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             },
         )?;
         program.try_for_each_binder_type_with_work(
-            &mut |units| {
-                let units = usize::try_from(units).map_err(|_| point_overflow())?;
-                super::driver::work(owner, units).map_err(super::native::Stop::Projection)
-            },
+            &mut |_| super::driver::work(owner).map_err(super::native::Stop::Projection),
             &mut |value_type| self.value_type(value_type, producers),
         )?;
         visit_program_rows(
@@ -1083,13 +1057,13 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         let owner = self.owner;
         let mut graph_index = 0usize;
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(graph) = points.source_graph(graph_index) else {
                 break;
             };
             let mut function_index = 0usize;
             loop {
-                super::driver::work(owner, 1)?;
+                super::driver::work(owner)?;
                 let Some(function) = graph.functions().function_state(function_index) else {
                     break;
                 };
@@ -1147,27 +1121,27 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         visit_program_rows(owner, || keys.compensations().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut binders = keys.binders().iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(binder) = binders.next() else {
                 break;
             };
             self.node(binder.node(), producers)?;
             self.node(binder.semantic_type(), producers)?;
         }
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let mut expressions = keys.expressions().iter();
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(expression) = expressions.next() else {
                 return Ok(());
             };
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let mut binders = expression.binders().iter();
             loop {
-                super::driver::work(owner, 1)?;
+                super::driver::work(owner)?;
                 let Some(binder) = binders.next() else {
                     break;
                 };
@@ -1188,10 +1162,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
         body.try_for_each_node_with_work(
-            &mut |units| {
-                let units = usize::try_from(units).map_err(|_| point_overflow())?;
-                super::driver::work(owner, units).map_err(super::native::Stop::Projection)
-            },
+            &mut |_| super::driver::work(owner).map_err(super::native::Stop::Projection),
             &mut |node| {
                 self.value_type(node.value_type(), producers)?;
                 if let filament_checked::NodeKind::Literal(literal) = node.kind() {

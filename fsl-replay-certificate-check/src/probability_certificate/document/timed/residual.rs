@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::region::CheckerRegion;
+use crate::probability_certificate::{ProbabilityCheck, ProbabilityDocumentError};
 use crate::ClockPlace;
 
 /// The four operator kinds of negation normal form, by wire name.
@@ -1343,8 +1344,23 @@ pub(super) fn read_window_key(clause: &Clause, key: &[u8]) -> Result<Owed<()>, W
 // number of classes. A region's representative uses one more tick a unit than
 // the region has fraction classes.
 
-/// The exact age of an obligation clock, in the model's time unit.
-pub(super) type Age = Rational;
+/// The exact age of an obligation clock, in the model's time unit. An age is
+/// admitted once into the check's storage and shared by every residual that
+/// carries it, so a residual copies its obligations without copying ages.
+pub(super) type Age = filament_exact::StorageBox<Rational>;
+
+/// `value` admitted as an obligation age.
+///
+/// # Errors
+///
+/// The check's stop record when the storage bound is reached.
+pub(super) fn held(
+    meter: &ProbabilityCheck<'_>,
+    value: Rational,
+) -> Result<Age, ProbabilityDocumentError> {
+    filament_exact::StorageBox::admitted(value, meter.bounds(), meter.storage())
+        .map_err(|stop| meter.stop_error(stop))
+}
 
 /// The cap of an obligation's clock: one past the upper end of its span.
 fn cap_of(clause: &Clause, due: &Due<Age>) -> Option<u64> {
@@ -1357,6 +1373,16 @@ fn cap_of(clause: &Clause, due: &Due<Age>) -> Option<u64> {
 /// unsaturated model clocks and the obligations together, an obligation past
 /// its window is its constant, and the result is in normal form. `base` is the
 /// ticks a time unit of the plain LCD grid the places count in.
+///
+/// # Errors
+///
+/// The check's stop record when exact arithmetic reaches a bound.
+/// Clock places and the obligations they leave owed, when the clause races.
+pub(super) type Placed = Option<(Vec<ClockPlace>, Owed<Age>)>;
+
+/// Model clock values and the obligations they leave owed, when the places lift.
+pub(super) type Lifted = Option<(Vec<Rational>, Owed<Age>)>;
+
 #[implements("FR-920-AC-2", "FR-196-AC-19")]
 pub(super) fn place(
     clause: &Clause,
@@ -1364,15 +1390,26 @@ pub(super) fn place(
     caps: &[u64],
     base: u64,
     owed: &Owed<Age>,
-) -> Option<(Vec<ClockPlace>, Owed<Age>)> {
-    let coordinates = race_clocks(clause, owed)?;
-    let mut values = model.to_vec();
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Placed, ProbabilityDocumentError> {
+    let Some(coordinates) = race_clocks(clause, owed) else {
+        return Ok(None);
+    };
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(model.len().saturating_add(coordinates.len()))
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    for value in model {
+        values.push(meter.copy(value)?);
+    }
     let mut all_caps = caps.to_vec();
     for (age, cap) in &coordinates {
-        values.push(age.clone());
+        values.push(meter.copy(age)?);
         all_caps.push(*cap);
     }
-    let region = CheckerRegion::from_valuation(&values, &all_caps, base)?;
+    let Some(region) = CheckerRegion::from_valuation(&values, &all_caps, base, meter)? else {
+        return Ok(None);
+    };
     let places = region.places();
     let (model_places, due_places) = places.split_at(model.len());
     let mut model_places = model_places.to_vec();
@@ -1388,7 +1425,7 @@ pub(super) fn place(
             _ => (cap, 0),
         }
     });
-    Some((model_places, owed))
+    Ok(Some((model_places, owed)))
 }
 
 /// The exact values of places in the representative of their region: the
@@ -1396,13 +1433,18 @@ pub(super) fn place(
 /// of that many parts above its integer. The model clocks come first, in the
 /// order of `places`, with their `caps`; each obligation then carries the age
 /// its own place gives, its places already compacted with the model's.
+///
+/// # Errors
+///
+/// The check's stop record when exact arithmetic reaches a bound.
 #[implements("FR-920-AC-2", "FR-922-AC-10")]
 pub(super) fn lift(
     places: &[ClockPlace],
     caps: &[u64],
     base: u64,
     owed: &Owed<Age>,
-) -> Option<(Vec<Rational>, Owed<Age>)> {
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Lifted, ProbabilityDocumentError> {
     let classes = places
         .iter()
         .filter_map(|place| match place {
@@ -1412,43 +1454,91 @@ pub(super) fn lift(
         .chain(owed.dues().iter().map(|due| due.rank))
         .max()
         .unwrap_or(0);
-    let parts = Integer::from(u64::from(classes)).add(&Integer::from(1_u64));
-    let value = |whole: u64, rank: u32| -> Option<Rational> {
-        let numerator = Integer::from(whole)
-            .mul(&parts)
-            .add(&Integer::from(u64::from(rank)));
-        Rational::new(numerator, parts.mul(&Integer::from(base))).ok()
+    // u64 wholes times at most u32::MAX+1 parts, plus a rank, fit i128.
+    let parts = u128::from(classes) + 1;
+    let Ok(denominator) = i128::try_from(parts * u128::from(base)) else {
+        return Ok(None);
     };
-    let mut model = Vec::with_capacity(places.len());
+    let denominator = Integer::from(denominator);
+    let value = |whole: u64, rank: u32| -> Result<Option<Rational>, ProbabilityDocumentError> {
+        let Ok(numerator) = i128::try_from(u128::from(whole) * parts + u128::from(rank)) else {
+            return Ok(None);
+        };
+        if denominator.is_zero() {
+            return Ok(None);
+        }
+        meter.ratio(&Integer::from(numerator), &denominator).map(Some)
+    };
+    let mut model = Vec::new();
+    model
+        .try_reserve_exact(places.len())
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
     for (place, cap) in places.iter().zip(caps) {
-        model.push(match place {
+        let point = match place {
             ClockPlace::Integer(whole) => value(*whole, 0)?,
             ClockPlace::Open { integer, class } => value(*integer, *class)?,
             ClockPlace::Saturated => value(*cap, 0)?,
-        });
+        };
+        let Some(point) = point else {
+            return Ok(None);
+        };
+        model.push(point);
     }
     let mut lifted = true;
-    let owed = owed.each_due(&mut |due| match value(due.whole, due.rank) {
-        Some(mark) => Owed::Wait(Due {
-            mark,
-            ..due.clone()
-        }),
-        None => {
-            lifted = false;
-            Owed::Wait(due.clone())
+    let mut failure = None;
+    let owed = owed.each_due(&mut |due| {
+        let mark = match value(due.whole, due.rank) {
+            Ok(Some(mark)) => held(meter, mark),
+            Ok(None) => {
+                lifted = false;
+                return Owed::Wait(due.clone());
+            }
+            Err(error) => Err(error),
+        };
+        match mark {
+            Ok(mark) => Owed::Wait(Due {
+                mark,
+                ..due.clone()
+            }),
+            Err(error) => {
+                failure.get_or_insert(error);
+                Owed::Wait(due.clone())
+            }
         }
     });
-    lifted.then_some((model, owed))
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(lifted.then_some((model, owed)))
 }
 
 /// Every obligation's age advanced by `by`.
-pub(super) fn aged(owed: &Owed<Age>, by: &Rational) -> Owed<Age> {
-    owed.each_due(&mut |due| {
-        Owed::Wait(Due {
-            mark: due.mark.add(by),
-            ..due.clone()
-        })
-    })
+///
+/// # Errors
+///
+/// The check's stop record when exact arithmetic reaches a bound.
+pub(super) fn aged(
+    owed: &Owed<Age>,
+    by: &Rational,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Owed<Age>, ProbabilityDocumentError> {
+    let mut failure = None;
+    let aged = owed.each_due(&mut |due| {
+        match meter.add(&due.mark, by).and_then(|mark| held(meter, mark)) {
+            Ok(mark) => Owed::Wait(Due {
+                mark,
+                ..due.clone()
+            }),
+            Err(error) => {
+                failure.get_or_insert(error);
+                Owed::Wait(due.clone())
+            }
+        }
+    });
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(aged),
+    }
 }
 
 /// Distinct obligation clock coordinates in canonical operand order, with
@@ -1503,6 +1593,13 @@ pub(super) fn race_places<M: Clone>(
     Some(clocks)
 }
 
+/// The model clock values, their caps and the clock base a race cell is read against.
+pub(super) struct RaceClocks<'a> {
+    pub(super) model: &'a [Rational],
+    pub(super) caps: &'a [u64],
+    pub(super) base: u64,
+}
+
 /// Reconstruct the monitor at one selected symbolic race cell: each
 /// obligation takes the age `after` gives its coordinate in `before`, and
 /// those past their window expire before the landed position is read.
@@ -1512,12 +1609,12 @@ pub(super) fn at_race_clocks(
     owed: &Owed<Age>,
     before: &[(Age, u64)],
     after: &[Age],
-    model: &[Rational],
-    caps: &[u64],
-    base: u64,
-) -> Option<Owed<Age>> {
+    clocks: RaceClocks<'_>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Option<Owed<Age>>, ProbabilityDocumentError> {
+    let RaceClocks { model, caps, base } = clocks;
     if before.len() != after.len() {
-        return None;
+        return Ok(None);
     }
     let mut complete = true;
     let mapped = owed.each_due(&mut |due| {
@@ -1540,9 +1637,9 @@ pub(super) fn at_race_clocks(
         }
     });
     if !complete {
-        return None;
+        return Ok(None);
     }
-    Some(place(clause, model, caps, base, &mapped)?.1)
+    Ok(place(clause, model, caps, base, &mapped, meter)?.map(|(_, placed)| placed))
 }
 
 /// The residual without its marks.

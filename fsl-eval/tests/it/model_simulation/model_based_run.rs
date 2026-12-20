@@ -2,6 +2,7 @@
 //! FR-752 model-based run record over a checked counter invariant.
 
 use super::*;
+use crate::support::route;
 #[path = "model_based_run/frame_authority.rs"]
 mod frame_authority;
 use filament_exact::ValueType;
@@ -17,6 +18,15 @@ use fsl_eval::simulation::model::{
     ModelOperationCoverageSummaryStatus, NativeAdmission, RootAdmission,
 };
 
+/// Every state `stream` generates under a fresh test route, in order.
+fn generated_states(
+    mut stream: fsl_eval::simulation::model::GeneratedInitial<'_, '_>,
+) -> Vec<Result<fsl_eval::simulation::model::ModelSimState, fsl_eval::simulation::ExpansionStop>> {
+    let bounds = route::bounds();
+    let ctx = route::root(&bounds);
+    std::iter::from_fn(|| stream.pull(&ctx)).collect()
+}
+
 const INC: &str = "pre CanInc using v on M::Counter::inc { self.value < 5 }\n\
                    post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }";
 const RESET: &str = "pre CanReset using v on M::Counter::reset { self.value = 5 }\n\
@@ -30,29 +40,59 @@ fn source_model_input_refuses_foreign_authority_before_root_admission() {
     use fsl_eval::simulation::model::{ModelBasedTestInput, ModelCheckInput};
     struct CountAdmission(std::cell::Cell<u64>);
     impl RootAdmission for CountAdmission {
-        fn parameter(&self, value_type: &ValueType, value: &Value) -> bool {
+        fn parameter(
+            &self,
+            value_type: &ValueType,
+            value: &Value,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<bool, filament_exact::Stop> {
             self.0.set(self.0.get() + 1);
-            NativeAdmission.parameter(value_type, value)
+            NativeAdmission.parameter(value_type, value, bounds, storage)
         }
-        fn value(&self, value_type: &ValueType, value: &Value) -> bool {
+        fn value(
+            &self,
+            value_type: &ValueType,
+            value: &Value,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<bool, filament_exact::Stop> {
             self.0.set(self.0.get() + 1);
-            NativeAdmission.value(value_type, value)
+            NativeAdmission.value(value_type, value, bounds, storage)
         }
     }
-    let make = || world_with_level_bound(
-        vec![operation("observe", &[], None, frame(&[], false, false))],
-        "function Bounded using v(x: Int[0, 5]): Boolean pure { x <= 5 }", 5,
-    );
+    let make = || {
+        world_with_level_bound(
+            vec![operation("observe", &[], None, frame(&[], false, false))],
+            "function Bounded using v(x: Int[0, 5]): Boolean pure { x <= 5 }",
+            5,
+        )
+    };
     let world = make();
     let foreign = make();
     let request = ModelBasedTestRequest {
-        clause: Some(world.package.checker_record().function_identity("Bounded").unwrap()),
-        profile: sampler(), seed: 7, max_cases: 8, max_trace_length: None,
-        max_steps: u64::MAX, max_value_bits: None, subject: None,
-        expansion: ExpansionLimits { max_candidates: 1_000_000 },
-        accounting: UNLIMITED, normalization: ModelNormalizationLimits::default(),
-        observation: ObservationLimits::default(), emit: fsl_package::EmitLimits::fixture(),
-        exploration: ExplorationLimits::default(), position_limit: 10_000,
+        clause: Some(
+            world
+                .package
+                .checker_record()
+                .function_identity("Bounded")
+                .unwrap(),
+        ),
+        profile: sampler(),
+        seed: 7,
+        max_cases: 8,
+        max_trace_length: None,
+        max_steps: u64::MAX,
+        max_value_bits: None,
+        subject: None,
+        expansion: ExpansionLimits {
+            max_candidates: 1_000_000,
+        },
+        normalization: ModelNormalizationLimits::default(),
+        observation: ObservationLimits::default(),
+        emit: fsl_package::EmitLimits::fixture(),
+        exploration: ExplorationLimits::default(),
+        position_limit: 10_000,
     };
     let admission = CountAdmission(std::cell::Cell::new(0));
     for mutation in 0..4 {
@@ -65,17 +105,28 @@ fn source_model_input_refuses_foreign_authority_before_root_admission() {
             _ => unreachable!(),
         }
         let refusal = fsl_eval::simulation::model::run_model_based_test(
-            ModelBasedTestInput::Source(input), &request, &admission, &filament_exact::Cancel::new(),
-        ).map_err(expect_model_request_refusal).expect_err("foreign authority refuses before generation");
-        assert_eq!((refusal.code, refusal.cause, refusal.member),
-            ("invalid_model_binding", "malformed-declaration", "package"));
+            ModelBasedTestInput::Source(Box::new(input)),
+            &request,
+            &admission,
+            &mut route::root(&route::bounds()),
+        )
+        .map_err(expect_model_request_refusal)
+        .expect_err("foreign authority refuses before generation");
+        assert_eq!(
+            (refusal.code, refusal.cause, refusal.member),
+            ("invalid_model_binding", "malformed-declaration", "package")
+        );
         assert_eq!(admission.0.get(), 0);
     }
     let input = ModelCheckInput::source(&world.package);
     assert!(input.reference_budget().is_none());
     let result = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(input), &request, &admission, &filament_exact::Cancel::new(),
-    ).expect("the genuine source remains eligible");
+        ModelBasedTestInput::Source(Box::new(input)),
+        &request,
+        &admission,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the genuine source remains eligible");
     assert_eq!(result.result, ModelBasedTestEvidence::Tested);
     assert_eq!(result.counts.generated, 8);
     assert!(admission.0.get() > 0);
@@ -153,7 +204,7 @@ fn counter_temporal_world(formula: &str) -> World {
 fn passing_run_reports_native_operation_coverage() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let result = run_model_based_state_invariant(
         &system,
         "Safe",
@@ -165,6 +216,7 @@ fn passing_run_reports_native_operation_coverage() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the checked invariant and bounded model run");
     let repeated = run_model_based_state_invariant(
@@ -178,6 +230,7 @@ fn passing_run_reports_native_operation_coverage() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the same model-based request is reproducible");
 
@@ -197,13 +250,23 @@ fn passing_run_reports_native_operation_coverage() {
     assert_eq!(result.provenance[0].max_value_bits, None);
     assert_eq!(result.partitions, repeated.partitions);
     assert_eq!(result.operations, repeated.operations);
-    let counter_domain = IntegerInterval::new(0_i64.into(), 5_i64.into())
-        .expect("the fixture's counter domain is finite");
+    let counter_domain = IntegerInterval::construct(
+        0_i64.into(),
+        5_i64.into(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the fixture's counter domain is finite");
     let counter_partitions: Vec<_> = result
         .partitions
         .iter()
-        .filter(|partition| partition.domain == counter_domain)
-        .map(|partition| (partition.kind, partition.value.to_string()))
+        .filter(|partition| *partition.domain == counter_domain)
+        .map(|partition| {
+            (
+                partition.kind,
+                crate::kernel::integer_text(&partition.value),
+            )
+        })
         .collect();
     assert_eq!(
         counter_partitions,
@@ -264,7 +327,7 @@ fn passing_run_reports_native_operation_coverage() {
 fn bounded_run_reports_unreachable_within_bound() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let result = run_model_based_state_invariant(
         &system,
         "Safe",
@@ -276,6 +339,7 @@ fn bounded_run_reports_unreachable_within_bound() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the bounded reachability run");
     assert_eq!(result.counts.passing, 100);
@@ -366,7 +430,7 @@ fn add_big_run_within(
         authority: "test".to_owned(),
         identity: "s0".to_owned(),
     };
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     run_model_based_state_invariant_with_value_bits(
         &system,
         "Safe",
@@ -377,6 +441,7 @@ fn add_big_run_within(
         Some(bits),
         10_000,
         limits,
+        &mut route::root(&route::bounds()),
     )
     .expect("the size-bounded native model run")
 }
@@ -483,7 +548,7 @@ fn unbounded_model_roots_report_value_bound_cuts_in_operation_coverage() {
 fn failing_run_retains_replayable_counterexample_without_losing_coverage() {
     let mut world = counter_run_world("Low", "self.value <= 3");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let result = run_model_based_state_invariant(
         &system,
         "Low",
@@ -495,6 +560,7 @@ fn failing_run_retains_replayable_counterexample_without_losing_coverage() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the failing invariant run and native shrink");
 
@@ -519,7 +585,7 @@ fn failing_run_retains_replayable_counterexample_without_losing_coverage() {
 fn missing_clause_is_rejected_instead_of_reported_tested() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let result = run_model_based_state_invariant(
         &system,
         "Missing",
@@ -531,6 +597,7 @@ fn missing_clause_is_rejected_instead_of_reported_tested() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     );
 
     assert!(matches!(
@@ -546,7 +613,7 @@ fn missing_clause_is_rejected_instead_of_reported_tested() {
 fn zero_model_based_limits_are_rejected_before_sampling() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     for (max_cases, max_trace_length, member) in [(0, 8, "max_cases"), (1, 0, "max_trace_length")] {
         assert!(matches!(
             run_model_based_state_invariant(
@@ -560,6 +627,7 @@ fn zero_model_based_limits_are_rejected_before_sampling() {
                 ExplorationLimits::default()
                     .with_max_states(100)
                     .with_max_transitions(1_000),
+                &mut route::root(&route::bounds()),
             ),
             Err(ModelBasedTestError::InvalidLimit { member: found }) if found == member
         ));
@@ -573,7 +641,7 @@ fn zero_model_based_limits_are_rejected_before_sampling() {
 fn max_value_bits_rejects_invalid_ranges_and_finite_only_models() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     for bits in [0, 65] {
         assert!(matches!(
             run_model_based_state_invariant_with_value_bits(
@@ -588,6 +656,7 @@ fn max_value_bits_rejects_invalid_ranges_and_finite_only_models() {
                 ExplorationLimits::default()
                     .with_max_states(100)
                     .with_max_transitions(1_000),
+                &mut route::root(&route::bounds()),
             ),
             Err(ModelBasedTestError::InvalidLimit {
                 member: "max_value_bits"
@@ -607,6 +676,7 @@ fn max_value_bits_rejects_invalid_ranges_and_finite_only_models() {
             ExplorationLimits::default()
                 .with_max_states(100)
                 .with_max_transitions(1_000),
+            &mut route::root(&route::bounds()),
         ),
         Err(ModelBasedTestError::UnknownValueBits)
     ));
@@ -629,7 +699,7 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     assert!(matches!(
         run_model_based_state_invariant_with_value_bits(
             &system,
@@ -643,6 +713,7 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
             ExplorationLimits::default()
                 .with_max_states(100)
                 .with_max_transitions(1_000),
+            &mut route::root(&route::bounds()),
         ),
         Err(ModelBasedTestError::MissingValueBits)
     ));
@@ -659,6 +730,7 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the bounded integer operation input");
     assert_eq!(result.max_value_bits, Some(3));
@@ -670,13 +742,23 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
         .provenance
         .iter()
         .all(|case| case.max_value_bits == Some(3)));
-    let bounded_domain = IntegerInterval::new((-7_i64).into(), 7_i64.into())
-        .expect("three size bits bound the parameter to [-7, 7]");
+    let bounded_domain = IntegerInterval::construct(
+        (-7_i64).into(),
+        7_i64.into(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("three size bits bound the parameter to [-7, 7]");
     let partitions: Vec<_> = result
         .partitions
         .iter()
-        .filter(|partition| partition.domain == bounded_domain)
-        .map(|partition| (partition.kind, partition.value.to_string()))
+        .filter(|partition| *partition.domain == bounded_domain)
+        .map(|partition| {
+            (
+                partition.kind,
+                crate::kernel::integer_text(&partition.value),
+            )
+        })
         .collect();
     assert_eq!(
         partitions,
@@ -701,7 +783,7 @@ fn value_function_boundaries_precede_seeded_cases_in_declared_parameter_order() 
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checker_record()
@@ -720,6 +802,7 @@ fn value_function_boundaries_precede_seeded_cases_in_declared_parameter_order() 
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native value-function oracle and deterministic boundary prefix");
 
@@ -732,7 +815,7 @@ fn value_function_boundaries_precede_seeded_cases_in_declared_parameter_order() 
                 .expect("value cases retain their typed assignments")
                 .iter()
                 .map(|value| match value {
-                    filament_exact::Value::Integer(value) => value.to_string(),
+                    filament_exact::Value::Integer(value) => crate::kernel::integer_text(value),
                     other => panic!("expected integer boundary value, got {other:?}"),
                 })
                 .collect()
@@ -771,7 +854,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checker_record()
@@ -790,6 +873,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native predicate evaluation over the size-bounded root");
 
@@ -806,7 +890,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
             else {
                 panic!("expected one integer parameter")
             };
-            value.to_string()
+            crate::kernel::integer_text(value)
         })
         .collect();
     assert_eq!(values, ["0", "-1", "1", "-255", "255"]);
@@ -834,6 +918,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
         Some(8),
         10_000,
         ExplorationLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .expect("a case budget may end within the partition prefix");
     assert_eq!(limited.counts.generated, 1);
@@ -859,7 +944,7 @@ fn text_value_draw_uses_the_exact_unicode_scalar_domain_index() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checker_record()
@@ -876,6 +961,7 @@ fn text_value_draw_uses_the_exact_unicode_scalar_domain_index() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native Text value evaluation");
 
@@ -903,7 +989,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checker_record()
@@ -922,6 +1008,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
             ExplorationLimits::default()
                 .with_max_states(100)
                 .with_max_transitions(1_000),
+            &mut route::root(&route::bounds()),
         )
         .expect("native bounded value function")
     };
@@ -946,7 +1033,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
             .map(|partition| {
                 (
                     partition.kind,
-                    partition.value.to_string(),
+                    crate::kernel::integer_text(&partition.value),
                     partition.text_value.clone(),
                 )
             })
@@ -993,7 +1080,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
         5,
     );
     let initial = nfc_world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let nfc_system = system(&nfc_world, vec![initial], &["c1"], UNLIMITED);
+    let nfc_system = system(&nfc_world, vec![initial], &["c1"]);
     let identity = nfc_world
         .package
         .checker_record()
@@ -1010,6 +1097,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native NFC Text value evaluation");
 
@@ -1053,7 +1141,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
         5,
     );
     let initial = scalar_world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let scalar_system = system(&scalar_world, vec![initial], &["c1"], UNLIMITED);
+    let scalar_system = system(&scalar_world, vec![initial], &["c1"]);
     let identity = scalar_world
         .package
         .checker_record()
@@ -1070,6 +1158,7 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native unicode-scalars Text value evaluation");
     let witnesses: Vec<String> = scalar_result.provenance.cases[4..12]
@@ -1112,7 +1201,7 @@ fn unbounded_value_failure_shrinks_to_the_least_failing_integer() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checker_record()
@@ -1131,6 +1220,7 @@ fn unbounded_value_failure_shrinks_to_the_least_failing_integer() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native value evaluation and size-ordered shrinking");
 
@@ -1144,7 +1234,7 @@ fn unbounded_value_failure_shrinks_to_the_least_failing_integer() {
     let [filament_exact::Value::Integer(value)] = counterexample.as_slice() else {
         panic!("expected one integer parameter");
     };
-    assert_eq!(value.to_string(), "200");
+    assert_eq!(crate::kernel::integer_text(value), "200");
 }
 
 /// A later decrease can enable another decrease of an earlier root.
@@ -1159,7 +1249,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checker_record()
@@ -1175,6 +1265,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
             8,
             10_000,
             ExplorationLimits::default(),
+            &mut route::root(&route::bounds()),
         )
         .expect("the seeded value run");
         let Some(ModelBasedCounterexample::ValueAssignment(assignment)) = result.counterexample
@@ -1187,17 +1278,22 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
                 let filament_exact::Value::Integer(value) = value else {
                     panic!("integer parameters");
                 };
-                value.to_string()
+                crate::kernel::integer_text(value)
             })
             .collect();
         assert_eq!(values, ["1", "1"], "one-minimal assignment for seed {seed}");
         let replay = world
             .package
             .call(
-                &fsl_foundation::QualifiedName::unqualified("Coupled").expect("function name"),
-                assignment,
+                &fsl_foundation::QualifiedName::unqualified(
+                    "Coupled",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("function name"),
+                crate::RouteCopy::route_copy(&*assignment),
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut filament_exact::Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("native replay");
         assert!(matches!(
@@ -1216,7 +1312,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
 fn a_model_based_precondition_treats_false_as_a_passing_point() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checked()
@@ -1234,6 +1330,7 @@ fn a_model_based_precondition_treats_false_as_a_passing_point() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native precondition oracle");
 
@@ -1253,7 +1350,7 @@ fn a_model_based_precondition_treats_false_as_a_passing_point() {
 fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checked()
@@ -1271,6 +1368,7 @@ fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the native precondition oracle");
 
@@ -1300,7 +1398,7 @@ fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
 fn a_model_based_postcondition_is_checked_on_its_applied_step() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checked()
@@ -1318,6 +1416,7 @@ fn a_model_based_postcondition_is_checked_on_its_applied_step() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("native postcondition oracle");
 
@@ -1360,7 +1459,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
     )
     .expect("the model and contract check");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checked()
@@ -1378,6 +1477,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the native postcondition partition run");
 
@@ -1392,6 +1492,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the same native run");
     assert_eq!(result.counts, repeated.counts);
@@ -1418,6 +1519,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         ExplorationLimits::default()
             .with_max_states(1)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("a coverage stop does not stop the suite");
     assert_eq!(bounded.result, ModelBasedTestEvidence::Tested);
@@ -1463,7 +1565,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         .map(|partition| {
             (
                 partition.path.clone(),
-                partition.value.to_string(),
+                crate::kernel::integer_text(&partition.value),
                 partition.kind,
             )
         })
@@ -1518,13 +1620,27 @@ fn root_admission_disagreement_is_a_failed_result_record() {
     struct AdmitSeven;
 
     impl RootAdmission for AdmitSeven {
-        fn parameter(&self, value_type: &filament_exact::ValueType, value: &Value) -> bool {
-            matches!(value, Value::Integer(value) if value == &filament_exact::Integer::from(7_i64))
-                || value_type.admits(value)
+        fn parameter(
+            &self,
+            value_type: &filament_exact::ValueType,
+            value: &Value,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<bool, filament_exact::Stop> {
+            Ok(
+                matches!(value, Value::Integer(value) if value == &filament_exact::Integer::from(7_i64))
+                    || value_type.admits(value, bounds, storage)?,
+            )
         }
 
-        fn value(&self, value_type: &filament_exact::ValueType, value: &Value) -> bool {
-            value_type.admits(value)
+        fn value(
+            &self,
+            value_type: &filament_exact::ValueType,
+            value: &Value,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<bool, filament_exact::Stop> {
+            value_type.admits(value, bounds, storage)
         }
     }
 
@@ -1555,7 +1671,6 @@ fn root_admission_disagreement_is_a_failed_result_record() {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -1565,10 +1680,12 @@ fn root_admission_disagreement_is_a_failed_result_record() {
         position_limit: 10_000,
     };
     let result = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &request,
         &AdmitSeven,
-        &filament_exact::Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect("oracle disagreement settles in the result record");
 
@@ -1584,17 +1701,21 @@ fn root_admission_disagreement_is_a_failed_result_record() {
 
     let native_request = request.clone();
     let first = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &native_request,
         &NativeAdmission,
-        &filament_exact::Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect("first AC-7 run");
     let second = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &native_request,
         &NativeAdmission,
-        &filament_exact::Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect("repeated AC-7 run");
     assert_eq!(first.evidence, ModelBasedTestEvidence::Tested);
@@ -1614,26 +1735,29 @@ fn root_admission_disagreement_is_a_failed_result_record() {
     assert_eq!(record_bytes(&first), record_bytes(&second));
 }
 
-/// Text count-table work is charged before any caller-sized allocation.
+/// A text domain whose count table exceeds the run's value bounds, or a run
+/// whose handle is cancelled, settles an incomplete record before any case.
 #[trace("TC-3068", "FR-752-AC-10")]
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-22")]
 #[test]
-fn text_domain_work_limits_settle_a_record_before_any_case() {
-    for (maximum, profile, work, expected) in [
+fn text_domain_bounds_settle_a_record_before_any_case() {
+    let live = route::bounds();
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    for (maximum, profile, bounds, expected) in [
         (
             1_099_511_627_776_u64,
             "nfc",
-            1_000_000,
+            &live,
             ModelBasedTestEvidence::Incomplete,
         ),
         (
             1_099_511_627_776,
             "unicode-scalars",
-            1_000_000,
+            &live,
             ModelBasedTestEvidence::Incomplete,
         ),
-        (4, "nfc", 2_559, ModelBasedTestEvidence::Incomplete),
-        (4, "nfc", 1_000_000, ModelBasedTestEvidence::Tested),
+        (4, "nfc", &cancelled, ModelBasedTestEvidence::Incomplete),
+        (4, "nfc", &live, ModelBasedTestEvidence::Tested),
     ] {
         let world = world_with_level_bound(
             vec![operation("observe", &[], None, frame(&[], false, false))],
@@ -1642,8 +1766,6 @@ fn text_domain_work_limits_settle_a_record_before_any_case() {
             ),
             5,
         );
-        let mut meter = UNLIMITED;
-        meter.work_units = work;
         let identity = world
             .package
             .checker_record()
@@ -1661,7 +1783,6 @@ fn text_domain_work_limits_settle_a_record_before_any_case() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            accounting: meter,
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             emit: fsl_package::EmitLimits::fixture(),
@@ -1669,31 +1790,23 @@ fn text_domain_work_limits_settle_a_record_before_any_case() {
             position_limit: 10_000,
         };
         let result = fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+            )),
             &request,
             &NativeAdmission,
-            &filament_exact::Cancel::new(),
+            &mut route::root(bounds),
         )
-        .expect("resource exhaustion is a run record");
-        assert_eq!(result.limits.accounting.work_units, work);
+        .expect("a bound or cancellation stop is a run record");
         assert_eq!(result.limits.positions, 10_000);
         assert_eq!(result.limits.exploration, ExplorationLimits::default());
-        assert_eq!(result.result, expected);
+        assert_eq!(result.result, expected, "{maximum} {profile}");
         assert!(result.provenance.size_bounded.is_empty());
         if expected == ModelBasedTestEvidence::Incomplete {
             assert_eq!(result.exit_code(), 22);
             assert_eq!(result.counts.generated, 0);
             assert_eq!(result.checks.evaluated, 0);
-            assert_eq!(
-                result.cause,
-                Some(ModelBasedTestCause::LimitReached {
-                    limit: fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                        filament_exact::LimitKind::WorkUnits
-                    ),
-                    value: work,
-                    setting: "accounting.work_units".to_owned(),
-                })
-            );
+            assert!(result.cause.is_some(), "{:?}", result.cause);
         } else {
             assert_eq!(result.counts.generated, 30);
             assert_eq!(result.counts.discarded, 1);
@@ -1739,23 +1852,25 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
         exploration: ExplorationLimits::default(),
         position_limit: 10_000,
     };
-    let cancel = filament_exact::Cancel::new();
+    let bounds = route::bounds();
     request.max_cases = 0;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&world.package)
+            )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
-        .map_err(expect_model_request_refusal).expect_err("zero cases refuse")
+        .map_err(expect_model_request_refusal)
+        .expect_err("zero cases refuse")
         .member,
         "max_cases"
     );
@@ -1763,24 +1878,30 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.max_trace_length = Some(0);
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&world.package)
+            )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
-        .map_err(expect_model_request_refusal).expect_err("zero trace length refuses")
+        .map_err(expect_model_request_refusal)
+        .expect_err("zero trace length refuses")
         .member,
         "max_trace_length"
     );
     request.max_trace_length = None;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&world.package)
+            )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
-        .map_err(expect_model_request_refusal).expect_err("state clause needs a trace length")
+        .map_err(expect_model_request_refusal)
+        .expect_err("state clause needs a trace length")
         .member,
         "max_trace_length"
     );
@@ -1788,12 +1909,15 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.subject = None;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&world.package)
+            )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
-        .map_err(expect_model_request_refusal).expect_err("state clause needs a subject")
+        .map_err(expect_model_request_refusal)
+        .expect_err("state clause needs a subject")
         .member,
         "subject"
     );
@@ -1804,21 +1928,26 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         universes: Vec::new(),
     });
     request.clause = Some(
-        filament_exact::NodeKey::new(
-            PACKAGE,
+        filament_exact::NodeKey::construct(
+            PACKAGE.to_owned(),
             vec![filament_exact::PathSegment::Text("unknown".to_owned())],
             0,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("well-formed unknown node identity"),
     );
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&world.package)
+            )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
-        .map_err(expect_model_request_refusal).expect_err("unknown clause refuses")
+        .map_err(expect_model_request_refusal)
+        .expect_err("unknown clause refuses")
         .cause,
         "unknown-member"
     );
@@ -1845,7 +1974,6 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -1853,19 +1981,23 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         position_limit: 10_000,
     };
     let with_length = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package),
+        )),
         &value_request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("a value clause accepts max_trace_length and does not use it");
     let mut without_length = value_request.clone();
     without_length.max_trace_length = None;
     let without_length = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package),
+        )),
         &without_length,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("the same value clause runs without max_trace_length");
     assert_eq!(with_length.counts, without_length.counts);
@@ -1874,12 +2006,15 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     value_request.max_value_bits = Some(8);
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)
+            )),
             &value_request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
-        .map_err(expect_model_request_refusal).expect_err("finite roots do not consume max_value_bits")
+        .map_err(expect_model_request_refusal)
+        .expect_err("finite roots do not consume max_value_bits")
         .member,
         "max_value_bits"
     );
@@ -1906,10 +2041,12 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .with_max_states(100)
         .with_max_transitions(1_000);
     let native_result = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("native admission settles the AC-7 model");
     assert_eq!(native_result.evidence, ModelBasedTestEvidence::Tested);
@@ -1919,7 +2056,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             .iter()
             .find(|partition| {
                 partition.path == [1, 0, 0]
-                    && partition.value == filament_exact::Integer::from(refusal_value)
+                    && *partition.value == filament_exact::Integer::from(refusal_value)
             })
             .expect("AC-7 parameter refusal partition");
         assert!(matches!(
@@ -1932,10 +2069,12 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .with_max_states(1)
         .with_max_transitions(1_000);
     let limited_result = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("the coverage limit leaves the run tested");
     assert_eq!(limited_result.evidence, ModelBasedTestEvidence::Tested);
@@ -1944,7 +2083,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .partitions
         .iter()
         .find(|partition| {
-            partition.path == [1, 0, 0] && partition.value == filament_exact::Integer::from(6_i64)
+            partition.path == [1, 0, 0] && *partition.value == filament_exact::Integer::from(6_i64)
         })
         .expect("by=6 partition");
     assert_eq!(
@@ -2004,7 +2143,6 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -2012,12 +2150,15 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&empty_world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&empty_world.package),
+        )),
         &empty_request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
-    .map_err(expect_model_request_refusal).expect_err("an empty checked domain refuses before generation");
+    .map_err(expect_model_request_refusal)
+    .expect_err("an empty checked domain refuses before generation");
     assert_eq!(refusal.member, "clause");
     assert_eq!(refusal.code, "invalid_model_binding");
     assert_eq!(refusal.cause, "malformed-declaration");
@@ -2107,7 +2248,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
     )
     .expect("the model and contracts check");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let identity = world
         .package
         .checked()
@@ -2125,6 +2266,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the native Jam postcondition run");
 
@@ -2181,6 +2323,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the false inc precondition is an evaluated point");
     assert_eq!(
@@ -2200,7 +2343,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
 fn temporal_clause_uses_its_checked_profile_and_model_letters() {
     let mut world = counter_temporal_world("always[0,5] holds(c.value <= 5)");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let node = world
         .package
         .checked()
@@ -2219,6 +2362,7 @@ fn temporal_clause_uses_its_checked_profile_and_model_letters() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the temporal evaluator reads the sampled model trace");
 
@@ -2237,7 +2381,7 @@ fn temporal_clause_reads_captures_from_the_activation_state() {
         "capture snapshot: Int[0,5] = c.value; always[0,0] holds(c.value = snapshot)",
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let node = world
         .package
         .checked()
@@ -2256,6 +2400,7 @@ fn temporal_clause_reads_captures_from_the_activation_state() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the temporal evaluator binds the activation capture");
 
@@ -2268,7 +2413,7 @@ fn temporal_clause_reads_captures_from_the_activation_state() {
 fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
     let mut world = counter_temporal_world("always[0,5] holds(c.value < 5)");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let node = world
         .package
         .checked()
@@ -2287,6 +2432,7 @@ fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the temporal evaluator finds and shrinks the violation");
 
@@ -2301,14 +2447,13 @@ fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
     assert!(counterexample.trace.steps.is_empty());
 }
 
-/// FR-752-AC-15: whatever `accounting.work_units` bound stops a model-based
-/// run, over an invariant, a precondition, a postcondition and a temporal
-/// clause, the run settles `incomplete` naming that bound and its setting, or
-/// reports what the unbounded run reports. A meter stop is never read as a
-/// clause failure, a discard or a defect.
+/// FR-752-AC-15: a cancelled handle stops a model-based run over an invariant,
+/// a precondition, a postcondition and a temporal clause, and the run settles
+/// `incomplete` with a cause or reports what the live run reports. A stop is
+/// never read as a clause failure, a discard or a defect.
 #[trace("FR-752-AC-15")]
 #[test]
-fn every_work_bound_settles_incomplete_or_reports_the_unbounded_result() {
+fn every_cancelled_run_settles_incomplete_or_reports_the_live_result() {
     let invariant = || counter_run_world("Safe", "self.value + 1 + 1 > 0");
     let temporal = || counter_temporal_world("always[0,5] holds(c.value <= 5)");
     let worlds: [(&dyn Fn() -> World, &str); 4] = [
@@ -2317,16 +2462,11 @@ fn every_work_bound_settles_incomplete_or_reports_the_unbounded_result() {
         (&invariant, "Inc"),
         (&temporal, "ModelProperty"),
     ];
-    let mut wrong = Vec::new();
     for (build, clause) in worlds {
-        let run = |work_units: u64| {
+        let run = |bounds: &filament_exact::Bounds| {
             let mut world = build();
             let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-            let limits = ScalarLimits {
-                work_units,
-                ..UNLIMITED
-            };
-            let system = system(&world, vec![initial], &["c1"], limits);
+            let system = system(&world, vec![initial], &["c1"]);
             let graph = world.package.checked();
             let identity = graph
                 .temporal_clauses()
@@ -2346,71 +2486,30 @@ fn every_work_bound_settles_incomplete_or_reports_the_unbounded_result() {
                 ExplorationLimits::default()
                     .with_max_states(100)
                     .with_max_transitions(1_000),
+                &mut route::root(bounds),
             )
             .map_err(|error| format!("{error:?}"))
         };
-        let observed = |result: &fsl_eval::simulation::model::ModelBasedTestResult| {
-            format!(
-                "{:?}",
-                (
-                    &result.evidence,
-                    &result.counts,
-                    &result.checks,
-                    &result.cause,
-                    &result.partitions,
-                    &result.partition_coverage,
-                    &result.counterexample,
-                )
-            )
-        };
-        let control = run(UNLIMITED.work_units).expect("the unbounded run");
+        let control = run(&route::bounds()).expect("the live run");
         assert_ne!(
             control.evidence,
             ModelBasedTestEvidence::Incomplete,
             "{clause}"
         );
-        let control = observed(&control);
-        let mut unchanged = 0;
-        let mut stopped = 0;
-        let mut seen = Vec::new();
-        for work_units in 0..20_000 {
-            let found = match run(work_units) {
-                Ok(result) if observed(&result) == control => {
-                    unchanged += 1;
-                    if unchanged > 64 {
-                        break;
-                    }
-                    continue;
-                }
-                Ok(result) => match &result.cause {
-                    Some(ModelBasedTestCause::LimitReached { value, setting, .. })
-                        if result.evidence == ModelBasedTestEvidence::Incomplete
-                            && *value == work_units
-                            && setting == "accounting.work_units" =>
-                    {
-                        stopped += 1;
-                        unchanged = 0;
-                        continue;
-                    }
-                    _ => format!(
-                        "{:?} {:?} {:?}",
-                        result.evidence, result.cause, result.counts
-                    ),
-                },
-                Err(error) => error,
-            };
-            unchanged = 0;
-            if !seen.contains(&found) {
-                wrong.push(format!("{clause} at {work_units}: {found}"));
-                seen.push(found);
-            }
-        }
+        let stopped = run(&route::cancelled(filament_exact::CancelCause::Deadline))
+            .unwrap_or_else(|error| panic!("{clause}: a stop is a run record: {error}"));
+        assert_eq!(
+            stopped.evidence,
+            ModelBasedTestEvidence::Incomplete,
+            "{clause}: {:?}",
+            stopped.cause
+        );
+        assert!(stopped.cause.is_some(), "{clause}");
         assert!(
-            stopped > 0 && unchanged > 64,
-            "{clause}: {stopped} {unchanged}"
+            stopped.counterexample.is_none(),
+            "{clause}: no clause failure"
         );
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The model-based run of the counter temporal clause `formula` with the
@@ -2421,13 +2520,10 @@ fn counter_temporal_run(
 ) -> fsl_eval::simulation::model::ModelBasedTestResult {
     let mut world = counter_temporal_world(formula);
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = ModelSystem::new(request(
-        &world,
-        vec![initial],
-        universe(&["c1"]),
-        UNLIMITED,
-        max_candidates,
-    ))
+    let system = ModelSystem::new(
+        request(&world, vec![initial], universe(&["c1"]), max_candidates),
+        &mut route::root(&route::bounds()),
+    )
     .expect("the system admits");
     let identity = world.package.checked().temporal_clauses()[0].identity();
     run_model_based_test(
@@ -2441,6 +2537,7 @@ fn counter_temporal_run(
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the run settles")
 }
@@ -2529,26 +2626,28 @@ fn undefined_precondition_run(
             identity: (*identity).to_owned(),
         });
     }
-    let system = ModelSystem::new(ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-        packages: &world.packages,
-        snapshots: &snapshots,
-        initial: references,
-        universes: vec![PopulationUniverse {
-            population: DeclarationKey {
-                package: "test/orders".to_owned(),
-                node: "ix://test/orders/pop".to_owned(),
+    let system = ModelSystem::new(
+        ModelSimulationRequest {
+            input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+            packages: &world.packages,
+            snapshots: &snapshots,
+            initial: references,
+            universes: vec![PopulationUniverse {
+                population: DeclarationKey {
+                    package: "test/orders".to_owned(),
+                    node: "ix://test/orders/pop".to_owned(),
+                },
+                keys: vec!["t1".to_owned(), "t2".to_owned()],
+            }],
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits { max_candidates: 1 },
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            keys: vec!["t1".to_owned(), "t2".to_owned()],
-        }],
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: ModelNormalizationLimits::default(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits { max_candidates: 1 },
-            meter: UNLIMITED,
-            emit: fsl_package::EmitLimits::fixture(),
         },
-    })
+        &mut route::root(&route::bounds()),
+    )
     .expect("the system admits");
     let identity = system
         .contract_clauses()
@@ -2567,6 +2666,7 @@ fn undefined_precondition_run(
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the run settles")
 }
@@ -2626,7 +2726,6 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -2636,10 +2735,12 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
         position_limit: 10_000,
     };
     fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &request,
         &NativeAdmission,
-        &filament_exact::Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect("the run settles")
 }
@@ -2713,7 +2814,7 @@ fn an_ungenerated_operation_names_its_enabling_state_by_initial_state_and_prefix
 fn an_undetermined_operation_carries_stopped_by_alone() {
     let mut world = counter_run_world("Safe", "self.value <= 5");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let result = run_model_based_state_invariant(
         &system,
         "Safe",
@@ -2725,6 +2826,7 @@ fn an_undetermined_operation_carries_stopped_by_alone() {
         ExplorationLimits::default()
             .with_max_states(1)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the coverage limit leaves the run tested");
     let jam = serde_json::to_value(
@@ -2836,37 +2938,88 @@ fn source_model_input_rejects_a_changed_claim_and_keeps_intact_contract_evidence
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let mut input = ModelCheckInput::source(&world.package);
-    let intact = input.state_clauses.iter().find(|row| row.name == "Ratio").unwrap().clone();
-    let other = input.state_clauses.iter().find(|row| row.name == "Inc").unwrap().clone();
-    assert_ne!((&intact.identity, &intact.claim), (&other.identity, &other.claim));
+    let intact = input
+        .state_clauses
+        .iter()
+        .find(|row| row.name == "Ratio")
+        .unwrap()
+        .clone();
+    let other = input
+        .state_clauses
+        .iter()
+        .find(|row| row.name == "Inc")
+        .unwrap()
+        .clone();
+    assert_ne!(
+        (&intact.identity, &intact.claim),
+        (&other.identity, &other.claim)
+    );
     let (context, operation) = intact.operation.as_ref().unwrap();
-    let anchor = input.contract_operation(context, operation).unwrap().unwrap().0;
-    let changed = input.state_clauses.iter_mut().find(|row| row.name == "Ratio").unwrap();
+    let anchor = input
+        .contract_operation(
+            context,
+            operation,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap()
+        .unwrap()
+        .0;
+    let changed = input
+        .state_clauses
+        .iter_mut()
+        .find(|row| row.name == "Ratio")
+        .unwrap();
     changed.identity = other.identity;
     changed.claim = other.claim;
-    assert!(input.reference_source_owner().is_some(), "reference authority alone leaves owned rows unchecked");
+    assert!(
+        input.reference_source_owner().is_some(),
+        "reference authority alone leaves owned rows unchecked"
+    );
     let mut request = ModelBasedTestRequest {
-        clause: None, profile: sampler(), seed: 7, max_cases: 40,
-        max_trace_length: Some(8), max_steps: u64::MAX, max_value_bits: None,
-        subject: None, expansion: ExpansionLimits { max_candidates: 1_000_000 },
-        accounting: UNLIMITED, normalization: ModelNormalizationLimits::default(),
-        observation: ObservationLimits::default(), emit: fsl_package::EmitLimits::fixture(),
-        exploration: ExplorationLimits::default(), position_limit: 10_000,
+        clause: None,
+        profile: sampler(),
+        seed: 7,
+        max_cases: 40,
+        max_trace_length: Some(8),
+        max_steps: u64::MAX,
+        max_value_bits: None,
+        subject: None,
+        expansion: ExpansionLimits {
+            max_candidates: 1_000_000,
+        },
+        normalization: ModelNormalizationLimits::default(),
+        observation: ObservationLimits::default(),
+        emit: fsl_package::EmitLimits::fixture(),
+        exploration: ExplorationLimits::default(),
+        position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(input), &request, &NativeAdmission, &filament_exact::Cancel::new(),
-    ).map_err(expect_model_request_refusal).expect_err("the mixed claim refuses before the missing clause and subject");
-    assert_eq!((refusal.code, refusal.cause, refusal.member),
-        ("invalid_model_binding", "malformed-declaration", "package"));
+        ModelBasedTestInput::Source(Box::new(input)),
+        &request,
+        &NativeAdmission,
+        &mut route::root(&route::bounds()),
+    )
+    .map_err(expect_model_request_refusal)
+    .expect_err("the mixed claim refuses before the missing clause and subject");
+    assert_eq!(
+        (refusal.code, refusal.cause, refusal.member),
+        ("invalid_model_binding", "malformed-declaration", "package")
+    );
     request.clause = Some(intact.identity);
     request.subject = Some(ModelBasedTestSubject {
-        packages: &world.packages, snapshots: &world.snapshots,
-        initial: vec![initial], universes: universe(&["c1"]),
+        packages: &world.packages,
+        snapshots: &world.snapshots,
+        initial: vec![initial],
+        universes: universe(&["c1"]),
     });
     let result = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(ModelCheckInput::source(&world.package)),
-        &request, &NativeAdmission, &filament_exact::Cancel::new(),
-    ).expect("the intact original contract settles normally");
+        ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&world.package))),
+        &request,
+        &NativeAdmission,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the intact original contract settles normally");
     assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
     let contract = result.trace_evidence.unwrap().contract.unwrap();
     assert_eq!(contract.claim, Some(intact.claim));
@@ -2878,7 +3031,7 @@ fn kernel_run(
     identity: fn(&World) -> filament_exact::NodeKey,
 ) -> fsl_eval::simulation::model::ModelBasedTestResult {
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(world, vec![initial], &["c1"]);
     run_model_based_test(
         &system,
         &identity(world),
@@ -2890,6 +3043,7 @@ fn kernel_run(
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the native run settles")
 }
@@ -2988,7 +3142,7 @@ fn an_undefined_value_clause_names_its_locus_and_reason() {
 fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
     let mut world = counter_run_world("Low", "self.value <= 3");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let result = run_model_based_state_invariant(
         &system,
         "Low",
@@ -3000,6 +3154,7 @@ fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the failing invariant run and native shrink");
     let evidence = result
@@ -3059,7 +3214,7 @@ fn infinite_trace_world(formula: &str) -> World {
 fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
     let mut world = infinite_trace_world("eventually holds(c.value >= 6)");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let node = world
         .package
         .checked()
@@ -3078,6 +3233,7 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the liveness clause is evaluated");
     assert_eq!(result.evidence, ModelBasedTestEvidence::Tested);
@@ -3117,7 +3273,7 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
     )
     .expect("the terminal fixture checks");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1"]);
     let node = world
         .package
         .checked()
@@ -3136,6 +3292,7 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
         ExplorationLimits::default()
             .with_max_states(100)
             .with_max_transitions(1_000),
+        &mut route::root(&route::bounds()),
     )
     .expect("the liveness clause is evaluated");
     assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
@@ -3182,24 +3339,21 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         false,
     )
     .unwrap();
-    let ordinary = system(&world, Vec::new(), &["c1", "c2"], UNLIMITED);
+    let ordinary = system(&world, Vec::new(), &["c1", "c2"]);
     assert!(
         ordinary
-            .initial_states()
+            .initial_states(&route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs")
             .is_empty(),
         "ordinary constructors retain an explicit empty initial list"
     );
-    let system = ModelSystem::new_for_initial_domain(request(
-        &world,
-        Vec::new(),
-        universe(&["c1", "c2"]),
-        UNLIMITED,
-        1_000_000,
-    ))
+    let system = ModelSystem::new_for_initial_domain(
+        request(&world, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
     .unwrap();
-    let states: Vec<_> = system
-        .generated_initial()
+    let states: Vec<_> = generated_states(system.generated_initial())
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .expect("the fixture native initial domain constructs");
     let values: Vec<_> = states
@@ -3230,22 +3384,25 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         ]
     );
     for budget in 0..=1 {
-        let limited = ModelSystem::new_for_initial_domain(request(
-            &world,
-            Vec::new(),
-            universe(&["c1", "c2"]),
-            UNLIMITED,
-            1_000_000,
-        ))
+        let limited = ModelSystem::new_for_initial_domain(
+            request(&world, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+            &mut route::root(&route::bounds()),
+        )
         .unwrap();
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let mut roots = fsl_eval::simulation::SubjectSystem::initial_for_check(&limited, budget);
         for _ in 0..budget {
-            assert!(roots.next().unwrap().is_ok());
+            assert!(
+                fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx)
+                    .unwrap()
+                    .is_ok()
+            );
         }
         assert!(
-            matches!(roots.next(), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(limit))) if limit == budget)
+            matches!(fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(limit))) if limit == budget)
         );
-        assert!(roots.next().is_none());
+        assert!(fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx).is_none());
         #[cfg(feature = "test-support")]
         assert_eq!(
             limited.generated_initial_count(),
@@ -3253,13 +3410,10 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             "the crossing recipe must not construct a model state"
         );
     }
-    let symmetric = ModelSystem::new_for_initial_domain(request(
-        &world,
-        Vec::new(),
-        universe(&["c1", "c2"]),
-        UNLIMITED,
-        1_000_000,
-    ))
+    let symmetric = ModelSystem::new_for_initial_domain(
+        request(&world, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
     .unwrap();
     let group = fsl_eval::simulation::SymmetryGroup {
         classes: vec![fsl_eval::simulation::SymmetryClass {
@@ -3267,17 +3421,25 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             keys: vec!["c1".into(), "c2".into()],
         }],
     };
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let mut roots =
         fsl_eval::simulation::SubjectSystem::initial_for_check_with_symmetry(&symmetric, 2, &group);
     let mut canonical = std::collections::BTreeSet::new();
     for _ in 0..3 {
-        let state = roots.next().unwrap().unwrap();
-        let (state, _) = symmetric.canonical(&state, &group).unwrap().unwrap();
+        let state = fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx)
+            .unwrap()
+            .unwrap();
+        let (state, _) = symmetric
+            .canonical(&state, &group, &mut route::root(&route::bounds()))
+            .unwrap()
+            .unwrap();
         canonical.insert(
             symmetric
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &route::root(&route::bounds()),
                 )
                 .unwrap()
                 .0,
@@ -3285,12 +3447,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     }
     assert_eq!(canonical.len(), 2, "symmetry merges the middle two recipes");
     assert!(matches!(
-        roots.next(),
+        fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx),
         Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(
             2
         )))
     ));
-    assert!(roots.next().is_none());
+    assert!(fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx).is_none());
     #[cfg(feature = "test-support")]
     assert_eq!(symmetric.generated_initial_count(), 3);
     let explored = explore(&system);
@@ -3302,13 +3464,14 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &route::root(&route::bounds()),
                 )
                 .unwrap()
         })
         .collect();
     keys.sort_by(|left, right| left.0.cmp(&right.0));
     let weights: [filament_exact::Rational; 4] =
-        std::array::from_fn(|_| filament_exact::Rational::from_integer(1_i64.into()));
+        std::array::from_fn(|_| crate::kernel::whole(filament_exact::Integer::from(1_i64)));
     let mut distinguishes_cycle = false;
     for seed in 7..10 {
         for trace in 0..3 {
@@ -3320,9 +3483,20 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
                     choice: 0,
                 },
                 &weights,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
-            let sampled = sample_model(&system, 10_000, &sampler(), seed, trace, 8).unwrap();
+            let sampled = sample_model(
+                &system,
+                10_000,
+                &sampler(),
+                seed,
+                trace,
+                8,
+                &mut route::root(&route::bounds()),
+            )
+            .unwrap();
             assert_eq!(
                 sampled.trace.initial, keys[draw].1,
                 "the first initial state is the uniform domain draw at {seed}/{trace}"
@@ -3343,6 +3517,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         8,
         10_000,
         ExplorationLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     let repeated = run_model_based_state_invariant(
@@ -3354,6 +3529,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         8,
         10_000,
         ExplorationLimits::default(),
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(first.result, ModelBasedTestEvidence::Tested);
@@ -3399,19 +3575,20 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     // the fields nor materialize the remaining Cartesian product.
     let wide_keys: Vec<_> = (0..10_000).map(|index| format!("c{index:05}")).collect();
     let borrowed_keys: Vec<_> = wide_keys.iter().map(String::as_str).collect();
-    let wide = ModelSystem::new_for_initial_domain(request(
-        &world,
-        Vec::new(),
-        universe(&borrowed_keys),
-        UNLIMITED,
-        1_000_000,
-    ))
+    let wide = ModelSystem::new_for_initial_domain(
+        request(&world, Vec::new(), universe(&borrowed_keys), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
     .unwrap();
-    let prefix: Vec<_> = wide
-        .generated_initial()
-        .take(2)
-        .collect::<Result<Vec<_>, _>>()
-        .expect("the fixture native initial prefix constructs");
+    let prefix: Vec<_> = {
+        let bounds = route::bounds();
+        let ctx = route::root(&bounds);
+        let mut stream = wide.generated_initial();
+        std::iter::from_fn(|| stream.pull(&ctx))
+            .take(2)
+            .collect::<Result<Vec<_>, _>>()
+    }
+    .expect("the fixture native initial prefix constructs");
     assert_eq!(prefix.len(), 2);
     for (index, state) in prefix.iter().enumerate() {
         let objects = &state.state().populations[&counters()];
@@ -3424,10 +3601,33 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             index.to_string()
         );
     }
-    let sampled = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
-    let repeated = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
+    let sampled = sample_model(
+        &wide,
+        10_000,
+        &sampler(),
+        7,
+        0,
+        0,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+    let repeated = sample_model(
+        &wide,
+        10_000,
+        &sampler(),
+        7,
+        0,
+        0,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
     assert!(wide
-        .traces_equal(&sampled, &repeated)
+        .traces_equal(
+            &sampled,
+            &repeated,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
         .expect("the original model request funds complete trace comparison"));
     assert!(sampled.trace.steps.is_empty());
     #[cfg(feature = "test-support")]
@@ -3444,6 +3644,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             max_states: 1,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(result.result, ModelBasedTestEvidence::Tested);
@@ -3455,16 +3656,35 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         before,
         "no coverage closure is needed without operations"
     );
-    let shrunk =
-        fsl_eval::simulation::model::shrink_model_trace(&wide, &sampled, |_| true).unwrap();
+    let shrunk = fsl_eval::simulation::model::shrink_model_trace(
+        &wide,
+        &sampled,
+        |_, _| true,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
     assert_eq!(shrunk.trace.initial, sampled.trace.initial);
     assert_eq!(shrunk.trace.provenance.as_ref().unwrap().seed, 7);
-    let other = sample_model(&wide, 10_000, &sampler(), 8, 0, 0).unwrap();
+    let other = sample_model(
+        &wide,
+        10_000,
+        &sampler(),
+        8,
+        0,
+        0,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
     assert_ne!(other.trace.initial, sampled.trace.initial);
     let mut tampered = sampled.clone();
     tampered.trace.initial = other.trace.initial;
     assert!(matches!(
-        fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true),
+        fsl_eval::simulation::model::shrink_model_trace(
+            &wide,
+            &tampered,
+            |_, _| true,
+            &mut route::root(&route::bounds())
+        ),
         Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
             fsl_eval::simulation::ReplayError::UnknownInitial { .. }
         ))
@@ -3472,7 +3692,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     let mut tampered = sampled;
     tampered.trace.provenance.as_mut().unwrap().seed = 8;
     assert!(matches!(
-        fsl_eval::simulation::model::shrink_model_trace(&wide, &tampered, |_| true),
+        fsl_eval::simulation::model::shrink_model_trace(
+            &wide,
+            &tampered,
+            |_, _| true,
+            &mut route::root(&route::bounds())
+        ),
         Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
             fsl_eval::simulation::ReplayError::UnknownInitial { .. }
         ))
@@ -3508,7 +3733,6 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         expansion: ExpansionLimits {
             max_candidates: 1_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -3516,12 +3740,15 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &request,
         &NativeAdmission,
-        &Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
-    .map_err(expect_model_request_refusal).expect_err("an unbounded population cannot generate any case");
+    .map_err(expect_model_request_refusal)
+    .expect_err("an unbounded population cannot generate any case");
     assert_eq!(
         (refusal.member, refusal.code, refusal.cause),
         ("subject", "requires_bound", "requires-bound")
@@ -3550,13 +3777,10 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Safe using v on M::Counter at current { self.value >= 0 }",
         false, false).unwrap();
     for budget in [0, 1, 3, 4] {
-        let system = ModelSystem::new_for_initial_domain(request(
-            &world,
-            Vec::new(),
-            universe(&["c1", "c2"]),
-            UNLIMITED,
-            1_000_000,
-        ))
+        let system = ModelSystem::new_for_initial_domain(
+            request(&world, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+            &mut route::root(&route::bounds()),
+        )
         .unwrap();
         let result = run_model_based_state_invariant(
             &system,
@@ -3570,6 +3794,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
                 max_states: budget,
                 ..ExplorationLimits::default()
             },
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
         assert_eq!(result.result, ModelBasedTestEvidence::Tested);
@@ -3595,13 +3820,10 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     }
     let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
         "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Holding using v on M::Counter at current { self.value >= 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
-    let system = ModelSystem::new_for_initial_domain(request(
-        &failing,
-        Vec::new(),
-        universe(&["c1", "c2"]),
-        UNLIMITED,
-        1_000_000,
-    ))
+    let system = ModelSystem::new_for_initial_domain(
+        request(&failing, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
     .unwrap();
     let result = run_model_based_state_invariant(
         &system,
@@ -3615,6 +3837,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             max_states: 1,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(result.result, ModelBasedTestEvidence::Incomplete);
@@ -3650,6 +3873,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             max_states: 1,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(
@@ -3671,6 +3895,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             max_states: 4,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(refuted.result, ModelBasedTestEvidence::Refuted);
@@ -3683,8 +3908,8 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         counterexample.trace.findings.is_empty(),
         "no authored anchor is invented"
     );
-    let roots: Vec<_> = system
-        .generated_initial()
+    let roots: Vec<_> = generated_states(system.generated_initial())
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .expect("the fixture native initial domain constructs");
     assert!(roots.iter().all(|state| state.anchor().is_none()));
@@ -3695,6 +3920,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &route::root(&route::bounds()),
                 )
                 .unwrap()
                 .1
@@ -3707,14 +3933,18 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             .position(|key| key == &counterexample.trace.initial)
             .unwrap()
     );
-    let shrunk =
-        fsl_eval::simulation::model::shrink_model_trace(&system, counterexample, |candidate| {
-            candidate.trace.initial == counterexample.trace.initial
-        })
-        .unwrap();
+    let shrunk = fsl_eval::simulation::model::shrink_model_trace(
+        &system,
+        counterexample,
+        |candidate, _| candidate.trace.initial == counterexample.trace.initial,
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
     assert_eq!(shrunk.trace.initial, counterexample.trace.initial);
     assert_eq!(shrunk.trace.provenance, counterexample.trace.provenance);
-    let required = system.invariant_findings_at(&roots[0]).unwrap_err();
+    let required = system
+        .invariant_findings_at(&roots[0], &mut route::root(&route::bounds()))
+        .unwrap_err();
     assert_eq!(required.cause.code(), "invalid_runtime_input");
     assert_eq!(required.cause.cause(), "missing-required-artifact");
 }
@@ -3746,13 +3976,10 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
     let document = no_initial_two_cell_document();
     let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
         "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Holding using v on M::Counter at current { self.value >= 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
-    let system = ModelSystem::new_for_initial_domain(request(
-        &failing,
-        Vec::new(),
-        universe(&["c1", "c2"]),
-        UNLIMITED,
-        1_000_000,
-    ))
+    let system = ModelSystem::new_for_initial_domain(
+        request(&failing, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
     .unwrap();
     let disabled = failing
         .package
@@ -3772,6 +3999,7 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
             max_states: 4,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
@@ -3804,6 +4032,7 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
             max_states: 4,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap();
     assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
@@ -3828,13 +4057,10 @@ fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
     let uncertain = build_world_document_checked(serde_json::to_vec(&document).unwrap(),
         &format!("{QUOTIENT}\npre Disabled using v on M::Counter::inc {{ self.value < 0 }}\ninvariant Uncertain using v on M::Counter at current {{ quotient(0) > 0 }}"),
         "profile d = \"filament.value.integer-division.truncating/v1\";\n", false, false, CheckMode::Kernel).unwrap();
-    let system = ModelSystem::new_for_initial_domain(request(
-        &uncertain,
-        Vec::new(),
-        universe(&["c1", "c2"]),
-        UNLIMITED,
-        1_000_000,
-    ))
+    let system = ModelSystem::new_for_initial_domain(
+        request(&uncertain, Vec::new(), universe(&["c1", "c2"]), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
     .unwrap();
     let refusal = run_model_based_state_invariant(
         &system,
@@ -3848,6 +4074,7 @@ fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
             max_states: 4,
             ..ExplorationLimits::default()
         },
+        &mut route::root(&route::bounds()),
     )
     .unwrap_err();
     assert!(

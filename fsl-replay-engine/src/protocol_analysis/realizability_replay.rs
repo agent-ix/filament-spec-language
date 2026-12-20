@@ -61,6 +61,7 @@ pub fn replay_realizability_counterexample(
     root: &AssessedRoot,
     counterexample: &RealizabilityCounterexample,
     owner: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Result<(), RealizabilityDisagreement>, ArenaError> {
     let ProtocolAnalysisKey::Realizability(held) = key else {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
@@ -110,12 +111,16 @@ pub fn replay_realizability_counterexample(
     // bounded materialization from the same request owner before cloning the
     // expected record's spelling into that view.
     owner.admit_output_materialization(expected_record.measured_bytes())?;
-    let expected_wire =
-        fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of(&expected_record)?;
-    if !expected_wire.equal_record_using(record, owner)? {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let expected_wire = fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of(
+        &expected_record,
+        &fsl_foundation::identity_text::WireLimits { bounds, storage },
+    )?;
+    if !expected_wire.equal_record_using(record, owner, bounds, storage)? {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }
-    if !crate::execute::separating_records_equal_with_funding(&expected_record, record, owner)? {
+    if !crate::execute::separating_records_equal_with_funding(&expected_record, record, ctx, owner)?
+    {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }
     match counterexample {
@@ -137,16 +142,16 @@ pub fn replay_realizability_counterexample(
             if !within(history_a.steps.len()) || !within(history_b.steps.len()) {
                 return Ok(Err(RealizabilityDisagreement::BeyondBounds));
             }
-            let (end_a, seen_a) = match walk(arena, history_a, owner)? {
+            let (end_a, seen_a) = match walk(arena, history_a, owner, ctx)? {
                 Ok(end) => end,
                 Err(disagreement) => return Ok(Err(disagreement)),
             };
-            let (end_b, seen_b) = match walk(arena, history_b, owner)? {
+            let (end_b, seen_b) = match walk(arena, history_b, owner, ctx)? {
                 Ok(end) => end,
                 Err(disagreement) => return Ok(Err(disagreement)),
             };
-            let moves_a = moves(arena, &end_a, role, owner)?;
-            let moves_b = moves(arena, &end_b, role, owner)?;
+            let moves_a = moves(arena, &end_a, role, owner, ctx)?;
+            let moves_b = moves(arena, &end_b, role, owner, ctx)?;
             if moves_a.finding || moves_b.finding {
                 return Ok(Err(RealizabilityDisagreement::FindingOnPlay));
             }
@@ -186,11 +191,11 @@ pub fn replay_realizability_counterexample(
                 if !within(defeat.play.steps.len()) {
                     return Ok(Err(RealizabilityDisagreement::BeyondBounds));
                 }
-                let (end, _) = match walk(arena, &defeat.play, owner)? {
+                let (end, _) = match walk(arena, &defeat.play, owner, ctx)? {
                     Ok(end) => end,
                     Err(disagreement) => return Ok(Err(disagreement)),
                 };
-                if violation(arena, &end, owner)? != Some(obligation) {
+                if violation(arena, &end, ctx)? != Some(obligation) {
                     return Ok(Err(RealizabilityDisagreement::NotTheStatedViolation));
                 }
             }
@@ -205,13 +210,17 @@ fn walk(
     arena: &Arena<'_, '_>,
     play: &Play,
     owner: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Walked, ArenaError> {
-    let states = arena.system.try_initial().map_err(ArenaError::Protocol)?;
+    let states = arena
+        .system
+        .try_initial(ctx)
+        .map_err(ArenaError::Protocol)?;
     let Some(initial) = states.into_iter().nth(play.initial) else {
         return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at: 0 }));
     };
     let seen = arena.bind(&initial, Seen::new(arena.names.roles().len()), owner)?;
-    walk_from(arena, initial, seen, &play.steps, owner)
+    walk_from(arena, (initial, seen), &play.steps, owner, ctx)
 }
 
 /// The end state of `steps` from `state`, each step the successor at its
@@ -222,13 +231,13 @@ fn walk(
 #[implements("FR-573-AC-2", "FR-573-AC-3")]
 fn walk_from(
     arena: &Arena<'_, '_>,
-    mut state: ProtocolState<Sc>,
-    mut seen: Seen,
+    (mut state, mut seen): (ProtocolState<Sc>, Seen),
     steps: &[PlayStep],
     owner: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Walked, ArenaError> {
     for (at, step) in steps.iter().enumerate() {
-        let (expansion, _) = arena.system.successors_and_terminal(&state)?;
+        let (expansion, _) = arena.system.successors_and_terminal(&state, ctx)?;
         if finding_value(&expansion.findings).is_some() {
             return Ok(Err(RealizabilityDisagreement::FindingOnPlay));
         }
@@ -261,9 +270,9 @@ fn walk_from(
 fn violation<'n>(
     arena: &'n Arena<'_, '_>,
     state: &ProtocolState<Sc>,
-    _owner: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<&'n CheckedNodeId>, ArenaError> {
-    let (expansion, terminal) = arena.system.successors_and_terminal(state)?;
+    let (expansion, terminal) = arena.system.successors_and_terminal(state, ctx)?;
     Ok(match finding_value(&expansion.findings) {
         Some(FindingValue::Lose) => Some(arena.names.clause()),
         Some(FindingValue::Undecided) => None,
@@ -290,8 +299,9 @@ fn moves(
     state: &ProtocolState<Sc>,
     role: usize,
     owner: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Moves, ArenaError> {
-    let (expansion, terminal) = arena.system.successors_and_terminal(state)?;
+    let (expansion, terminal) = arena.system.successors_and_terminal(state, ctx)?;
     let mut enabled = BTreeSet::new();
     if expansion.successors.is_empty()
         && terminal == TerminalClass::Intended

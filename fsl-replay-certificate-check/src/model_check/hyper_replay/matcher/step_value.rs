@@ -2,28 +2,64 @@
 //! Checker-owned match step-label slot selection and typed text decoding.
 
 use ix_trace_rs::implements;
-use std::str::FromStr;
 
 use filament_checked::model::hyper::StepRead;
 use filament_checked::model::hyper::{decodable_argument, STUTTER_TEXT};
-use filament_exact::{Integer, OptionValue, Value, ValueType};
+use filament_exact::{
+    Bounds, Integer, OptionValue, Outcome, Stop, StorageBudget, Value, ValueType,
+};
 
 use fsl_eval::hyper::StepLabel;
 use fsl_eval::simulation::model::parse_reference;
 
+/// A construction that does not conform reads as no value; any other kernel
+/// stop is carried.
+fn conforming<T>(result: Result<T, Stop>) -> Result<Option<T>, Stop> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// A typed option over `payload` holding `present`, or no value when the
+/// payload does not conform.
+fn option(
+    payload: &ValueType,
+    present: Option<Value>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, Stop> {
+    let payload = payload.checked_copy(bounds, storage)?;
+    match OptionValue::construct(payload, present, bounds, storage) {
+        Outcome::Completed(value) => Ok(Some(value)),
+        Outcome::Stopped(stop) => conforming(Err(stop)),
+    }
+}
+
 /// The value `read` takes over `label` (FR-487): the step's operation text or
 /// `stutter` for an operation, and for a receiver or an argument an option
 /// that is none at the stutter, at a step with no receiver and at a step of
-/// another operation, and otherwise holds the decoded text.
+/// another operation, and otherwise holds the decoded text. `None` when the
+/// label does not decode at the slot's type.
+///
+/// # Errors
+///
+/// The kernel stop of a value construction under `bounds` and `storage`.
 #[implements("FR-487-AC-4", "FR-487-AC-11")]
-pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value, ()> {
+pub(crate) fn slot_value(
+    read: &StepRead,
+    label: &StepLabel<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, Stop> {
     match (read, label) {
-        (_, StepLabel::Ended) => Err(()),
+        (_, StepLabel::Ended) | (StepRead::Stutter, _) => Ok(None),
         (StepRead::Operation { .. }, StepLabel::Stutter) => {
-            Ok(Value::String(STUTTER_TEXT.to_owned()))
+            conforming(Value::string(STUTTER_TEXT, bounds, storage))
         }
         (StepRead::Operation { .. }, StepLabel::Operation(step)) => {
-            Ok(Value::String(step.operation().to_owned()))
+            conforming(Value::string(step.operation(), bounds, storage))
         }
         (StepRead::Receiver { object, .. }, label) => {
             let payload = ValueType::Reference(object.clone());
@@ -31,26 +67,36 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
                 StepLabel::Stutter | StepLabel::Ended => None,
                 StepLabel::Operation(step) => match step.receiver() {
                     None => None,
-                    Some(text) => Some(Value::Reference(parse_reference(text).ok_or(())?)),
+                    Some(text) => match parse_reference(text, bounds, storage)? {
+                        Some(reference) => Some(Value::Reference(reference)),
+                        None => return Ok(None),
+                    },
                 },
             };
-            Ok(OptionValue::from_admitted(payload, present))
+            option(&payload, present, bounds, storage)
         }
         (StepRead::Argument(argument), label) => {
-            let payload = argument.parameter_type().clone();
+            let payload = argument.parameter_type();
             let present = match label {
                 StepLabel::Stutter | StepLabel::Ended => None,
                 StepLabel::Operation(step) => {
-                    if step.operation() != operation_text(argument.operation()).map_err(|_| ())? {
-                        return Ok(OptionValue::from_admitted(payload, None));
+                    let Ok(operation) = operation_text(argument.operation()) else {
+                        return Ok(None);
+                    };
+                    if step.operation() != operation {
+                        return option(payload, None, bounds, storage);
                     }
-                    let text = step.arguments().get(argument.index()).ok_or(())?;
-                    Some(decode(text, &payload).ok_or(())?)
+                    let Some(text) = step.arguments().get(argument.index()) else {
+                        return Ok(None);
+                    };
+                    match decode(text, payload, bounds, storage)? {
+                        Some(value) => Some(value),
+                        None => return Ok(None),
+                    }
                 }
             };
-            Ok(OptionValue::from_admitted(payload, present))
+            option(payload, present, bounds, storage)
         }
-        (StepRead::Stutter, _) => Err(()),
     }
 }
 
@@ -71,10 +117,19 @@ fn operation_text(
 /// typed canonical form, for the types [`decodable_argument`] admits. Any
 /// other type has no decoding, and `None` stands for it as for a malformed text.
 /// `#[string_edge]`: reads the canonical text the model's own encoder wrote.
+///
+/// # Errors
+///
+/// The kernel stop of a value construction under `bounds` and `storage`.
 #[ix_trace_rs::string_edge]
-pub(super) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
+pub(super) fn decode(
+    text: &str,
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, Stop> {
     if !decodable_argument(value_type) {
-        return None;
+        return Ok(None);
     }
     // The payload type of every option layer, outermost first; the text
     // of each is unwrapped on the way in and its value wrapped on the way out.
@@ -83,49 +138,89 @@ pub(super) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
     let mut value_type = value_type;
     let mut innermost = loop {
         let ValueType::Option(payload) = value_type else {
-            break decode_scalar(text, value_type)?;
+            match decode_scalar(text, value_type, bounds, storage)? {
+                Some(value) => break value,
+                None => return Ok(None),
+            }
         };
-        let inner = text
-            .strip_prefix(r#"{"type":"option","value":"#)?
-            .strip_suffix('}')?;
+        let Some(inner) = text
+            .strip_prefix(r#"{"type":"option","value":"#)
+            .and_then(|inner| inner.strip_suffix('}'))
+        else {
+            return Ok(None);
+        };
         if inner == "null" {
-            break OptionValue::none((**payload).clone());
+            match option(payload, None, bounds, storage)? {
+                Some(none) => break none,
+                None => return Ok(None),
+            }
         }
+        payloads.try_reserve(1).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
         payloads.push(&**payload);
         text = inner;
         value_type = &**payload;
     };
     while let Some(payload) = payloads.pop() {
-        innermost = OptionValue::present(payload.clone(), innermost).ok()?;
+        match option(payload, Some(innermost), bounds, storage)? {
+            Some(value) => innermost = value,
+            None => return Ok(None),
+        }
     }
-    Some(innermost)
+    Ok(Some(innermost))
 }
 
 /// The value of the non-option type `value_type` that `text` writes, for
 /// the scalar types [`decodable_argument`] admits.
-fn decode_scalar(text: &str, value_type: &ValueType) -> Option<Value> {
+fn decode_scalar(
+    text: &str,
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, Stop> {
     let value = match value_type {
         ValueType::Boolean => match text {
             r#"{"type":"boolean","value":true}"# => Value::Boolean(true),
             r#"{"type":"boolean","value":false}"# => Value::Boolean(false),
-            _ => return None,
+            _ => return Ok(None),
         },
         ValueType::Integer | ValueType::Int(_) => {
-            let digits = text
-                .strip_prefix(r#"{"type":"integer","value":""#)?
-                .strip_suffix(r#""}"#)?;
-            Value::Integer(Integer::from_str(digits).ok()?)
+            let Some(digits) = text
+                .strip_prefix(r#"{"type":"integer","value":""#)
+                .and_then(|digits| digits.strip_suffix(r#""}"#))
+            else {
+                return Ok(None);
+            };
+            match conforming(Integer::parse_canonical(digits, bounds, storage))? {
+                Some(integer) => Value::Integer(integer),
+                None => return Ok(None),
+            }
         }
         ValueType::String => {
-            let literal = text
-                .strip_prefix(r#"{"type":"text","value":"#)?
-                .strip_suffix('}')?;
-            Value::String(unquote(literal)?)
+            let Some(literal) = text
+                .strip_prefix(r#"{"type":"text","value":"#)
+                .and_then(|literal| literal.strip_suffix('}'))
+            else {
+                return Ok(None);
+            };
+            let Some(unquoted) = unquote(literal) else {
+                return Ok(None);
+            };
+            match conforming(Value::string(&unquoted, bounds, storage))? {
+                Some(string) => string,
+                None => return Ok(None),
+            }
         }
-        ValueType::Reference(_) => Value::Reference(parse_reference(text)?),
-        _ => return None,
+        ValueType::Reference(_) => match parse_reference(text, bounds, storage)? {
+            Some(reference) => Value::Reference(reference),
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
     };
-    value_type.admits(&value).then_some(value)
+    Ok(value_type.admits(&value, bounds, storage)?.then_some(value))
 }
 
 /// The string that the RFC 8785 string literal `literal` writes.

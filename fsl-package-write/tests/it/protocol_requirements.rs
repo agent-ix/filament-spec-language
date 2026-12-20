@@ -5,14 +5,14 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits,
     CheckedPackageRefusalCause as Cause, CheckedPackageRefusalCode as Code,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::Emission;
 use fsl_package_write::{emit, CheckedPackage, EmitLimits, EmitRequest};
 use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_units_with_cancel;
+use fsl_semantics::model::intake::admit_units;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -77,16 +77,31 @@ fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
             fsl_forms::build_unit(&parsed).unwrap(),
         )
     });
-    let models = fsl_model_intake::package_input([MODEL]).unwrap();
-    let cancel = Cancel::new();
-    let selected = admit_units_with_cancel(
+    let limit = 1 << 32;
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 32);
+    let models = fsl_model_intake::package_input([MODEL], &bounds, &storage).unwrap();
+    let selected = admit_units(
         &units
             .iter()
             .map(|(_, unit)| unit.selections().models.as_slice())
             .collect::<Vec<_>>(),
         &models,
         ModelNormalizationLimits::default(),
-        &cancel,
+        &bounds,
+        &storage,
     )
     .unwrap();
     let graph = PackageDeclarations::assemble_units(
@@ -95,7 +110,8 @@ fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
         selected,
         Vec::new(),
         AssemblyLimits::default(),
-        &cancel,
+        &bounds,
+        &storage,
     )
     .unwrap()
     .check(

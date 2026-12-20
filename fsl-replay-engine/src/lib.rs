@@ -8,6 +8,7 @@ mod certificate;
 pub mod clause_usage;
 pub mod compile_entry;
 pub mod composite;
+mod exact_numbers;
 pub mod execute;
 /// Checked-owner graph replay request data.
 pub mod graph_settlement_replay;

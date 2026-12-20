@@ -101,7 +101,7 @@ fn run_with(
     expect: Expect<'_>,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    work: u64,
+    count: u64,
 ) -> Result<CertificateOutcome, CertificateRefusal> {
     let claim = claim(unit, name);
     let model = &unit.hybrid_models()[claim.model.get()];
@@ -112,9 +112,35 @@ fn run_with(
         &read,
         coverage,
         trace,
-        &mut HybridReplayMeter::new(work),
+        &super::super::check::test_bounds(count).1,
     )
     .expect("the checked model is sound"))
+}
+
+/// The stop record of a check whose boxes, constraints and witnesses are each
+/// bounded by `count`.
+fn stop_with(
+    unit: &Unit,
+    name: &str,
+    certificate: &Value,
+    expect: Expect<'_>,
+    trace: Option<&HybridTrace>,
+    count: u64,
+) -> fsl_foundation::stop_record::StopRecord {
+    let claim = claim(unit, name);
+    let model = &unit.hybrid_models()[claim.model.get()];
+    let read = read_certificate(model, expect, certificate).expect("readable");
+    match check_certificate(
+        &unit.graph,
+        claim,
+        &read,
+        None,
+        trace,
+        &super::super::check::test_bounds(count).1,
+    ) {
+        Err(HybridReplayRefusal::Stopped { stop }) => stop,
+        other => panic!("expected a stop, got {other:?}"),
+    }
 }
 
 fn proof(
@@ -433,23 +459,29 @@ fn a_box_missing_a_variable_is_rejected_at_box_shape() {
     );
 }
 
-/// FSpec FR-652-AC-4 and FR-751-AC-8: a check the work limit stops.
+/// FR-751-AC-3 and FR-751-AC-8: a check the box count stops carries the common
+/// `search-limit` record with its setting, bound and needed count, and is never
+/// accepted or rejected.
 #[test]
-#[trace("FSpec-TC-1605", "FSpec-FR-193-AC-29")]
-#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-18")]
+#[trace("TC-2101", "FR-751-AC-3")]
 #[trace("TC-2101", "FR-751-AC-8")]
-fn a_check_the_work_limit_stops_is_rejected_at_work_limit_never_accepted() {
+fn a_check_the_box_count_stops_is_a_search_limit_stop_never_a_verdict() {
     let unit = braking_unit_no_t();
-    let outcome = verdict(run_with(
+    let stop = stop_with(
         &unit,
         "Bounded",
         &inductive_braking("20", ("1", "2")),
         Expect::Inductive,
         None,
-        None,
         1,
-    ));
-    assert_eq!(outcome, rejected(R::WorkLimit, "/certificate/boxes/Moving"));
+    );
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
+    assert_eq!(stop.setting, Some(crate::hybrid_replay::MAX_BOXES));
+    assert_eq!(stop.bound, Some(1));
+    assert_eq!(stop.position.map(|p| p.index), Some(1));
 }
 
 // -- FSpec FR-652-AC-5, AC-9, AC-10: the flowpipe core -----------------------
@@ -1544,26 +1576,27 @@ fn the_form_follows_the_basis_never_the_method() {
     );
 }
 
-/// FSpec FR-652-AC-3 and FR-751-AC-8: a witness check the work limit stops.
+/// FSpec FR-652-AC-3 and FR-751-AC-8: a witness check the witness count stops.
 #[test]
 #[trace("FSpec-TC-1605", "FSpec-FR-652-AC-18")]
 #[trace("TC-2101", "FR-751-AC-8")]
-fn a_witness_check_the_work_limit_stops_is_rejected_at_work_limit() {
+fn a_witness_check_the_witness_count_stops_is_a_search_limit_stop() {
     let unit = grow_unit(GROW);
     let trace = one_state(&unit, "Below", 0, &[("v", "1")]);
-    let outcome = verdict(run_with(
+    let stop = stop_with(
         &unit,
         "Below",
         &witness(vec![grow_dwell(9)]),
         Expect::Witness(&trace),
-        None,
         Some(&trace),
-        20,
-    ));
-    assert!(
-        matches!(&outcome, Verdict::Rejected(R::WorkLimit, at) if at.starts_with("/certificate")),
-        "{outcome:?}"
+        4,
     );
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
+    assert_eq!(stop.setting, Some(crate::hybrid_replay::MAX_WITNESSES));
+    assert_eq!(stop.bound, Some(4));
 }
 
 // -- FSpec FR-652 "Settlement": FR-450-AC-11, FR-450-AC-13 -------------------
@@ -1573,11 +1606,12 @@ fn settle_provider(
     kind: HybridCounterexampleKind,
     trace: HybridTrace,
     certificate: &Value,
-    work: u64,
+    count: u64,
 ) -> crate::hybrid::HybridSettlement {
     let claim = claim(unit, "Below");
     let model = &unit.hybrid_models()[claim.model.get()];
     let read = read_certificate(model, Expect::Witness(&trace), certificate).expect("readable");
+    let (replay, check) = super::super::check::test_bounds(count);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: u64::MAX,
@@ -1589,7 +1623,10 @@ fn settle_provider(
         claim,
         HybridCounterexample { kind, trace },
         Some(&read),
-        &mut HybridReplayMeter::new(work),
+        crate::hybrid_replay::HybridBounds {
+            replay: &replay,
+            check: &check,
+        },
         &mut output_owner,
     )
     .expect("the checked model is sound")
@@ -1672,26 +1709,23 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         &disagreeing.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
-    // FR-450-AC-13: a witness check the work limit stops is `incomplete`,
+    // FR-450-AC-13: a witness check a count stops is `incomplete`,
     // never `refuted` and never `replay-parity`.
     let stopped = settle_provider(
         &unit,
         HybridCounterexampleKind::Formula,
         trace,
         &witness(vec![grow_dwell(9)]),
-        40,
+        4,
     );
     assert!(
         matches!(&stopped.value, TerminalValue::Incomplete(_)),
         "{:?}",
         stopped.value
     );
-    assert!(matches!(
+    assert!(!matches!(
         stopped.certificate.as_ref().map(|record| &record.outcome),
-        Some(CertificateStatus::Rejected {
-            rule: R::WorkLimit,
-            ..
-        })
+        Some(CertificateStatus::Rejected { .. })
     ));
 }
 
@@ -1716,6 +1750,7 @@ fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
         },
     );
 
+    let (replay, check) = super::super::check::test_bounds(u64::MAX);
     let refusal = crate::hybrid::HybridSettlement::from_provider_certified(
         &unit.graph,
         claim,
@@ -1724,7 +1759,10 @@ fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
             trace,
         },
         Some(&certificate),
-        &mut HybridReplayMeter::new(u64::MAX),
+        crate::hybrid_replay::HybridBounds {
+            replay: &replay,
+            check: &check,
+        },
         &mut output_owner,
     )
     .expect_err("retaining the rejected certificate locus exceeds output funding");

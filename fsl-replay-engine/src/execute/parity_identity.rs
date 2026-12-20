@@ -9,13 +9,24 @@
 //! and one argument per operand position, each an operand identity and a
 //! domain (a range for a scalar, harness bounds for a composite).
 
-use filament_exact::{IntegerInterval, NodeKey, Origin};
+use filament_exact::{Bounds, IntegerInterval, NodeKey, Origin, Stop, StorageBudget};
 use fsl_foundation::bound::ProofBound;
 
-use fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::OperandIdentity;
 use fsl_package::{ObligationIdentity, ObligationIdentityError};
+use fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError;
 use ix_trace_rs::implements;
+
+/// Why a parity identity was not built: the encoder's refusal, or a stop of
+/// the caller's bounds while a refused key was rendered. The stop is the
+/// caller's to carry; it is never an encoding refusal.
+#[derive(Debug)]
+pub enum ParityIdentityError {
+    /// The encoder refused the preimage.
+    Encode(IdentityEncodeError),
+    /// The caller's bounds stopped.
+    Stopped(Stop),
+}
 
 fn ordinal_of(origin: &Origin) -> Result<u32, IdentityEncodeError> {
     u32::try_from(origin.ordinal()).map_err(|_| IdentityEncodeError::IntegerBeyondEncoder {
@@ -25,22 +36,31 @@ fn ordinal_of(origin: &Origin) -> Result<u32, IdentityEncodeError> {
 
 /// A composite operand's harness bounds: one entry per domain key, ascending
 /// by `DomainKey`'s structural order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct BoundEntries(Vec<ProofBound>);
 
 impl BoundEntries {
-    /// The bounds in ascending key order, refusing a repeated key.
-    pub fn new(mut bounds: Vec<ProofBound>) -> Result<Self, IdentityEncodeError> {
-        bounds.sort_by(|left, right| left.domain().cmp(right.domain()));
-        if let Some(pair) = bounds
+    /// The bounds in ascending key order, refusing a repeated key, which is
+    /// rendered under the caller's bounds.
+    pub fn new(
+        mut entries: Vec<ProofBound>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ParityIdentityError> {
+        entries.sort_by(|left, right| left.domain().cmp(right.domain()));
+        if let Some(pair) = entries
             .windows(2)
             .find(|pair| pair[0].domain() == pair[1].domain())
         {
-            return Err(IdentityEncodeError::DuplicateKey {
-                key: pair[0].domain().to_string(),
-            });
+            let key = pair[0]
+                .domain()
+                .render(bounds, storage)
+                .map_err(ParityIdentityError::Stopped)?;
+            return Err(ParityIdentityError::Encode(
+                IdentityEncodeError::DuplicateKey { key },
+            ));
         }
-        Ok(Self(bounds))
+        Ok(Self(entries))
     }
 
     /// The bounds, in ascending key order.
@@ -50,7 +70,7 @@ impl BoundEntries {
 }
 
 /// What an operand ranges over (ADR-013 O-09's `domain`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Domain {
     /// A scalar operand's inclusive integer range; an inline literal's is
     /// the singleton `(value, value)`.
@@ -60,7 +80,7 @@ pub enum Domain {
 }
 
 /// One argument of the preimage: an operand's identity and domain.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ParityArgument {
     /// How the operand is named.
     pub identity: OperandIdentity,
@@ -69,7 +89,7 @@ pub struct ParityArgument {
 }
 
 /// ADR-013 O-09's parity preimage.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ParityPreimage {
     /// The application node.
     pub node: NodeKey,
@@ -102,24 +122,22 @@ pub fn parity_obligation(
 pub fn process_provider_obligation(
     node: &NodeKey,
     occurrence: &Origin,
-    bounds: &BoundEntries,
+    entries: BoundEntries,
 ) -> Result<ObligationIdentity, IdentityEncodeError> {
-    ObligationIdentity::process_provider(node.clone(), occurrence, bounds.entries()).map_err(
-        |error| match error {
-            ObligationIdentityError::DuplicateDomainKey => IdentityEncodeError::DuplicateKey {
-                key: bounds
-                    .entries()
-                    .windows(2)
-                    .find(|pair| pair[0].domain() == pair[1].domain())
-                    .map_or_else(String::new, |pair| pair[0].domain().to_string()),
-            },
+    ObligationIdentity::process_provider(node.clone(), occurrence, entries.0).map_err(|error| {
+        match error {
+            // `BoundEntries::new` refused a repeated key with its rendering;
+            // the entries moved into the encoder, which names none.
+            ObligationIdentityError::DuplicateDomainKey => {
+                IdentityEncodeError::DuplicateKey { key: String::new() }
+            }
             ObligationIdentityError::ClaimOrdinalOutOfRange { .. } => {
                 IdentityEncodeError::IntegerBeyondEncoder {
                     magnitude: i128::from(occurrence.ordinal()),
                 }
             }
-        },
-    )
+        }
+    })
 }
 
 #[cfg(test)]

@@ -4,7 +4,8 @@
 //! elapsed claim"). It establishes only that the claim has the same achievable
 //! values as its fairness-free twin; it reads no value.
 
-use filament_exact::{Integer, Rational};
+use crate::probability_certificate::{ProbabilityCheck, ProbabilityDocumentError};
+use filament_exact::Rational;
 use ix_trace_rs::implements;
 
 /// One reset root of one binding, rebuilt by the checker's own reconstruction.
@@ -22,14 +23,15 @@ pub(super) struct Root {
 
 /// Whether every premise holds. `Ok(false)` is a failed semantic premise;
 /// `Err` is the caller's own work, storage or cancellation stop. `step` is
-/// called as `(work, bytes)`.
+/// called as `(work, bytes)`. The law sums run under `meter`; a kernel stop
+/// there is the error too.
 #[implements("FR-921-AC-37", "FR-198-AC-12", "FR-198-AC-15")]
-pub(super) fn premises_hold<E>(
+pub(super) fn premises_hold<E: From<ProbabilityDocumentError>>(
     roots: &[Root],
+    meter: &ProbabilityCheck<'_>,
     mut step: impl FnMut(usize, usize) -> Result<(), E>,
 ) -> Result<bool, E> {
-    let zero = Rational::from_integer(Integer::zero());
-    let unit = Rational::from_integer(Integer::one());
+    let unit = meter.integer(1)?;
     step(1, roots.len().saturating_mul(std::mem::size_of::<bool>()))?;
     for root in roots {
         step(1 + root.actions.len(), 0)?;
@@ -44,12 +46,12 @@ pub(super) fn premises_hold<E>(
         }
         for action in &root.actions {
             step(1 + action.len(), 0)?;
-            let mut mass = zero.clone();
+            let mut mass = meter.integer(0)?;
             for (post, weight) in action {
-                if *post >= roots.len() || *weight <= zero {
+                if *post >= roots.len() || !crate::probability_certificate::positive(weight) {
                     return Ok(false);
                 }
-                mass = mass.add(weight);
+                mass = meter.add(&mass, weight)?;
             }
             if mass != unit {
                 return Ok(false);
@@ -94,6 +96,7 @@ pub(super) fn premises_hold<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {

@@ -15,8 +15,9 @@
 //! was appended, `rejected` or `lost` when it was not, and `displaced` the
 //! queued entry a `head` or `tail` selector removed for it.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::Value;
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
 use ix_trace_rs::implements;
@@ -27,10 +28,10 @@ use super::identity::{
 };
 use super::memory::MemoryModel;
 use super::program::{Channel, ChannelKey, Cursor, Message};
-use super::steps::{jcs_with_identity, Gathered, Reader};
+use super::steps::{jcs_with_identity, Gathered, Reader, ThreadStep};
 use super::{
-    broken, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, QueueKey,
+    broken, program_stop, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, QueueKey,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::value_enc;
@@ -101,7 +102,7 @@ struct IntervalSend<'a, 'p> {
     after: Cursor,
     channel: &'a Channel<'p>,
     text: &'a str,
-    payload: Value,
+    payload: StorageBox<Value>,
     key: QueueKey,
     count: u64,
     message: MessageOccurrence,
@@ -120,6 +121,7 @@ fn resume_delivery_index(pending_next: u64, reserved_next: Option<u64>) -> u64 {
 fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyExpansionError {
     match failure {
         filament_eval::CallFailure::Cancelled(_) => crate::simulation::CANCELLED_STOP.into(),
+        filament_eval::CallFailure::Storage { stop, .. } => ExpansionStop::from_stop(stop).into(),
         filament_eval::CallFailure::Limit(limit) => ExpansionStop {
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 limit.code(),
@@ -127,16 +129,15 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
             ),
             limit: None,
             allocation_requested: None,
+            kernel: None,
         }
         .into(),
         failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
             ExpansionStop {
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
+                cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             }
             .into()
         }
@@ -201,6 +202,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         observed: &ModelSimState,
         node: ProtocolNodeId,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<QueueKey, ModelFinding>, ModelKeyExpansionError> {
         let key = self
             .program
@@ -215,36 +217,42 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 fifo: None,
             }));
         };
-        let mut meter = self.model.fresh_meter();
         let outcome = match key {
             ChannelKey::Source(body) => {
-                let observation = self.model.observation_of(observed)?;
+                let observation = self.model.observation_of(observed, ctx)?;
+                let payload = payload
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ModelKeyError::Stopped)?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
-                        vec![Some(payload.clone())],
+                        vec![Some(payload)],
                         &observation.environment,
-                        &mut meter,
+                        &mut *ctx,
                     )
                     .map_err(|_| broken())?
             }
             ChannelKey::Package { binder, slot } => {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
-                let observation = self.package_observation(observed)?;
+                let observation = self.package_observation(observed, ctx)?;
+                let payload = payload
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ModelKeyError::Stopped)?;
                 let binders = self.package_supplied_binders(
-                    [(binder, Some(payload.clone()))],
+                    [(binder, Some(payload))],
                     &observation,
                     slot,
+                    ctx,
                 )?;
                 let supply = package
-                    .supply_for_slot(slot, binders, Some(&observation))
-                    .map_err(|_| broken())?;
+                    .supply_for_slot(slot, binders, Some(&observation), &*ctx)
+                    .map_err(program_stop)?;
                 match self
                     .evaluator
-                    .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                    .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
                     .map_err(package_evaluation_failure)?
                 {
-                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation) => evaluation,
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
                         return Err(broken().into())
                     }
@@ -276,12 +284,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
-        node: ProtocolNodeId,
+        step: ThreadStep<'_>,
         after: Cursor,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
         let text = self.program.text(node)?.to_owned();
@@ -317,6 +329,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(&payload),
                 &state.model,
                 gathered,
+                ctx,
             )? {
                 return Ok(());
             }
@@ -331,6 +344,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &state.model,
                 node,
                 gathered.identity,
+                ctx,
             )? {
                 Ok(key) => key,
                 Err(finding) => {
@@ -354,6 +368,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     message: message_occurrence,
                     next_delivery,
                 },
+                ctx,
             )?;
             return Ok(());
         }
@@ -364,6 +379,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &message.record.record_type,
                 &state.model,
                 &mut gathered.budget,
+                ctx,
             )?
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
@@ -374,10 +390,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     node,
                 },
                 message.record.constraint,
-                message.record.slot,
-                &payload,
+                (message.record.slot, &payload),
                 &state.model,
                 &mut gathered.findings,
+                ctx,
             )? {
                 continue;
             }
@@ -389,15 +405,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(&payload),
                 &state.model,
                 gathered,
+                ctx,
             )? {
                 continue;
             }
+            let payload = StorageBox::admitted(payload, ctx.bounds(), ctx.builder())?;
             let key = match self.queue_key(
                 message.channel,
                 &payload,
                 &state.model,
                 node,
                 gathered.identity,
+                ctx,
             )? {
                 Ok(key) => key,
                 Err(finding) => {
@@ -424,6 +443,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             message: message_occurrence.clone(),
                             next_delivery: 0,
                         },
+                        ctx,
                     )?;
                     if count == upper {
                         break;
@@ -527,8 +547,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     removal: Removal::Lost,
                 });
             }
-            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
             {
                 self.normalize(&mut next, ordinal)?;
                 gathered.successors.push((transition, next));
@@ -547,6 +567,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         gathered: &mut Gathered<M>,
         send: IntervalSend<'_, '_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
         let IntervalSend {
             ordinal,
@@ -561,7 +582,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             message,
             next_delivery,
         } = send;
-        gathered.budget.charge()?;
+        gathered.budget.charge(ctx)?;
         let instance = Self::instance(state, ordinal)?;
         let append = key.fifo.is_some() || channel.send_ordered;
         let fifo_key = key.fifo.as_ref().map(|fifo| fifo.bytes.clone());
@@ -573,7 +594,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut removals = Vec::new();
         let mut pending = 0;
         for index in 0..count {
-            gathered.budget.charge()?;
+            gathered.budget.charge(ctx)?;
             let delivery = next_delivery.checked_add(index).ok_or_else(broken)?;
             let enc = super::identity::shape::queue_entry(
                 &message,
@@ -705,8 +726,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             });
         }
         if pending == 0 {
-            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
             {
                 self.normalize(&mut next, ordinal)?;
                 gathered.successors.push((transition, next));
@@ -728,12 +749,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub(super) fn receive(
         &self,
         state: &ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
-        node: ProtocolNodeId,
+        step: ThreadStep<'_>,
         after: Cursor,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let message = self.message(node)?;
         let channel = self.channel_of(node)?.name.clone();
         let text = self.program.text(node)?.to_owned();
@@ -748,10 +773,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     node,
                 },
                 message.record.constraint,
-                message.record.slot,
-                &entry.payload,
+                (message.record.slot, &entry.payload),
                 &state.model,
                 &mut gathered.findings,
+                ctx,
             )? {
                 continue;
             }
@@ -763,6 +788,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(&entry.payload),
                 &state.model,
                 gathered,
+                ctx,
             )? {
                 continue;
             }
@@ -810,8 +836,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 before,
                 displaced: None,
             });
-            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+            if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
             {
                 self.normalize(&mut next, ordinal)?;
                 gathered.successors.push((transition, next));
@@ -949,6 +975,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         instance: &Instance,
         path: &ThreadPath,
         node: ProtocolNodeId,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WaitCause, ExpansionStop> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
@@ -956,7 +983,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut findings = Vec::new();
         let payloads = self
             .model
-            .values_of(&message.record.record_type, &state.model, &mut budget)?
+            .values_of(&message.record.record_type, &state.model, &mut budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
             if self.admits(
@@ -966,10 +993,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     node,
                 },
                 message.record.constraint,
-                message.record.slot,
-                &payload,
+                (message.record.slot, &payload),
                 &state.model,
                 &mut findings,
+                ctx,
             )? {
                 return Ok(WaitCause::FullQueue {
                     channel: channel.name.clone(),
@@ -1136,12 +1163,11 @@ mod delivery_index_tests {
     fn package_key_resource_failure_remains_an_incomplete_stop() {
         let failure = filament_eval::CallFailure::Storage {
             parameter: 0,
-            failure: filament_semantic_value::declaration::EnvironmentFailure::Allocation(
-                filament_semantic_value::declaration::StorageRequest::new(
-                    usize::MAX,
-                    filament_semantic_value::declaration::StorageUnit::Bytes,
-                ),
-            ),
+            stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Workspace,
+                bound: 1,
+                requested: filament_exact::Needed::Exact(2),
+            }),
         };
         let ModelKeyExpansionError::Expansion(ExpansionStop { cause, .. }) =
             package_evaluation_failure(failure)

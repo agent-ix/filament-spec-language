@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Strict intake coverage for selected functions of a distinct model package.
 
-use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION, UNLIMITED};
+use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION};
+use crate::support::route;
 use filament_contract_model::{
     CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedPackageV2ReadResult,
 };
-use filament_exact::Meter;
 use filament_semantic_value::location::ExpressionOwner;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -43,10 +43,15 @@ fn different_receivers_select_the_imported_base_and_override() {
             ("V5", "o2", true),
         ] {
             let observations = unit.current(clause, &current, receiver).unwrap();
-            let (source, source_charges) = unit.evaluate(clause, &observations);
-            let name = QualifiedName::unqualified(clause).unwrap();
-            let mut meter = Meter::new(UNLIMITED);
-            meter.enable_charge_capture(256, 256);
+            let source = unit.evaluate(clause, &observations);
+            let name = QualifiedName::unqualified(
+                clause,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
+            let meter_bounds = route::bounds();
+            let mut meter = route::root(&meter_bounds);
             let result = bare
                 .evaluate_clause(&name, &observations, &mut meter)
                 .expect("the admitted dispatch runs")
@@ -57,12 +62,6 @@ fn different_receivers_select_the_imported_base_and_override() {
                 expected,
                 "package {clause} for {receiver}"
             );
-            let package_charges: Vec<_> = meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| format!("{charge:?}"))
-                .collect();
-            assert_eq!(package_charges, source_charges, "{clause} for {receiver}");
         }
     });
 }
@@ -182,10 +181,15 @@ fn selected_imported_body_rounding_keeps_the_original_location() {
     );
     let current = unit.snapshot("current", "current", &POPULATION);
     let observations = unit.current("Rounded", &current, "o2").unwrap();
-    let name = QualifiedName::unqualified("Rounded").unwrap();
+    let name = QualifiedName::unqualified(
+        "Rounded",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = unit
         .package
-        .evaluate_clause(&name, &observations, &mut Meter::new(UNLIMITED))
+        .evaluate_clause(&name, &observations, &mut route::root(&route::bounds()))
         .expect("the source clause runs")
         .evaluation;
     assert!(holds(&source.outcome));
@@ -198,7 +202,7 @@ fn selected_imported_body_rounding_keeps_the_original_location() {
     ));
     with_dispatch(&unit, |bare| {
         let evaluation = bare
-            .evaluate_clause(&name, &observations, &mut Meter::new(UNLIMITED))
+            .evaluate_clause(&name, &observations, &mut route::root(&route::bounds()))
             .expect("the package clause runs")
             .evaluation;
         assert!(holds(&evaluation.outcome));

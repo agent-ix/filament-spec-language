@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use filament_contract_model::CheckedNodeId;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use fsl_eval::simulation::StateKey;
@@ -11,8 +12,9 @@ use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 use ix_trace_rs::implements;
 
 use super::{
-    expand, explore, open, step, AbstractProtocolSystem, Exploration, ProtocolAssumptionFairness,
-    ProtocolCandidate, ProtocolStep, StateIndex, StepViewRefusal, UnsteppedConstruct,
+    expand, explore, keyed, open, step, AbstractProtocolSystem, Exploration,
+    ProtocolAssumptionFairness, ProtocolCandidate, ProtocolStep, StateIndex, StepViewRefusal,
+    UnsteppedConstruct,
 };
 pub use fsl_replay_base::refinement::vocabulary::{
     ConcreteRefinementRun, RefinementEdge, RefinementLabel, RefinementPathError,
@@ -70,8 +72,9 @@ pub(crate) fn refinement_view_over<'a>(
     subject: &ProtocolSubject<'a>,
     visible_channels: &[CheckedNodeId],
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolRefinementView<'a>, StepViewRefusal> {
-    let Some(system) = open(subject, &mut unstepped)? else {
+    let Some(system) = open(subject, &mut unstepped, ctx)? else {
         return Ok(ProtocolRefinementView::Unsupported(unstepped));
     };
     let visible = visible_channels.iter().cloned().collect();
@@ -79,12 +82,13 @@ pub(crate) fn refinement_view_over<'a>(
         &system,
         &names,
         max_states,
-        |state| system.loop_state_key(state),
+        |state, ctx| system.loop_state_key(state, ctx),
         |step| RefinementEdge {
             from: step.from,
             to: step.to,
             label: label(&step, &visible),
         },
+        ctx,
     )?;
     Ok(ProtocolRefinementView::Steps(Box::new(
         ProtocolRefinementGraph {
@@ -137,12 +141,13 @@ impl ProtocolRefinementGraph<'_> {
         stem: &[usize],
         cycle: &[usize],
         max_steps: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConcreteRefinementRun, RefinementPathError> {
         let path = self.path(stem, cycle, max_steps, None)?;
         let mut transitions = Vec::with_capacity(path.len());
-        let mut state = self.start(path[0].from)?;
+        let mut state = self.start(path[0].from, ctx)?;
         for edge in path {
-            let (taken, next) = self.follow(&state, edge, None)?;
+            let (taken, next) = self.follow(&state, edge, None, ctx)?;
             transitions.push(taken);
             state = next;
         }
@@ -163,18 +168,19 @@ impl ProtocolRefinementGraph<'_> {
         cycle: &[usize],
         run: &ConcreteRefinementRun,
         max_steps: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), RefinementPathError> {
         let path = self.path(stem, cycle, max_steps, Some(run))?;
-        let mut state = self.start(path[0].from)?;
+        let mut state = self.start(path[0].from, ctx)?;
         let mut entry = None;
         for (position, (edge, offered)) in path.into_iter().zip(&run.transitions).enumerate() {
             if position == run.split {
-                entry = Some(self.key(&state)?);
+                entry = Some(self.key(&state, ctx)?);
             }
-            let (_, next) = self.follow(&state, edge, Some(offered))?;
+            let (_, next) = self.follow(&state, edge, Some(offered), ctx)?;
             state = next;
         }
-        if entry != Some(self.key(&state)?) {
+        if entry != Some(self.key(&state, ctx)?) {
             return Err(InvalidPath);
         }
         Ok(())
@@ -218,17 +224,24 @@ impl ProtocolRefinementGraph<'_> {
     }
 
     #[implements("FR-578-AC-9", "FR-578-AC-10")]
-    fn key(&self, state: &ProtocolCandidate) -> Result<StateKey, StepViewRefusal> {
-        self.system
-            .loop_state_key(state)
-            .map_err(StepViewRefusal::Encoding)
+    fn key(
+        &self,
+        state: &ProtocolCandidate,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StepViewRefusal> {
+        self.system.loop_state_key(state, ctx).map_err(keyed)
     }
 
     #[implements("FR-578-AC-9", "FR-578-AC-10")]
-    fn start(&self, at: StateIndex) -> Result<ProtocolCandidate, RefinementPathError> {
-        for initial in self.system.initial() {
+    fn start(
+        &self,
+        at: StateIndex,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ProtocolCandidate, RefinementPathError> {
+        let mut stream = self.system.initial();
+        while let Some(initial) = stream.next_with(ctx) {
             let state = initial.map_err(StepViewRefusal::Protocol)?;
-            if self.graph.index.get(&self.key(&state)?) == Some(&at) {
+            if self.graph.index.get(&self.key(&state, ctx)?) == Some(&at) {
                 return Ok(state);
             }
         }
@@ -243,13 +256,14 @@ impl ProtocolRefinementGraph<'_> {
         state: &ProtocolCandidate,
         edge: &RefinementEdge,
         offered: Option<&ProtocolTransition>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(ProtocolTransition, ProtocolCandidate), RefinementPathError> {
-        let (successors, _) = expand(&self.system, state, edge.from)?;
+        let (successors, _) = expand(&self.system, state, edge.from, ctx)?;
         for (transition, next) in successors {
             if offered.is_some_and(|listed| listed != &transition) {
                 continue;
             }
-            if self.graph.index.get(&self.key(&next)?) != Some(&edge.to) {
+            if self.graph.index.get(&self.key(&next, ctx)?) != Some(&edge.to) {
                 continue;
             }
             let actual = step(&self.system, &self.names, edge.from, edge.to, transition)?;

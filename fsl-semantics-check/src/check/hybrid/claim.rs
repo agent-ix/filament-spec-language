@@ -6,8 +6,15 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Identifier, Integer, Rational, ValueFundingError, ValueFundingRequest};
+use filament_exact::{
+    evaluate_rational_arithmetic, finish_rational_arithmetic, order_numbers, Bounds, Identifier,
+    OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, SemanticStop,
+    Stop as KernelStop, StorageBudget,
+};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::location::{
+    ExpressionLocation as Location, ExpressionOwner as Origin,
+};
 use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     ActivationForm, ExprNode, ExpressionForm, FairnessConstraintForm, OperatorInterval,
@@ -15,7 +22,7 @@ use fsl_forms::{
     TypeFormHead,
 };
 use fsl_foundation::selection::AuthoredProfileSelection;
-use fsl_foundation::walk::{fold, fold_with_funding, Entered, Fold, Kids};
+use fsl_foundation::walk::{fold_reserved, Entered, Fold, Kids, StorageReservation};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -28,8 +35,10 @@ use super::{
     HybridClock, HybridFairness, HybridFormula, HybridHorizon, HybridInterval, HybridModelIndex,
     HybridTerm, LogicOp, ModeIndex, TransitionIndex, VariableIndex,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::probabilistic::{exact_value, ExactFault};
-use crate::check::refusal::{CheckingLimitKind, SemanticCheckRefusal};
+use crate::check::refusal::{CheckingLimitKind, SemanticCheckRefusal, TimeUnitCause};
+use crate::check::stage_exec::stop_refusal;
 use crate::check::time_units::TimeUnits;
 use crate::check::Scope;
 use filament_checked::model::temporal::TemporalProfile;
@@ -63,6 +72,11 @@ pub(in crate::check) struct ClaimInputs<'a> {
     pub(in crate::check) callees: &'a Callees<'a>,
     /// The package's node ceiling.
     pub(in crate::check) node_limit: u64,
+    /// The stage's value limits and cancellation handle, under which interval
+    /// bounds and horizons are computed.
+    pub(in crate::check) bounds: &'a Bounds,
+    /// The live byte owner of those computations.
+    pub(in crate::check) storage: &'a StorageBudget,
 }
 
 /// What the check of a unit's hybrid claims produced.
@@ -87,11 +101,27 @@ pub(in crate::check) fn check_claims(
     let mut meter = Meter {
         used: nodes_used,
         limit: inputs.node_limit,
+        exact: Exact::new(inputs.bounds, inputs.storage),
     };
     for declaration in declarations {
         let mut stops = Vec::new();
-        let claim = check_claim(declaration, inputs, &mut meter, &mut stops);
-        let limit_reached = stops.iter().any(|stop| matches!(stop, Stop::Limit { .. }));
+        let claim = match check_claim(declaration, inputs, &mut meter, &mut stops) {
+            Ok(claim) => claim,
+            Err(stop) => {
+                // A kernel stop (cancellation or a value limit) ends the
+                // check of every later claim too.
+                checked.refusals.extend(stops.into_iter().map(into_refusal));
+                checked
+                    .refusals
+                    .push(stop_refusal(&Location::root(Origin::Expression), &stop));
+                break;
+            }
+        };
+        // A node ceiling reached or a kernel stop met while lowering a term
+        // ends the check of every later claim too.
+        let limit_reached = stops
+            .iter()
+            .any(|stop| matches!(stop, Stop::Limit { .. } | Stop::Stopped(_)));
         let clean = stops.is_empty();
         checked.refusals.extend(stops.into_iter().map(into_refusal));
         if let (Some(claim), true) = (claim, clean) {
@@ -109,14 +139,23 @@ fn cause(cause: HybridCause) -> Stop {
 }
 
 /// The identifier `name` spells, else the `InvalidName` refusal.
-fn identifier(name: &str, span: Span, stops: &mut Vec<Stop>) -> Option<Identifier> {
-    match Identifier::new(name) {
+fn identifier(
+    name: &str,
+    span: Span,
+    exact: Exact<'_>,
+    stops: &mut Vec<Stop>,
+) -> Option<Identifier> {
+    match Identifier::construct(name.to_owned(), exact.bounds(), exact.storage()) {
         Ok(identifier) => Some(identifier),
-        Err(_) => {
-            stops.push(cause(HybridCause::Malformed {
+        Err(KernelStop::Semantic(SemanticStop::InvalidIdentifier)) => {
+            stops.push(Stop::Cause(HybridCause::Malformed {
                 reason: MalformedReason::InvalidName,
                 span,
             }));
+            None
+        }
+        Err(stop) => {
+            stops.push(Stop::Stopped(stop));
             None
         }
     }
@@ -156,18 +195,27 @@ fn typed(
     }
 }
 
+/// The checked claim, `None` when it refused (its refusals are in `stops`).
+///
+/// # Errors
+///
+/// The kernel stop met while computing an interval bound or the horizon.
 fn check_claim(
     declaration: &HybridClaimDeclaration,
     inputs: &ClaimInputs<'_>,
     meter: &mut Meter<'_>,
     stops: &mut Vec<Stop>,
-) -> Option<CheckedHybridClaim> {
+) -> Result<Option<CheckedHybridClaim>, KernelStop> {
     let form = &declaration.form;
     let TypeFormHead::Name(model_name) = &form.over.value_type.head else {
-        return None;
+        return Ok(None);
     };
-    let model_index = *inputs.index.get(&model_name.name)?;
-    let model = inputs.models.get(model_index.get())?;
+    let Some(&model_index) = inputs.index.get(&model_name.name) else {
+        return Ok(None);
+    };
+    let Some(model) = inputs.models.get(model_index.get()) else {
+        return Ok(None);
+    };
 
     let profile = match crate::check::temporal_profile_from_identity(
         &declaration.selection.selection.identity,
@@ -178,7 +226,7 @@ fn check_claim(
                 alias: form.profile.alias.clone(),
                 span: form.profile.span,
             }));
-            return None;
+            return Ok(None);
         }
     };
 
@@ -191,7 +239,12 @@ fn check_claim(
         ),
     };
 
-    let over = identifier(&form.over.name.name, form.over.name.span, stops);
+    let over = identifier(
+        &form.over.name.name,
+        form.over.name.span,
+        meter.exact,
+        stops,
+    );
 
     let variables: BTreeMap<String, VariableIndex> = model
         .variables
@@ -238,7 +291,12 @@ fn check_claim(
                 };
                 typed(guard, Kind::Boolean, &env, meter, stops)
             });
-            let parameter = identifier(&parameter.name.name, parameter.name.span, stops);
+            let parameter = identifier(
+                &parameter.name.name,
+                parameter.name.span,
+                meter.exact,
+                stops,
+            );
             match (same_model, parameter, guard) {
                 (true, Some(parameter), None) => Some(HybridActivation::Each {
                     parameter,
@@ -276,11 +334,17 @@ fn check_claim(
         let position = capture_kinds.len();
         capture_kinds.push((written.name.name.clone(), Kind::Real));
         let resolved = crate::check::type_form::resolve_form(
-            &inputs.scope.for_declaration(&form.name.name),
+            &inputs
+                .scope
+                .for_declaration(&form.name.name, Exact::new(inputs.bounds, inputs.storage)),
             &written.value_type,
         );
         let ty = match resolved {
             Ok(ty) => ty,
+            Err(crate::check::type_form::TypeFormError {
+                fault: crate::check::type_form::TypeFormFault::Stopped(stop),
+                ..
+            }) => return Err(stop),
             Err(error) => {
                 stops.push(cause(HybridCause::CaptureType {
                     fault: error.fault,
@@ -312,7 +376,7 @@ fn check_claim(
             callees: inputs.callees,
         };
         let value = typed(&capture.value, kind, &env, meter, stops);
-        let capture_name = identifier(&written.name.name, written.name.span, stops);
+        let capture_name = identifier(&written.name.name, written.name.span, meter.exact, stops);
         match (value, capture_name) {
             (Some(value), Some(capture_name)) => captures.push(HybridCapture {
                 name: capture_name,
@@ -350,35 +414,42 @@ fn check_claim(
             &env,
             meter,
             stops,
-        ),
+        )?,
         None => None,
     };
 
-    let (clock, activation, over, lowered) = (clock?, activation?, over?, lowered?);
+    let (Some(clock), Some(activation), Some(over), Some(formula)) =
+        (clock, activation, over, lowered)
+    else {
+        return Ok(None);
+    };
     if !captures_ok {
-        return None;
+        return Ok(None);
     }
-    let formula = lowered;
-    let horizon = match hybrid_horizon(&formula, clock, &activation) {
+    let horizon = match hybrid_horizon(&formula, clock, &activation, inputs.bounds, inputs.storage)?
+    {
         Ok(horizon) => horizon,
         Err(HorizonOutOfRange) => {
             stops.push(cause(HybridCause::HorizonOutOfRange {
                 span: declaration.span,
             }));
-            return None;
+            return Ok(None);
         }
     };
-    Some(CheckedHybridClaim {
+    let Some(fairness) = fairness else {
+        return Ok(None);
+    };
+    Ok(Some(CheckedHybridClaim {
         model: model_index,
         profile,
         over,
         clock,
         activation,
         captures,
-        fairness: fairness?,
+        fairness,
         formula,
         horizon,
-    })
+    }))
 }
 
 /// The clock a `clock "..."` string binds: `model-time` or `model-steps`
@@ -487,8 +558,9 @@ struct Reading<'a> {
 /// One bound of a timed interval converted exactly to seconds.
 fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Rational, Stop> {
     let inputs = reading.inputs;
-    let magnitude =
-        exact_value(&quantity.magnitude, inputs.rational_bits).map_err(|fault| match fault {
+    let exact = Exact::new(inputs.bounds, inputs.storage);
+    let magnitude = exact_value(&quantity.magnitude, inputs.rational_bits, exact).map_err(
+        |fault| match fault {
             ExactFault::ZeroDenominator => cause(HybridCause::ZeroDenominator {
                 span: quantity.magnitude.span,
             }),
@@ -497,17 +569,20 @@ fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Ra
                 limit: inputs.rational_bits,
                 actual: u128::from(bits),
             },
-        })?;
-    let time_error = |reason| {
-        cause(HybridCause::TimeQuantity {
+            ExactFault::Stopped(stop) => Stop::Stopped(stop),
+        },
+    )?;
+    let time_error = |reason| match reason {
+        TimeUnitCause::Stopped(stop) => Stop::Stopped(stop),
+        reason => cause(HybridCause::TimeQuantity {
             cause: Box::new(reason),
             span: quantity.unit.span,
-        })
+        }),
     };
     // A hybrid model is a timed subject in unit second.
     let target = inputs
         .units
-        .target(SECOND)
+        .target(SECOND, exact)
         .map_err(time_error)?
         .ok_or_else(|| {
             cause(HybridCause::TypeMismatch {
@@ -516,7 +591,7 @@ fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Ra
         })?;
     inputs
         .units
-        .convert(&magnitude, &quantity.unit.name, &target)
+        .convert(&magnitude, &quantity.unit.name, &target, exact)
         .map_err(time_error)
 }
 
@@ -524,17 +599,38 @@ fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Ra
 /// model is a timed subject in unit second").
 const SECOND: &str = "s";
 
-fn whole(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+/// The kernel value of a completed operation, else its stop.
+fn completed<T>(outcome: Outcome<T>) -> Result<T, KernelStop> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
+/// The whole number `value` as an exact rational under the claim's bounds.
+fn whole(value: u64, bounds: &Bounds, storage: &StorageBudget) -> Result<Rational, KernelStop> {
+    completed(finish_rational_arithmetic(
+        i128::from(value),
+        1,
+        None,
+        bounds,
+        storage,
+    ))
 }
 
 /// An operator's interval, converted to exact bounds and checked against the
-/// claim's clock and profile (FR-447 "Intervals").
+/// claim's clock and profile (FR-447 "Intervals"). The inner error is the
+/// claim's refusal.
+///
+/// # Errors
+///
+/// The kernel stop met while building or ordering a bound.
 fn interval(
     written: Option<&OperatorInterval>,
     operator_span: Span,
     reading: &Reading<'_>,
-) -> Result<Option<HybridInterval>, Stop> {
+) -> Result<Result<Option<HybridInterval>, Stop>, KernelStop> {
+    let (bounds, storage) = (reading.inputs.bounds, reading.inputs.storage);
     let fit = |span| {
         cause(HybridCause::ProfileFit {
             profile: reading.profile,
@@ -544,22 +640,22 @@ fn interval(
     let Some(written) = written else {
         // An operator with no interval is admitted only where the profile
         // admits an unbounded operator.
-        return if reading.profile.is_bounded() {
+        return Ok(if reading.profile.is_bounded() {
             Err(fit(operator_span))
         } else {
             Ok(None)
-        };
+        });
     };
     let (interval, span) = match written {
         OperatorInterval::Steps(steps) => {
             let upper = match steps.upper {
-                fsl_forms::IntervalUpper::Finite(upper) => Some(whole(upper)),
+                fsl_forms::IntervalUpper::Finite(upper) => Some(whole(upper, bounds, storage)?),
                 fsl_forms::IntervalUpper::Open => None,
             };
             (
                 HybridInterval {
                     source: None,
-                    lower: whole(steps.lower),
+                    lower: whole(steps.lower, bounds, storage)?,
                     lower_open: false,
                     upper_open: upper.is_none(),
                     upper,
@@ -569,16 +665,23 @@ fn interval(
         }
         OperatorInterval::Timed(timed) => {
             if reading.clock == HybridClock::ModelSteps {
-                return Err(cause(HybridCause::TypeMismatch { span: timed.span }));
+                return Ok(Err(cause(HybridCause::TypeMismatch { span: timed.span })));
             }
             let upper = match &timed.upper {
-                TimedUpper::Finite(quantity) => Some(quantity_seconds(quantity, reading)?),
+                TimedUpper::Finite(quantity) => match quantity_seconds(quantity, reading) {
+                    Ok(upper) => Some(upper),
+                    Err(stop) => return Ok(Err(stop)),
+                },
                 TimedUpper::Open => None,
+            };
+            let lower = match quantity_seconds(&timed.lower, reading) {
+                Ok(lower) => lower,
+                Err(stop) => return Ok(Err(stop)),
             };
             (
                 HybridInterval {
                     source: None,
-                    lower: quantity_seconds(&timed.lower, reading)?,
+                    lower,
                     lower_open: !timed.lower_closed,
                     upper_open: upper.is_none() || !timed.upper_closed,
                     upper,
@@ -588,10 +691,15 @@ fn interval(
         }
     };
     if let Some(upper) = &interval.upper {
-        let inverted = interval.lower > *upper
-            || (interval.lower == *upper && (interval.lower_open || interval.upper_open));
+        let inverted = completed(order_numbers(
+            OrderingOperator::Greater,
+            OrderedOperands::Rationals(&interval.lower, upper),
+            bounds,
+            storage,
+        ))? || (interval.lower == *upper
+            && (interval.lower_open || interval.upper_open));
         if inverted {
-            return Err(cause(HybridCause::InvalidInterval { span }));
+            return Ok(Err(cause(HybridCause::InvalidInterval { span })));
         }
     }
     let timed_profile = reading.profile == TemporalProfile::Timed;
@@ -603,22 +711,27 @@ fn interval(
         let closed = !interval.lower_open && (interval.upper.is_none() || !interval.upper_open);
         let finite = interval.upper.is_some() || !reading.profile.is_bounded();
         if !(whole_bounds && closed && finite) {
-            return Err(fit(span));
+            return Ok(Err(fit(span)));
         }
     }
-    Ok(Some(interval))
+    Ok(Ok(Some(interval)))
 }
 
 /// The claim's formula.
 type Lowered = HybridFormula;
 
+/// The lowered formula, `None` when it refused (its refusals are in `stops`).
+///
+/// # Errors
+///
+/// The kernel stop met while building an interval.
 fn formula(
     form: &TemporalFormulaForm,
     reading: &Reading<'_>,
     env: &Env<'_>,
     meter: &mut Meter<'_>,
     stops: &mut Vec<Stop>,
-) -> Option<Lowered> {
+) -> Result<Option<Lowered>, KernelStop> {
     let total = form.nodes().len();
     // An operator's operands follow it in the arena, so a descending pass
     // sees every operand before its operator.
@@ -654,7 +767,7 @@ fn formula(
                     operands.push(take(&mut built, *operand));
                 }
                 let interval =
-                    interval(operator.interval.as_ref(), operator.operator_span, reading);
+                    interval(operator.interval.as_ref(), operator.operator_span, reading)?;
                 let interval = match interval {
                     Ok(interval) => Some(interval.map(|mut interval| {
                         interval.source = Some(super::IntervalSource {
@@ -681,15 +794,7 @@ fn formula(
         }
     }
     let root = take(&mut built, form.root());
-    if ok {
-        root
-    } else {
-        None
-    }
-}
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+    Ok(if ok { root } else { None })
 }
 
 fn take(built: &mut [Option<Lowered>], id: TemporalNodeId) -> Option<Lowered> {
@@ -754,55 +859,37 @@ fn combine(
 /// (FR-447 "Horizon"): the reach of the formula, in seconds under
 /// `model-time` and in positions under `model-steps`, and `None` for an
 /// `each` activation or an unbounded formula. FSL's I2 read derives the
-/// horizon of a claim from its formula nodes by this one rule.
+/// horizon of a claim from its formula nodes by this one rule. The formula
+/// walk reserves its frames from `storage`, and its exact arithmetic runs
+/// under `bounds` and `storage`.
+///
+/// The inner error is [`HorizonOutOfRange`]: a `model-steps` reach that is
+/// not a whole number of positions that fits a `u64`.
 ///
 /// # Errors
 ///
-/// [`HorizonOutOfRange`] when a `model-steps` reach is not a whole number
-/// of positions that fits a `u64`.
+/// The kernel stop of a cancellation, a value limit or a storage refusal.
+#[implements("FR-447-AC-13", "FR-940-AC-67")]
 pub fn hybrid_horizon(
     formula: &HybridFormula,
     clock: HybridClock,
     activation: &HybridActivation,
-) -> Result<Option<HybridHorizon>, HorizonOutOfRange> {
-    if matches!(activation, HybridActivation::Each { .. }) {
-        return Ok(None);
-    }
-    let reach = fold(
-        &mut Reach::<std::convert::Infallible> { before: None },
-        formula,
-    )
-    .expect("ordinary reach uses permitting exact arithmetic");
-    finish_horizon(reach, clock)
-}
-
-/// Derive the same horizon through the original package preparation owner.
-/// The formula walk, exact arithmetic and native scratch use that allowance.
-#[implements("FR-447-AC-13", "FR-940-AC-67")]
-pub fn hybrid_horizon_with_funding<E>(
-    formula: &HybridFormula,
-    clock: HybridClock,
-    activation: &HybridActivation,
-    before: &dyn Fn(ValueFundingRequest) -> Result<(), E>,
-    overflow: &dyn Fn() -> E,
-) -> Result<Result<Option<HybridHorizon>, HorizonOutOfRange>, ValueFundingError<E>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Option<HybridHorizon>, HorizonOutOfRange>, KernelStop> {
     if matches!(activation, HybridActivation::Each { .. }) {
         return Ok(Ok(None));
     }
-    let reach = fold_with_funding(
-        &mut Reach {
-            before: Some(before),
-        },
-        formula,
-        before,
-        overflow,
-    )??;
-    if let (HybridClock::ModelSteps, Some(reach)) = (clock, reach.as_ref()) {
-        before(ValueFundingRequest::Work {
-            units: reach.numerator().magnitude_bits().div_ceil(32) + 1,
-        })
-        .map_err(ValueFundingError::Policy)?;
-    }
+    let mut reservation = StorageReservation::new(bounds, storage);
+    let reach = match fold_reserved(&mut Reach { bounds, storage }, formula, &mut reservation) {
+        Ok(reach) => reach?,
+        Err(_) => {
+            return Err(reservation
+                .take_stop()
+                .expect("a refused walk reservation keeps its kernel stop"))
+        }
+    };
+    bounds.poll()?;
     Ok(finish_horizon(reach, clock))
 }
 
@@ -831,23 +918,25 @@ pub struct HorizonOutOfRange;
 /// The reach of `formula` (`None` when unbounded): `r(Holds)` is 0, a future
 /// operator's reach is its interval's upper bound plus its operands', and a
 /// past operator reads only earlier positions.
-struct Reach<'a, E> {
-    before: Option<&'a dyn Fn(ValueFundingRequest) -> Result<(), E>>,
+struct Reach<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
-impl<'f, E> Fold for Reach<'f, E> {
+impl<'f> Fold for Reach<'f> {
     type Node = &'f HybridFormula;
     type Frame = &'f HybridFormula;
     type Out = Option<Rational>;
-    type Err = ValueFundingError<E>;
+    type Err = KernelStop;
 
     fn enter(
         &mut self,
         node: Self::Node,
         kids: &mut Kids<'_, '_, Self::Node>,
     ) -> Result<Entered<Self::Frame, Self::Out>, Self::Err> {
+        self.bounds.poll()?;
         match node {
-            HybridFormula::Holds(_) => return Ok(Entered::Done(Some(zero()))),
+            HybridFormula::Holds(_) => return Ok(Entered::Done(Some(self.zero()?))),
             HybridFormula::Not(operand)
             | HybridFormula::Always(_, operand)
             | HybridFormula::Eventually(_, operand)
@@ -892,55 +981,65 @@ impl<'f, E> Fold for Reach<'f, E> {
     }
 }
 
-impl<E> Reach<'_, E> {
+impl Reach<'_> {
+    fn zero(&self) -> Result<Rational, KernelStop> {
+        whole(0, self.bounds, self.storage)
+    }
+
     fn greater(
         &self,
         left: Option<Rational>,
         right: Option<Rational>,
-    ) -> Result<Option<Rational>, ValueFundingError<E>> {
+    ) -> Result<Option<Rational>, KernelStop> {
         let (Some(left), Some(right)) = (left, right) else {
             return Ok(None);
         };
-        let order = match self.before {
-            Some(mut before) => left.compare_with_funding(&right, &mut before)?,
-            None => left.cmp(&right),
-        };
-        Ok(Some(if order.is_gt() { left } else { right }))
+        let left_greater = completed(order_numbers(
+            OrderingOperator::Greater,
+            OrderedOperands::Rationals(&left, &right),
+            self.bounds,
+            self.storage,
+        ))?;
+        Ok(Some(if left_greater { left } else { right }))
     }
 
     fn future(
         &self,
         interval: &Option<HybridInterval>,
         operand: Option<Rational>,
-    ) -> Result<Option<Rational>, ValueFundingError<E>> {
+    ) -> Result<Option<Rational>, KernelStop> {
         let upper = interval
             .as_ref()
             .and_then(|interval| interval.upper.as_ref());
         let (Some(upper), Some(operand)) = (upper, operand) else {
             return Ok(None);
         };
-        let reach = match self.before {
-            Some(mut before) => upper.add_with_funding(&operand, &mut before)?,
-            None => upper.add(&operand),
-        };
-        Ok(Some(reach))
+        completed(evaluate_rational_arithmetic(
+            RationalArithmetic::Add(upper, &operand),
+            None,
+            self.bounds,
+            self.storage,
+        ))
+        .map(Some)
     }
 
     fn past(
         &self,
         interval: &Option<HybridInterval>,
         operand: Option<Rational>,
-    ) -> Result<Option<Rational>, ValueFundingError<E>> {
+    ) -> Result<Option<Rational>, KernelStop> {
         let Some(operand) = operand else {
             return Ok(None);
         };
-        let reach = match (interval, self.before) {
-            (Some(interval), Some(mut before)) => {
-                operand.sub_with_funding(&interval.lower, &mut before)?
-            }
-            (Some(interval), None) => operand.sub(&interval.lower),
-            (None, _) => operand,
+        let reach = match interval {
+            Some(interval) => completed(evaluate_rational_arithmetic(
+                RationalArithmetic::Subtract(&operand, &interval.lower),
+                None,
+                self.bounds,
+                self.storage,
+            ))?,
+            None => operand,
         };
-        self.greater(Some(zero()), Some(reach))
+        self.greater(Some(self.zero()?), Some(reach))
     }
 }

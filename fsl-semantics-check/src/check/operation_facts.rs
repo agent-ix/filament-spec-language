@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop};
 use ix_trace_rs::implements;
 
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::{AdmittedModel, ModelClause};
 use crate::model::domain_package::{DomainPackageRecord, OperationMemberRecord};
 
@@ -118,25 +119,55 @@ fn declared_operations(
 pub(crate) fn operation_frame_facts(
     models: &[AdmittedModel],
     source: &fsl_foundation::source::provenance::RawSourceRef,
-) -> Option<Vec<OperationFrameFact>> {
-    let rows = declared_operations(models)
-        .map(|(model, operation)| operation_frame(model, operation, source))
-        .collect::<Option<Vec<_>>>()?;
-    (!rows.is_empty()).then_some(rows)
+    exact: Exact<'_>,
+) -> Result<Option<Vec<OperationFrameFact>>, Stop> {
+    let mut rows = Vec::new();
+    for (model, operation) in declared_operations(models) {
+        let Some(row) = operation_frame(model, operation, source, exact)? else {
+            return Ok(None);
+        };
+        rows.push(row);
+    }
+    Ok((!rows.is_empty()).then_some(rows))
+}
+
+/// The node keys of `declarations` in order, or `None` when one has no
+/// model node.
+fn model_nodes(
+    model: &AdmittedModel,
+    declarations: &[filament_checked::key::DeclarationKey],
+    exact: Exact<'_>,
+) -> Result<Option<Vec<NodeKey>>, Stop> {
+    let mut nodes = Vec::with_capacity(declarations.len());
+    for declaration in declarations {
+        let Some(node) = model.model_node_key(declaration, exact)? else {
+            return Ok(None);
+        };
+        nodes.push(node);
+    }
+    Ok(Some(nodes))
 }
 
 fn operation_frame(
     model: &AdmittedModel,
     operation: &OperationMemberRecord,
     source: &fsl_foundation::source::provenance::RawSourceRef,
-) -> Option<OperationFrameFact> {
-    let declaring = model.model_node_key(&operation.owner)?;
-    let name = model.original_member_name(&operation.key)?.to_owned();
+    exact: Exact<'_>,
+) -> Result<Option<OperationFrameFact>, Stop> {
+    let Some(declaring) = model.model_node_key(&operation.owner, exact)? else {
+        return Ok(None);
+    };
+    let Some(name) = model.original_member_name(&operation.key) else {
+        return Ok(None);
+    };
+    let name = name.to_owned();
     let declared_in = if model.source_package().is_some() {
-        let object_name = crate::model::intake::type_identity_segment(
+        let Some(object_name) = crate::model::intake::type_identity_segment(
             &operation.owner.package,
             &operation.owner.node,
-        )?;
+        ) else {
+            return Ok(None);
+        };
         FrameDeclaredIn::SourceDeclaration {
             member: format!("{object_name}::{name}"),
         }
@@ -147,49 +178,68 @@ fn operation_frame(
     };
     let mut writes = Vec::new();
     for member in &operation.effect.modifies {
-        match model.declaration_record(member)? {
-            DomainPackageRecord::Relationship(_) => {
-                writes.push(FrameWrite::Relationship(model.model_node_key(member)?));
+        let write = match model.declaration_record(member) {
+            Some(DomainPackageRecord::Relationship(_)) => model
+                .model_node_key(member, exact)?
+                .map(FrameWrite::Relationship),
+            Some(DomainPackageRecord::FieldMember(field)) => {
+                field_write(model, member, &field.owner, false, exact)?
             }
-            DomainPackageRecord::FieldMember(field) => {
-                let name = model.original_member_name(member)?.to_owned();
-                writes.push(FrameWrite::Field {
-                    owner: model.model_node_key(&field.owner)?,
-                    name,
-                    receiver_only: false,
-                });
-            }
-            _ => return None,
-        }
+            _ => None,
+        };
+        let Some(write) = write else {
+            return Ok(None);
+        };
+        writes.push(write);
     }
     for member in &operation.effect.receiver_modifies {
-        let DomainPackageRecord::FieldMember(field) = model.declaration_record(member)? else {
-            return None;
+        let Some(DomainPackageRecord::FieldMember(field)) = model.declaration_record(member) else {
+            return Ok(None);
         };
-        let name = model.original_member_name(member)?.to_owned();
-        writes.push(FrameWrite::Field {
-            owner: model.model_node_key(&field.owner)?,
-            name,
-            receiver_only: true,
-        });
+        let Some(write) = field_write(model, member, &field.owner, true, exact)? else {
+            return Ok(None);
+        };
+        writes.push(write);
     }
-    let nodes = |declarations: &[filament_checked::key::DeclarationKey]| {
-        declarations
-            .iter()
-            .map(|declaration| model.model_node_key(declaration))
-            .collect::<Option<Vec<_>>>()
+    let (Some(creates), Some(deletes)) = (
+        model_nodes(model, &operation.effect.creates, exact)?,
+        model_nodes(model, &operation.effect.deletes, exact)?,
+    ) else {
+        return Ok(None);
     };
-    Some(OperationFrameFact {
+    Ok(Some(OperationFrameFact {
         document: declaring_document(model, source).to_owned(),
         declaring,
         operation: name,
         writes,
-        creates: nodes(&operation.effect.creates)?,
-        deletes: nodes(&operation.effect.deletes)?,
+        creates,
+        deletes,
         deletes_receiver: operation.effect.deletes_receiver,
         deletes_arguments: operation.effect.deletes_arguments.clone(),
         declared_in,
-    })
+    }))
+}
+
+/// The write of the field `member` of `owner`, or `None` when the field has
+/// no original name or its owner no model node.
+fn field_write(
+    model: &AdmittedModel,
+    member: &filament_checked::key::DeclarationKey,
+    owner: &filament_checked::key::DeclarationKey,
+    receiver_only: bool,
+    exact: Exact<'_>,
+) -> Result<Option<FrameWrite>, Stop> {
+    let Some(name) = model.original_member_name(member) else {
+        return Ok(None);
+    };
+    let name = name.to_owned();
+    Ok(model
+        .model_node_key(owner, exact)?
+        .map(|owner| FrameWrite::Field {
+            owner,
+            name,
+            receiver_only,
+        }))
 }
 
 /// FR-576: the body of every operation FR-496 emits a row for, on the same
@@ -202,7 +252,8 @@ pub(crate) fn operation_body_facts(
     models: &[AdmittedModel],
     model_clauses: &BTreeMap<usize, ModelClause>,
     source: &fsl_foundation::source::provenance::RawSourceRef,
-) -> Option<Vec<CheckedOperationBody>> {
+    exact: Exact<'_>,
+) -> Result<Option<Vec<CheckedOperationBody>>, Stop> {
     let mut body_of: BTreeMap<&filament_checked::key::DeclarationKey, usize> = BTreeMap::new();
     for (&index, clause) in model_clauses {
         if clause.kind == fsl_forms::DeclaredClauseKind::Body {
@@ -211,17 +262,22 @@ pub(crate) fn operation_body_facts(
     }
     let mut rows = Vec::new();
     for (model, operation) in declared_operations(models) {
-        let declaring = model.model_node_key(&operation.owner)?;
+        let Some(declaring) = model.model_node_key(&operation.owner, exact)? else {
+            return Ok(None);
+        };
         let body = body_of.get(&operation.key).copied();
         if body.is_none() && operation.has_body {
-            return None;
+            return Ok(None);
         }
+        let Some(name) = model.original_member_name(&operation.key) else {
+            return Ok(None);
+        };
         rows.push(CheckedOperationBody {
             document: declaring_document(model, source).to_owned(),
             declaring,
-            operation: model.original_member_name(&operation.key)?.to_owned(),
+            operation: name.to_owned(),
             body,
         });
     }
-    (!rows.is_empty()).then_some(rows)
+    Ok((!rows.is_empty()).then_some(rows))
 }

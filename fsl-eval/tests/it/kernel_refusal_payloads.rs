@@ -8,44 +8,28 @@
 use filament_exact::{
     admit_text, convert_ieee_width, divide, evaluate_decimal, evaluate_ieee,
     evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee, ieee_to_exact,
-    modulo, Decimal, DecimalOperation, DecimalType, DivisionMember, DivisionProfile, IeeeOperation,
-    IeeeValue, IeeeWidth, Integer, IntegerArithmetic, IntegerDomain, IntegerInterval, Meter,
-    Outcome, Rational, RationalArithmetic, RationalDomain, Refusal, RoundingMode, ScalarLimits,
+    modulo, DecimalOperation, DecimalType, DivisionMember, DivisionProfile, IeeeOperation,
+    IeeeValue, IeeeWidth, Integer, IntegerArithmetic, IntegerDomain, IntegerInterval, Outcome,
+    Rational, RationalArithmetic, RationalDomain, Refusal, RoundingMode, SemanticStop, Stop,
     TextPayload, TextProfile, TextType,
 };
-use fsl_foundation::diagnostic::kernel_refusal_record;
+use fsl_foundation::diagnostic::{kernel_refusal_record, Spelling};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
-fn meter() -> Meter {
-    Meter::new(UNLIMITED)
-}
+use crate::support::kernel::{self, bounds, storage};
 
 fn int(value: i64) -> Integer {
     Integer::from(value)
 }
 
 fn interval(lower: i64, upper: i64) -> IntegerInterval {
-    IntegerInterval::spanning(int(lower), int(upper))
+    kernel::built(kernel::interval(int(lower), int(upper)))
 }
 
 /// The refusal an outcome carries, or a failed test.
 fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> Refusal {
     match outcome {
-        Outcome::Refused(refusal) => refusal,
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => refusal,
         other => panic!("a refusal, not {other:?}"),
     }
 }
@@ -53,7 +37,9 @@ fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> Refusal {
 /// The record's code, cause and every field of a refusal, read back through
 /// the real record map.
 fn rendered(refusal: &Refusal) -> (String, String, Vec<(String, String)>) {
-    let record = kernel_refusal_record(refusal, None).expect("a record");
+    let record = kernel_refusal_record(refusal, None, &Spelling::new(&bounds(), &storage()))
+        .expect("the record renders")
+        .expect("a refusal record");
     (
         record.code().code().to_owned(),
         record.code().cause().to_owned(),
@@ -85,7 +71,8 @@ fn nan_payload_refusal_keeps_target_and_source_apart() {
         IeeeValue::binary64(0x7ff0_0000_0040_0000),
         IeeeWidth::Binary32,
         RoundingMode::NearestEven,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &refused,
@@ -107,7 +94,8 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
                 IeeeValue::binary64(0x3c30_0000_0000_0000),
             ),
             RoundingMode::Exact,
-            &mut meter(),
+            &bounds(),
+            &storage(),
         )
         .unwrap(),
     );
@@ -124,7 +112,8 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
                 IeeeValue::binary32(0x3380_0000),
             ),
             RoundingMode::Exact,
-            &mut meter(),
+            &bounds(),
+            &storage(),
         )
         .unwrap(),
     );
@@ -139,7 +128,8 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
         IeeeValue::binary64(0x3ff0_0000_0000_0001),
         IeeeWidth::Binary32,
         RoundingMode::Exact,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &narrowed,
@@ -148,10 +138,11 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
         &[("expected", "binary32"), ("flags", "inexact")],
     );
     let from_exact = refusal(exact_to_ieee(
-        &Rational::new(int(1), int(3)).unwrap(),
+        &Rational::from_parts(&int(1), &int(3), &bounds(), &storage()).unwrap(),
         IeeeWidth::Binary64,
         RoundingMode::Exact,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &from_exact,
@@ -164,7 +155,8 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
         IeeeValue::binary64(0x7fef_ffff_ffff_ffff),
         IeeeWidth::Binary32,
         RoundingMode::Exact,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &overflow,
@@ -178,11 +170,13 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
 #[trace("TC-428", "FR-096-AC-8")]
 #[test]
 fn ieee_rational_refusal_names_its_target_domain() {
-    let domain = RationalDomain::new(interval(0, 1), interval(1, 1)).unwrap();
+    let domain =
+        RationalDomain::construct(interval(0, 1), interval(1, 1), &bounds(), &storage()).unwrap();
     let refused = refusal(ieee_to_exact(
         IeeeValue::binary32(0x3f00_0000),
         &domain,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &refused,
@@ -198,7 +192,7 @@ fn ieee_rational_refusal_names_its_target_domain() {
 #[test]
 fn division_refusals_name_the_consumer_domain_and_exposed_member() {
     let domain = IntegerDomain::Bounded(interval(0, 1));
-    let refused = refusal(modulo(&int(7), &int(4), &domain, &mut meter()));
+    let refused = refusal(modulo(&int(7), &int(4), &domain, &bounds(), &storage()));
     assert_record(
         &refused,
         "modulo_out_of_domain",
@@ -216,7 +210,8 @@ fn division_refusals_name_the_consumer_domain_and_exposed_member() {
                 &int(dividend),
                 &int(divisor),
                 &domain,
-                &mut meter(),
+                &bounds(),
+                &storage(),
             ));
             assert_record(
                 &refused,
@@ -236,7 +231,8 @@ fn arithmetic_refusals_name_their_result_domain() {
     let refused = refusal(evaluate_integer_arithmetic(
         IntegerArithmetic::Add(&five, &five),
         Some(&bound),
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &refused,
@@ -244,12 +240,14 @@ fn arithmetic_refusals_name_their_result_domain() {
         "outside-domain",
         &[("expected", "Int[0, 9]")],
     );
-    let half = Rational::new(int(1), int(2)).unwrap();
-    let domain = RationalDomain::new(interval(-3, 9), interval(2, 9)).unwrap();
+    let half = Rational::from_parts(&int(1), &int(2), &bounds(), &storage()).unwrap();
+    let domain =
+        RationalDomain::construct(interval(-3, 9), interval(2, 9), &bounds(), &storage()).unwrap();
     let refused = refusal(evaluate_rational_arithmetic(
         RationalArithmetic::Add(&half, &half),
         Some(&domain),
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &refused,
@@ -264,12 +262,23 @@ fn arithmetic_refusals_name_their_result_domain() {
 #[trace("TC-428", "FR-096-AC-8")]
 #[test]
 fn decimal_refusals_name_the_declared_target() {
-    let target = DecimalType::new(int(-100), int(100), 0, 2, RoundingMode::Exact).unwrap();
-    let three_places = Decimal::new(int(1234), 3);
+    let target = DecimalType::from_bounds(
+        int(-100),
+        int(100),
+        0,
+        2,
+        RoundingMode::Exact,
+        &bounds(),
+        &storage(),
+    )
+    .unwrap()
+    .unwrap();
+    let three_places = kernel::decimal(int(1234), 3);
     let refused = refusal(evaluate_decimal(
         DecimalOperation::Round(&three_places),
         &target,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &refused,
@@ -277,19 +286,24 @@ fn decimal_refusals_name_the_declared_target() {
         "nonzero-discarded-digit",
         &[("expected", "Decimal[-100, 100; 0, 2]")],
     );
-    let third = Rational::new(int(1), int(3)).unwrap();
-    let refused = target.placement(&third).unwrap_err();
+    let third = Rational::from_parts(&int(1), &int(3), &bounds(), &storage()).unwrap();
+    let refused = refusal(Outcome::<()>::Stopped(
+        target
+            .place(&third, &bounds(), &storage())
+            .expect_err("a third does not place exactly"),
+    ));
     assert_record(
         &refused,
         "inexact_decimal",
         "nonzero-discarded-digit",
         &[("expected", "Decimal[-100, 100; 0, 2]")],
     );
-    let large = Decimal::new(int(50_000), 2);
+    let large = kernel::decimal(int(50_000), 2);
     let refused = refusal(evaluate_decimal(
         DecimalOperation::Round(&large),
         &target,
-        &mut meter(),
+        &bounds(),
+        &storage(),
     ));
     assert_record(
         &refused,
@@ -303,9 +317,9 @@ fn decimal_refusals_name_the_declared_target() {
 #[trace("TC-428", "FR-096-AC-8")]
 #[test]
 fn text_refusal_names_the_declared_bounds_and_profile() {
-    let payload = TextPayload::from_utf8(b"hello").unwrap();
+    let payload = kernel::built(TextPayload::construct("hello", None, &bounds(), &storage()));
     let declared = TextType::new(0, 3, TextProfile::Nfc).unwrap();
-    let refused = refusal(admit_text(&payload, &declared, &mut meter()));
+    let refused = refusal(admit_text(&payload, &declared, &bounds(), &storage()));
     assert_record(
         &refused,
         "text_length_out_of_domain",

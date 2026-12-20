@@ -329,7 +329,7 @@ impl fmt::Display for ReplayTarget {
                 ..
             } => write!(f, "state_clause `{}`", name.render_dotted()),
             Self::FrameOperation(operation) => write!(f, "frame_operation `{operation}`"),
-            Self::ModelSubject(target) => write!(f, "model subject `{}`", target.model_root()),
+            Self::ModelSubject(target) => write!(f, "model subject `{:?}`", target.model_root()),
         }
     }
 }
@@ -430,7 +430,6 @@ impl ReplayTargetMembers {
             _ => Err(TargetSelectionRefusal::Conflicting { members }),
         }
     }
-
 }
 
 /// Internal operations on [`ReplayTargetMembers`] used by higher replay layers.

@@ -12,25 +12,18 @@ use serde::{Serialize, Serializer};
 use crate::model_check::counterexample::{RefinementFailure, StepRejection};
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
 use crate::proof_result::refinement_values::Undetermined;
-use crate::result::terminal_data::ModelCheckLimit;
 
-/// The limit an incomplete evaluation ran out of.
+/// The value limit an incomplete evaluation ran out of.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IncompleteLimit {
-    /// The evaluation meter's work units.
-    EvaluationMeter,
-    /// Another counter of the evaluation's scalar limits.
+    /// A dimension of the evaluation's value limits.
     Counter(LimitKind),
 }
 
 impl IncompleteLimit {
-    /// The limit's FR-126 spelling; another counter keeps its member name.
+    /// The limit's FR-126 spelling: the dimension keeps its member name.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::EvaluationMeter => ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            }
-            .as_str(),
             Self::Counter(kind) => kind.as_str(),
         }
     }

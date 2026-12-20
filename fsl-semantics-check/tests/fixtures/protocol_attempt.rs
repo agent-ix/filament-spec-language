@@ -123,7 +123,12 @@ pub(super) fn m_actor_model() -> SelectedModel {
         ],
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the M::Actor fixture normalizes");
     };

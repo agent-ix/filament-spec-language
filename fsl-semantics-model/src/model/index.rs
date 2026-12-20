@@ -57,7 +57,7 @@ use crate::model::domain_package::{
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, ValueType};
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget, ValueType};
 use filament_walk::drop_owned;
 use fsl_foundation::diagnostic::Code;
 
@@ -423,8 +423,10 @@ impl ModelIndex {
         &self,
         value_type: &ValueTypeRef,
         slot: &super::spelling::MemberSlot,
-    ) -> String {
-        super::spelling::fsl_spelling(value_type, &self.source_spellings, Some(slot))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
+        super::spelling::fsl_spelling(value_type, &self.source_spellings, Some(slot), bounds, storage)
     }
 
     /// Actual qualify/inherit fact count for an object type; non-object
@@ -1550,20 +1552,16 @@ mod tests {
     #[trace("FR-088-AC-13", "TC-2360")]
     #[test]
     fn diagnostic_spellings_do_not_change_index_equality_or_conformance() {
-        let point = filament_exact::NodeKey::new(
-            "test/spellings",
-            vec![filament_exact::PathSegment::Text("Point".to_owned())],
-            0,
-        )
-        .expect("nominal key");
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let point = fsl_semantics_value::test_context::simple_key("test/spellings", "Point");
         let mut first = crate::model::spelling::SourceSpellings::default();
         first.name_node(point.clone(), "Point".to_owned());
         let mut second = first.clone();
         second.name_node(point.clone(), "Spot".to_owned());
         let first = ModelIndex::build(package(&[])).with_source_spellings(Arc::new(first));
         let second = ModelIndex::build(package(&[])).with_source_spellings(Arc::new(second));
-        let value = ValueTypeRef::Resolved(Box::new(ValueType::Composite(point)));
-        let other = ValueTypeRef::Resolved(Box::new(ValueType::Integer));
+        let value = resolved(ValueType::Composite(point));
+        let other = resolved(ValueType::Integer);
         assert_eq!(first, second);
         assert_eq!(first.package(), second.package());
         for target in [&value, &other] {
@@ -1573,11 +1571,25 @@ mod tests {
             );
         }
         assert_eq!(
-            crate::model::spelling::fsl_spelling(&value, first.source_spellings(), None),
+            crate::model::spelling::fsl_spelling(
+                &value,
+                first.source_spellings(),
+                None,
+                &bounds,
+                &storage
+            )
+            .expect("a bounded spelling"),
             "Point"
         );
         assert_eq!(
-            crate::model::spelling::fsl_spelling(&value, second.source_spellings(), None),
+            crate::model::spelling::fsl_spelling(
+                &value,
+                second.source_spellings(),
+                None,
+                &bounds,
+                &storage
+            )
+            .expect("a bounded spelling"),
             "Spot"
         );
     }
@@ -1588,35 +1600,44 @@ mod tests {
         use filament_exact::{
             CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval,
         };
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
         let index = ModelIndex::build(package(&[]));
-        let int = |lower, upper| {
+        let int = |lower: i64, upper: i64| {
             ValueType::Int(
-                IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("interval"),
+                IntegerInterval::construct(
+                    Integer::from(lower),
+                    Integer::from(upper),
+                    &bounds,
+                    &storage,
+                )
+                .expect("interval"),
             )
         };
         let collection = |kind, element, lower, upper| {
-            ValueType::collection(CollectionType::new(
-                kind,
-                element,
-                Some(CardinalityBound::new(lower, upper).expect("bound")),
-            ))
+            ValueType::collection(
+                CollectionType::new(
+                    kind,
+                    element,
+                    Some(CardinalityBound::new(lower, upper).expect("bound")),
+                ),
+                &bounds,
+                &storage,
+            )
+            .expect("a collection type")
         };
+        let option = |payload| ValueType::option(payload, &bounds, &storage).expect("an option type");
         let conforms = |source, target| {
             index
-                .value_conformance_walk(
-                    &ValueTypeRef::Resolved(Box::new(source)),
-                    &ValueTypeRef::Resolved(Box::new(target)),
-                    10,
-                )
+                .value_conformance_walk(&resolved(source), &resolved(target), 10)
                 .expect("bounded walk")
         };
         assert!(conforms(
-            ValueType::option(int(1_i64, 3_i64)),
-            ValueType::option(int(0_i64, 9_i64))
+            option(int(1_i64, 3_i64)),
+            option(int(0_i64, 9_i64))
         ));
         assert!(!conforms(
-            ValueType::option(int(0_i64, 9_i64)),
-            ValueType::option(int(1_i64, 3_i64))
+            option(int(0_i64, 9_i64)),
+            option(int(1_i64, 3_i64))
         ));
         assert!(conforms(
             collection(CollectionKind::Set, int(1_i64, 3_i64), 1, 2),
@@ -1632,17 +1653,18 @@ mod tests {
         ));
         assert!(!conforms(
             ValueType::Integer,
-            ValueType::option(ValueType::Integer)
+            option(ValueType::Integer)
         ));
         for (a, b) in [
             (
-                ValueTypeRef::Resolved(Box::new(ValueType::Integer)),
+                resolved(ValueType::Integer),
                 ValueTypeRef::Native(NativeValueType::Integer),
             ),
             (
-                ValueTypeRef::Resolved(Box::new(ValueType::Reference(
-                    crate::model::key::effective_id_of(None, &key("T")),
-                ))),
+                resolved(ValueType::Reference(
+                    crate::model::key::effective_id_of(None, &key("T"), &bounds, &storage)
+                        .expect("an effective identity"),
+                )),
                 ValueTypeRef::Package(key("T")),
             ),
         ] {
@@ -1653,6 +1675,15 @@ mod tests {
                 .value_conformance_walk(&b, &a, 10)
                 .expect("reverse mixed pair"));
         }
+    }
+
+    /// `value_type` as a resolved member type, retained under a test budget.
+    fn resolved(value_type: ValueType) -> ValueTypeRef {
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        ValueTypeRef::Resolved(
+            filament_exact::StorageBox::admitted(value_type, &bounds, &storage)
+                .expect("a retained test type"),
+        )
     }
 
     fn key(node: &str) -> DeclarationKey {
@@ -1789,8 +1820,15 @@ mod tests {
         assert_eq!(uuid, ValueTypeRef::Native(NativeValueType::Uuid));
         assert_eq!(string, ValueTypeRef::Native(NativeValueType::String));
         assert_ne!(uuid, string);
-        assert_eq!(uuid.to_string(), "ix://filament/native/UUID");
-        assert_eq!(string.to_string(), "ix://filament/native/String");
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        assert_eq!(
+            uuid.identity(&bounds, &storage).expect("a native identity"),
+            "ix://filament/native/UUID"
+        );
+        assert_eq!(
+            string.identity(&bounds, &storage).expect("a native identity"),
+            "ix://filament/native/String"
+        );
 
         let package = DomainPackage::new(DomainPackageRef::fixture("native-leaves"), Vec::new());
         let index = ModelIndex::build(package);
@@ -1883,7 +1921,9 @@ mod tests {
     }
 
     fn identity(node: &str) -> EffectiveId {
-        crate::model::key::effective_id_of(None, &key(node))
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        crate::model::key::effective_id_of(None, &key(node), &bounds, &storage)
+            .expect("an effective identity")
     }
 
     /// FR-356-AC-11: `object_key` finds the key the recursive body found,

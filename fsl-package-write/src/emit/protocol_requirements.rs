@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The authored protocol requirement bindings kept by the checker.
 
-use super::use_locations::{heap_order, reserve_slot, UseProducerBudget};
+use super::use_locations::{heap_order, reserve_slot};
 use super::{checked_occurrence, EmitRefusal, SourceCheckedGraph, UseEmissionBudget};
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, NativeJoinChargeKind, ProtocolRequirementOccurrenceRow,
+    CheckedNodeId, CheckedPackageV2, ProtocolRequirementOccurrenceRow,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -27,7 +27,7 @@ pub(super) fn rows(
             continue;
         }
         let locus = SourceUseLocus::OutputRow(rows.len());
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let key = checked
             .protocol_node_keys(protocol.name())
             .and_then(|keys| keys.clause())
@@ -48,7 +48,7 @@ pub(super) fn rows(
         let owner = checked_occurrence(origin).ok_or_else(broken)?;
         for (index, requirement) in protocol.requirements().iter().enumerate() {
             let locus = SourceUseLocus::OutputRow(rows.len());
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let position = requirement.temporal();
             let temporal = checked
                 .temporal_clauses()
@@ -57,8 +57,6 @@ pub(super) fn rows(
             let required_temporal = emitted.get(temporal.identity()).ok_or_else(broken)?;
             let authored = facts.requirement_position(index).ok_or_else(broken)?;
             reserve_slot(&mut rows, budget, locus)?;
-            budget.node_copy(protocol_id, locus)?;
-            budget.node_copy(required_temporal, locus)?;
             rows.push(ProtocolRequirementOccurrenceRow {
                 protocol: protocol_id.clone(),
                 protocol_occurrence: owner.clone(),
@@ -85,13 +83,11 @@ pub(super) fn carried_rows(
     let mut rows = Vec::new();
     for index in 0..bindings.len() {
         let locus = SourceUseLocus::OutputRow(index);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let binding = bindings
             .next()
             .expect("the admitted iterator has exact size");
         reserve_slot(&mut rows, budget, locus)?;
-        budget.node_copy(&binding.row.protocol, locus)?;
-        budget.node_copy(&binding.row.required_temporal, locus)?;
         rows.push(binding.row.clone());
     }
     Ok(Some(rows))
@@ -123,7 +119,6 @@ pub(super) fn rekey(
         for id in [&mut row.protocol, &mut row.required_temporal] {
             for (old, new) in changes {
                 if compare(id, old, budget, locus)?.is_eq() {
-                    budget.node_copy(new, locus)?;
                     *id = new.clone();
                 }
             }
@@ -138,17 +133,15 @@ fn compare(
     budget: &mut UseEmissionBudget,
     locus: SourceUseLocus,
 ) -> Result<std::cmp::Ordering, EmitRefusal> {
-    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-    budget
-        .traversal(|native| compare_node_ids_native(left, right, native))
-        .map_err(|error| match error {
-            NativeWireGraphError::Funding(stop) => budget.traversal_refusal(stop, locus),
-            NativeWireGraphError::NativeAllocation { requested, .. } => {
-                EmitRefusal::UseLocationAllocation {
-                    requested: requested as u128,
-                    locus,
-                }
+    budget.visit(1, locus)?;
+    compare_node_ids_native(left, right, budget).map_err(|error| match error {
+        NativeWireGraphError::Funding(refusal) => refusal,
+        NativeWireGraphError::NativeAllocation { requested, .. } => {
+            EmitRefusal::UseLocationAllocation {
+                requested: requested as u128,
+                locus,
             }
-            _ => EmitRefusal::SourceMapInvariant,
-        })
+        }
+        _ => EmitRefusal::SourceMapInvariant,
+    })
 }

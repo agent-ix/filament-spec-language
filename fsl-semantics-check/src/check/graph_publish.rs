@@ -54,33 +54,41 @@ impl SourceCheckedGraph {
     /// occurrences, semantic-graph projection and claim populations this
     /// record now holds. The identity token and everything else are shared.
     #[implements("FR-400-AC-75", "FR-306-AC-6")]
-    pub(super) fn bind_step_relations(&mut self, step_relations: Vec<CheckedModelRelation>) {
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of reading the occurrences under `exact`.
+    pub(super) fn bind_step_relations(
+        &mut self,
+        step_relations: Vec<CheckedModelRelation>,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<(), filament_exact::Stop> {
         let occurrences = construct::occurrence_map(
             self.occurrences
-                .iter()
+                .iter(exact)?
                 .map(|(node, origin, location)| {
                     (OccurrenceKey::new(node, origin), location.clone())
                 })
                 .collect(),
         );
-        let claim_populations: ClaimPopulations = self
-            .requirements
-            .keys()
-            .filter_map(|claim| {
-                let elements = self.item_elements(claim)?.map(|elements| {
-                    elements
-                        .into_iter()
-                        .filter_map(|element| match element {
-                            AbstractionKey::Population(key) => Some(key),
-                            AbstractionKey::Object(_)
-                            | AbstractionKey::Relationship(_)
-                            | AbstractionKey::Frame(_) => None,
-                        })
-                        .collect()
-                });
-                Some((claim.clone(), elements))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let mut claim_populations: ClaimPopulations = BTreeMap::new();
+        for claim in self.requirements.keys() {
+            let Some(elements) = self.item_elements(claim, exact.bounds(), exact.storage())? else {
+                continue;
+            };
+            let populations = elements.map(|elements| {
+                elements
+                    .into_iter()
+                    .filter_map(|element| match element {
+                        AbstractionKey::Population(key) => Some(key),
+                        AbstractionKey::Object(_)
+                        | AbstractionKey::Relationship(_)
+                        | AbstractionKey::Frame(_) => None,
+                    })
+                    .collect()
+            });
+            claim_populations.insert(claim.clone(), populations);
+        }
         self.checked = Arc::new(construct::rebind_step_relations(
             &self.checked,
             construct::StepBindingParts {
@@ -90,5 +98,6 @@ impl SourceCheckedGraph {
                 claim_populations,
             },
         ));
+        Ok(())
     }
 }

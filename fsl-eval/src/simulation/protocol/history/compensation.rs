@@ -30,11 +30,8 @@ impl Dispatches {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         if let Some(previous) = &mut self.0 {
-            driver::work(owner, previous.reads.len().saturating_add(call.reads.len()))?;
-            driver::work(
-                owner,
-                previous.enabling.len().saturating_add(call.enabling.len()),
-            )?;
+            driver::work(owner)?;
+            driver::work(owner)?;
             previous.reads.append(&mut call.reads);
             previous.enabling.append(&mut call.enabling);
         } else {
@@ -188,7 +185,7 @@ pub(super) fn extend(
             )?;
         }
     }
-    driver::work(native.owner, lifecycle.committed.len().saturating_add(1))?;
+    driver::work(native.owner)?;
     if compensating.count >= template.attempts || lifecycle.template_closed(template) {
         return Ok(alternatives);
     }
@@ -300,7 +297,9 @@ pub(super) fn extend(
     let reader = dispatches.reader(native.owner)?;
     for (kind, outcome, effect) in outcomes(reader.as_ref(), &successes) {
         for record in &admitted {
-            candidates.charge().map_err(Stop::Expansion)?;
+            candidates
+                .charge(&mut super::admission::diagnostic_context(native.owner))
+                .map_err(Stop::Expansion)?;
             let mut next = configuration.copy(native.owner)?;
             admit_attempt(&mut next, thread, template, native)?;
             admit_lookups(&next, thread, native)?;
@@ -314,7 +313,7 @@ pub(super) fn extend(
                     outcome,
                 );
             next.threads[thread.0].control.retry_compensation(index);
-            native.observe_summary(&mut next, thread, effect, producers)?;
+            native.observe_summary(&mut next, thread, effect)?;
             trace(
                 native,
                 &mut next,
@@ -382,7 +381,7 @@ fn admit_lookups(
         .registration;
     // Native lookup uses the actual FORWARD thread in the registration key.
     for candidate in lifecycle.registrations.keys() {
-        driver::work(native.owner, 2)?;
+        driver::work(native.owner)?;
         super::lifecycle::path_comparison(&candidate.thread, &key.thread, native.owner)?;
     }
     Ok(())
@@ -443,7 +442,9 @@ fn finish(
     candidates: &mut CandidateCount,
 ) -> Result<(), driver::Stop> {
     let (status, kind, record) = outcome;
-    candidates.charge().map_err(Stop::Expansion)?;
+    candidates
+        .charge(&mut super::admission::diagnostic_context(native.owner))
+        .map_err(Stop::Expansion)?;
     let mut next = configuration.copy(native.owner)?;
     admit_lookups(&next, thread, native)?;
     trace(native, &mut next, thread, record, kind, None)?;
@@ -578,7 +579,13 @@ protocol Undoable using p over (c: M::Cell) on origin {
             .protocol("Undoable")
             .expect("checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("native capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("native program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("native program");
         let [template] = program.templates.as_slice() else {
             panic!("authored template");
         };
@@ -629,14 +636,20 @@ protocol Undoable using p over (c: M::Cell) on origin {
             .protocol("Undoable")
             .expect("checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("native capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("native program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("native program");
         let [template] = program.templates.as_slice() else {
             panic!("authored template");
         };
         assert!(template.keeps_attempt);
         assert_eq!(template.attempts, 2);
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, model.meter_limits(), &request);
+        let owner = DiagnosticBudget::new(1_000_000, super::super::source_tests::LIMITS, &request);
         let mut producers = Producers::new(&owner);
         let first = producers
             .promote(
@@ -754,10 +767,16 @@ protocol Undoable using p over (c: M::Cell) on origin {
             .protocol("Undoable")
             .expect("actual checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("actual native program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("actual native program");
         let template = program.templates.first().expect("authored native template");
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(10_000_000, model.meter_limits(), &request);
+        let owner = DiagnosticBudget::new(10_000_000, super::super::source_tests::LIMITS, &request);
         let mut producers = Producers::new(&owner);
         let first = producers
             .promote(
@@ -780,7 +799,7 @@ protocol Undoable using p over (c: M::Cell) on origin {
         for record in [first, second] {
             let ordinal =
                 crate::simulation::protocol::roles::free_instance_ordinal_using(|candidate| {
-                    driver::work(&owner, instances.len().saturating_add(1))?;
+                    driver::work(&owner)?;
                     Ok::<_, driver::Stop>(instances.contains_key(&candidate))
                 })
                 .unwrap_or_else(|_| panic!("original native least-free instance ordinal"));

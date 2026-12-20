@@ -14,13 +14,21 @@
 //! time-divergent continuation, which a fresh exploration of its forward
 //! closure finds ([`crate::certificate::timed_explore`]); a time-lock counterexample
 //! settles by TD-1's two arms.
+//!
+//! Rational arithmetic, ordering and copies run under the route's bounds
+//! through [`crate::certificate::exact_ops`]; a kernel stop the timed port
+//! meets is carried, never read as a step the subject cannot decide.
+
+use core::cmp::Ordering;
 
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational, RationalArithmetic, Stop};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    GuardedStep, ModelSystem, TimedBehaviour, TimedState, TimedSystem,
+    GuardedStep, ModelKeyError, ModelSystem, MoveRefusal, TimedBehaviour, TimedState, TimedStop,
+    TimedSystem,
 };
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::{
@@ -30,18 +38,19 @@ use ix_trace_rs::implements;
 
 use super::{
     check_formula, disagreement, disagrees, fault, hints_of, no_value, position_of, refused,
-    replayed_letters, state_key_of, undefined, undefined_letter, DelayBar, FormulaReplay,
-    HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceObservation, ModelTraceValue,
-    Position, StrongFairnessHint, UndefinedLetter,
+    replayed_letters, state_key_of, stop_refusal, undefined, undefined_letter, DelayBar,
+    FormulaReplay, HintState, ItemReads, LetterRead, ModelTraceObservation, ModelTraceRefusal,
+    ModelTraceValue, Position, StrongFairnessHint, UndefinedLetter,
 };
+use crate::certificate::exact_ops as ops;
 use crate::certificate::subject::TimedReplay;
+use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::timed::model_constants;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// The timed subject of the recompiled system under the timed model of
 /// `model`, the alias the subject names, bounded by `max_clocks`.
@@ -54,8 +63,9 @@ pub(super) fn timed_subject<'s, 'a>(
     system: &'s ModelSystem<'a>,
     model: &str,
     max_clocks: std::num::NonZeroU64,
+    ctx: &EvalContext<'_>,
 ) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
-    TimedSystem::with_max_clocks(system, model, max_clocks)
+    TimedSystem::with_max_clocks(system, model, max_clocks, ctx)
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
 }
 
@@ -66,8 +76,9 @@ pub(super) fn timed_subject_in_package<'s, 'a>(
     model: &str,
     package: &str,
     max_clocks: std::num::NonZeroU64,
+    ctx: &EvalContext<'_>,
 ) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
-    TimedSystem::in_package_with_max_clocks(system, model, package, max_clocks)
+    TimedSystem::in_package_with_max_clocks(system, model, package, max_clocks, ctx)
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
 }
 
@@ -76,7 +87,7 @@ pub(super) fn settle_package_time_lock(
     package: &str,
     reading: &TimedReplay,
     payload: &TemporalCounterexample,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
     let input = system.input();
     if input.timed_model_in(&reading.model, package).is_none()
@@ -86,13 +97,8 @@ pub(super) fn settle_package_time_lock(
             crate::request::ReplayRequestRefusal::AdmissionMismatch,
         ));
     }
-    settle(
-        &timed_subject_in_package(system, &reading.model, package, reading.max_clocks)?,
-        payload,
-        None,
-        &reading.exploration,
-        cancel,
-    )
+    let timed = timed_subject_in_package(system, &reading.model, package, reading.max_clocks, ctx)?;
+    settle(&timed, payload, None, &reading.exploration, ctx)
 }
 
 /// One replayed timed position: the timed state, its time stamp, its
@@ -107,8 +113,50 @@ struct TimedPosition {
     step: Option<GuardedStep>,
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// Exact zero under the route's bounds.
+fn zero(ctx: &EvalContext<'_>) -> Result<Rational, ReplayRefusal> {
+    ops::whole(&Integer::zero(), ctx).map_err(|stop| stop_refusal(ctx, stop))
+}
+
+/// Admit `extra` more entries of `values` against the route's storage.
+fn grow<T>(values: &mut Vec<T>, extra: usize, ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
+    ops::growth(values, extra, ctx).map_err(|stop| stop_refusal(ctx, stop))
+}
+
+/// The kernel stop a timed stop carries, other than a semantic one: the
+/// replay carries it; any other timed stop is a step the subject cannot
+/// decide.
+fn carried(stop: TimedStop) -> Option<Stop> {
+    let stop = match stop {
+        TimedStop::PredicateStopped(stop) => stop,
+        TimedStop::Expansion(stop) => *stop.kernel?,
+        _ => return None,
+    };
+    (!matches!(stop, Stop::Semantic(_))).then_some(stop)
+}
+
+/// `result`'s value, `None` where the subject cannot decide it, or the
+/// carried kernel stop.
+fn decided<T>(
+    result: Result<T, TimedStop>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<T>, ReplayRefusal> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(stop) => match carried(stop) {
+            Some(stop) => Err(stop_refusal(ctx, stop)),
+            None => Ok(None),
+        },
+    }
+}
+
+/// The replay's refusal of a temporal evaluation that stopped on the
+/// route, if it did.
+fn temporal_stop(refusal: &TemporalRefusal) -> Option<ReplayRefusal> {
+    match refusal {
+        TemporalRefusal::Stopped(record) => Some(ReplayRefusal::Stopped(record.clone())),
+        _ => None,
+    }
 }
 
 /// FR-237: settle `payload` over the timed subject `timed`; `exploration`
@@ -121,9 +169,9 @@ pub(super) fn settle(
     payload: &TemporalCounterexample,
     formula: Option<FormulaReplay<'_>>,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
-    super::poll_cancel(cancel)?;
+    super::poll_cancel(ctx)?;
     // FSpec FR-364 "Closure stutter": a timed subject has no closure alphabet.
     super::refuse_closure_alphabet(payload)?;
     // FR-236: `final_delay` belongs to a time-lock alone, and a time-lock is
@@ -140,26 +188,28 @@ pub(super) fn settle(
             timed.system(),
             formula.clause,
             payload.over_binding.as_ref(),
+            ctx,
         )?;
     }
-    let Some(replayed) = replay_prefix(timed, payload)? else {
+    let Some(replayed) = replay_prefix(timed, payload, ctx)? else {
         return Ok((no_value(), Vec::new()));
     };
     let system = timed.system();
-    let mut positions = Vec::with_capacity(replayed.len());
+    let mut positions = Vec::new();
+    grow(&mut positions, replayed.len(), ctx)?;
     for position in &replayed {
         let state = position.state.discrete().clone();
-        let state_key = state_key_of(system, &state)?;
+        let state_key = state_key_of(system, &state, ctx)?;
         positions.push(Position { state, state_key });
     }
     let mut behaviour = None;
     if let Some(lasso) = payload.lasso.as_ref() {
-        close_loop(timed, &replayed, &positions, lasso.clone())?;
-        let Some(built) = behaviour_of(timed, &replayed) else {
+        close_loop(timed, &replayed, &positions, lasso, ctx)?;
+        let Some(built) = behaviour_of(timed, &replayed, ctx)? else {
             return Ok((no_value(), Vec::new()));
         };
         if let Some(formula) = &formula {
-            match unfair(timed, &built, lasso.clone(), formula.clause.fairness())? {
+            match unfair(timed, &built, lasso, formula.clause.fairness(), ctx)? {
                 Fairness::Fair => {}
                 Fairness::Unfair(constraint) => {
                     return Err(ReplayRefusal::UnfairLasso { constraint })
@@ -167,27 +217,31 @@ pub(super) fn settle(
                 Fairness::NoValue => return Ok((no_value(), Vec::new())),
             }
         }
-        behaviour = Some((built, lasso.clone()));
+        behaviour = Some((built, lasso));
     }
     let last = replayed.last().ok_or_else(|| fault("a-position-exists"))?;
     let settlement = match (&payload.kind, formula) {
         (CounterexampleKind::Race(_), _) => return Err(refused(ModelTraceRefusal::RaceOverModel)),
-        (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration, cancel)?,
-        (CounterexampleKind::Deadlock, _) => match timed.deadlocked(&last.state) {
-            Ok(true) => ModelTraceObservation::Reproduced {
-                value: ModelTraceValue::Truth(false),
-                trace_position: payload.trace_position(),
-            },
-            Ok(false) => disagrees(Category::Success),
-            Err(_) => no_value(),
-        },
+        (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration, ctx)?,
+        (CounterexampleKind::Deadlock, _) => {
+            match decided(timed.deadlocked(&last.state, ctx), ctx)? {
+                Some(true) => ModelTraceObservation::Reproduced {
+                    value: ModelTraceValue::Truth(false),
+                    trace_position: payload.trace_position(),
+                },
+                Some(false) => disagrees(Category::Success),
+                None => no_value(),
+            }
+        }
         (CounterexampleKind::UndefinedEvaluation(claimed), formula) => {
             let reads = match &formula {
                 Some(formula) => {
                     let read = if formula.clause.profile() == TemporalProfile::Timed {
-                        timed_undefined_letter(system, payload, &positions, &replayed, formula)?
+                        timed_undefined_letter(
+                            system, payload, &positions, &replayed, formula, ctx,
+                        )?
                     } else {
-                        undefined_letter(system, payload, &positions, formula)?
+                        undefined_letter(system, payload, &positions, formula, ctx)?
                     };
                     match read {
                         LetterRead::NoValue => return Ok((no_value(), Vec::new())),
@@ -197,15 +251,15 @@ pub(super) fn settle(
                 }
                 None => ItemReads::Deadlock,
             };
-            timed_undefined(timed, payload, &positions, &replayed, claimed, &reads)?
+            timed_undefined(timed, payload, &positions, &replayed, claimed, &reads, ctx)?
         }
         (CounterexampleKind::Formula, Some(formula)) => {
             if formula.clause.profile() == TemporalProfile::Timed {
-                timed_formula(timed, payload, &positions, &replayed, &formula)?
+                timed_formula(timed, payload, &positions, &replayed, &formula, ctx)?
             } else {
                 // Fairness over time is checked above; the clause reads no
                 // time, so it is evaluated over the positions.
-                check_formula(system, payload, &positions, &formula, |_| {
+                check_formula(system, payload, &positions, &formula, ctx, |_, _| {
                     Ok(Ok(Vec::new()))
                 })?
                 .0
@@ -229,7 +283,7 @@ pub(super) fn settle(
         // FR-237 "Admitted endpoint": the violation counts only where time
         // can diverge after it (ADR-026 TD-1, TV-1).
         return Ok((
-            admitted(timed, &last.state, exploration, settlement, cancel)?,
+            admitted(timed, &last.state, exploration, settlement, ctx)?,
             Vec::new(),
         ));
     }
@@ -240,33 +294,81 @@ pub(super) fn settle(
             CounterexampleKind::Formula,
             ModelTraceObservation::Reproduced { .. },
             Some((behaviour, lasso)),
-        ) => timed_hints(timed, &behaviour, lasso).unwrap_or_default(),
+        ) => timed_hints(timed, &behaviour, lasso, ctx)?.unwrap_or_default(),
         _ => Vec::new(),
     };
     Ok((settlement, hints))
 }
 
+/// `stamp` less `earlier` and the tick `operation` takes, if it takes one.
+fn step_delay(
+    timed: &TimedSystem<'_, '_>,
+    stamp: &Rational,
+    earlier: &Rational,
+    operation: &str,
+    ctx: &EvalContext<'_>,
+) -> Result<Rational, Stop> {
+    let elapsed = ops::rational(RationalArithmetic::Subtract(stamp, earlier), ctx)?;
+    match timed.tick_of(operation) {
+        Some(tick) => ops::rational(RationalArithmetic::Subtract(&elapsed, tick), ctx),
+        None => Ok(elapsed),
+    }
+}
+
 /// The replayed positions as a timed behaviour, each step the recorded one;
 /// `None` when the subject cannot decide a step.
-fn behaviour_of(timed: &TimedSystem<'_, '_>, replayed: &[TimedPosition]) -> Option<TimedBehaviour> {
-    let mut behaviour = TimedBehaviour::new(replayed.first()?.state.clone());
+fn behaviour_of(
+    timed: &TimedSystem<'_, '_>,
+    replayed: &[TimedPosition],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<TimedBehaviour>, ReplayRefusal> {
+    let Some(first) = replayed.first() else {
+        return Ok(None);
+    };
+    let mut behaviour =
+        TimedBehaviour::new(first.state.clone(), ctx).map_err(|stop| stop_refusal(ctx, stop))?;
+    // The behaviour borrows the route's context while it advances; the
+    // recorded keys are compared under the probe, and a stop it meets is
+    // kept and carried after the step.
+    let probe = super::product_probe(ctx);
     for pair in replayed.windows(2) {
         let (before, after) = (&pair[0], &pair[1]);
-        let step = after.step.as_ref()?;
-        let delay = after
-            .stamp
-            .sub(&before.stamp)
-            .sub(&timed.tick_of(step.operation()));
-        behaviour
-            .advance_where(timed, &delay, |candidate, state| {
+        let Some(step) = after.step.as_ref() else {
+            return Ok(None);
+        };
+        let delay = step_delay(timed, &after.stamp, &before.stamp, step.operation(), ctx)
+            .map_err(|stop| stop_refusal(ctx, stop))?;
+        let stopped = core::cell::RefCell::new(None);
+        let moved = behaviour.advance_where(
+            timed,
+            &delay,
+            |candidate, state| {
                 candidate.transition() == step.transition()
-                    && timed
-                        .state_key(state)
-                        .is_ok_and(|state_key| state_key == after.state_key)
-            })
-            .ok()?;
+                    && match timed.state_key(state, &probe) {
+                        Ok(state_key) => state_key == after.state_key,
+                        Err(ModelKeyError::Stopped(stop)) => {
+                            stopped.borrow_mut().get_or_insert(stop);
+                            false
+                        }
+                        Err(_) => false,
+                    }
+            },
+            ctx,
+        );
+        if let Some(stop) = stopped.into_inner() {
+            return Err(stop_refusal(ctx, stop));
+        }
+        match moved {
+            Ok(()) => {}
+            Err(MoveRefusal::Stopped(stop)) => match carried(stop) {
+                Some(stop) => return Err(stop_refusal(ctx, stop)),
+                None => return Ok(None),
+            },
+            Err(MoveRefusal::TraceStopped(record)) => return Err(ReplayRefusal::Stopped(record)),
+            Err(_) => return Ok(None),
+        }
     }
-    Some(behaviour)
+    Ok(Some(behaviour))
 }
 
 /// FR-133 over a timed loop: the identities enabled at some instant of
@@ -275,37 +377,52 @@ fn behaviour_of(timed: &TimedSystem<'_, '_>, replayed: &[TimedPosition]) -> Opti
 fn timed_hints(
     timed: &TimedSystem<'_, '_>,
     behaviour: &TimedBehaviour,
-    lasso: Lasso,
-) -> Option<Vec<StrongFairnessHint>> {
-    let stutter_delay = stutter_delay(timed);
-    let enabled: Vec<Vec<filament_semantic_value::model_transition::ModelTransition>> = timed
-        .loop_enabled(behaviour, lasso.entry, &stutter_delay)
-        .ok()?
-        .into_iter()
-        .map(|steps| steps.iter().map(|step| step.transition().clone()).collect())
-        .collect();
+    lasso: &Lasso,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<Vec<StrongFairnessHint>>, ReplayRefusal> {
+    let stutter_delay = stutter_delay(timed, ctx)?;
+    let Some(windows) = decided(
+        timed.loop_enabled(behaviour, lasso.entry, &stutter_delay, ctx),
+        ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut enabled: Vec<Vec<filament_semantic_value::model_transition::ModelTransition>> =
+        Vec::new();
+    grow(&mut enabled, windows.len(), ctx)?;
+    for steps in windows {
+        let mut identities = Vec::new();
+        grow(&mut identities, steps.len(), ctx)?;
+        identities.extend(steps.iter().map(|step| step.transition().clone()));
+        enabled.push(identities);
+    }
     let positions = behaviour.positions();
-    let states: Vec<HintState<'_>> = enabled
-        .iter()
-        .enumerate()
-        .map(|(position, enabled)| HintState {
+    let mut states: Vec<HintState<'_>> = Vec::new();
+    grow(&mut states, enabled.len(), ctx)?;
+    states.extend(enabled.iter().enumerate().map(|(position, enabled)| {
+        HintState {
             position,
             enabled,
             taken: positions
                 .get(lasso.entry + position + 1)
                 .and_then(|next| next.step())
                 .map(GuardedStep::transition),
-        })
-        .collect();
-    Some(hints_of(timed.system(), &states))
+        }
+    }));
+    Ok(Some(hints_of(timed.system(), &states)))
 }
 
 /// The delay of one idle-tail stutter: one unit, or the tick period.
-fn stutter_delay(timed: &TimedSystem<'_, '_>) -> Rational {
-    timed
-        .tick_period()
-        .cloned()
-        .unwrap_or_else(|| Rational::from_integer(Integer::one()))
+fn stutter_delay(
+    timed: &TimedSystem<'_, '_>,
+    ctx: &EvalContext<'_>,
+) -> Result<Rational, ReplayRefusal> {
+    match timed.tick_period() {
+        Some(period) => ops::copy_rational(period, ctx),
+        None => ops::whole(&Integer::one(), ctx),
+    }
+    .map_err(|stop| stop_refusal(ctx, stop))
 }
 
 /// Re-execute the prefix from its initial timed state, every clock at 0.
@@ -313,9 +430,10 @@ fn stutter_delay(timed: &TimedSystem<'_, '_>) -> Rational {
 fn replay_prefix(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Vec<TimedPosition>>, ReplayRefusal> {
     let initial = timed
-        .initial()
+        .initial(ctx)
         .map_err(crate::model_check::replay::native_construction)?;
     let count = initial.len();
     let state = initial
@@ -327,23 +445,25 @@ fn replay_prefix(
                 count,
             })
         })?;
-    let state_key = timed_state_key(timed, &state)?;
-    let mut positions = vec![TimedPosition {
+    let state_key = timed_state_key(timed, &state, ctx)?;
+    let mut positions = Vec::new();
+    grow(&mut positions, payload.prefix.len().saturating_add(1), ctx)?;
+    positions.push(TimedPosition {
         state,
-        stamp: zero(),
+        stamp: zero(ctx)?,
         state_key,
         step: None,
-    }];
+    });
     for (index, step) in payload.prefix.iter().enumerate() {
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         let delay = step
             .delay
             .as_ref()
             .ok_or_else(|| refused(ModelTraceRefusal::MissingDelay { step: Some(index) }))?;
-        let Some(delayed) = delay_by(timed, &current.state, delay, Some(index))? else {
+        let Some(delayed) = delay_by(timed, &current.state, delay, Some(index), ctx)? else {
             return Ok(None);
         };
-        let Ok(guarded) = timed.guarded_steps(delayed.discrete()) else {
+        let Some(guarded) = decided(timed.guarded_steps(delayed.discrete(), ctx), ctx)? else {
             return Ok(None);
         };
         let mut named = Vec::new();
@@ -354,21 +474,39 @@ fn replay_prefix(
             .iter()
             .filter(|candidate| candidate.transition() == &step.transition)
         {
+            grow(&mut named, 1, ctx)?;
             named.push(candidate);
-            if !candidate
-                .parts()
-                .iter()
-                .any(|part| part.iter().all(|c| c.holds(delayed.clocks())))
-            {
+            let mut holds = false;
+            for part in candidate.parts() {
+                let mut all = true;
+                for constraint in part {
+                    if !constraint
+                        .holds(delayed.clocks(), ctx.bounds(), ctx.builder())
+                        .map_err(|stop| stop_refusal(ctx, stop))?
+                    {
+                        all = false;
+                        break;
+                    }
+                }
+                if all {
+                    holds = true;
+                    break;
+                }
+            }
+            if !holds {
                 continue;
             }
             enabled = true;
-            let next = TimedState::new(candidate.post().clone(), candidate.reset(delayed.clocks()));
-            let state_key = timed_state_key(timed, &next)?;
+            let reset = candidate
+                .reset(delayed.clocks(), ctx.bounds(), ctx.builder())
+                .map_err(|stop| stop_refusal(ctx, stop))?;
+            let next = TimedState::new(candidate.post().clone(), reset);
+            let state_key = timed_state_key(timed, &next, ctx)?;
             if state_key == step.post_state {
                 reached = Some((candidate, next, state_key));
                 break;
             }
+            grow(&mut state_keys, 1, ctx)?;
             state_keys.push(state_key);
         }
         if !enabled {
@@ -393,20 +531,22 @@ fn replay_prefix(
                 reached: state_keys,
             })
         })?;
-        match timed.broken_invariant(&next) {
-            Ok(None) => {}
-            Ok(Some(invariant)) => {
+        match decided(timed.broken_invariant(&next, ctx), ctx)? {
+            Some(None) => {}
+            Some(Some(invariant)) => {
                 return Err(refused(ModelTraceRefusal::TargetInvariant {
                     step: index,
                     invariant,
                 }))
             }
-            Err(_) => return Ok(None),
+            None => return Ok(None),
         }
-        let stamp = current
-            .stamp
-            .add(delay)
-            .add(&timed.tick_of(candidate.operation()));
+        let mut stamp = ops::rational(RationalArithmetic::Add(&current.stamp, delay), ctx)
+            .map_err(|stop| stop_refusal(ctx, stop))?;
+        if let Some(tick) = timed.tick_of(candidate.operation()) {
+            stamp = ops::rational(RationalArithmetic::Add(&stamp, tick), ctx)
+                .map_err(|stop| stop_refusal(ctx, stop))?;
+        }
         positions.push(TimedPosition {
             state: next,
             stamp,
@@ -434,22 +574,25 @@ pub(crate) type TimedPrefix = (Vec<Position>, Vec<TimedState>);
 pub(crate) fn timed_prefix(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<TimedPrefix>, ReplayRefusal> {
-    let Some(replayed) = replay_prefix(timed, payload)? else {
+    let Some(replayed) = replay_prefix(timed, payload, ctx)? else {
         return Ok(None);
     };
     let system = timed.system();
-    let mut positions = Vec::with_capacity(replayed.len());
-    let mut states = Vec::with_capacity(replayed.len());
+    let mut positions = Vec::new();
+    let mut states = Vec::new();
+    grow(&mut positions, replayed.len(), ctx)?;
+    grow(&mut states, replayed.len(), ctx)?;
     for position in &replayed {
         let state = position.state.discrete().clone();
-        let state_key = state_key_of(system, &state)?;
+        let state_key = state_key_of(system, &state, ctx)?;
         positions.push(Position { state, state_key });
         states.push(position.state.clone());
     }
     // A lasso's loop closes over time (FR-237 "Lasso").
     if let Some(lasso) = payload.lasso.as_ref() {
-        close_loop(timed, &replayed, &positions, lasso.clone())?;
+        close_loop(timed, &replayed, &positions, lasso, ctx)?;
     }
     Ok(Some((positions, states)))
 }
@@ -457,10 +600,12 @@ pub(crate) fn timed_prefix(
 fn timed_state_key(
     timed: &TimedSystem<'_, '_>,
     state: &TimedState,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
-    timed
-        .state_key(state)
-        .map_err(|_| fault("replayed-timed-state-encodes"))
+    timed.state_key(state, ctx).map_err(|error| match error {
+        ModelKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        _ => fault("replayed-timed-state-encodes"),
+    })
 }
 
 /// The state a delay by `delay` reaches from `state`, refusing one that is
@@ -470,41 +615,45 @@ fn delay_by(
     state: &TimedState,
     delay: &Rational,
     step: Option<usize>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<TimedState>, ReplayRefusal> {
-    match timed.delay(state, delay) {
-        Ok(Some(delayed)) => Ok(Some(delayed)),
-        Ok(None) => {
-            let bar = if delay < &zero() {
-                DelayBar::Negative
-            } else if timed.tick_period().is_some() {
-                DelayBar::TickSource
-            } else {
-                match timed.is_urgent(state.discrete()) {
-                    Ok(true) => DelayBar::Urgent,
-                    Ok(false) => {
-                        // Invariants are upper bounds: the delay's end
-                        // breaks one.
-                        let end = TimedState::new(
-                            state.discrete().clone(),
-                            state.clocks().delayed(delay),
-                        );
-                        match timed.broken_invariant(&end) {
-                            Ok(Some(invariant)) => DelayBar::TimeInvariant(invariant),
-                            Ok(None) => return Err(fault("an-inadmissible-delay-has-a-bar")),
-                            Err(_) => return Ok(None),
-                        }
-                    }
-                    Err(_) => return Ok(None),
-                }
-            };
-            Err(refused(ModelTraceRefusal::DelayNotAdmissible {
-                step,
-                delay: delay.clone(),
-                bar,
-            }))
-        }
-        Err(_) => Ok(None),
+    let Some(delayed) = decided(timed.delay(state, delay, ctx), ctx)? else {
+        return Ok(None);
+    };
+    if let Some(delayed) = delayed {
+        return Ok(Some(delayed));
     }
+    let negative = ops::order(delay, &zero(ctx)?, ctx).map_err(|stop| stop_refusal(ctx, stop))?
+        == Ordering::Less;
+    let bar = if negative {
+        DelayBar::Negative
+    } else if timed.tick_period().is_some() {
+        DelayBar::TickSource
+    } else {
+        match decided(timed.is_urgent(state.discrete(), ctx), ctx)? {
+            Some(true) => DelayBar::Urgent,
+            Some(false) => {
+                // Invariants are upper bounds: the delay's end breaks one.
+                let clocks = state
+                    .clocks()
+                    .delayed(delay, ctx.bounds(), ctx.builder())
+                    .map_err(|stop| stop_refusal(ctx, stop))?;
+                let end = TimedState::new(state.discrete().clone(), clocks);
+                match decided(timed.broken_invariant(&end, ctx), ctx)? {
+                    Some(Some(invariant)) => DelayBar::TimeInvariant(invariant),
+                    Some(None) => return Err(fault("an-inadmissible-delay-has-a-bar")),
+                    None => return Ok(None),
+                }
+            }
+            None => return Ok(None),
+        }
+    };
+    let recorded = ops::copy_rational(delay, ctx).map_err(|stop| stop_refusal(ctx, stop))?;
+    Err(refused(ModelTraceRefusal::DelayNotAdmissible {
+        step,
+        delay: recorded,
+        bar,
+    }))
 }
 
 /// FR-237 "Lasso" over FR-236's timed lasso: a loop of steps ends at its
@@ -519,7 +668,8 @@ fn close_loop(
     timed: &TimedSystem<'_, '_>,
     positions: &[TimedPosition],
     discrete: &[Position],
-    lasso: Lasso,
+    lasso: &Lasso,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let steps = positions.len() - 1;
     let open = || {
@@ -536,12 +686,12 @@ fn close_loop(
         // Under a tick source the idle tail is a terminal state's stutter,
         // which ticks; under a dense source, a quiescent state's.
         let idles = match timed.tick_period() {
-            Some(_) => timed.steps(&last.state).map(|steps| steps.is_empty()),
-            None => timed.is_quiescent(last.state.discrete()),
+            Some(_) => timed.steps(&last.state, ctx).map(|steps| steps.is_empty()),
+            None => timed.is_quiescent(last.state.discrete(), ctx),
         };
-        return match idles {
-            Ok(true) => Ok(()),
-            Ok(false) | Err(_) => Err(refused(ModelTraceRefusal::StutterNotTerminal {
+        return match decided(idles, ctx)? {
+            Some(true) => Ok(()),
+            Some(false) | None => Err(refused(ModelTraceRefusal::StutterNotTerminal {
                 position: steps,
             })),
         };
@@ -554,17 +704,29 @@ fn close_loop(
     if lasso.entry >= steps || !same_discrete {
         return Err(open());
     }
-    if last.stamp <= entry.stamp {
+    if ops::order(&last.stamp, &entry.stamp, ctx).map_err(|stop| stop_refusal(ctx, stop))?
+        != Ordering::Greater
+    {
         return Err(refused(ModelTraceRefusal::LoopZeroDelay {
             entry: lasso.entry,
         }));
     }
     // The largest constant of the model, by the core's own walk.
-    let ceiling = model_constants(timed)
-        .into_iter()
-        .max()
-        .cloned()
-        .unwrap_or_else(zero);
+    let mut ceiling: Option<&Rational> = None;
+    for constant in model_constants(timed) {
+        let greater = match ceiling {
+            None => true,
+            Some(current) => {
+                ops::order(constant, current, ctx).map_err(|stop| stop_refusal(ctx, stop))?
+                    == Ordering::Greater
+            }
+        };
+        if greater {
+            ceiling = Some(constant);
+        }
+    }
+    let zero = zero(ctx)?;
+    let ceiling = ceiling.unwrap_or(&zero);
     let looped = &positions[lasso.entry + 1..];
     let entry_clocks = entry.state.clocks().values();
     let last_clocks = last.state.clocks().values();
@@ -580,7 +742,8 @@ fn close_loop(
         let closes = if reset {
             at_entry == at_end
         } else {
-            at_entry > &ceiling
+            ops::order(at_entry, ceiling, ctx).map_err(|stop| stop_refusal(ctx, stop))?
+                == Ordering::Greater
         };
         if !closes {
             return Err(open());
@@ -607,14 +770,15 @@ enum Fairness {
 fn unfair(
     timed: &TimedSystem<'_, '_>,
     behaviour: &TimedBehaviour,
-    lasso: Lasso,
+    lasso: &Lasso,
     fairness: &[FairnessConstraint],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Fairness, ReplayRefusal> {
     if fairness.is_empty() {
         return Ok(Fairness::Fair);
     }
     let system = timed.system();
-    let stutter_delay = stutter_delay(timed);
+    let stutter_delay = stutter_delay(timed, ctx)?;
     let positions = behaviour.positions();
     let looped = &positions[lasso.entry.min(positions.len() - 1)..];
     for constraint in fairness {
@@ -627,13 +791,16 @@ fn unfair(
             FairnessGranularity::Whole => identities.push(None),
             FairnessGranularity::Each => {
                 for position in looped {
-                    let Ok(steps) = timed.guarded_steps(position.state().discrete()) else {
+                    let Some(steps) =
+                        decided(timed.guarded_steps(position.state().discrete(), ctx), ctx)?
+                    else {
                         return Ok(Fairness::NoValue);
                     };
                     for step in steps {
                         if step.operation() == text
                             && !identities.contains(&Some(step.transition().clone()))
                         {
+                            grow(&mut identities, 1, ctx)?;
                             identities.push(Some(step.transition().clone()));
                         }
                     }
@@ -647,59 +814,75 @@ fn unfair(
             };
             let fair = match constraint.kind() {
                 FairnessKind::Weak => {
-                    timed.weakly_fair(behaviour, lasso.entry, &stutter_delay, constrained)
+                    timed.weakly_fair(behaviour, lasso.entry, &stutter_delay, constrained, ctx)
                 }
                 FairnessKind::Strong => {
-                    timed.strongly_fair(behaviour, lasso.entry, &stutter_delay, constrained)
+                    timed.strongly_fair(behaviour, lasso.entry, &stutter_delay, constrained, ctx)
                 }
             };
-            match fair {
-                Ok(true) => {}
-                Ok(false) => return Ok(Fairness::Unfair(constraint.clone())),
-                Err(_) => return Ok(Fairness::NoValue),
+            match decided(fair, ctx)? {
+                Some(true) => {}
+                Some(false) => return Ok(Fairness::Unfair(constraint.clone())),
+                None => return Ok(Fairness::NoValue),
             }
         }
     }
     Ok(Fairness::Fair)
 }
 
+/// Copies of `positions`' stamps under the route's bounds.
+fn stamps(
+    positions: &[TimedPosition],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Rational>, ReplayRefusal> {
+    let mut stamps = Vec::new();
+    grow(&mut stamps, positions.len(), ctx)?;
+    for position in positions {
+        stamps.push(
+            ops::copy_rational(&position.stamp, ctx).map_err(|stop| stop_refusal(ctx, stop))?,
+        );
+    }
+    Ok(stamps)
+}
+
 /// The timed trace of the replayed positions: a lasso's loop re-enters its
 /// entry after the loop's total delay, an idle tail repeats the last
-/// position after one unit (or a tick), and a finite prefix ends.
+/// position after one unit (or a tick), and a finite prefix ends. The inner
+/// refusal is the trace's own.
 fn trace_of(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
     replayed: &[TimedPosition],
-) -> Result<(TimedTrace, usize), TemporalRefusal> {
-    let stamps = |positions: &[TimedPosition]| -> Vec<Rational> {
-        positions.iter().map(|p| p.stamp.clone()).collect()
-    };
-    match payload.lasso.as_ref() {
-        None => Ok((TimedTrace::new(stamps(replayed))?, replayed.len())),
+    ctx: &EvalContext<'_>,
+) -> Result<Result<(TimedTrace, usize), TemporalRefusal>, ReplayRefusal> {
+    Ok(match payload.lasso.as_ref() {
+        None => TimedTrace::new(stamps(replayed, ctx)?, ctx).map(|trace| (trace, replayed.len())),
         Some(lasso) if lasso.terminal_stutter => {
-            let delay = stutter_delay(timed);
+            let delay = stutter_delay(timed, ctx)?;
             let last = position_of(replayed.len() - 1);
-            Ok((
-                TimedTrace::lasso(stamps(replayed), last, delay)?,
-                replayed.len(),
-            ))
+            TimedTrace::lasso(stamps(replayed, ctx)?, last, delay, ctx)
+                .map(|trace| (trace, replayed.len()))
         }
         Some(lasso) => {
             // The last position is the entry's again.
             let represented = replayed.len() - 1;
-            let delay = replayed[represented]
-                .stamp
-                .sub(&replayed[lasso.entry].stamp);
-            Ok((
-                TimedTrace::lasso(
-                    stamps(&replayed[..represented]),
-                    position_of(lasso.entry),
-                    delay,
-                )?,
-                represented,
-            ))
+            let delay = ops::rational(
+                RationalArithmetic::Subtract(
+                    &replayed[represented].stamp,
+                    &replayed[lasso.entry].stamp,
+                ),
+                ctx,
+            )
+            .map_err(|stop| stop_refusal(ctx, stop))?;
+            TimedTrace::lasso(
+                stamps(&replayed[..represented], ctx)?,
+                position_of(lasso.entry),
+                delay,
+                ctx,
+            )
+            .map(|trace| (trace, represented))
         }
-    }
+    })
 }
 
 /// FR-237 "Evaluation" under the timed profile: the formula over the timed
@@ -711,9 +894,16 @@ fn timed_formula(
     positions: &[Position],
     replayed: &[TimedPosition],
     formula: &FormulaReplay<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    let Ok((trace, represented)) = trace_of(timed, payload, replayed) else {
-        return Ok(no_value());
+    let (trace, represented) = match trace_of(timed, payload, replayed, ctx)? {
+        Ok(built) => built,
+        Err(refusal) => {
+            return match temporal_stop(&refusal) {
+                Some(stopped) => Err(stopped),
+                None => Ok(no_value()),
+            }
+        }
     };
     let mut letters = replayed_letters(
         timed.system(),
@@ -721,7 +911,6 @@ fn timed_formula(
         &positions[..represented],
         formula.letters,
     )?;
-    let mut meter = Meter::new(formula.meter);
     let evaluator_clause = formula.clause;
     Ok(
         match evaluate_timed_at(
@@ -729,7 +918,7 @@ fn timed_formula(
             &trace,
             TemporalPosition::new(0),
             &mut letters,
-            &mut meter,
+            ctx,
         ) {
             Ok(TemporalOutcome::Violated { .. }) => ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
@@ -742,7 +931,9 @@ fn timed_formula(
             Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
                 ModelTraceObservation::FamilyIncompleteShared(cause)
             }
+            Ok(TemporalOutcome::Incomplete(record)) => return Err(ReplayRefusal::Stopped(record)),
             Ok(_) => no_value(),
+            Err(TemporalRefusal::Stopped(record)) => return Err(ReplayRefusal::Stopped(record)),
             Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
                 return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
             }
@@ -760,13 +951,19 @@ fn timed_undefined_letter(
     positions: &[Position],
     replayed: &[TimedPosition],
     formula: &FormulaReplay<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<LetterRead, ReplayRefusal> {
-    let stamps: Vec<Rational> = replayed.iter().map(|p| p.stamp.clone()).collect();
-    let Ok(trace) = TimedTrace::new(stamps) else {
-        return Ok(LetterRead::NoValue);
+    let trace = match TimedTrace::new(stamps(replayed, ctx)?, ctx) {
+        Ok(trace) => trace,
+        Err(refusal) => {
+            return match temporal_stop(&refusal) {
+                Some(stopped) => Err(stopped),
+                None => Ok(LetterRead::NoValue),
+            }
+        }
     };
     let mut letters = replayed_letters(system, payload, positions, formula.letters)?;
-    read_first_undefined(&trace, formula, &mut letters)
+    read_first_undefined(&trace, formula, &mut letters, ctx)
 }
 
 #[implements("FSpec-FR-331-AC-87")]
@@ -774,15 +971,15 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     trace: &TimedTrace,
     formula: &FormulaReplay<'_>,
     letters: &mut super::ReplayedLetters<'_, S>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<LetterRead, ReplayRefusal> {
-    let mut meter = Meter::new(formula.meter);
     let evaluator_clause = formula.clause;
     match evaluate_timed_at(
         evaluator_clause,
         trace,
         TemporalPosition::new(0),
         letters,
-        &mut meter,
+        ctx,
     ) {
         Ok(TemporalOutcome::Undefined(undefined)) => {
             let Some((position, locus)) = letters.undefined.take() else {
@@ -799,6 +996,7 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
                 cause: undefined.cause,
             })))
         }
+        Err(TemporalRefusal::Stopped(record)) => Err(ReplayRefusal::Stopped(record)),
         Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
             Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
@@ -809,9 +1007,8 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
             ModelTraceObservation::FamilyIncompleteShared(cause),
         )),
-        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
-            Ok(LetterRead::NoValue)
-        }
+        Ok(TemporalOutcome::Incomplete(record)) => Err(ReplayRefusal::Stopped(record)),
+        Ok(TemporalOutcome::WindowLimitReached(_)) | Err(_) => Ok(LetterRead::NoValue),
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }
@@ -827,12 +1024,15 @@ fn timed_undefined(
     replayed: &[TimedPosition],
     claimed: &UndefinedEvaluation,
     reads: &ItemReads,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let system = timed.system();
-    let mut untimed = claimed.clone();
+    let mut untimed = claimed
+        .copy_within(ctx.bounds(), ctx.builder())
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     untimed.site.time = None;
     let settlement = if matches!(reads, ItemReads::Deadlock) {
-        match first_timed_undefined(timed, positions, replayed)? {
+        match first_timed_undefined(timed, positions, replayed, ctx)? {
             super::FirstUndefined::Found(found) if found == untimed => {
                 ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Undefined(found),
@@ -844,7 +1044,7 @@ fn timed_undefined(
             super::FirstUndefined::None => disagrees(Category::Success),
         }
     } else {
-        undefined(system, system, payload, positions, &untimed, reads)?
+        undefined(system, system, payload, positions, &untimed, reads, ctx)?
     };
     let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(found),
@@ -857,15 +1057,15 @@ fn timed_undefined(
         .ok()
         .and_then(|at| replayed.get(at))
         .ok_or_else(|| fault("an-undefined-position-is-replayed"))?;
-    let present: Vec<Rational> = timed
-        .places()
-        .iter()
-        .zip(at.state.clocks().values())
-        .filter(|(place, _)| place.present(at.state.discrete()))
-        .map(|(_, value)| value.clone())
-        .collect();
+    let mut present: Vec<Rational> = Vec::new();
+    for (place, value) in timed.places().iter().zip(at.state.clocks().values()) {
+        if place.present(at.state.discrete()) {
+            grow(&mut present, 1, ctx)?;
+            present.push(ops::copy_rational(value, ctx).map_err(|stop| stop_refusal(ctx, stop))?);
+        }
+    }
     let time = Some(Box::new(TimedPoint {
-        stamp: at.stamp.clone(),
+        stamp: ops::copy_rational(&at.stamp, ctx).map_err(|stop| stop_refusal(ctx, stop))?,
         clocks: present,
     }));
     if claimed.site.time != time {
@@ -874,7 +1074,11 @@ fn timed_undefined(
         )));
     }
     Ok(ModelTraceObservation::Reproduced {
-        value: ModelTraceValue::Undefined(claimed.clone()),
+        value: ModelTraceValue::Undefined(
+            claimed
+                .copy_within(ctx.bounds(), ctx.builder())
+                .map_err(|stop| stop_refusal(ctx, stop))?,
+        ),
         trace_position,
     })
 }
@@ -886,6 +1090,7 @@ fn first_timed_undefined(
     timed: &TimedSystem<'_, '_>,
     positions: &[Position],
     replayed: &[TimedPosition],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::FirstUndefined, ReplayRefusal> {
     use fsl_eval::simulation::model::{TerminalClass, TimedTerminalClass};
     for (index, (position, at)) in positions.iter().zip(replayed).enumerate() {
@@ -896,7 +1101,7 @@ fn first_timed_undefined(
             transition,
             time: None,
         };
-        let (expansion, _) = match super::expand_bounded(timed.system(), &position.state)? {
+        let (expansion, _) = match super::expand_bounded(timed.system(), &position.state, ctx)? {
             Ok(bounded) => bounded,
             Err(_) => return Ok(super::FirstUndefined::Settled(no_value())),
         };
@@ -908,19 +1113,23 @@ fn first_timed_undefined(
                 cause,
             }));
         }
-        match timed.terminal_class(&at.state) {
+        match timed.terminal_class(&at.state, ctx) {
             Ok(TimedTerminalClass::Quiescent(TerminalClass::Undefined { model, cause })) => {
                 return Ok(super::FirstUndefined::Found(UndefinedEvaluation {
                     site: site(super::UndefinedLocus::Terminal(model), None),
                     cause,
                 }));
             }
-            Err(fsl_eval::simulation::model::TimedStop::Expansion(stop))
-                if stop.is_internal_failure() =>
-            {
+            Err(TimedStop::Expansion(stop)) if stop.is_internal_failure() => {
                 return Err(fault("terminal-predicate"));
             }
-            Ok(TimedTerminalClass::Quiescent(TerminalClass::Undecided { .. })) | Err(_) => {
+            Err(stop) => {
+                return match carried(stop) {
+                    Some(stop) => Err(stop_refusal(ctx, stop)),
+                    None => Ok(super::FirstUndefined::Settled(no_value())),
+                };
+            }
+            Ok(TimedTerminalClass::Quiescent(TerminalClass::Undecided { .. })) => {
                 return Ok(super::FirstUndefined::Settled(no_value()));
             }
             Ok(_) => {}
@@ -940,37 +1149,47 @@ fn time_lock(
     payload: &TemporalCounterexample,
     last: &TimedPosition,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let delay = payload
         .final_delay
         .as_ref()
         .ok_or_else(|| refused(ModelTraceRefusal::MissingDelay { step: None }))?;
-    let Some(locked) = delay_by(timed, &last.state, delay, None)? else {
+    let Some(locked) = delay_by(timed, &last.state, delay, None, ctx)? else {
         return Ok(no_value());
     };
     let reproduced = ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Truth(false),
         trace_position: payload.trace_position(),
     };
-    let Ok(admissible) = timed.admissible_delays(&locked) else {
+    let Some(admissible) = decided(timed.admissible_delays(&locked, ctx), ctx)? else {
         return Ok(no_value());
     };
-    let positive = admissible.upper().is_none_or(|(upper, _)| upper > &zero());
-    let Ok(steps) = timed.steps(&locked) else {
+    let positive = match admissible.upper() {
+        None => true,
+        Some((upper, _)) => {
+            ops::order(upper, &zero(ctx)?, ctx).map_err(|stop| stop_refusal(ctx, stop))?
+                == Ordering::Greater
+        }
+    };
+    let Some(steps) = decided(timed.steps(&locked, ctx), ctx)? else {
         return Ok(no_value());
     };
     if !positive && steps.is_empty() && timed.tick_period().is_none() {
         return Ok(reproduced);
     }
-    Ok(match explore(timed, &locked, exploration, cancel) {
+    Ok(match explore(timed, &locked, exploration, ctx) {
         Ok(Closure::Locked) => reproduced,
         Ok(Closure::Divergent) => {
             ModelTraceObservation::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
-        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
-            return Err(ReplayRefusal::Cancelled(cause))
+        Err(crate::certificate::timed_explore::ExploreStop::Stopped(record)) => {
+            return Err(ReplayRefusal::Stopped(record))
+        }
+        // A physical kernel failure is carried unchanged, never a verdict.
+        Err(crate::certificate::timed_explore::ExploreStop::Physical(stop)) => {
+            return Err(ReplayRefusal::ValueMaterialization(stop))
         }
         Err(_) => no_value(),
     })
@@ -986,14 +1205,18 @@ fn admitted(
     last: &TimedState,
     exploration: &ExplorationLimits,
     settlement: ModelTraceObservation,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    Ok(match explore(timed, last, exploration, cancel) {
+    Ok(match explore(timed, last, exploration, ctx) {
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => ModelTraceObservation::Inconclusive(disagreement(Category::Success)),
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
-        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
-            return Err(ReplayRefusal::Cancelled(cause))
+        Err(crate::certificate::timed_explore::ExploreStop::Stopped(record)) => {
+            return Err(ReplayRefusal::Stopped(record))
+        }
+        // A physical kernel failure is carried unchanged, never a verdict.
+        Err(crate::certificate::timed_explore::ExploreStop::Physical(stop)) => {
+            return Err(ReplayRefusal::ValueMaterialization(stop))
         }
         Err(_) => no_value(),
     })

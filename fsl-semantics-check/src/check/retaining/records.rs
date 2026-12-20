@@ -114,6 +114,8 @@ struct Reading<'a> {
     environment: &'a Environment<ClaimScope>,
     occurrences: &'a family::DeclarationOccurrences<Location>,
     node_limit: u64,
+    /// The stage's bounded copies, records and orderings.
+    exact: crate::check::exact_ops::Exact<'a>,
 }
 
 /// The state clauses published, with the populations they range over.
@@ -209,22 +211,27 @@ pub(in crate::check) fn check(
         lowered_terminals,
         refinement_booleans,
     } = inputs;
+    let exec = run.stage_exec();
     let reading = Reading {
         unit,
         environment,
         occurrences: &lowered.occurrences,
         node_limit: run.limits.nodes(),
+        exact: crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
     };
     // ADR-012 §13.5, ADR-011 E7: exactly one record per claim site,
     // keyed by the `expression` occurrence recorded at the site's own
     // location (ADR-013 O-07). A claim that cannot be keyed is a fault,
     // never an omission.
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
     let mut requirements = claims::key_claims(
         value_claims,
         &lowered.occurrences,
         &lowered.semantic_graph,
         &binders,
+        exact,
     )
+    .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?
     .map_err(|fault| {
         vec![SemanticCheckRefusal {
             location: root(Origin::Expression),
@@ -318,6 +325,7 @@ pub(in crate::check) fn check(
         &state_clauses,
         &mut refinements,
         &mut requirements,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
     )?;
     bind_attempts(
         &reading,
@@ -450,6 +458,7 @@ fn publish_state_clauses(
                 scope.types(),
                 node_limit,
                 &location,
+                reading.exact,
             )
             .map_err(|refusal| vec![refusal])?;
             for state_clause::KeyedClaim {
@@ -518,9 +527,14 @@ fn classify_accesses(
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let unit = reading.unit;
     let scope = reading.environment.scope.scope();
+    let exact = reading.exact;
+    let types = scope
+        .types()
+        .checked_copy(exact.bounds(), exact.storage())
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     let model = crate::model::state::StateModel::from_views(
         views,
-        scope.types(),
+        types,
         crate::model::accounting::ModelNormalizationLimits::default(),
     );
     let mut access_refusals = Vec::new();
@@ -559,6 +573,8 @@ fn classify_accesses(
                     arguments: &arguments,
                 },
                 &|_| true,
+                exact.bounds(),
+                exact.storage(),
             )
         });
         match classified {
@@ -788,7 +804,9 @@ fn publish_state_graph(
             ValueType::Boolean,
             claims::wire(lowered.boolean.clone()),
             references::ModelReferences::new(objects, [], None),
-        );
+            reading.exact,
+        )
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?;
         match requirements.entry(OccurrenceKey::new(
             claims::wire(lowered.key.clone()),
             claim.clone(),
@@ -969,7 +987,9 @@ fn publish_temporal(
                         ValueType::Boolean,
                         claims::wire(lowered.boolean.clone()),
                         references::ModelReferences::new(objects.clone(), [], None),
-                    );
+                        reading.exact,
+                    )
+                    .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?;
                     match requirements.entry(OccurrenceKey::new(
                         claims::wire(temporal_key.clone()),
                         claim.clone(),
@@ -1104,7 +1124,9 @@ fn record_hybrid_claims(
             ValueType::Boolean,
             claims::wire(lowered.boolean),
             references::ModelReferences::new(Default::default(), [], None),
-        );
+            reading.exact,
+        )
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?;
         match requirements.entry(OccurrenceKey::new(claims::wire(lowered.key), claim.clone())) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(record);
@@ -1115,6 +1137,7 @@ fn record_hybrid_claims(
     Ok(hybrid_claim_sites)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_refinements(
     reading: &Reading<'_>,
     time_sources: &[ModelTimeSource],
@@ -1123,6 +1146,7 @@ fn record_refinements(
     state_clauses: &[CheckedStateClause],
     refinements: &mut [RefinementDraft],
     requirements: &mut Requirements,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let Reading {
         environment,
@@ -1153,15 +1177,28 @@ fn record_refinements(
                 ))),
             }]
         };
-        let identity = checked.v2_identity().map_err(|_| unkeyable())?;
+        let stopped = |stop: filament_exact::Stop| {
+            vec![crate::check::stage_exec::stop_refusal(&location, &stop)]
+        };
+        let identity = checked
+            .v2_identity(exact)
+            .map_err(stopped)?
+            .map_err(|_| unkeyable())?;
         let node = claims::wire(identity.clone());
         let boolean = refinement_booleans
             .get(checked.name())
             .cloned()
             .ok_or_else(unkeyable)?;
+        let role = filament_exact::Role::construct(
+            "declaration".to_owned(),
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(stopped)?;
         let occurrence = OccurrenceKey::new(
             node.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+            filament_exact::Origin::construct(role, 0, exact.bounds(), exact.storage())
+                .map_err(stopped)?,
         );
         // FR-430: a refinement whose concrete model is `time dense` is
         // EN-6's item. EN-6's refinement product reads only a dense
@@ -1171,17 +1208,27 @@ fn record_refinements(
             model.alias() == Some(checked.concrete_model())
                 && model.selection() == checked.concrete_model_selection()
         });
-        let dense = time_sources.iter().any(|source| {
-            concrete.is_some_and(|model| source.times(model))
-                && source.source == TimeSourceKind::Dense
-        });
+        let concrete_source = match concrete {
+            Some(model) => crate::check::temporal_clause::timed::time_source_of(
+                time_sources
+                    .iter()
+                    .filter(|source| source.source == TimeSourceKind::Dense),
+                model,
+                exact,
+            )
+            .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?,
+            None => None,
+        };
+        let dense = concrete_source.is_some();
         let wanted = checked.requirements(node);
         let record = claims::RequirementRecord::unguarded(
             if dense { wanted.over_timed() } else { wanted },
             ValueType::Boolean,
             claims::wire(boolean.clone()),
             references::ModelReferences::new(Default::default(), [], None),
-        );
+            reading.exact,
+        )
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?;
         // Two refinements of one meaning share one node and so one
         // record; S4 refuses the pair naming both (FR-375).
         match requirements.entry(occurrence.clone()) {
@@ -1206,6 +1253,7 @@ fn record_refinements(
             types: scope.types(),
             position_limit: node_limit,
             location: &location,
+            exact,
         };
         let written = step_simulation::simulation_records(checked, state_clauses, &inputs)
             .map_err(|refusal| vec![refusal])?;
@@ -1242,6 +1290,16 @@ fn bind_attempts(
         ..
     } = *reading;
     let scope = environment.scope.scope();
+    let copy_operation = |operation: &filament_checked::model::operation::ClauseOperation| {
+        operation
+            .checked_copy(reading.exact.bounds(), reading.exact.storage())
+            .map_err(|stop| {
+                vec![crate::check::stage_exec::stop_refusal(
+                    &root(Origin::Expression),
+                    &stop,
+                )]
+            })
+    };
     // FR-114 "Requirements": one `operation-contract` record
     // per attempt's frame, keyed by the frame node's own occurrence,
     // computed by the same `state_clause::frame_record` a `pre`/`post`
@@ -1288,6 +1346,7 @@ fn bind_attempts(
                 scope.types(),
                 node_limit,
                 location,
+                reading.exact,
             )
             .map_err(|refusal| vec![refusal])?;
             match requirements.entry(OccurrenceKey::new(
@@ -1320,7 +1379,7 @@ fn bind_attempts(
                 recommendations.push(filament_checked::construct::checked_recommendation(
                     bound.declaration,
                     form.role.name.clone(),
-                    bound.operation.clone(),
+                    copy_operation(&bound.operation)?,
                     bound.receiver.clone(),
                     anchor,
                     contracts,
@@ -1329,7 +1388,7 @@ fn bind_attempts(
             }
             attempts.push(filament_checked::construct::checked_attempt(
                 bound.declaration,
-                bound.operation.clone(),
+                copy_operation(&bound.operation)?,
                 bound.receiver.clone(),
                 anchor,
                 frame,
@@ -1391,6 +1450,7 @@ fn bind_compensations(
                 scope.types(),
                 node_limit,
                 location,
+                reading.exact,
             )
             .map_err(|refusal| vec![refusal])?;
             match requirements.entry(OccurrenceKey::new(

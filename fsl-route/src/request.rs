@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::terminal::TerminalKeys;
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -307,7 +307,7 @@ struct DerivedPart {
 /// A derived item (FSpec FR-368 "Claim and anchor") has no requirement
 /// record and no authored claim: its occurrence is its subject's anchor,
 /// and the writer gives it its candidates and its caller's limits.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct RequestItem {
     index: RequestIndex,
     occurrence: OccurrenceKey,
@@ -329,6 +329,34 @@ pub struct RequestItem {
 }
 
 impl RequestItem {
+    /// A copy of this item under the caller's bounds, cancellation and live
+    /// storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop while the proof bounds are copied.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            index: self.index,
+            occurrence: self.occurrence.clone(),
+            kind: self.kind,
+            hybrid_dynamics: self.hybrid_dynamics,
+            task_product: self.task_product,
+            extent: self.extent,
+            domains: copy_bounds(&self.domains, bounds, storage)?,
+            unsupported: self.unsupported.clone(),
+            reductions: self.reductions.clone(),
+            property_form: self.property_form,
+            item_kind: self.item_kind,
+            abstract_subject: self.abstract_subject.clone(),
+            derived: self.derived.clone(),
+            correspondence: self.correspondence.clone(),
+            stutter_closure: self.stutter_closure,
+            premises: self.premises.clone(),
+            assumptions: self.assumptions.clone(),
+        })
+    }
+
     /// The FR-331 `correspondence` member of an `operation-contract` item an
     /// implementation guarantee derives (FSL FR-529); `None` for every other
     /// item.
@@ -468,13 +496,13 @@ impl RequestItem {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BoundRefusal {
     /// A bound's key names no unbounded domain of the item.
-    #[error("no unbounded domain {domain}")]
+    #[error("no unbounded domain {domain:?}")]
     UnknownDomain {
         /// The supplied key.
         domain: DomainKey,
     },
     /// A bound was given for a domain no finite bound can stand for.
-    #[error("domain {domain} ({kind:?}) takes no finite bound")]
+    #[error("domain {domain:?} ({kind:?}) takes no finite bound")]
     UnboundableDomain {
         /// The domain.
         domain: DomainKey,
@@ -482,7 +510,7 @@ pub enum BoundRefusal {
         kind: DomainKind,
     },
     /// A bound's variant does not match its domain's kind.
-    #[error("domain {domain} takes a {expected:?} bound, not {supplied:?}")]
+    #[error("domain {domain:?} takes a {expected:?} bound, not {supplied:?}")]
     KindMismatch {
         /// The domain.
         domain: DomainKey,
@@ -492,7 +520,7 @@ pub enum BoundRefusal {
         supplied: FiniteBoundKind,
     },
     /// An unbounded domain has no bound in the set.
-    #[error("no bound for unbounded domain {domain}")]
+    #[error("no bound for unbounded domain {domain:?}")]
     MissingDomain {
         /// The domain.
         domain: DomainKey,
@@ -507,10 +535,17 @@ pub enum BoundRefusal {
     NoModelSubject,
     /// A subject proof bound's key is not a population: a subject's proof
     /// bounds substitute its own populations (FSpec FR-331).
-    #[error("subject proof bound domain {domain} is not a population")]
+    #[error("subject proof bound domain {domain:?} is not a population")]
     NotAPopulation {
         /// The supplied key.
         domain: DomainKey,
+    },
+    /// The caller's bounds, cancellation or storage stopped the copy of a
+    /// bound.
+    #[error("copying a proof bound was stopped: {stop:?}")]
+    Stopped {
+        /// The caller's stop, unchanged.
+        stop: Stop,
     },
 }
 
@@ -525,6 +560,7 @@ impl CatalogCoded for BoundRefusal {
             | Self::NoModelSubject
             | Self::NotAPopulation { .. }
             | Self::NoUnboundedDomain => CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            Self::Stopped { .. } => CatalogCode::new("resource_exhausted", "allocation-failed"),
         }
     }
 
@@ -536,7 +572,7 @@ impl CatalogCoded for BoundRefusal {
 
 /// Writes the items of one request, giving each its own [`RequestIndex`] in
 /// write order.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct RequestWriter {
     items: Vec<RequestItem>,
     /// The reductions the request selects, one selection for every item
@@ -587,6 +623,7 @@ impl RequestWriter {
         occurrence: OccurrenceKey,
         requirements: &Requirements,
         bounds: BTreeMap<DomainKey, FiniteBound>,
+        limits: (&Bounds, &StorageBudget),
     ) -> Result<RequestIndex, BoundRefusal> {
         let ClaimExtent::Unbounded(unbounded) = requirements.extent() else {
             // A bounded item needs no proof bound; it is written by `item`.
@@ -596,7 +633,7 @@ impl RequestWriter {
             .iter()
             .map(|(domain, kind)| (domain.clone(), kind))
             .collect();
-        let domains = substitute(&unbounded, &bounds)?;
+        let domains = substitute(&unbounded, &bounds, limits)?;
         Ok(self.push(
             Written::plain(occurrence, ExtentClassification::Bounded, domains),
             requirements,
@@ -680,8 +717,14 @@ impl RequestWriter {
         index
     }
 
-    /// Write one declared item and return it.
-    pub(crate) fn declared_item(&mut self, declared: Declared) -> RequestItem {
+    /// Write one declared item and return a copy of it under the caller's
+    /// bounds and live storage owner.
+    pub(crate) fn declared_item(
+        &mut self,
+        declared: Declared,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<RequestItem, Stop> {
         let index = RequestIndex::new(self.items.len());
         let item = RequestItem {
             index,
@@ -707,8 +750,9 @@ impl RequestWriter {
             premises: declared.premises,
             assumptions: declared.assumptions,
         };
-        self.items.push(item.clone());
-        item
+        let copy = item.checked_copy(bounds, storage)?;
+        self.items.push(item);
+        Ok(copy)
     }
 
     fn push(&mut self, written: Written, requirements: &Requirements) -> RequestIndex {
@@ -771,6 +815,7 @@ impl Written {
 fn substitute(
     unbounded: &[(DomainKey, DomainKind)],
     bounds: &BTreeMap<DomainKey, FiniteBound>,
+    (limits, storage): (&Bounds, &StorageBudget),
 ) -> Result<Vec<ProofBound>, BoundRefusal> {
     if let Some(domain) = bounds
         .keys()
@@ -808,18 +853,31 @@ fn substitute(
         if bound.kind() != expected {
             return Err(mismatch());
         }
-        domains.push(
-            ProofBound::new(domain.clone(), Some(kind), bound.clone()).map_err(|_| mismatch())?,
-        );
+        let copy = bound
+            .checked_copy(limits, storage)
+            .map_err(|stop| BoundRefusal::Stopped { stop })?;
+        domains.push(ProofBound::new(domain.clone(), Some(kind), copy).map_err(|_| mismatch())?);
     }
     Ok(domains)
+}
+
+/// Copy `proof_bounds` under the caller's bounds and live storage owner.
+fn copy_bounds(
+    proof_bounds: &[ProofBound],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<ProofBound>, Stop> {
+    proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(bounds, storage))
+        .collect()
 }
 
 /// One requested item written from one requirement record (FR-075
 /// "Requested items from a package's requirement records"): everything the
 /// orchestrating driver reads about the item from FSL, including the
 /// record's path condition.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct RequirementItem {
     index: RequestIndex,
     occurrence: OccurrenceKey,
@@ -847,7 +905,7 @@ pub struct RequirementItem {
 /// Its fields must be derived from the same checked requirement and package
 /// context as the item's occurrence; this constructor does not compute or
 /// validate that provenance. Candidate selection remains the caller's job.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct RequirementItemParts {
     /// The item's position in its request.
     pub index: RequestIndex,
@@ -888,8 +946,16 @@ impl RequirementItem {
     /// returned parts preserve every item-specific field; callers that
     /// adapt an admitted package may replace the request index while keeping
     /// the checked identity and guards intact.
-    pub fn parts(&self) -> RequirementItemParts {
-        RequirementItemParts {
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop while the proof bounds are copied.
+    pub fn parts(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<RequirementItemParts, Stop> {
+        Ok(RequirementItemParts {
             index: self.index,
             occurrence: self.occurrence.clone(),
             kind: self.kind,
@@ -897,8 +963,8 @@ impl RequirementItem {
             task_product: self.task_product,
             extent: self.extent,
             unbounded: self.unbounded.clone(),
-            proof_bounds: self.proof_bounds.clone(),
-            subject_proof_bounds: self.subject_proof_bounds.clone(),
+            proof_bounds: copy_bounds(&self.proof_bounds, bounds, storage)?,
+            subject_proof_bounds: copy_bounds(&self.subject_proof_bounds, bounds, storage)?,
             model_subject: self.model_subject,
             result_bound: self.result_bound.clone(),
             conversion_context: self.conversion_context.clone(),
@@ -906,7 +972,19 @@ impl RequirementItem {
             unsupported: self.unsupported.clone(),
             evidence: self.evidence,
             options: self.options.clone(),
-        }
+        })
+    }
+
+    /// A copy of this item under the caller's bounds, cancellation and live
+    /// storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop while the proof bounds are copied.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let candidates = self.candidates.clone();
+        let parts = self.parts(bounds, storage)?;
+        Ok(Self::from_parts(parts, candidates))
     }
 
     /// Assemble one request item from its already-derived typed context and
@@ -1047,11 +1125,19 @@ impl RequirementItem {
     /// other member unchanged: an analyze item keeps its own request index
     /// when it is sent to a provider (FSpec FR-331 `request_index`, FR-635),
     /// not the record's position among the package's records.
-    pub fn at_index(&self, index: RequestIndex) -> Self {
-        Self {
-            index,
-            ..self.clone()
-        }
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop while the proof bounds are copied.
+    pub fn at_index(
+        &self,
+        index: RequestIndex,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut copy = self.checked_copy(bounds, storage)?;
+        copy.index = index;
+        Ok(copy)
     }
 
     /// This item carrying `options`, the named backend's options (FSpec
@@ -1173,6 +1259,7 @@ impl RequirementItem {
     pub fn with_subject_proof_bounds(
         &self,
         bounds: &BTreeMap<DomainKey, FiniteBound>,
+        (limits, storage): (&Bounds, &StorageBudget),
     ) -> Result<Self, BoundRefusal> {
         if self.temporal_proof_bounds().is_none() {
             return Err(BoundRefusal::NoModelSubject);
@@ -1193,18 +1280,23 @@ impl RequirementItem {
                         supplied,
                     });
                 }
-                ProofBound::new(domain.clone(), Some(DomainKind::Population), bound.clone())
-                    .map_err(|_| BoundRefusal::KindMismatch {
+                let copy = bound
+                    .checked_copy(limits, storage)
+                    .map_err(|stop| BoundRefusal::Stopped { stop })?;
+                ProofBound::new(domain.clone(), Some(DomainKind::Population), copy).map_err(|_| {
+                    BoundRefusal::KindMismatch {
                         domain: domain.clone(),
                         expected: FiniteBoundKind::Cardinality,
                         supplied,
-                    })
+                    }
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            subject_proof_bounds,
-            ..self.clone()
-        })
+        let mut copy = self
+            .checked_copy(limits, storage)
+            .map_err(|stop| BoundRefusal::Stopped { stop })?;
+        copy.subject_proof_bounds = subject_proof_bounds;
+        Ok(copy)
     }
 
     /// The bounded follow-up of this item (ADR-014 §4 "Bounded request"):
@@ -1214,18 +1306,23 @@ impl RequirementItem {
     /// `bounded` and [`RequirementItem::proof_bounds`] holds one
     /// [`ProofBound`] per domain with the kind FSL classified for it.
     /// Refuses like [`RequestWriter::bounded_item`], returning nothing.
-    pub fn bounded(&self, bounds: &BTreeMap<DomainKey, FiniteBound>) -> Result<Self, BoundRefusal> {
+    pub fn bounded(
+        &self,
+        bounds: &BTreeMap<DomainKey, FiniteBound>,
+        limits: (&Bounds, &StorageBudget),
+    ) -> Result<Self, BoundRefusal> {
         if self.extent == ExtentClassification::Bounded {
             return Err(BoundRefusal::NoUnboundedDomain);
         }
-        let proof_bounds = substitute(&self.unbounded, bounds)?;
-        Ok(Self {
-            index: RequestIndex::new(0),
-            extent: ExtentClassification::Bounded,
-            unbounded: Vec::new(),
-            proof_bounds,
-            ..self.clone()
-        })
+        let proof_bounds = substitute(&self.unbounded, bounds, limits)?;
+        let mut copy = self
+            .checked_copy(limits.0, limits.1)
+            .map_err(|stop| BoundRefusal::Stopped { stop })?;
+        copy.index = RequestIndex::new(0);
+        copy.extent = ExtentClassification::Bounded;
+        copy.unbounded = Vec::new();
+        copy.proof_bounds = proof_bounds;
+        Ok(copy)
     }
 
     /// The record's result bound, as its type node.
@@ -1514,6 +1611,25 @@ fn candidates_of(
     }
 }
 
+/// Generous limits shared by the unit tests.
+#[cfg(test)]
+pub(crate) fn tests_limits() -> (Bounds, StorageBudget) {
+    let values = filament_exact::ValueLimits {
+        integer_bits: 1 << 16,
+        decimal_digits: 1 << 16,
+        scale_expansion: 1 << 16,
+        text_input_bytes: 1 << 16,
+        text_scalars: 1 << 16,
+        normalized_scalars: 1 << 16,
+        unit_edges: 1 << 16,
+        value_occurrences: 1 << 16,
+    };
+    (
+        Bounds::new(values, filament_exact::Cancel::new()),
+        StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1585,19 +1701,26 @@ mod tests {
     }
 
     fn node(fill: u8) -> NodeKey {
-        NodeKey::new(
-            "fixture",
+        let (bounds, storage) = tests_limits();
+        NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(format!("n{fill}"))],
             0,
+            &bounds,
+            &storage,
         )
         .expect("a fixture node key is well formed")
     }
 
     /// The first `expression` occurrence of node 9.
     fn occurrence() -> OccurrenceKey {
+        let (bounds, storage) = tests_limits();
+        let role = filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
+            .expect("a fixture role");
         OccurrenceKey::new(
             node(9),
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
+            filament_exact::Origin::construct(role, 0, &bounds, &storage)
+                .expect("a fixture origin"),
         )
     }
 
@@ -1706,6 +1829,7 @@ mod tests {
     #[trace("TC-438", "FR-097-AC-3")]
     #[test]
     fn tc_438_a_bounded_request_is_its_own_item() {
+        let limits = tests_limits();
         let mut writer = RequestWriter::new();
         let requirements = claim(&[
             (key(1, &[]), DomainKind::Collection),
@@ -1720,6 +1844,7 @@ mod tests {
                     (key(1, &[]), FiniteBound::cardinality(8)),
                     (key(1, &[0]), depth(3)),
                 ]),
+                (&limits.0, &limits.1),
             )
             .expect("one bound per domain, each of its kind");
         let four = writer
@@ -1730,6 +1855,7 @@ mod tests {
                     (key(1, &[]), FiniteBound::cardinality(4)),
                     (key(1, &[0]), depth(3)),
                 ]),
+                (&limits.0, &limits.1),
             )
             .unwrap();
         let items = writer.finish();
@@ -1770,6 +1896,7 @@ mod tests {
     #[trace("TC-438", "FR-097-AC-9")]
     #[test]
     fn tc_438_each_proof_bound_carries_the_kind_its_bound_variant_pairs_with() {
+        let limits = tests_limits();
         let requirements = claim(&[
             (key(1, &[]), DomainKind::Population),
             (key(2, &[]), DomainKind::Integer),
@@ -1788,12 +1915,15 @@ mod tests {
                         FiniteBound::integer_range(
                             filament_exact::Integer::from(0_i64),
                             filament_exact::Integer::from(1_i64),
+                            &limits.0,
+                            &limits.1,
                         )
                         .unwrap(),
                     ),
                     (key(3, &[]), depth(2)),
                     (key(4, &[]), FiniteBound::cardinality(5)),
                 ]),
+                (&limits.0, &limits.1),
             )
             .unwrap();
         let items = writer.finish();
@@ -1919,10 +2049,11 @@ mod tests {
                 },
             ),
         ];
+        let limits = tests_limits();
         for (requirements, bounds, expected) in cases {
             let mut writer = RequestWriter::new();
             let refusal = writer
-                .bounded_item(occurrence(), &requirements, bounds)
+                .bounded_item(occurrence(), &requirements, bounds, (&limits.0, &limits.1))
                 .expect_err("the bounds refuse");
             assert_eq!(refusal, expected);
             assert_eq!(

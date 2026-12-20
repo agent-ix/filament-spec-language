@@ -52,9 +52,21 @@ impl<'r, 'p> GraphRunRequest<'r, 'p> {
         }
     }
 
-    /// Rebuild the same checked subject for independent replay.
-    pub fn replay_subject(&self) -> CheckedSubject<'p> {
-        CheckedSubject {
+    /// Rebuild the same checked subject for independent replay; the proof
+    /// bounds are copied under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying a proof bound.
+    pub fn replay_subject(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedSubject<'p>, filament_exact::Stop> {
+        let mut proof_bounds = Vec::with_capacity(self.proof_bounds.len());
+        for bound in self.proof_bounds {
+            proof_bounds.push(bound.checked_copy(bounds, storage)?);
+        }
+        Ok(CheckedSubject {
             package: self.package,
             binding: SubjectBinding {
                 packages: self.binding.packages,
@@ -64,8 +76,8 @@ impl<'r, 'p> GraphRunRequest<'r, 'p> {
                 universe_selectors: Vec::new(),
             },
             limits: self.limits,
-            proof_bounds: self.proof_bounds.to_vec(),
+            proof_bounds,
             reference_budget: self.reference_budget.cloned(),
-        }
+        })
     }
 }

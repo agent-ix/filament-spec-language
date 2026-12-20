@@ -4,10 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Incomplete, Integer};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::StopRecord;
 
 /// A refusal's [`Locus::Region`](fsl_foundation::diagnostic::Locus::Region),
 /// resolved to the path of the source it points into and its span rendered
@@ -59,47 +59,23 @@ impl CallRefusal {
     }
 }
 
-/// FR-277's accounting-limit outcome for `execute`: the counter that could
-/// not take its charge, with everything the caller needs to raise it.
+/// FR-277's stopped outcome for `execute`: the bound, deadline or
+/// cancellation that stopped the call, with everything the caller needs to
+/// raise the bound. A stop has no verdict.
 #[derive(Debug)]
 pub struct CallIncomplete {
-    /// The kernel's incomplete record: the limit kind, the configured
-    /// value, the counter before the denied charge, the denied amount and
-    /// the charge point.
-    pub record: Incomplete,
+    /// The common stop record: its cause, the setting that raises the bound,
+    /// the configured bound and what was needed.
+    pub stop: StopRecord,
     /// Where the outcome arose, when the evaluation knows.
     pub location: Option<Location>,
 }
 
 impl CallIncomplete {
-    /// The limit field reported for this incomplete call. Scalar accounting
-    /// limits retain their counter name; the session limit reports its
-    /// qualified setting name.
-    pub fn limits_field(&self) -> &'static str {
-        crate::limits::AccountingLimits::limit_field(self.record.limit_kind)
-    }
-
-    /// The setting that raises this bound at every entry point (FR-255
-    /// Behavior 9): the exhausted counter's.
-    pub fn setting(&self) -> Option<fsl_foundation::AccountingSetting> {
-        crate::limits::AccountingLimits::setting_of(self.record.limit_kind)
-    }
-
-    /// The setting name, including `evaluation.live_occurrences`, which is
-    /// configured outside the ten scalar accounting settings.
+    /// The setting that raises this bound at every entry point (FR-255), when
+    /// the stop has one; a cancellation has none.
     #[must_use]
-    pub fn setting_name(&self) -> &'static str {
-        crate::limits::AccountingLimits::setting_name(self.record.limit_kind)
-    }
-
-    /// The counter at the failed charge: what the counter would have
-    /// reached had the charge been admitted.
-    pub fn counter(&self) -> Integer {
-        let consumed = Integer::from(self.record.consumed);
-        if self.record.limit_kind.is_cumulative() {
-            consumed.add(&self.record.next_charge)
-        } else {
-            self.record.next_charge.clone()
-        }
+    pub fn setting_name(&self) -> Option<&'static str> {
+        self.stop.setting
     }
 }

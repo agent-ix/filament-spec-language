@@ -4,17 +4,28 @@
 
 use super::*;
 use filament_exact::NodeKey;
+use filament_semantic_value::declaration::EnvironmentError;
 use ix_trace_rs::implements;
 
 /// The checked package and the slot selected through its view.
 pub(super) struct CheckedHost<'a, 'p, 's> {
     pub(super) package: &'a CheckedPackage,
     pub(super) selected: &'a fsl_package_read::evaluation_view::SelectedProtocolTerm<'p, 's>,
+    pub(super) bounds: &'a filament_exact::Bounds,
+    pub(super) storage: &'a filament_exact::StorageBudget,
 }
 
 impl SlotHost for CheckedHost<'_, '_, '_> {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         self.package.checked().scope().types()
+    }
+
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.bounds
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.storage
     }
 
     fn clock_declarations(
@@ -73,6 +84,10 @@ pub(super) struct SourceView<'s> {
 /// the checked package, or a package read from its bytes alone (FR-533).
 pub(super) trait SlotHost {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment;
+    /// The route's value limits and cancellation.
+    fn bounds(&self) -> &filament_exact::Bounds;
+    /// The route's storage owner.
+    fn storage(&self) -> &filament_exact::StorageBudget;
     /// The checked/admitted table used to authenticate Clock DATA inputs.
     fn clock_declarations(
         &self,
@@ -104,9 +119,25 @@ pub(super) trait SlotHost {
 pub(super) type AdmittedSupply =
     fsl_foundation::diagnostic::ProtocolFrame<super::evaluate::ReferenceOrigins>;
 
+/// The call failure for a binder value whose occurrences could not be
+/// listed: an unsupported construct, or the stop that interrupted the walk.
+fn occurrence_walk_failure(
+    failure: protocol_slot::OccurrenceWalkFailure,
+    index: usize,
+    key: &NodeKey,
+) -> CallFailure {
+    match failure {
+        protocol_slot::OccurrenceWalkFailure::Unsupported => super::unsupported_construct_failure(
+            "map",
+            filament_eval::CallAdmissionLocus::Binder(key.clone()),
+        ),
+        protocol_slot::OccurrenceWalkFailure::Stopped(stop) => bare::call_stop(index, stop),
+    }
+}
+
 /// FR-390 supply admission, in the order it states: duplicates, unknown and
 /// missing binders, then each value's membership and reference provenance.
-/// It charges nothing.
+/// It takes no dispatch.
 #[implements("FR-390-AC-23")]
 pub(super) fn admit_slot_supply(
     host: &dyn SlotHost,
@@ -181,14 +212,13 @@ fn admit_slot_supply_with(
             ));
         }
     }
-    let mut frame = vec![None; frame_len];
+    let mut frame = Vec::new();
+    frame.resize_with(frame_len, || None);
     let mut reference_origins = vec![super::evaluate::ReferenceOrigins::default(); frame_len];
     let mut unavailable = std::collections::BTreeMap::new();
-    let binder_slots = sources
-        .iter()
-        .map(|(index, _, binder)| (*index, binder.clone()))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut binder_slots = std::collections::BTreeMap::new();
     for (index, source, key) in sources {
+        binder_slots.insert(index, key.clone());
         let Some((_, supplied)) = supply
             .binders
             .iter()
@@ -205,13 +235,13 @@ fn admit_slot_supply_with(
                     observation,
                 )) = supply.observation
                 {
-                    let occurrences = protocol_slot::reference_occurrences(value, host.types())
-                        .map_err(|()| {
-                            super::unsupported_construct_failure(
-                                "map",
-                                filament_eval::CallAdmissionLocus::Binder(key.clone()),
-                            )
-                        })?;
+                    let occurrences = protocol_slot::reference_occurrences(
+                        value,
+                        host.types(),
+                        host.bounds(),
+                        host.storage(),
+                    )
+                    .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
                     let offending = occurrences.iter().find(|(_, reference)| {
                         protocol_slot::foreign_to_observation(reference, observation)
                             || !observation
@@ -230,24 +260,36 @@ fn admit_slot_supply_with(
                             required,
                             supplied_universe,
                             CallAdmissionLocus::Binder(key.clone()),
+                            index,
+                            host.bounds(),
+                            host.storage(),
                         ));
                     }
                 }
-                let admitted =
-                    host.types()
-                        .admits(source.value_type, value)
-                        .map_err(|failure| CallFailure::Storage {
+                let admitted = host
+                    .types()
+                    .admits(source.value_type, value, host.bounds(), host.storage())
+                    .map_err(|error| match error {
+                        EnvironmentError::Stopped(stop) => CallFailure::Storage {
                             parameter: index,
-                            failure,
-                        })?;
+                            stop,
+                        },
+                        EnvironmentError::Failure(failure) => CallFailure::Body(Box::new(
+                            filament_eval::BodyFailure::FsvEnvironment { failure },
+                        )),
+                    })?;
                 if !admitted {
+                    let shaped = protocol_slot::resolve::shape_matches(
+                        source.value_type,
+                        value,
+                        host.types(),
+                        host.bounds(),
+                        host.storage(),
+                    )
+                    .map_err(|stop| bare::call_stop(index, stop))?;
                     return Err(protocol_slot::resolve::refused(
                         "invalid_runtime_input",
-                        if protocol_slot::resolve::shape_matches(
-                            source.value_type,
-                            value,
-                            host.types(),
-                        ) {
+                        if shaped {
                             "invalid-value"
                         } else {
                             "wrong-value-kind"
@@ -274,15 +316,13 @@ fn admit_slot_supply_with(
                             ));
                         }
                     }
-                    let clock_occurrences =
-                        protocol_slot::clock_reference_occurrences(value, host.types()).map_err(
-                            |()| {
-                                super::unsupported_construct_failure(
-                                    "map",
-                                    CallAdmissionLocus::Binder(key.clone()),
-                                )
-                            },
-                        )?;
+                    let clock_occurrences = protocol_slot::clock_reference_occurrences(
+                        value,
+                        host.types(),
+                        host.bounds(),
+                        host.storage(),
+                    )
+                    .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
                     if !clock_occurrences.is_empty() {
                         let Some(
                             filament_semantic_value::admission::ObservationAdmission::Admitted(
@@ -323,20 +363,37 @@ fn admit_slot_supply_with(
                                         CallAdmissionLocus::Binder(key.clone()),
                                     )
                                 })?;
-                            let object =
-                                filament_exact::ObjectId::new(reference.text()).map_err(|_| {
-                                    protocol_slot::resolve::refused(
-                                        "invalid_runtime_input",
-                                        "invalid-value",
-                                        CallAdmissionLocus::Binder(key.clone()),
-                                    )
-                                })?;
-                            clock_seeds.push((
-                                filament_exact::ObjectReference::new(
-                                    reference.universe().clone(),
-                                    fsl_semantics::clock_reference_target(),
-                                    object,
+                            let (bounds, storage) = (host.bounds(), host.storage());
+                            let stopped = |stop| CallFailure::Storage {
+                                parameter: index,
+                                stop,
+                            };
+                            let object = filament_exact::ObjectId::construct(
+                                reference.text().to_owned(),
+                                bounds,
+                                storage,
+                            )
+                            .map_err(|stop| match stop {
+                                filament_exact::Stop::Semantic(
+                                    filament_exact::SemanticStop::EmptyObjectIdentity,
+                                ) => protocol_slot::resolve::refused(
+                                    "invalid_runtime_input",
+                                    "invalid-value",
+                                    CallAdmissionLocus::Binder(key.clone()),
                                 ),
+                                stop => stopped(stop),
+                            })?;
+                            let target = fsl_semantics::clock_reference_target(bounds, storage)
+                                .map_err(stopped)?;
+                            clock_seeds.push((
+                                filament_exact::ObjectReference::construct(
+                                    reference.universe().clone(),
+                                    target,
+                                    object,
+                                    bounds,
+                                    storage,
+                                )
+                                .map_err(stopped)?,
                                 node.clone(),
                                 path,
                             ));
@@ -360,13 +417,13 @@ fn admit_slot_supply_with(
                 } else {
                     Vec::new()
                 };
-                let occurrences = protocol_slot::reference_occurrences(value, host.types())
-                    .map_err(|()| {
-                        super::unsupported_construct_failure(
-                            "map",
-                            filament_eval::CallAdmissionLocus::Binder(key.clone()),
-                        )
-                    })?;
+                let occurrences = protocol_slot::reference_occurrences(
+                    value,
+                    host.types(),
+                    host.bounds(),
+                    host.storage(),
+                )
+                .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
                 for (position, metadata) in supplied.references.iter().enumerate() {
                     if supplied.references[..position]
                         .iter()
@@ -438,10 +495,23 @@ fn admit_slot_supply_with(
                             CallAdmissionLocus::Binder(key.clone()),
                         ));
                     }
-                    if !members.iter().any(|member| {
-                        host.types()
-                            .conforms(reference.object_type().clone(), member.clone())
-                    }) {
+                    let mut conforms = false;
+                    for member in members {
+                        if host
+                            .types()
+                            .conforms(
+                                reference.object_type(),
+                                member,
+                                host.bounds(),
+                                host.storage(),
+                            )
+                            .map_err(|stop| bare::call_stop(index, stop))?
+                        {
+                            conforms = true;
+                            break;
+                        }
+                    }
+                    if !conforms {
                         return Err(protocol_slot::resolve::refused(
                             "invalid_runtime_input",
                             "wrong-value-kind",
@@ -536,6 +606,9 @@ fn admit_slot_supply_with(
                                 required,
                                 reference.universe(),
                                 CallAdmissionLocus::Binder(key),
+                                index,
+                                host.bounds(),
+                                host.storage(),
                             ));
                         }
                         seeds.push((reference, metadata.population.clone(), path));
@@ -557,9 +630,11 @@ fn admit_slot_supply_with(
                             clock_declarations
                                 .as_ref()
                                 .map(|table| (table, filament_semantic_value::identity_limits::IdentityLimits::default())),
+                            host.bounds(),
+                            host.storage(),
                         )
                     {
-                        return Err(protocol_reference_failure(observation, key, failure));
+                        return Err(protocol_reference_failure(observation, index, key, failure));
                     }
                     // These paths were already owned by the existing typed
                     // admission walk. Move them once after validation; every
@@ -576,7 +651,11 @@ fn admit_slot_supply_with(
                             .collect::<Vec<_>>(),
                     );
                 }
-                frame[index] = Some(value.clone());
+                frame[index] = Some(
+                    value
+                        .checked_copy(host.bounds(), host.storage())
+                        .map_err(|stop| bare::call_stop(index, stop))?,
+                );
             }
             SuppliedValue::Unavailable(cause) => {
                 if let Some(metadata) = supplied.references.first() {

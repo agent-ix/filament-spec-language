@@ -2,11 +2,14 @@
 //! Checked-package admission for operation-contract replay.
 
 use filament_contract_model::CheckedOccurrenceRole;
+use filament_exact::Stop;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+use fsl_eval::simulation::ExpansionStop;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::analysis_view::AnalysisView;
-use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use ix_trace_rs::implements;
 
 use super::{
@@ -14,12 +17,17 @@ use super::{
     contract_target_replay, select_contract, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractForm, ContractOperationIdentity, ContractRefusal,
     ContractReplayRequest, ContractSelection, ContractSimulationData, ContractSubject,
-    ContractTargetData, ReadDocument, ReproducedContractViolation,
+    ContractTargetData, ReadDocument, ReproducedContractViolation, Selected,
 };
 use crate::{refinement::read_package_refinement, RefinementRead, RefinementWorld, SubjectPackage};
 
 fn fault(invariant: &'static str) -> ContractRefusal {
     ContractRefusal::Fault(InternalFault::new("contract-check", invariant))
+}
+
+/// A kernel stop of the route, carried whole.
+fn stopped(stop: Stop) -> ContractRefusal {
+    ContractRefusal::Expansion(ExpansionStop::from_stop(stop))
 }
 
 pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
@@ -31,49 +39,67 @@ pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
     }
 }
 
+/// A selection that selected nothing: its refusal, or its carried stop.
+pub(super) fn selected(error: Selected) -> ContractRefusal {
+    match error {
+        Selected::Refused(selection) => self::selection(selection),
+        Selected::Stopped(stop) => stopped(stop),
+    }
+}
+
 /// Reproduce a native counterexample against the checked package's own
-/// contract and freshly admitted systems.
+/// contract and freshly admitted systems, under the caller's route `ctx`.
 ///
 /// # Errors
-/// Returns the original contract admission, unsupported or invariant refusal.
+/// Returns the original contract admission, unsupported or invariant refusal;
+/// a stop of the route is carried as [`ContractRefusal::Expansion`].
 #[implements("FSpec-FR-485-AC-18")]
 #[implements("FR-1051-AC-4")]
 pub fn replay_contract_counterexample(
     request: &ContractReplayRequest<'_>,
     counterexample: &ContractCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReproducedContractViolation>, ContractRefusal> {
-    with_target(request, |target| {
-        contract_target_replay(target, counterexample)
+    with_target(request, ctx, |target, ctx| {
+        contract_target_replay(target, counterexample, ctx)
     })
 }
 
-/// Read and reproduce a received contract document against its checked owner.
+/// Read and reproduce a received contract document against its checked
+/// owner, under the caller's route `ctx`.
 ///
 /// # Errors
-/// Returns the original contract admission, unsupported or invariant refusal.
+/// Returns the original contract admission, unsupported or invariant refusal;
+/// a stop of the route is carried as [`ContractRefusal::Expansion`].
 #[implements("FSpec-FR-485-AC-18")]
 #[implements("FSpec-FR-485-AC-19")]
 #[implements("FR-1051-AC-4")]
 pub fn read_contract_counterexample_document(
     request: &ContractReplayRequest<'_>,
     document: &ContractCounterexampleDocument,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ReadDocument, ContractRefusal> {
     if document.bound {
         return Ok(ReadDocument::ReplayRefused);
     }
-    with_target(request, |target| {
-        contract_target_read_document(target, document)
+    with_target(request, ctx, |target, ctx| {
+        contract_target_read_document(target, document, ctx)
     })
 }
 
 #[implements("FR-940-AC-28")]
 fn contract_system<'a>(
     request: &ContractReplayRequest<'a>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, ContractRefusal> {
-    ModelSystem::new(crate::certificate::subject::subject_simulation(
-        &request.subject,
-    ))
-    .map_err(|_| ContractRefusal::Admission)
+    ModelSystem::new(
+        crate::certificate::subject::subject_simulation(&request.subject),
+        ctx,
+    )
+    .map_err(|failure| match failure {
+        AdmissionFailure::Stopped(stop) => stopped(stop),
+        _ => ContractRefusal::Admission,
+    })
 }
 
 struct Simulation<'a> {
@@ -99,11 +125,17 @@ impl Simulation<'_> {
 #[implements("FR-1051-AC-4")]
 fn with_target<R>(
     request: &ContractReplayRequest<'_>,
-    read: impl FnOnce(&ContractTargetData<'_, '_>) -> Result<R, super::ContractCheckError>,
+    ctx: &mut EvalContext<'_>,
+    read: impl FnOnce(
+        &ContractTargetData<'_, '_>,
+        &mut EvalContext<'_>,
+    ) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
-            let claim = select_contract(package, &request.claim).map_err(selection)?;
+            let claim = select_contract(package, &request.claim, ctx.route())
+                .map_err(stopped)?
+                .map_err(selection)?;
             if let Some(reason) = contract_claim_refusal(&claim) {
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
             }
@@ -112,23 +144,24 @@ fn with_target<R>(
                     .checker_record()
                     .refinement_emitting(request.claim.node())
                     .ok_or_else(|| fault("simulation-claim-refinement-is-declared"))?;
-                let operations = refinement
-                    .steps()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
-                        let (declaring, name) =
-                            refinement_facts.step(index)?.concrete_operation()?;
-                        let anchor = package
-                            .checker_record()
-                            .operation_anchor_of(declaring.clone(), name)?;
-                        Some(ContractOperationIdentity {
-                            declaring,
-                            name: name.to_owned(),
-                            anchor,
-                        })
+                let mut operations = Vec::new();
+                crate::certificate::exact_ops::growth(
+                    &mut operations,
+                    refinement.steps().len(),
+                    &*ctx,
+                )
+                .map_err(stopped)?;
+                operations.extend(refinement.steps().iter().enumerate().map(|(index, _)| {
+                    let (declaring, name) = refinement_facts.step(index)?.concrete_operation()?;
+                    let anchor = package
+                        .checker_record()
+                        .operation_anchor_of(declaring.clone(), name)?;
+                    Some(ContractOperationIdentity {
+                        declaring,
+                        name: name.to_owned(),
+                        anchor,
                     })
-                    .collect();
+                }));
                 let refinement =
                     fsl_semantics::source::SourceRefinement::new(refinement, refinement_facts);
                 let simulation = Simulation {
@@ -137,23 +170,53 @@ fn with_target<R>(
                     operations,
                     initial: &request.abstract_initial,
                 };
-                return with_simulation(request, claim, Some(package), &simulation, read);
+                return with_simulation(request, claim, Some(package), &simulation, ctx, read);
             }
-            let concrete = contract_system(request)?;
-            let target = contract_target_new(claim, Some(package), &concrete, None)
-                .map_err(ContractRefusal::Fault)?
-                .map_err(|reason| {
-                    ContractRefusal::Unsupported(
-                        select_contract(package, &request.claim)
-                            .map(|claim| claim.form)
-                            .unwrap_or(ContractForm::Clause),
-                        reason,
-                    )
-                })?;
-            read(&target).map_err(ContractRefusal::from)
+            let form = claim.form;
+            let concrete = contract_system(request, ctx)?;
+            let target = contract_target_new(claim, Some(package), &concrete, None, ctx)
+                .map_err(ContractRefusal::from)?
+                .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
+            read(&target, ctx).map_err(ContractRefusal::from)
         }
-        SubjectPackage::Package(owner) => with_package(request, owner, read),
+        SubjectPackage::Package(owner) => with_package(request, owner, ctx, read),
     }
+}
+
+/// The operation identity of the package simulation row whose source node
+/// is `node`, `None` when the row names no operation.
+fn package_operation(
+    owner: &PackageModelInput<'_>,
+    node: Option<&filament_contract_model::CheckedNodeId>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<ContractOperationIdentity>, ContractRefusal> {
+    let Some(node) = node else {
+        return Ok(None);
+    };
+    let package = owner.package();
+    let Some((context, name)) = package
+        .operation_anchor(node, ctx.bounds(), ctx.builder())
+        .map_err(stopped)?
+    else {
+        return Ok(None);
+    };
+    let Some(declaring) = package
+        .object_declaration_key(context)
+        .and_then(|key| owner.refinement_model().type_identity(&key))
+    else {
+        return Ok(None);
+    };
+    let Some(anchor) = package
+        .node_key(node, ctx.bounds(), ctx.builder())
+        .map_err(stopped)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ContractOperationIdentity {
+        declaring,
+        name,
+        anchor,
+    }))
 }
 
 #[implements("FR-940-AC-54")]
@@ -162,17 +225,22 @@ fn with_target<R>(
 fn with_package<R>(
     request: &ContractReplayRequest<'_>,
     owner: &PackageModelInput<'_>,
-    read: impl FnOnce(&ContractTargetData<'_, '_>) -> Result<R, super::ContractCheckError>,
+    ctx: &mut EvalContext<'_>,
+    read: impl FnOnce(
+        &ContractTargetData<'_, '_>,
+        &mut EvalContext<'_>,
+    ) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let package = owner.package();
     if request.claim.origin().role().as_str() == CheckedOccurrenceRole::Claim.as_wire() {
-        let claim = super::select_package_contract(owner, &request.claim).map_err(selection)?;
+        let claim =
+            super::select_package_contract(owner, &request.claim, ctx.route()).map_err(selected)?;
         let form = claim.form();
-        let concrete = contract_system(request)?;
-        let target = contract_target_new(claim, None, &concrete, None)
-            .map_err(ContractRefusal::Fault)?
+        let concrete = contract_system(request, ctx)?;
+        let target = contract_target_new(claim, None, &concrete, None, ctx)
+            .map_err(ContractRefusal::from)?
             .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
-        return read(&target).map_err(ContractRefusal::from);
+        return read(&target, ctx).map_err(ContractRefusal::from);
     }
     if filament_contract_model::CheckedOccurrenceRole::from_wire(
         request.claim.origin().role().as_str(),
@@ -180,40 +248,47 @@ fn with_package<R>(
     {
         return Err(fault("package-simulation-claim-is-generated"));
     }
-    let declaration = package
-        .package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| package.node_key(&node.node_id).as_ref() == Some(request.claim.node()))
-        .ok_or_else(|| fault("package-simulation-claim-is-declared"))?;
+    let mut declaration = None;
+    for node in &package.package().resolved_graph().nodes {
+        let key = package
+            .node_key(&node.node_id, ctx.bounds(), ctx.builder())
+            .map_err(stopped)?;
+        if key.as_ref() == Some(request.claim.node()) {
+            declaration = Some(node);
+            break;
+        }
+    }
+    let declaration = declaration.ok_or_else(|| fault("package-simulation-claim-is-declared"))?;
     let view = package
         .operation_contract_refinement_view(&declaration.node_id)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
-    let refinement = read_package_refinement(view, package, owner, crate::OpenArgumentRows::Admit)
-        .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
+    let refinement = read_package_refinement(
+        view,
+        package,
+        owner,
+        crate::OpenArgumentRows::Admit,
+        ctx.route(),
+    )
+    .map_err(|refusal| match refusal {
+        crate::refinement::PackageRefinementRefusal::Preparation(failure) => match *failure {
+            fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop) => {
+                stopped(stop)
+            }
+            _ => fault("package-simulation-refinement-is-readable"),
+        },
+        _ => fault("package-simulation-refinement-is-readable"),
+    })?;
     let ordinal = usize::try_from(request.claim.origin().ordinal())
         .map_err(|_| fault("package-simulation-ordinal-is-in-range"))?;
     if ordinal > view.steps().len() {
         return Err(fault("package-simulation-ordinal-is-in-range"));
     }
-    let model = owner.refinement_model();
-    let operations = view
-        .steps()
-        .iter()
-        .map(|row| {
-            let node = row.source_node.as_ref()?;
-            let (context, name) = package.operation_anchor(node)?;
-            let key = package.object_declaration_key(context)?;
-            let declaring = model.type_identity(&key)?;
-            let anchor = package.node_key(node)?;
-            Some(ContractOperationIdentity {
-                declaring,
-                name,
-                anchor,
-            })
-        })
-        .collect();
+    let mut operations = Vec::new();
+    crate::certificate::exact_ops::growth(&mut operations, view.steps().len(), &*ctx)
+        .map_err(stopped)?;
+    for row in view.steps() {
+        operations.push(package_operation(owner, row.source_node.as_ref(), ctx)?);
+    }
     let claim = ContractClaim {
         claim: request.claim.clone(),
         form: ContractForm::Simulation,
@@ -228,7 +303,7 @@ fn with_package<R>(
         operations,
         initial: &request.abstract_initial,
     };
-    with_simulation(request, claim, None, &simulation, read)
+    with_simulation(request, claim, None, &simulation, ctx, read)
 }
 
 #[implements("FR-940-AC-54")]
@@ -238,7 +313,11 @@ fn with_simulation<R>(
     claim: ContractClaim,
     package: Option<&CheckedPackage>,
     simulation: &Simulation<'_>,
-    read: impl FnOnce(&ContractTargetData<'_, '_>) -> Result<R, super::ContractCheckError>,
+    ctx: &mut EvalContext<'_>,
+    read: impl FnOnce(
+        &ContractTargetData<'_, '_>,
+        &mut EvalContext<'_>,
+    ) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let data = simulation.data();
     let systems = crate::refinement::open_systems(
@@ -246,9 +325,14 @@ fn with_simulation<R>(
         &crate::certificate::subject::subject_simulation(&request.subject),
         data.world,
         data.abstract_initial.to_vec(),
+        ctx,
     )
     .map_err(|refusal| match refusal {
-        crate::SubjectRefusal::Admission(_) => ContractRefusal::Admission,
+        crate::SubjectRefusal::Admission(failure) => match *failure {
+            AdmissionFailure::Stopped(stop) => stopped(stop),
+            _ => ContractRefusal::Admission,
+        },
+        crate::SubjectRefusal::Stopped(stop) => ContractRefusal::Expansion(stop),
         _ => fault("the-subjects-of-a-refinement-open"),
     })?;
     let target = ContractTargetData {
@@ -258,7 +342,7 @@ fn with_simulation<R>(
         concrete: &systems.concrete,
         abstract_system: Some(&systems.abstract_system),
     };
-    read(&target).map_err(ContractRefusal::from)
+    read(&target, ctx).map_err(ContractRefusal::from)
 }
 
 impl From<super::ContractCheckError> for ContractRefusal {

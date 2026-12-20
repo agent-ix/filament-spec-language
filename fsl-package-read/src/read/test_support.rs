@@ -5,12 +5,15 @@
 
 use filament_contract_model::{
     CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
-    CheckedPackageEvidenceInsertionError, CheckedPackageRefusalCode,
+    CheckedPackageEvidenceInsertionError,
 };
+#[cfg(feature = "test-support")]
+use filament_contract_model::CheckedPackageRefusalCode;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_semantics::library::LibraryName;
 use serde_json::Value;
 
+#[cfg(feature = "test-support")]
 pub type FixtureGraph = (
     Vec<filament_contract_model::CheckedSemanticNodeV2>,
     Vec<filament_contract_model::CheckedSourceMapEntry>,
@@ -26,8 +29,10 @@ pub enum FixtureSupportError {
     /// A required publication row was malformed.
     MalformedPublication,
     /// A fixture patch did not name an existing JSON location or valid operation.
+    #[cfg(feature = "test-support")]
     InvalidPatch,
     /// A fixture package was refused during admission.
+    #[cfg(feature = "test-support")]
     Admission {
         /// Reader refusal code.
         code: CheckedPackageRefusalCode,
@@ -42,6 +47,26 @@ pub enum FixtureSupportError {
     LibraryName(fsl_semantics::library::InvalidLibraryName),
     /// The fixture source identity was invalid.
     SourceIdentity(fsl_foundation::source::provenance::InvalidProvenance),
+}
+
+impl std::fmt::Display for FixtureSupportError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(formatter, "fixture file: {error}"),
+            Self::Json(error) => write!(formatter, "fixture JSON: {error}"),
+            Self::MalformedPublication => formatter.write_str("malformed fixture publication"),
+            #[cfg(feature = "test-support")]
+            Self::InvalidPatch => formatter.write_str("invalid fixture patch"),
+            #[cfg(feature = "test-support")]
+            Self::Admission { code, locus } => {
+                write!(formatter, "fixture refused: {code:?} at {locus:?}")
+            }
+            Self::Read(failure) => write!(formatter, "fixture read: {failure:?}"),
+            Self::Evidence(error) => write!(formatter, "fixture evidence: {error:?}"),
+            Self::LibraryName(error) => write!(formatter, "fixture library name: {error:?}"),
+            Self::SourceIdentity(error) => write!(formatter, "fixture source: {error:?}"),
+        }
+    }
 }
 
 /// Write the published proposal files into a temporary fixture directory.
@@ -108,6 +133,7 @@ pub fn admitted_fixture_bytes(
     .admitted)
 }
 
+#[cfg(feature = "test-support")]
 /// Admit the optionally patched fixture and return its graph nodes and source map.
 pub fn admitted_fixture_graph(
     fixture: &str,
@@ -116,6 +142,7 @@ pub fn admitted_fixture_graph(
     read_fixture_graph(fixture, patch)
 }
 
+#[cfg(feature = "test-support")]
 /// Read the optionally patched fixture with its selected evidence and project its graph.
 pub fn read_fixture_graph(
     fixture: &str,
@@ -339,6 +366,7 @@ fn published(path: &str) -> Option<Vec<u8>> {
         .find_map(|(published_path, bytes)| (published_path == path).then(|| bytes.to_vec()))
 }
 
+#[cfg(feature = "test-support")]
 /// Apply the explicit operations of an authored fixture patch.
 pub fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSupportError> {
     let operations = patch.as_array().ok_or(FixtureSupportError::InvalidPatch)?;

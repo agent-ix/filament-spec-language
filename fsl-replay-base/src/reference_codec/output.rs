@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend conversion at the typed slots of existing analysis carriers.
 
-use crate::reference_codec::ReferenceScopeExt as _;
 use super::{ReferenceCodecError, ReferenceFailure, ReferencePurpose, ReferenceScope};
+use crate::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use std::sync::Arc;
@@ -63,8 +63,10 @@ impl ReferenceOutputError {
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Cancelled(_),
-                    ) => (fsl_foundation::Code::Cancelled, None),
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(
+                            stop @ filament_exact::Stop::Cancelled { .. },
+                        ),
+                    ) => (crate::shared_wire::diagnostic::stop_catalog(stop).0, None),
                     _ => (
                         fsl_foundation::Code::ResourceExhausted,
                         Some("insufficient-next-charge"),
@@ -108,7 +110,9 @@ impl ReferenceOutputError {
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Cancelled(cause),
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(
+                            filament_exact::Stop::Cancelled { cause },
+                        ),
                     ) => Some(*cause),
                     _ => None,
                 }
@@ -141,7 +145,8 @@ impl From<ZoneCertificateReferenceError> for ReferenceOutputError {
 #[implements("FR-940-AC-61", "FR-277-AC-14", "FR-628-AC-4")]
 pub fn with_model_output_context<T>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    cancel: &filament_exact::Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
 ) -> Result<Option<T>, ReferenceOutputError> {
     let Some((budget, identity)) = system.input().reference_budget() else {
@@ -155,7 +160,11 @@ pub fn with_model_output_context<T>(
             .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(
+                source,
+                model,
+                &mut budget,
+            )?
         } else {
             let owner =
                 system
@@ -165,14 +174,18 @@ pub fn with_model_output_context<T>(
                         reason: ReferenceFailure::ForeignCatalog,
                         pointer: String::new(),
                     })?;
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(owner.package(), model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(
+                owner.package(),
+                model,
+                &mut budget,
+            )?
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;
-    let mut budget = crate::reference_budget::NormalizationReferenceBudget::snapshot(&catalog);
+    let resources = crate::reference_budget::ReferenceResources::new(bounds, storage)
+        .charging(crate::reference_budget::NormalizationReferenceBudget::snapshot(&catalog));
     let mut scope = codec.scope(
-        &mut budget,
-        cancel,
+        resources,
         usize::MAX,
         filament_canonical::Limits::new(identity.input_bytes),
     );

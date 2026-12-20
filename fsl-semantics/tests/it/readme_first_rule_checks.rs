@@ -4,10 +4,8 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::{diagnostic::Code, SourceIdentity};
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 
 const FIRST_RULE: &str = r#"language "ix:native" edition "1-draft";
@@ -59,13 +57,13 @@ fn check(source: &str) -> Result<SourceCheckedGraph, Vec<(Code, Option<&'static 
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the README rule");
     let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
     let packages = crate::package_input([document.as_slice()]).expect("the named model admits");
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the README selects its supplied model");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,

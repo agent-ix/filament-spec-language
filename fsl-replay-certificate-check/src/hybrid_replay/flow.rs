@@ -14,10 +14,13 @@ use fsl_semantics::check::ArithmeticOp;
 use ix_trace_rs::implements;
 
 use super::expand::Exp;
-use super::poly::Poly;
+use super::poly::{one, Poly};
+use super::{HybridCheck, HybridReplayRefusal};
+
+type Result<T> = std::result::Result<T, HybridReplayRefusal>;
 
 /// A mode's polynomial flow: its rates and an integration order.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Flow {
     pub(crate) rates: Vec<Exp>,
     order: Vec<usize>,
@@ -42,7 +45,7 @@ fn post_order<'e>(root: &'e Exp, children: impl Fn(&'e Exp, &mut Vec<&'e Exp>)) 
 
 /// The value of a term with no variable, when it is a number.
 #[implements("FR-356-AC-5")]
-fn closed_constant(exp: &Exp) -> Option<Rational> {
+fn closed_constant(exp: &Exp, meter: &HybridCheck<'_>) -> Result<Option<Rational>> {
     let order = post_order(exp, |node, out| match node {
         Exp::Negate(a) => out.push(a),
         Exp::Arithmetic(_, a, b, _) => out.extend([&**a, &**b]),
@@ -51,16 +54,20 @@ fn closed_constant(exp: &Exp) -> Option<Rational> {
     let mut done: Vec<Option<Rational>> = Vec::new();
     for node in order {
         let value = match node {
-            Exp::Number(value) => Some(value.clone()),
-            Exp::Negate(_) => done.pop().flatten().map(|a| a.neg()),
+            Exp::Number(value) => Some(meter.copy(value)?),
+            Exp::Negate(_) => match done.pop().flatten() {
+                Some(a) => Some(meter.neg(&a)?),
+                None => None,
+            },
             Exp::Arithmetic(op, ..) => {
                 let (b, a) = (done.pop().flatten(), done.pop().flatten());
                 match (a, b) {
                     (Some(a), Some(b)) => match op {
-                        ArithmeticOp::Add => Some(a.add(&b)),
-                        ArithmeticOp::Sub => Some(a.sub(&b)),
-                        ArithmeticOp::Mul => Some(a.mul(&b)),
-                        ArithmeticOp::Div => a.div(&b),
+                        ArithmeticOp::Add => Some(meter.add(&a, &b)?),
+                        ArithmeticOp::Sub => Some(meter.sub(&a, &b)?),
+                        ArithmeticOp::Mul => Some(meter.mul(&a, &b)?),
+                        ArithmeticOp::Div if b.is_zero() => None,
+                        ArithmeticOp::Div => Some(meter.div(&a, &b)?),
                     },
                     _ => None,
                 }
@@ -69,13 +76,17 @@ fn closed_constant(exp: &Exp) -> Option<Rational> {
         };
         done.push(value);
     }
-    done.pop().flatten()
+    Ok(done.pop().flatten())
 }
 
 /// Whether `exp` is in the polynomial rate forms, collecting the variables
 /// it reads.
 #[implements("FR-356-AC-5")]
-fn polynomial_form(exp: &Exp, reads: &mut BTreeSet<usize>) -> bool {
+fn polynomial_form(
+    exp: &Exp,
+    reads: &mut BTreeSet<usize>,
+    meter: &HybridCheck<'_>,
+) -> Result<bool> {
     let mut pending = vec![exp];
     while let Some(node) = pending.pop() {
         match node {
@@ -88,21 +99,25 @@ fn polynomial_form(exp: &Exp, reads: &mut BTreeSet<usize>) -> bool {
             // the value is the wrapped term's.
             Exp::Ranged { value, .. } => pending.push(value),
             Exp::Arithmetic(ArithmeticOp::Div, a, b, _) => {
-                if !closed_constant(b).is_some_and(|divisor| !divisor.is_zero()) {
-                    return false;
+                if !closed_constant(b, meter)?.is_some_and(|divisor| !divisor.is_zero()) {
+                    return Ok(false);
                 }
                 pending.push(a);
             }
             Exp::Arithmetic(_, a, b, _) => pending.extend([&**a, &**b]),
-            _ => return false,
+            _ => return Ok(false),
         }
     }
-    true
+    Ok(true)
 }
 
 /// `exp` as a polynomial in time, each variable read as `solved[i]`.
 #[implements("FR-356-AC-5")]
-fn as_poly(exp: &Exp, solved: &[Option<Poly>]) -> Option<Poly> {
+fn as_poly<'s>(
+    exp: &Exp,
+    solved: impl Fn(usize) -> Option<&'s Poly>,
+    meter: &HybridCheck<'_>,
+) -> Result<Option<Poly>> {
     let order = post_order(exp, |node, out| match node {
         Exp::Negate(a) => out.push(a),
         Exp::Ranged { value, .. } => out.push(value),
@@ -113,24 +128,31 @@ fn as_poly(exp: &Exp, solved: &[Option<Poly>]) -> Option<Poly> {
     let mut done: Vec<Option<Poly>> = Vec::new();
     for node in order {
         let value = match node {
-            Exp::Number(value) => Some(Poly::constant(value.clone())),
-            Exp::Variable(i) => solved.get(*i).cloned().flatten(),
-            Exp::Negate(_) => done.pop().flatten().map(|a| a.neg()),
+            Exp::Number(value) => Some(Poly::constant(meter.copy(value)?)),
+            Exp::Variable(i) => solved(*i).map(|poly| poly.copy(meter)).transpose()?,
+            Exp::Negate(_) => match done.pop().flatten() {
+                Some(a) => Some(a.neg(meter)?),
+                None => None,
+            },
             Exp::Ranged { .. } => done.pop().flatten(),
             Exp::Arithmetic(ArithmeticOp::Div, _, b, _) => {
                 let a = done.pop().flatten();
-                closed_constant(b)
-                    .and_then(|divisor| Rational::from_integer(1_i64.into()).div(&divisor))
-                    .and_then(|inverse| a.map(|a| a.scale(&inverse)))
+                match (closed_constant(b, meter)?, a) {
+                    (Some(divisor), Some(a)) if !divisor.is_zero() => {
+                        let inverse = meter.div(&one(), &divisor)?;
+                        Some(a.scale(&inverse, meter)?)
+                    }
+                    _ => None,
+                }
             }
             Exp::Arithmetic(op, ..) => {
                 let (b, a) = (done.pop().flatten(), done.pop().flatten());
                 match (a, b) {
                     (Some(a), Some(b)) => Some(match op {
-                        ArithmeticOp::Add => a.add(&b),
-                        ArithmeticOp::Sub => a.sub(&b),
-                        ArithmeticOp::Mul => a.mul(&b),
-                        ArithmeticOp::Div => return None,
+                        ArithmeticOp::Add => a.add(&b, meter)?,
+                        ArithmeticOp::Sub => a.sub(&b, meter)?,
+                        ArithmeticOp::Mul => a.mul(&b, meter)?,
+                        ArithmeticOp::Div => return Ok(None),
                     }),
                     _ => None,
                 }
@@ -139,23 +161,23 @@ fn as_poly(exp: &Exp, solved: &[Option<Poly>]) -> Option<Poly> {
         };
         done.push(value);
     }
-    done.pop().flatten()
+    Ok(done.pop().flatten())
 }
+
 /// `exp` as a polynomial in time, each variable read as `solved[i]`.
-pub(crate) fn poly_of(exp: &Exp, solved: &[Poly]) -> Option<Poly> {
-    let held: Vec<Option<Poly>> = solved.iter().cloned().map(Some).collect();
-    as_poly(exp, &held)
+pub(crate) fn poly_of(exp: &Exp, solved: &[Poly], meter: &HybridCheck<'_>) -> Result<Option<Poly>> {
+    as_poly(exp, |i| solved.get(i), meter)
 }
 
 impl Flow {
     /// The flow of `rates`, `rates[i]` the rate of variable `i`; `None` when
     /// it is not a polynomial flow.
-    pub(crate) fn of(rates: Vec<Exp>) -> Option<Self> {
+    pub(crate) fn of(rates: Vec<Exp>, meter: &HybridCheck<'_>) -> Result<Option<Self>> {
         let mut reads = Vec::with_capacity(rates.len());
         for rate in &rates {
             let mut read = BTreeSet::new();
-            if !polynomial_form(rate, &mut read) || read.iter().any(|i| *i >= rates.len()) {
-                return None;
+            if !polynomial_form(rate, &mut read, meter)? || read.iter().any(|i| *i >= rates.len()) {
+                return Ok(None);
             }
             reads.push(read);
         }
@@ -164,29 +186,35 @@ impl Flow {
         let mut order = Vec::with_capacity(rates.len());
         let mut placed = vec![false; rates.len()];
         while order.len() < rates.len() {
-            let next = (0..rates.len())
-                .find(|&i| !placed[i] && reads[i].iter().all(|&j| placed[j] && j != i))?;
+            let Some(next) = (0..rates.len())
+                .find(|&i| !placed[i] && reads[i].iter().all(|&j| placed[j] && j != i))
+            else {
+                return Ok(None);
+            };
             placed[next] = true;
             order.push(next);
         }
-        Some(Self { rates, order })
+        Ok(Some(Self { rates, order }))
     }
 
     /// The solution from `start` at local time 0, one polynomial in local
     /// time per variable.
-    pub(crate) fn solve(&self, start: &[Rational]) -> Vec<Poly> {
-        let mut solved: Vec<Option<Poly>> = vec![None; self.rates.len()];
+    pub(crate) fn solve(&self, start: &[Rational], meter: &HybridCheck<'_>) -> Result<Vec<Poly>> {
+        let mut solved: Vec<Option<Poly>> = (0..self.rates.len()).map(|_| None).collect();
         for &i in &self.order {
-            let rate = as_poly(&self.rates[i], &solved).unwrap_or_else(|| {
+            let rate = as_poly(&self.rates[i], |j| solved.get(j).and_then(Option::as_ref), meter)?.unwrap_or_else(|| {
                 unreachable!("a polynomial flow's rate reads only solved variables")
             });
-            let initial = start.get(i).cloned().unwrap_or_else(super::trace::zero);
-            solved[i] = Some(rate.integral().add(&Poly::constant(initial)));
+            let initial = match start.get(i) {
+                Some(value) => meter.copy(value)?,
+                None => super::trace::zero(),
+            };
+            solved[i] = Some(rate.integral(meter)?.add(&Poly::constant(initial), meter)?);
         }
-        solved
+        Ok(solved
             .into_iter()
             .map(|poly| poly.unwrap_or_else(Poly::zero))
-            .collect()
+            .collect())
     }
 }
 
@@ -195,6 +223,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::super::deep::{negate_chain, on_small_stack, sum_chain, DEPTH};
+    use super::super::{q, HybridReplayBounds};
     use super::*;
 
     /// TC-902: the closed constant, the polynomial form and the polynomial of
@@ -203,24 +232,30 @@ mod deep_tests {
     #[test]
     fn deep_rates_are_read_on_a_small_stack() {
         on_small_stack(|| {
+            let bounds = HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&bounds);
             let expected = i64::try_from(DEPTH + 1).expect("the sum fits");
             assert_eq!(
-                closed_constant(&sum_chain(DEPTH)),
-                Some(Rational::from_integer(expected.into()))
+                closed_constant(&sum_chain(DEPTH), &meter),
+                Ok(Some(q(expected)))
             );
             assert_eq!(
-                closed_constant(&negate_chain(DEPTH)),
-                Some(Rational::from_integer(1_i64.into()))
+                closed_constant(&negate_chain(DEPTH), &meter),
+                Ok(Some(q(1)))
             );
             let mut reads = BTreeSet::new();
-            assert!(polynomial_form(&sum_chain(DEPTH), &mut reads));
-            assert!(reads.is_empty());
-            let poly = as_poly(&sum_chain(DEPTH), &[]).expect("a polynomial");
             assert_eq!(
-                poly,
-                Poly::constant(Rational::from_integer(expected.into()))
+                polynomial_form(&sum_chain(DEPTH), &mut reads, &meter),
+                Ok(true)
             );
-            let flow = Flow::of(vec![sum_chain(DEPTH)]).expect("a polynomial flow");
+            assert!(reads.is_empty());
+            let poly = as_poly(&sum_chain(DEPTH), &[], &meter)
+                .expect("no stop")
+                .expect("a polynomial");
+            assert_eq!(poly, Poly::constant(q(expected)));
+            let flow = Flow::of(vec![sum_chain(DEPTH)], &meter)
+                .expect("no stop")
+                .expect("a polynomial flow");
             assert_eq!(flow.rates.len(), 1);
         });
     }

@@ -13,18 +13,38 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::exit_category_of;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
-use crate::simulation::key::{StateKey, StateKeySet};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use crate::simulation::key::{StateKey, StateKeyError, StateKeySet};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
+
+/// The initial states of a transition system, pulled one at a time.
+///
+/// Building an initial state can evaluate (a protocol runs its `start`
+/// block), so each pull takes the route's context rather than the stream
+/// holding it: a caller can expand between pulls.
+pub trait InitialStream<S, E> {
+    /// The next initial state, or its construction failure.
+    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> Option<Result<S, E>>;
+}
+
+/// An [`InitialStream`] over states that need no evaluation to build.
+pub struct Plain<I>(pub I);
+
+impl<S, E, I: Iterator<Item = Result<S, E>>> InitialStream<S, E> for Plain<I> {
+    fn next_with(&mut self, _: &mut EvalContext<'_>) -> Option<Result<S, E>> {
+        self.0.next()
+    }
+}
 
 /// A finite-branching transition system the engine explores.
 ///
@@ -54,25 +74,36 @@ pub trait TransitionSystem {
     /// The initial states in declaration order, together with any construction
     /// failure at its position. A budgeted caller can stop pulling before the
     /// remaining states are built.
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_;
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_;
 
     /// Collect all initial states and report the first construction failure.
     ///
     /// # Errors
     ///
     /// The first error yielded by [`Self::initial_iter`].
-    fn try_initial(&self) -> Result<Vec<Self::State>, Self::InitialError> {
-        self.initial_iter().collect()
+    fn try_initial(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::State>, Self::InitialError> {
+        let mut stream = self.initial_iter();
+        let mut states = Vec::new();
+        while let Some(state) = stream.next_with(ctx) {
+            states.push(state?);
+        }
+        Ok(states)
     }
 
     /// Collect all initial states of an infallible system in declaration order.
-    fn initial(&self) -> Vec<Self::State>
+    fn initial(&self, ctx: &mut EvalContext<'_>) -> Vec<Self::State>
     where
         Self: TransitionSystem<InitialError = std::convert::Infallible>,
     {
-        self.initial_iter()
-            .map(|state| state.unwrap_or_else(|never| match never {}))
-            .collect()
+        let mut stream = self.initial_iter();
+        let mut states = Vec::new();
+        while let Some(state) = stream.next_with(ctx) {
+            states.push(state.unwrap_or_else(|never| match never {}));
+        }
+        states
     }
 
     /// The typed canonical view of `state`'s full state key. Two states are
@@ -90,14 +121,23 @@ pub trait TransitionSystem {
     /// A compact immutable payload for a retained model-check state, when the
     /// system can reconstruct it from typed packed data or canonical bytes.
     /// Opaque transition systems keep the engine's ordinary state representation.
-    fn packed_state(&self, _state: &Self::State) -> Option<PackedPayload> {
-        None
+    ///
+    /// # Errors
+    /// The stop of a packing computation bounded by `ctx`.
+    fn packed_state(
+        &self,
+        _state: &Self::State,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Option<PackedPayload>, ExpansionStop> {
+        Ok(None)
     }
 
-    /// Restore a state previously returned by [`Self::packed_state`].
+    /// Restore a state previously returned by [`Self::packed_state`], its
+    /// rebuilt values bounded by `ctx`.
     fn restore_packed_state(
         &self,
         _payload: &PackedPayload,
+        _ctx: &EvalContext<'_>,
     ) -> Option<Result<Self::State, ExpansionStop>> {
         None
     }
@@ -106,14 +146,19 @@ pub trait TransitionSystem {
     /// when the system already holds it.
     ///
     /// # Errors
-    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    /// An identity with no canonical encoding or beyond the caller's byte
+    /// bound, or the kernel stop of its encoding under `ctx`.
     #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<StateKey, EncodingRefusal> {
-        crate::simulation::key::canonical_state_key(&self.key(state), identity)
+        _ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        Ok(crate::simulation::key::canonical_state_key(
+            &self.key(state),
+            identity,
+        )?)
     }
 
     /// The bytes identifying `state` in a checked-item search's visited set.
@@ -123,13 +168,15 @@ pub trait TransitionSystem {
     /// [`Self::encoded_state_key`].
     ///
     /// # Errors
-    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    /// An identity with no canonical encoding or beyond the caller's byte
+    /// bound, or the kernel stop of its encoding under `ctx`.
     fn visited_state_key(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<StateKey, EncodingRefusal> {
-        self.encoded_state_key(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        self.encoded_state_key(state, identity, ctx)
     }
 
     /// Canonical transition-order bytes under the caller's byte bound.
@@ -157,6 +204,7 @@ pub trait TransitionSystem {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> ExpansionResult<Self::TransitionId, Self::State, Self::Finding>;
 
     /// The reductions this system offers a model checker (ADR-021 EI-4,
@@ -169,10 +217,12 @@ pub trait TransitionSystem {
     /// FR-152: the canonical representative of `state`'s orbit under
     /// `group`, with the permutation of `group` that maps `state` to it;
     /// `None` when the system does not offer symmetry.
+    /// The representative is built under `ctx`'s bounds and builder storage.
     fn canonical(
         &self,
         _state: &Self::State,
         _group: &SymmetryGroup,
+        _ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
         None
     }
@@ -183,9 +233,10 @@ pub trait TransitionSystem {
         state: &Self::State,
         group: &SymmetryGroup,
         _identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), crate::simulation::model::ModelKeyExpansionError>>
     {
-        self.canonical(state, group)
+        self.canonical(state, group, ctx)
             .map(|result| result.map_err(Into::into))
     }
 
@@ -196,6 +247,7 @@ pub trait TransitionSystem {
         &self,
         _state: &Self::State,
         _constraint: &str,
+        _ctx: &mut EvalContext<'_>,
     ) -> Option<Result<ConstraintValue, ExpansionStop>> {
         None
     }
@@ -206,6 +258,7 @@ pub trait TransitionSystem {
     fn footprint(
         &self,
         _transition: &Self::TransitionId,
+        _ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         None
     }
@@ -217,6 +270,7 @@ pub trait TransitionSystem {
     fn state_findings(
         &self,
         _state: &Self::State,
+        _ctx: &mut EvalContext<'_>,
     ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
         None
     }
@@ -226,17 +280,37 @@ pub trait TransitionSystem {
     /// broken evaluation or the run's cancellation: each invariant it
     /// evaluates, undetermined with the stop as its typed cause. Empty for a
     /// system that offers no such evaluation.
-    fn stopped_findings(&self, _state: &Self::State, _stop: ExpansionStop) -> Vec<Self::Finding> {
-        Vec::new()
+    ///
+    /// # Errors
+    ///
+    /// The stop of naming those findings under `ctx`: a stop here is the
+    /// caller's to report, never an empty list.
+    fn stopped_findings(
+        &self,
+        _state: &Self::State,
+        _stop: ExpansionStop,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+        Ok(Vec::new())
     }
 
     /// The findings a state whose expansion stopped carries: its findings
     /// evaluated alone, or [`Self::stopped_findings`] when that evaluation
     /// itself stopped. Empty for a system that offers no such evaluation.
-    fn findings_at_stop(&self, state: &Self::State) -> Vec<Self::Finding> {
-        self.state_findings(state)
-            .map(|evaluated| evaluated.unwrap_or_else(|stop| self.stopped_findings(state, stop)))
-            .unwrap_or_default()
+    ///
+    /// # Errors
+    ///
+    /// The stop of [`Self::stopped_findings`].
+    fn findings_at_stop(
+        &self,
+        state: &Self::State,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+        match self.state_findings(state, ctx) {
+            None => Ok(Vec::new()),
+            Some(Ok(findings)) => Ok(findings),
+            Some(Err(stop)) => self.stopped_findings(state, stop, ctx),
+        }
     }
 }
 
@@ -297,6 +371,7 @@ pub const CANCELLED_STOP: ExpansionStop = ExpansionStop {
     allocation_requested: None,
     cause: CANCELLED_CAUSE,
     limit: None,
+    kernel: None,
 };
 
 /// What [`TransitionSystem::successors`] returns: an [`Expansion`] or an
@@ -477,27 +552,36 @@ enum QueuedState<S> {
 
 impl<S> QueuedState<S> {
     #[implements("FR-101-AC-21")]
-    fn retain<System>(system: &System, state: S) -> Self
+    fn retain<System>(
+        system: &System,
+        state: S,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionStop>
     where
         System: TransitionSystem<State = S>,
     {
-        system
-            .packed_state(&state)
-            .map(Self::Packed)
-            .unwrap_or_else(|| Self::Original(state))
+        Ok(match system.packed_state(&state, ctx)? {
+            Some(payload) => Self::Packed(payload),
+            None => Self::Original(state),
+        })
     }
 
     #[implements("FR-101-AC-21")]
-    fn restore<System>(self, system: &System) -> Result<S, ExpansionStop>
+    fn restore<System>(
+        self,
+        system: &System,
+        ctx: &EvalContext<'_>,
+    ) -> Result<S, ExpansionStop>
     where
         System: TransitionSystem<State = S>,
     {
         match self {
-            Self::Packed(payload) => system.restore_packed_state(&payload).unwrap_or_else(|| {
+            Self::Packed(payload) => system.restore_packed_state(&payload, ctx).unwrap_or_else(|| {
                 Err(ExpansionStop {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
+                    kernel: None,
                 })
             }),
             Self::Original(state) => Ok(state),
@@ -532,12 +616,13 @@ pub(crate) fn explore<S: TransitionSystem>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     mut poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
     let states = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|error| NotSimulated::initial(error.into()))?;
-    let initial = sort_initial(system, identity, states)?;
+    let initial = sort_initial(system, identity, states, ctx)?;
     if initial.len() > limits.max_states {
         let frontier: Frontier = initial.iter().map(|item| item.key.clone()).collect();
         return Ok(Exploration {
@@ -558,14 +643,36 @@ pub(crate) fn explore<S: TransitionSystem>(
     for item in &initial {
         visited.insert(item.key.clone());
     }
-    let mut queue: VecDeque<Queued<S::State>> = initial
-        .into_iter()
-        .map(|item| Queued {
-            state: QueuedState::retain(system, item.state),
-            key: item.key,
-            depth: 0,
-        })
-        .collect();
+    let discovered = initial.len();
+    let mut queue: VecDeque<Queued<S::State>> = VecDeque::new();
+    let mut pending = initial.into_iter();
+    while let Some(item) = pending.next() {
+        match QueuedState::retain(system, item.state, ctx) {
+            Ok(state) => queue.push_back(Queued {
+                state,
+                key: item.key,
+                depth: 0,
+            }),
+            Err(stop) => {
+                let mut frontier: Frontier =
+                    queue.iter().map(|queued| queued.key.clone()).collect();
+                frontier.push(item.key);
+                frontier.extend(pending.map(|rest| rest.key));
+                return Ok(Exploration {
+                    outcome: Outcome::Stopped {
+                        stats: Stats {
+                            states: discovered,
+                            transitions: 0,
+                            depth: 0,
+                        },
+                        frontier,
+                        cause: stop.cause,
+                    },
+                    findings,
+                });
+            }
+        }
+    }
     let mut states = queue.len();
     let mut transitions = 0usize;
     let mut depth_reached = 0usize;
@@ -604,7 +711,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 cause: CANCELLED_CAUSE,
             };
         }
-        let state = match state.restore(system) {
+        let state = match state.restore(system, ctx) {
             Ok(state) => state,
             Err(stop) => {
                 break Outcome::Stopped {
@@ -618,7 +725,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 };
             }
         };
-        let (successors, state_findings) = match expand(system, &state, identity)? {
+        let (successors, state_findings) = match expand(system, &state, identity, ctx)? {
             Expanded::Successors {
                 successors,
                 findings,
@@ -671,8 +778,24 @@ pub(crate) fn explore<S: TransitionSystem>(
             states += 1;
             let successor_depth = depth + 1;
             depth_reached = depth_reached.max(successor_depth);
+            let state = match QueuedState::retain(system, successor.state, ctx) {
+                Ok(state) => state,
+                Err(stop) => {
+                    let mut frontier = frontier_of(key.clone(), &queue);
+                    frontier.push(successor.key);
+                    break 'run Outcome::Stopped {
+                        stats: Stats {
+                            states,
+                            transitions,
+                            depth: depth_reached,
+                        },
+                        frontier,
+                        cause: stop.cause,
+                    };
+                }
+            };
             queue.push_back(Queued {
-                state: QueuedState::retain(system, successor.state),
+                state,
                 key: successor.key,
                 depth: successor_depth,
             });
@@ -724,9 +847,10 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     identity: IdentityLimits,
     max_depth: Option<usize>,
     poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
-    check_requires_bound(domains, types, position_limit)?;
-    explore(system, limits, identity, max_depth, poll)
+    check_requires_bound(domains, types, position_limit, ctx.bounds(), ctx.builder())?;
+    explore(system, limits, identity, max_depth, poll, ctx)
 }
 
 #[cfg(test)]
@@ -781,7 +905,11 @@ mod packed_queue_tests {
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{explore, ExplorationLimits, Outcome, PackedPayload, Stats, TransitionSystem};
+    use super::{
+        explore, ExplorationLimits, InitialStream, Outcome, PackedPayload, Plain, Stats,
+        TransitionSystem,
+    };
+    use crate::context::EvalContext;
     use crate::simulation::{Expansion, ExpansionStop};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
@@ -799,23 +927,26 @@ mod packed_queue_tests {
         type Finding = ();
         type InitialError = Infallible;
 
-        fn initial_iter(
-            &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
             *state
         }
 
-        fn packed_state(&self, state: &Self::State) -> Option<PackedPayload> {
-            self.packed.then(|| PackedPayload::new(*state))
+        fn packed_state(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Option<PackedPayload>, ExpansionStop> {
+            Ok(self.packed.then(|| PackedPayload::new(*state)))
         }
 
         fn restore_packed_state(
             &self,
             payload: &PackedPayload,
+            _ctx: &EvalContext<'_>,
         ) -> Option<Result<Self::State, ExpansionStop>> {
             let state = *payload.downcast_ref::<u64>()?;
             RESTORES.fetch_add(1, Ordering::Relaxed);
@@ -825,6 +956,7 @@ mod packed_queue_tests {
         fn successors(
             &self,
             state: &Self::State,
+            _: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -848,10 +980,8 @@ mod packed_queue_tests {
         type Finding = ();
         type InitialError = Infallible;
 
-        fn initial_iter(
-            &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+            Plain(std::iter::once(Ok(0)))
         }
 
         fn key(&self, state: &Self::State) -> Self::Key {
@@ -865,6 +995,7 @@ mod packed_queue_tests {
         fn successors(
             &self,
             state: &Self::State,
+            _: &mut EvalContext<'_>,
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
         {
             Ok(Expansion {
@@ -881,6 +1012,7 @@ mod packed_queue_tests {
     #[trace("FR-101-AC-12", "FSpec-FR-181-AC-16")]
     #[test]
     fn duplicate_successors_with_disagreeing_payloads_stop_as_a_broken_invariant() {
+        let bounds = crate::simulation::test_route::bounds();
         let run = |conflict| {
             explore(
                 &Repeated { conflict },
@@ -888,6 +1020,7 @@ mod packed_queue_tests {
                 IdentityLimits::default(),
                 None,
                 || false,
+                &mut crate::simulation::test_route::root(&bounds),
             )
             .expect("the system is encodable")
             .outcome
@@ -920,12 +1053,15 @@ mod packed_queue_tests {
             max_transitions: 8,
         };
         RESTORES.store(0, Ordering::Relaxed);
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         let packed = explore(
             &Chain { packed: true },
             limits,
             IdentityLimits::default(),
             None,
             || false,
+            &mut ctx,
         )
         .expect("packed run explores");
         assert_eq!(RESTORES.load(Ordering::Relaxed), 3);
@@ -935,6 +1071,7 @@ mod packed_queue_tests {
             IdentityLimits::default(),
             None,
             || false,
+            &mut ctx,
         )
         .expect("ordinary run explores");
         assert_eq!(

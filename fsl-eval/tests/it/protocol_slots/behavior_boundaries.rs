@@ -2,7 +2,8 @@
 //! Protocol expression calls retain Boolean meaning, frozen inputs and admission order.
 
 use super::*;
-use filament_exact::{LimitKind, Outcome};
+use crate::support::route;
+use filament_exact::Outcome;
 
 fn boolean_package() -> CheckedPackage {
     package_from_source(&unit().replace(
@@ -52,6 +53,8 @@ fn booleans(package: &CheckedPackage, values: [bool; 3]) -> ProtocolSupply<'stat
                     )
                 })
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("each bit has its declared Boolean type");
     let opened = keys
@@ -68,13 +71,10 @@ fn booleans(package: &CheckedPackage, values: [bool; 3]) -> ProtocolSupply<'stat
 }
 
 fn completed(output: ProtocolSlotEvaluation) -> Value {
-    let ProtocolSlotEvaluation::Evaluated(
-        filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
-            ..
-        },
-        _,
-    ) = output
+    let ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
+        ..
+    }) = output
     else {
         panic!("expected a completed protocol expression: {output:?}");
     };
@@ -90,7 +90,8 @@ fn activation_helper_calls_match_the_complete_boolean_truth_table() {
     for bits in 0_u8..8 {
         let [a, b, c] = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
         let expected = ((!a || b) && (!b || c)) || (a && c);
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let output = package
             .evaluate_protocol_slot(&slot, &booleans(&package, [a, b, c]), &mut meter)
             .expect("all three required Boolean sources are supplied");
@@ -103,7 +104,6 @@ fn activation_helper_calls_match_the_complete_boolean_truth_table() {
         } else {
             false_results += 1;
         }
-        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
     }
     assert_eq!((true_results, false_results), (5, 3));
 }
@@ -113,13 +113,13 @@ fn activation_helper_calls_match_the_complete_boolean_truth_table() {
 fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() {
     let package = boolean_package();
     let slot = activation(&package);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     // Admission checks the source record before any helper body executes.
     let mut supply = booleans(&package, [false, false, false]);
     let (bad_binder, bad_value) = supply.binders.last_mut().expect("opened is supplied");
     let bad_binder = bad_binder.clone();
     *bad_value = protocol_value(SuppliedValue::Value(Value::Integer(7_i64.into())));
-    let before = meter.clone();
     let result = package.evaluate_protocol_slot(&slot, &supply, &mut meter);
     let Err(CallFailure::Admission(failure)) = result else {
         panic!("wrong-kind supply must refuse before running: {result:?}");
@@ -129,7 +129,6 @@ fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() 
         if record.record.catalog == CatalogCode::new("invalid_runtime_input", "wrong-value-kind")
             && record.locus == CallAdmissionLocus::Binder(bad_binder))
     );
-    assert_eq!(meter, before);
 }
 
 #[trace("FR-390-AC-2")]
@@ -171,7 +170,8 @@ fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
                     ],
                     observation: None,
                 };
-                let mut meter = Meter::new(UNLIMITED);
+                let meter_bounds = route::bounds();
+                let mut meter = route::root(&meter_bounds);
                 let result = package
                     .evaluate_protocol_slot(&slot, &supply, &mut meter)
                     .expect("only frozen inputs needed by recovery are supplied");
@@ -186,37 +186,27 @@ fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
 }
 
 #[test]
-fn a_helper_call_resumes_only_with_a_sufficient_fresh_work_budget() {
+fn a_helper_call_completes_and_stops_when_cancelled() {
     let package = boolean_package();
     let slot = activation(&package);
     let supply = booleans(&package, [true, true, false]);
-    let mut measured = Meter::new(UNLIMITED);
+    let measured_bounds = route::bounds();
+    let mut measured = route::root(&measured_bounds);
     let output = package
         .evaluate_protocol_slot(&slot, &supply, &mut measured)
         .expect("the helper call admits");
     assert!(matches!(completed(output), Value::Boolean(false)));
-    let work = measured.consumed(LimitKind::WorkUnits);
-    assert!(work > 1);
-    let mut stopped = Meter::new(ScalarLimits {
-        work_units: work - 1,
-        ..UNLIMITED
-    });
-    let output = package
-        .evaluate_protocol_slot(&slot, &supply, &mut stopped)
-        .expect("resource stop is an outcome");
+    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
+    // A handle cancelled before the call is observed at Begin, before any
+    // dispatch: the call returns the typed cancellation and no value.
+    let output = package.evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled));
     assert!(
-        matches!(output, ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(ref record)), ..
-    }, _) if record.limit_kind == LimitKind::WorkUnits)
+        matches!(
+            output,
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ),
+        "{output:?}"
     );
-    assert_eq!(stopped.consumed(LimitKind::WorkUnits), work - 1);
-    let mut exact = Meter::new(ScalarLimits {
-        work_units: work,
-        ..UNLIMITED
-    });
-    let output = package
-        .evaluate_protocol_slot(&slot, &supply, &mut exact)
-        .expect("exact work budget admits");
-    assert!(matches!(completed(output), Value::Boolean(false)));
-    assert_eq!(exact.admitted_charges(), measured.admitted_charges());
 }

@@ -6,12 +6,14 @@
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{Code, PopulationRef, QualifiedName};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 use crate::outcome::front_end_refusal::{intake_message, CompileRefusal, DependencyInputRefusal};
 use crate::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
+use crate::shared_wire::diagnostic::stop_record_catalog;
 
 /// A function a library declares: the `library` the unit imports by its
 /// [`LibraryName`] (ADR-015 D-3) and the `function`'s [`Identifier`].
@@ -302,6 +304,10 @@ pub enum CallSiteRefusal {
     /// declaring object is no declaration of the selected model alias.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+    /// A bound, deadline or cancellation stopped the search for the call
+    /// site. It is no refusal of the request and no verdict (R7).
+    #[error("the call-site search stopped")]
+    Stopped(Box<StopRecord>),
 }
 
 impl CallSiteRefusal {
@@ -328,6 +334,7 @@ impl CallSiteRefusal {
             Self::NotAnOperationOwner { .. } => Code::InvalidModelBinding,
             Self::AmbiguousOperation { .. } => Code::AmbiguousDeclaration,
             Self::Fault(_) => Code::RuntimeInvariant,
+            Self::Stopped(record) => stop_record_catalog(record).0,
         }
     }
 
@@ -350,6 +357,7 @@ impl CallSiteRefusal {
             | Self::Import { cause, .. }
             | Self::Dependency { cause, .. } => *cause,
             Self::Fault(_) => None,
+            Self::Stopped(record) => Some(stop_record_catalog(record).1),
         }
     }
 
@@ -444,12 +452,18 @@ fn display_path(path: &[LibraryName]) -> String {
 /// obligation's own input is refused, so a non-fault refusal settles
 /// `Declined` with cause `InvalidInput` and the refusal's own code
 /// ([`CallSiteRefusal::code`]); [`CallSiteRefusal::Fault`] settles
-/// [`TerminalValue::Failed`], so a defect stays a tool failure.
+/// [`TerminalValue::Failed`], so a defect stays a tool failure. A stop settles
+/// `incomplete` with its stop record: no verdict.
 impl From<&CallSiteRefusal> for TerminalValue {
     #[implements("FR-121-AC-17")]
     fn from(refusal: &CallSiteRefusal) -> Self {
         match refusal {
             CallSiteRefusal::Fault(_) => Self::Failed,
+            CallSiteRefusal::Stopped(record) => {
+                Self::Incomplete(crate::result::terminal_data::IncompleteCause::Stopped {
+                    stop: record.clone(),
+                })
+            }
             CallSiteRefusal::Compile { .. }
             | CallSiteRefusal::ModelIntake { .. }
             | CallSiteRefusal::DependencyInput(_)

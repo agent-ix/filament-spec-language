@@ -4,7 +4,7 @@
 use alloc::{format, string::String};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::function::FunctionState;
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -87,35 +87,53 @@ impl<'g> DeclaredSourceOperation<'g> {
 }
 
 /// Every source operation declared by `graph`, in package record order.
+///
+/// # Errors
+///
+/// The caller's bounds stopped joining an operation anchor.
 #[ix_trace_rs::string_edge]
 #[implements("FR-390-AC-70")]
 #[doc(hidden)]
-pub fn declared_source_operations(
-    graph: &SourceCheckedGraph,
-) -> impl Iterator<Item = DeclaredSourceOperation<'_>> {
-    graph
+pub fn declared_source_operations<'g>(
+    graph: &'g SourceCheckedGraph,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<DeclaredSourceOperation<'g>>, Stop> {
+    let mut declared = Vec::new();
+    for record in graph
         .source_packages()
         .iter()
         .flat_map(|package| &package.records)
-        .filter_map(move |record| {
-            let DomainPackageRecord::OperationMember(operation) = record else {
-                return None;
-            };
-            let type_name =
-                source_identity_segment(&operation.owner.package, &operation.owner.node)?;
-            let operation_name = operation
-                .key
-                .node
-                .strip_prefix(&format!("{}/", operation.owner.node))
-                .filter(|name| !name.is_empty() && !name.contains('/'))?;
-            let anchor = graph.source_operation_anchor(&operation.owner, operation_name)?;
-            Some(DeclaredSourceOperation {
-                anchor,
-                type_name,
-                operation_name,
-                object: &operation.owner,
-            })
-        })
+    {
+        let DomainPackageRecord::OperationMember(operation) = record else {
+            continue;
+        };
+        let Some(type_name) =
+            source_identity_segment(&operation.owner.package, &operation.owner.node)
+        else {
+            continue;
+        };
+        let Some(operation_name) = operation
+            .key
+            .node
+            .strip_prefix(&format!("{}/", operation.owner.node))
+            .filter(|name| !name.is_empty() && !name.contains('/'))
+        else {
+            continue;
+        };
+        let Some(anchor) =
+            graph.source_operation_anchor(&operation.owner, operation_name, bounds, storage)?
+        else {
+            continue;
+        };
+        declared.push(DeclaredSourceOperation {
+            anchor,
+            type_name,
+            operation_name,
+            object: &operation.owner,
+        });
+    }
+    Ok(declared)
 }
 
 /// The source-owned `model`/`object_type` node for `declaration`.
@@ -149,10 +167,13 @@ pub fn select_source_operation_clause<'a>(
     package: &'a CheckedPackage,
     anchor: &NodeKey,
     clause: &SourceOperationClause,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<FunctionState<'a>, SlotSelectionFailure> {
     let graph = package.checker_record();
     let malformed = || SlotSelectionFailure::MalformedNode(anchor.clone());
-    let operation = declared_source_operations(graph)
+    let operation = declared_source_operations(graph, bounds, storage)?
+        .into_iter()
         .find(|operation| operation.anchor == *anchor)
         .ok_or_else(malformed)?;
     let owner = operation.owner(graph).ok_or_else(|| {

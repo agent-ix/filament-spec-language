@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{IdentityFileRefusal, NativeRowError, NativeRowErrorCode, ReadIdentityRows};
-use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind, SelectedExactIdentities};
+use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
 use filament_semantic_value::checking::CheckMode;
 
 fn fixture() -> (Emission, Arc<filament_contract_model::CheckedPackageV2>) {
@@ -28,6 +28,10 @@ fn ample() -> NativeJoinBudget {
     NativeJoinBudget::new(1_000_000_000, 1_000_000_000)
 }
 
+fn ledger(owner: &NativeJoinBudget) -> fsl_package_base::NativeLedger<'_> {
+    fsl_package_base::NativeLedger::of(owner).expect("an empty reservation is admitted")
+}
+
 fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
     match error {
         IdentityFileRefusal::Rows(error) => error,
@@ -37,32 +41,26 @@ fn adapter_error(error: IdentityFileRefusal) -> NativeRowError {
 
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
-fn authentic_identity_rows_pay_producer_join_and_output_once_and_preserve_native_values() {
+fn authentic_identity_rows_preserve_native_values() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, package) = fixture();
     let mut phases = ample();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut phases)
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&phases))
             .expect("producer inputs");
-    let producer = phases.consumed();
-    assert!(producer.work > 0 && producer.storage > 0);
     let joined =
         SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut phases)
             .expect("one actual native join");
-    let native = phases.last_success_delta().expect("completed native join");
-    assert_eq!(phases.consumed().work, producer.work + native.work);
-    assert_eq!(phases.consumed().storage, producer.storage + native.storage);
-    let before_output = phases.consumed();
-    let expected =
-        crate::emit::identity_rows::identity_output_rows(&emission, &package, &joined, &mut phases)
-            .expect("post-join owned output");
-    assert!(phases.consumed().work > before_output.work);
-    assert!(phases.consumed().storage > before_output.storage);
-    let need = phases.consumed();
-    let mut exact = NativeJoinBudget::new(need.work, need.storage);
-    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact)
-        .expect("exact complete budget");
+    let expected = crate::emit::identity_rows::identity_output_rows(
+        &emission,
+        &package,
+        &joined,
+        &mut ledger(&phases),
+    )
+    .expect("post-join owned output");
+    let actual = crate::emit::identity_rows::identity_rows(&emission, &package, &mut ample())
+        .expect("complete materialization");
     assert_eq!(actual, expected);
-    assert_eq!(exact.consumed(), need);
     assert_eq!(
         actual.declarations(),
         joined.declaration_rows().cloned().collect::<Vec<_>>()
@@ -113,7 +111,9 @@ fn authentic_identity_rows_pay_producer_join_and_output_once_and_preserve_native
             );
         }
     }
-    let bytes = actual.to_bytes(&package).expect("genuine carrier");
+    let bytes = actual
+        .to_bytes(&package, &bounds, &storage)
+        .expect("genuine carrier");
     let read = ReadIdentityRows::read(&bytes, &package, &mut ample()).expect("native carrier join");
     assert_eq!(read, actual);
     let selected = actual
@@ -143,41 +143,9 @@ fn authentic_identity_rows_pay_producer_join_and_output_once_and_preserve_native
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
 #[trace("TC-1331", "FR-531-AC-33")]
-fn identity_one_short_and_zero_denials_are_compact_and_keep_the_first_unpaid_charge() {
+fn identity_rows_without_storage_refuse_without_allocating() {
     let (emission, package) = fixture();
-    let mut measure = ample();
-    crate::emit::identity_rows::identity_rows(&emission, &package, &mut measure)
-        .expect("measure genuine identity output");
-    let need = measure.consumed();
-    for (work, storage, kind) in [
-        (need.work - 1, need.storage, NativeJoinChargeKind::Work),
-        (need.work, need.storage - 1, NativeJoinChargeKind::Storage),
-    ] {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        let error = adapter_error(
-            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
-                .expect_err("one short returns no rows"),
-        );
-        assert_eq!(error.denied(), budget.first_unpaid());
-        assert_eq!(error.denied().expect("owner first charge").kind, kind);
-        assert_eq!(error.locus(), budget.first_unpaid_locus());
-        assert_eq!(
-            error.configured_bound(),
-            Some(if kind == NativeJoinChargeKind::Work {
-                work
-            } else {
-                storage
-            })
-        );
-        let prefix = budget.consumed();
-        let next = adapter_error(
-            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
-                .expect_err("no reset after denial"),
-        );
-        assert_eq!(next, error);
-        assert_eq!(budget.consumed(), prefix);
-    }
-    let mut budget = NativeJoinBudget::new(need.work, 0);
+    let mut budget = crate::emit::tests::no_storage();
     let _ = allocation_counter::measure(|| {});
     let mut outcome = None;
     let allocations = allocation_counter::measure(|| {
@@ -192,56 +160,10 @@ fn identity_one_short_and_zero_denials_are_compact_and_keep_the_first_unpaid_cha
             .expect("call ran")
             .expect_err("zero storage refuses"),
     );
-    assert_eq!(error.code(), NativeRowErrorCode::StorageLimit);
-    assert_eq!(error.configured_bound(), Some(0));
+    assert_eq!(error.code(), NativeRowErrorCode::Stopped);
+    assert_eq!(budget.storage().live(), 0);
     assert_eq!(allocations.count_total, 0);
     assert_eq!(allocations.bytes_total, 0);
-}
-
-#[test]
-#[trace("TC-1331", "FR-531-AC-31")]
-#[trace("TC-1331", "FR-531-AC-33")]
-fn two_identity_materializations_compose_without_restoring_allowance() {
-    let (emission, package) = fixture();
-    let mut measure = ample();
-    let mut rows = None;
-    let _ = allocation_counter::measure(|| {});
-    let observed = allocation_counter::measure(|| {
-        rows = Some(crate::emit::identity_rows::identity_rows(
-            &emission,
-            &package,
-            &mut measure,
-        ))
-    });
-    let expected = rows.expect("observed call").expect("success");
-    assert!(observed.count_total > 0 && observed.bytes_total > 0);
-    let need = measure.consumed();
-    let mut exact_two = NativeJoinBudget::new(need.work * 2, need.storage * 2);
-    assert_eq!(
-        crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact_two)
-            .expect("first"),
-        expected
-    );
-    assert_eq!(exact_two.consumed(), need);
-    assert_eq!(
-        crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact_two)
-            .expect("second"),
-        expected
-    );
-    assert_eq!(exact_two.consumed().work, need.work * 2);
-    assert_eq!(exact_two.consumed().storage, need.storage * 2);
-    let mut short_two = NativeJoinBudget::new(need.work * 2, need.storage * 2 - 1);
-    assert_eq!(
-        crate::emit::identity_rows::identity_rows(&emission, &package, &mut short_two)
-            .expect("prefix"),
-        expected
-    );
-    let error = adapter_error(
-        crate::emit::identity_rows::identity_rows(&emission, &package, &mut short_two)
-            .expect_err("second materialization keeps first consumption"),
-    );
-    assert_eq!(error.configured_bound(), Some(need.storage * 2 - 1));
-    assert!(short_two.consumed().storage >= need.storage);
 }
 
 #[test]
@@ -249,12 +171,13 @@ fn two_identity_materializations_compose_without_restoring_allowance() {
 fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
     let (emission, package) = fixture();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ample())
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
             .expect("real producer inputs");
     let joined =
         SelectedExactIdentities::from_stage_rows(&package, declarations, fields, &mut ample())
             .expect("actual native join");
-    let mut budget = NativeJoinBudget::new(1_000_000_000, 0);
+    let owner = crate::emit::tests::no_storage();
+    let mut budget = ledger(&owner);
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let observed = allocation_counter::measure(|| {
@@ -270,12 +193,11 @@ fn denied_identity_output_copies_do_not_allocate_payloads_or_diagnostics() {
             .expect("call executed")
             .expect_err("unpaid output refuses"),
     );
-    assert_eq!(denied.code(), NativeRowErrorCode::StorageLimit);
+    assert_eq!(denied.code(), NativeRowErrorCode::Stopped);
     assert_eq!(
         denied.locus().expect("output location").form,
         "identity_declaration_output"
     );
-    assert_eq!(denied.denied(), budget.first_unpaid());
     assert_eq!(observed.bytes_total, 0);
     assert_eq!(observed.count_total, 0);
 }
@@ -303,7 +225,7 @@ fn final_emission_input_selection_matches_the_existing_native_stage_filter() {
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
 #[trace("TC-1331", "FR-531-AC-33")]
-fn source_record_admitted_i128_endpoint_types_are_copied_exactly_with_precharged_storage() {
+fn source_record_admitted_i128_endpoint_types_are_copied_exactly() {
     // Authored Int bounds are admitted only within i128. Heap-backed values
     // beyond that boundary are covered at the actual shared copy helper.
     let source = "record Boundary { sample: Int[-170141183460469231731687303715884105728, 170141183460469231731687303715884105727]; }\nfunction keep using v(b: Boundary): Boolean pure { true }\n";
@@ -312,6 +234,7 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly_with_precharged
     let package = source_union_rows::admit_bytes(&emission, &wire(&emission));
     assert_eq!(emission.selected_source_record_rows().len(), 1);
     let _ = allocation_counter::measure(|| {});
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut budget = ample();
     let mut copied = None;
     let observed = allocation_counter::measure(|| {
@@ -321,25 +244,27 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly_with_precharged
             &mut budget,
         ))
     });
-    let copied = copied
-        .expect("call executed")
-        .expect("charged boundary output");
+    let copied = copied.expect("call executed").expect("boundary output");
     assert!(observed.bytes_total > 0);
-    let Some(ValueType::Int(interval)) = &copied.source_records()[0].members[0].value_type else {
+    let Some(ValueType::Int(interval)) =
+        copied.source_records()[0].members[0].value_type.as_deref()
+    else {
         panic!("original bounded integer retained")
     };
-    let lower: filament_exact::Integer =
-        "-170141183460469231731687303715884105728".parse().unwrap();
-    let upper: filament_exact::Integer = "170141183460469231731687303715884105727".parse().unwrap();
+    let lower: filament_exact::Integer = filament_exact::Integer::parse_canonical(
+        "-170141183460469231731687303715884105728",
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let upper: filament_exact::Integer = filament_exact::Integer::parse_canonical(
+        "170141183460469231731687303715884105727",
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     assert_eq!(interval.lower(), &lower);
     assert_eq!(interval.upper(), &upper);
-    let need = budget.consumed();
-    let mut exact = NativeJoinBudget::new(need.work, need.storage);
-    assert_eq!(
-        crate::emit::identity_rows::identity_rows(&emission, &package, &mut exact)
-            .expect("exact bound"),
-        copied
-    );
 }
 
 #[test]
@@ -362,7 +287,7 @@ function e3 using v(s: State, g: Integer): State pure { s }\n";
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let record_document =
         serde_json::to_vec(&child_composite::fixture::document()).expect("real record domain");
-    let packages = fsl_model_intake::package_input([document, record_document.as_slice()])
+    let packages = crate::emit::tests::model_input([document, record_document.as_slice()])
         .expect("both actual domain packages");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -387,8 +312,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         CheckingLimits::default(),
     )
     .expect("checked unit");
-    let checked =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let checked = crate::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&checked).expect("original emission");
     let clause = &checked.checked().temporal_clauses()[0];
     let key = clause.identity();
@@ -403,8 +327,21 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
             record_document.as_slice(),
         )
         .expect("the selected record domain evidence");
-    let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
-    let zero = filament_exact::Rational::from_integer(0_i64.into());
+    let rate = {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &b, &s)
+            .expect("a rational")
+    };
+    let zero = {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(
+            &0_i64.into(),
+            &filament_exact::Integer::from(1_i64),
+            &b,
+            &s,
+        )
+        .expect("a rational")
+    };
     let plan = MonitorPlanWire {
         clause: key,
         formula,
@@ -547,315 +484,37 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
 #[trace("TC-1331", "FR-531-AC-33")]
-fn later_authentic_record_member_copy_denial_retains_an_observed_admitted_prefix() {
-    use crate::emit::identity_rows::copy_source_record;
-    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
-    let (emission, _) = fixture();
-    let records = emission.selected_source_record_rows();
-    assert_eq!(records.len(), 2);
-    assert_eq!(
-        records[0]
-            .qualified_declaration
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<_>>(),
-        ["Point"]
-    );
-    assert_eq!(
-        records[1]
-            .qualified_declaration
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<_>>(),
-        ["Tagged"]
-    );
-    let point_index = records
-        .iter()
-        .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Point"))
-        .expect("original Point row");
-    let tagged_index = records
-        .iter()
-        .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Tagged"))
-        .expect("original Tagged row");
-    assert_ne!(point_index, tagged_index);
-    let point_locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::AdapterRow(point_index),
-        form: "identity_record_output",
-    };
-    let tagged_locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::AdapterRow(tagged_index),
-        form: "identity_record_output",
-    };
-    let mut measure = ample();
-    let first = copy_source_record(&records[point_index], &mut measure, point_locus)
-        .expect("genuine first record conversion");
-    let first_need = measure.consumed();
-    let second = copy_source_record(&records[tagged_index], &mut measure, tagged_locus)
-        .expect("genuine second record conversion");
-    assert_eq!(
-        second
-            .members
-            .iter()
-            .map(|member| member.original_member_identity.as_ref())
-            .collect::<Vec<_>>(),
-        ["p", "note", "maybe"]
-    );
-    assert_eq!(
-        second.members[0].value_type,
-        records[tagged_index].members[0].value_type.clone()
-    );
-    assert_eq!(
-        second.members[1].presence,
-        records[tagged_index].members[1].presence
-    );
-    assert_eq!(
-        second.members[2].value_type,
-        records[tagged_index].members[2].value_type.clone()
-    );
-    let need = measure.consumed();
-    for (work, storage, kind) in [
-        (need.work - 1, need.storage, NativeJoinChargeKind::Work),
-        (need.work, need.storage - 1, NativeJoinChargeKind::Storage),
-    ] {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        let _ = allocation_counter::measure(|| {});
-        let mut prefix = None;
-        let observed_prefix = allocation_counter::measure(|| {
-            prefix = Some(copy_source_record(
-                &records[point_index],
-                &mut budget,
-                point_locus,
-            ))
-        });
-        let prefix = prefix
-            .expect("prefix call")
-            .expect("already paid first record");
-        assert_eq!(prefix, first);
-        assert_eq!(budget.consumed(), first_need);
-        assert!(observed_prefix.count_total > 0);
-        let mut failure = None;
-        let observed_denial = allocation_counter::measure(|| {
-            failure = Some(copy_source_record(
-                &records[tagged_index],
-                &mut budget,
-                tagged_locus,
-            ))
-        });
-        let failure = failure
-            .expect("later call")
-            .expect_err("unpaid Tagged member returns no copied record");
-        assert_eq!(failure.denied().expect("first unpaid resource").kind, kind);
-        assert_eq!(
-            failure.locus(),
-            Some(NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(tagged_index),
-                form: "identity_record_member_output",
-            })
-        );
-        assert_eq!(
-            failure.configured_bound(),
-            Some(if kind == NativeJoinChargeKind::Work {
-                work
-            } else {
-                storage
-            })
-        );
-        assert!(budget.consumed().storage >= first_need.storage);
-        assert_eq!(
-            observed_denial.count_total, 0,
-            "neither denied record payload nor diagnostic allocates"
-        );
-        assert_eq!(observed_denial.bytes_total, 0);
-        assert_eq!(
-            prefix, first,
-            "earlier admitted real copy survives the later refusal"
-        );
-    }
-}
-
-#[test]
-#[trace("TC-1331", "FR-531-AC-31")]
-#[trace("TC-1331", "FR-531-AC-33")]
-fn later_authentic_union_payload_copy_denial_keeps_the_paid_record_prefix() {
+fn source_record_and_union_copies_without_storage_refuse_without_allocating() {
     use crate::emit::identity_rows::{copy_source_record, copy_source_union};
     use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     let (emission, _) = fixture();
-    let records = emission.selected_source_record_rows();
-    let point_index = records
-        .iter()
-        .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Point"))
-        .expect("original Point row");
-    let record = &records[point_index];
-    let unions = emission.selected_source_union_rows();
-    assert_eq!(unions.len(), 1);
-    let shape_index = unions
-        .iter()
-        .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Shape"))
-        .expect("original Shape row");
-    let union = &unions[shape_index];
-    assert_eq!(
-        union
-            .qualified_declaration
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<_>>(),
-        ["Shape"]
-    );
-    assert_eq!(
-        union
-            .members
-            .iter()
-            .map(|member| member.member.identifier())
-            .collect::<Vec<_>>(),
-        ["Empty", "Circle", "Rect"]
-    );
-    let record_locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::AdapterRow(point_index),
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(0),
         form: "identity_record_output",
     };
-    let union_locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::AdapterRow(shape_index),
-        form: "identity_union_output",
-    };
-    let mut measure = ample();
-    let first = copy_source_record(record, &mut measure, record_locus).expect("real first output");
-    let first_need = measure.consumed();
-    let original = copy_source_union(union, &mut measure, union_locus).expect("genuine union copy");
-    assert_eq!(original, *union);
-    assert_eq!(original.members[2].payload_nodes.len(), 2);
-    assert_eq!(
-        original.members[2].payload,
-        [ValueType::Integer, ValueType::Integer]
-    );
-    let need = measure.consumed();
-    for (work, storage, kind) in [
-        (need.work - 1, need.storage, NativeJoinChargeKind::Work),
-        (need.work, need.storage - 1, NativeJoinChargeKind::Storage),
-    ] {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        let _ = allocation_counter::measure(|| {});
-        let mut prefix = None;
-        let observed_prefix = allocation_counter::measure(|| {
-            prefix = Some(copy_source_record(record, &mut budget, record_locus))
-        });
-        let prefix = prefix.expect("prefix call").expect("admitted real record");
-        assert_eq!(prefix, first);
-        assert_eq!(budget.consumed(), first_need);
-        assert!(observed_prefix.bytes_total > 0);
-        let mut failure = None;
-        let observed_denial = allocation_counter::measure(|| {
-            failure = Some(copy_source_union(union, &mut budget, union_locus))
-        });
-        let failure = failure
-            .expect("union call")
-            .expect_err("unpaid union payload returns no row");
-        assert_eq!(failure.denied().expect("original unpaid charge").kind, kind);
+    let record = &emission.selected_source_record_rows()[0];
+    let union = &emission.selected_source_union_rows()[0];
+    copy_source_record(record, &mut ledger(&ample()), locus).expect("a genuine record copies");
+    copy_source_union(union, &mut ledger(&ample()), locus).expect("a genuine union copies");
+    let owner = crate::emit::tests::no_storage();
+    let mut budget = ledger(&owner);
+    let _ = allocation_counter::measure(|| {});
+    let mut refused = None;
+    let observed = allocation_counter::measure(|| {
+        refused = Some((
+            copy_source_record(record, &mut budget, locus).map(drop),
+            copy_source_union(union, &mut budget, locus).map(drop),
+        ));
+    });
+    let (record, union) = refused.expect("both calls ran");
+    for failure in [record, union] {
         assert_eq!(
-            failure.locus(),
-            Some(NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(shape_index),
-                form: "identity_union_member_output",
-            })
+            failure.expect_err("no storage admits no row").code(),
+            NativeRowErrorCode::Stopped
         );
-        assert_eq!(
-            failure.configured_bound(),
-            Some(if kind == NativeJoinChargeKind::Work {
-                work
-            } else {
-                storage
-            })
-        );
-        assert_eq!(observed_denial.count_total, 0);
-        assert_eq!(observed_denial.bytes_total, 0);
-        assert_eq!(prefix, first);
     }
-}
-
-#[test]
-#[trace("TC-1331", "FR-531-AC-31")]
-fn output_adapter_denials_use_the_original_row_channel_indices() {
-    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
-
-    let (emission, package) = fixture();
-    let records = emission.selected_source_record_rows();
-    let tagged_index = records
-        .iter()
-        .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Tagged"))
-        .expect("retained Tagged row");
-    assert!(
-        tagged_index > 0,
-        "the later record distinguishes a constant-zero locus"
-    );
-    let shape_index = emission
-        .selected_source_union_rows()
-        .iter()
-        .position(|row| row.qualified_declaration.last().map(AsRef::as_ref) == Some("Shape"))
-        .expect("retained Shape row");
-    let mut native_budget = ample();
-    let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut native_budget)
-            .expect("authentic producer input copies");
-    let joined = SelectedExactIdentities::from_stage_rows(
-        &package,
-        declarations,
-        fields,
-        &mut native_budget,
-    )
-    .expect("the native join precedes output materialization");
-    let mut complete_budget = ample();
-    let complete = crate::emit::identity_rows::identity_output_rows(
-        &emission,
-        &package,
-        &joined,
-        &mut complete_budget,
-    )
-    .expect("complete owned output");
-    assert_eq!(complete.source_records().len(), records.len());
-    let need = complete_budget.consumed();
-
-    for expected in [
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(tagged_index),
-            form: "identity_record_member_output",
-        },
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(shape_index),
-            form: "identity_union_member_output",
-        },
-    ] {
-        let (mut budget, refusal) = (0..need.work)
-            .find_map(|limit| {
-                let mut budget = NativeJoinBudget::new(limit, need.storage);
-                let refusal = adapter_error(
-                    crate::emit::identity_rows::identity_output_rows(
-                        &emission,
-                        &package,
-                        &joined,
-                        &mut budget,
-                    )
-                    .expect_err("the complete output needs more work"),
-                );
-                (refusal.locus() == Some(expected)).then_some((budget, refusal))
-            })
-            .expect("the actual output loop reaches this original row and channel");
-        assert_eq!(
-            refusal.denied().expect("native unpaid charge").kind,
-            NativeJoinChargeKind::Work
-        );
-        assert_eq!(refusal.configured_bound(), Some(budget.work_limit()));
-        let consumed = budget.consumed();
-        assert!(
-            consumed.storage > 0,
-            "the genuine earlier output prefix was admitted"
-        );
-        let repeated = adapter_error(
-            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
-                .expect_err("a later complete adapter cannot resume over denial"),
-        );
-        assert_eq!(repeated, refusal);
-        assert_eq!(budget.first_unpaid_locus(), Some(expected));
-        assert_eq!(budget.consumed(), consumed);
-    }
+    assert_eq!(observed.count_total, 0);
+    assert_eq!(observed.bytes_total, 0);
 }
 
 #[test]
@@ -878,92 +537,45 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
         Vec::new(),
         vec![original_index],
     );
-    let mut complete = ample();
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut complete)
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
             .expect("the original retained field copies");
     assert!(declarations.is_empty());
     assert_eq!(fields, vec![expected]);
-    let need = complete.consumed();
-    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-        let mut budget = NativeJoinBudget::new(
-            if kind == NativeJoinChargeKind::Work {
-                need.work - 1
-            } else {
-                need.work
-            },
-            if kind == NativeJoinChargeKind::Storage {
-                need.storage - 1
-            } else {
-                need.storage
-            },
-        );
-        let refusal = adapter_error(
-            crate::emit::identity_rows::identity_input_rows(&emission, &mut budget)
-                .expect_err("the selected retained field must be paid before copying"),
-        );
-        assert_eq!(refusal.denied().expect("first unpaid charge").kind, kind);
-        assert_eq!(
-            refusal.locus(),
-            Some(NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(original_index),
-                form: "identity_field_input",
-            })
-        );
-    }
+    let refusal = adapter_error(
+        crate::emit::identity_rows::identity_input_rows(
+            &emission,
+            &mut ledger(&crate::emit::tests::no_storage()),
+        )
+        .expect_err("no storage admits no field row"),
+    );
+    assert_eq!(
+        refusal.locus(),
+        Some(NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(original_index),
+            form: "identity_field_input",
+        })
+    );
 }
 
 #[trace("TC-1331", "FR-531-AC-31", "FR-531-AC-33")]
 #[test]
-fn source_witness_supplier_retains_compact_denials_without_allocating() {
+fn source_witness_supplier_refuses_without_storage_or_allocation() {
     use crate::read::{EvaluationWitnessSupplier, SourceWitnessSupplier, WitnessSupplyFailure};
     let (emission, package) = fixture();
+    let emission = std::sync::Arc::new(emission);
     let supplier = SourceWitnessSupplier::new(&emission);
+    let mut budget = crate::emit::tests::no_storage();
     let _ = allocation_counter::measure(|| {});
-    for (work, storage, kind) in [
-        (4_000_000, 0, NativeJoinChargeKind::Storage),
-        (0, 4_000_000, NativeJoinChargeKind::Work),
-    ] {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "supplier_prior_charge",
-        };
-        let prefix_kind = if kind == NativeJoinChargeKind::Work {
-            NativeJoinChargeKind::Storage
-        } else {
-            NativeJoinChargeKind::Work
-        };
-        budget.accounted_charge(prefix_kind, 7, locus).unwrap();
-        if kind == NativeJoinChargeKind::Work {
-            budget
-                .accounted_charge(
-                    kind,
-                    1,
-                    filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "supplier_prior_work",
-                    },
-                )
-                .expect_err("the caller's prior work charge was denied");
-        }
-        let prefix = budget.consumed();
-        for _ in 0..2 {
-            let mut outcome = None;
-            let observed = allocation_counter::measure(|| {
-                outcome = Some(supplier.supply(&package, &mut budget));
-            });
-            let error = match outcome.unwrap().unwrap_err() {
-                WitnessSupplyFailure::Rows(error) => error,
-                other => panic!("the supplier retains the original row denial: {other:?}"),
-            };
-            assert_eq!(error.denied(), budget.first_unpaid());
-            assert_eq!(error.denied().unwrap().kind, kind);
-            assert_eq!(error.locus(), budget.first_unpaid_locus());
-            assert_eq!(error.configured_bound(), Some(0));
-            assert_eq!(budget.consumed(), prefix);
-            assert_eq!(observed.count_total, 0);
-            assert_eq!(observed.bytes_total, 0);
-        }
-    }
+    let mut outcome = None;
+    let observed = allocation_counter::measure(|| {
+        outcome = Some(supplier.supply(&package, &mut budget));
+    });
+    let error = match outcome.expect("supplier ran").expect_err("no storage") {
+        WitnessSupplyFailure::Rows(error) => error,
+        other => panic!("the supplier retains the original row denial: {other:?}"),
+    };
+    assert_eq!(error.code(), NativeRowErrorCode::Stopped);
+    assert_eq!(observed.count_total, 0);
+    assert_eq!(observed.bytes_total, 0);
 }

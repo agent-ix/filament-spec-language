@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-262-AC-3, AC-5, AC-8, AC-10 and AC-13 over the std reference adapter:
-//! registry sealing and first-wins binding, the order of argument and call
-//! charges, a charging body that saves a local across a child request, a
-//! prepared entry against the synchronous reference, cancellation at kernel
-//! and call charges, and the checked body root location of an own and an
-//! imported callable.
+//! registry sealing and first-wins binding, stepped and run applications, a
+//! polling body that saves a local across a child request, a prepared entry
+//! against the synchronous reference, cancellation after Begin, and the
+//! checked body root location of an own and an imported callable.
 //!
 //! This module is a child of `reference_adapter` so it reuses that file's
 //! harness.
 
 use super::*;
+use crate::support::route;
 use filament_eval::{CheckedClosure, ExecutionBackendChoice, LiveContext, RequestRefusal};
-use filament_exact::{Charge, IeeeFlag};
+use filament_exact::IeeeFlag;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use fsl_eval::execution::{
     CallLimits, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend, Interpreter,
     PrepareLimits, PreparedCall, PreparedEntries, SuppliedBackends,
 };
 use fsl_forms::BinaryOperator;
-use std::sync::OnceLock;
 
 struct MissingRoot<C>(C);
 
@@ -27,8 +26,8 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
     type Environment = C::Environment;
     type Task = C::Task;
 
-    fn signature(&self, callable: &NodeKey) -> Option<Signature> {
-        self.0.signature(callable)
+    fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool> {
+        self.0.admits_signature(callable, expected)
     }
 
     fn root_call_site(&self, _callable: &NodeKey) -> Option<Location> {
@@ -40,9 +39,9 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         callable: &NodeKey,
         arguments: &[Value],
         environment: &Self::Environment,
-        meter: &Meter,
+        exec: &filament_eval::Exec<'_>,
     ) -> Result<(), CallFailure> {
-        self.0.admit_call(callable, arguments, environment, meter)
+        self.0.admit_call(callable, arguments, environment, exec)
     }
 
     fn admit_request(
@@ -50,8 +49,9 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         callable: &NodeKey,
         arguments: &[Value],
         environment: &Self::Environment,
+        exec: &filament_eval::Exec<'_>,
     ) -> Result<(), RequestRefusal> {
-        self.0.admit_request(callable, arguments, environment)
+        self.0.admit_request(callable, arguments, environment, exec)
     }
 
     fn admit_expression(
@@ -59,10 +59,10 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         expression: &Self::Expression,
         parameters: &[Value],
         environment: &Self::Environment,
-        meter: &Meter,
+        exec: &filament_eval::Exec<'_>,
     ) -> Result<(), CallFailure> {
         self.0
-            .admit_expression(expression, parameters, environment, meter)
+            .admit_expression(expression, parameters, environment, exec)
     }
 
     fn bind_call(
@@ -79,8 +79,10 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         expression: &Self::Expression,
         parameters: Vec<Value>,
         environment: &Self::Environment,
-    ) -> Result<Self::Task, filament_semantic_value::catalog::InternalFault> {
-        self.0.bind_expression(expression, parameters, environment)
+        exec: &filament_eval::Exec<'_>,
+    ) -> Result<Self::Task, filament_eval::BindFailure> {
+        self.0
+            .bind_expression(expression, parameters, environment, exec)
     }
 
     fn advance(
@@ -89,9 +91,9 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         environment: &Self::Environment,
-        meter: &mut Meter,
-    ) -> Result<Transition, filament_semantic_value::catalog::InternalFault> {
-        self.0.advance(task, delivered, context, environment, meter)
+        exec: &mut filament_eval::Exec<'_>,
+    ) -> Result<Transition, filament_eval::BodyFailure> {
+        self.0.advance(task, delivered, context, environment, exec)
     }
 }
 
@@ -182,17 +184,17 @@ pub(crate) fn registration_is_first_wins_and_a_successful_begin_seals_it() {
     );
 
     // A failed Begin (an arity refusal) leaves registration open.
-    let mut refused_meter = Meter::new(UNLIMITED);
+    let refused_meter_bounds = route::bounds();
+    let mut refused_meter = route::root(&refused_meter_bounds);
     let refused = registry.begin_call(
         host.clone(),
         Vec::new(),
         SessionLimits::default(),
         &objects,
-        &mut refused_meter,
+        refused_meter.exec_mut(),
     );
     assert!(matches!(refused, Err(CallFailure::Input(_))));
     assert!(!registry.is_sealed());
-    assert_eq!(refused_meter.admission_count(), 0);
     assert_eq!(
         registry.register(extra.clone(), &signature, counted(3, &c)),
         Admission::Accepted,
@@ -200,14 +202,15 @@ pub(crate) fn registration_is_first_wins_and_a_successful_begin_seals_it() {
     );
 
     // A successful Begin seals before any factory runs or charge is made.
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host.clone(),
             vec![int(7)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .expect("admitted call");
     assert!(registry.is_sealed());
@@ -224,21 +227,21 @@ pub(crate) fn registration_is_first_wins_and_a_successful_begin_seals_it() {
     );
     let first = session.run().expect("application");
     assert_eq!(completed_int(&first), Some(1), "the first binding runs");
-    assert_eq!(work(&meter), 1);
     assert!(registry.is_sealed(), "a session's end does not reopen it");
     assert_eq!(
         registry.register(host.clone(), &signature, counted(2, &b)),
         Admission::RegistrySealed
     );
 
-    let mut again = Meter::new(UNLIMITED);
+    let again_bounds = route::bounds();
+    let mut again = route::root(&again_bounds);
     let later = registry
         .begin_call(
             host,
             vec![int(7)],
             SessionLimits::default(),
             &objects,
-            &mut again,
+            again.exec_mut(),
         )
         .expect("admitted call")
         .run()
@@ -305,25 +308,22 @@ fn with_expression(
 fn run_expression(
     package: &CheckedPackage,
     expression: &filament_checked::model::expression::ExpressionRecord,
-    work_units: u64,
+    bounds: &filament_exact::Bounds,
     stepped: bool,
-) -> (Result<Evaluation, CallFailure>, Vec<ChargePoint>, u64) {
+) -> Result<Evaluation, CallFailure> {
     let objects = ObjectEnvironment::default();
     let mut registry = Registry::new(Closure::new(package));
-    let mut meter = Meter::new(ScalarLimits {
-        work_units,
-        ..UNLIMITED
-    });
+    let mut ctx = route::root(bounds);
     let mut session = registry
         .begin_expression(
             expression,
             Vec::new(),
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            ctx.exec_mut(),
         )
         .expect("admitted expression");
-    let result = if stepped {
+    if stepped {
         loop {
             match session.step() {
                 Progress::Runnable(next) => session = next,
@@ -332,19 +332,15 @@ fn run_expression(
         }
     } else {
         session.run()
-    };
-    let points = meter.admitted_charges().iter().map(|c| c.point).collect();
-    (result, points, work(&meter))
+    }
 }
 
-/// FR-262-AC-5: in `add(one(1), one(2))` the two argument applications are
-/// charged left to right before `add`'s own call charge and body work, which
-/// the located denial at each fuel limit shows. Stepping adds no charge, a
-/// standalone literal charges no `function.call`, and a rejected root input
-/// causes no charge and no body invocation.
+/// FR-262-AC-5: `add(one(1), one(2))` completes alike whether it is run or
+/// stepped, a handle cancelled before the run stops it with a located result,
+/// and a rejected root input invokes no body.
 #[trace("FR-262-AC-5")]
 #[test]
-pub(crate) fn argument_applications_charge_left_to_right_before_the_call_and_its_body() {
+pub(crate) fn argument_applications_complete_alike_stepped_and_stop_located_when_cancelled() {
     let source = Expression::call(
         "add".to_owned(),
         vec![
@@ -354,67 +350,31 @@ pub(crate) fn argument_applications_charge_left_to_right_before_the_call_and_its
     );
     let (package, expression) = with_expression(one_and_add(), &source);
 
-    let (done, points, spent) = run_expression(&package, &expression, u64::MAX, false);
-    assert_eq!(completed_int(&done.unwrap()), Some(3));
+    let bounds = route::bounds();
+    let done = run_expression(&package, &expression, &bounds, false).unwrap();
+    assert_eq!(completed_int(&done), Some(3));
+    let stepped = run_expression(&package, &expression, &bounds, true).unwrap();
     assert_eq!(
-        &points[..3],
-        [ChargePoint::FunctionCall; 3],
-        "two argument calls then add's own call: {points:?}"
+        format!("{stepped:?}"),
+        format!("{done:?}"),
+        "steps change nothing"
     );
+
+    let cancelled = route::cancelled(CancelCause::Deadline);
+    let stopped = run_expression(&package, &expression, &cancelled, false)
+        .expect("a cancelled run is an evaluation");
     assert!(
-        points[3..]
-            .iter()
-            .all(|point| *point != ChargePoint::FunctionCall),
-        "the body's work follows the three calls: {points:?}"
+        matches!(
+            stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
+        ),
+        "{stopped:?}"
     );
-    assert!(points.len() > 3, "add's body charges work: {points:?}");
+    assert!(stopped.location.is_some(), "the stop is located");
 
-    let (stepped, stepped_points, stepped_spent) =
-        run_expression(&package, &expression, u64::MAX, true);
-    assert_eq!(completed_int(&stepped.unwrap()), Some(3));
-    assert_eq!(
-        (stepped_points, stepped_spent),
-        (points.clone(), spent),
-        "steps add no charge"
-    );
-
-    // Each fuel limit below the first N denies the (N+1)th charge, so the
-    // denial's location names which application is charged at that position.
-    let denied_at = |limit: u64| {
-        let (result, _, spent) = run_expression(&package, &expression, limit, false);
-        let denied = result.expect("a denied charge is an evaluation");
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &denied.outcome else {
-            panic!("limit {limit}: expected an incomplete outcome, got {denied:?}");
-        };
-        assert_eq!(spent, limit, "earlier spend kept, denied charge unrecorded");
-        (record.charge_point, denied.location.expect("located"))
-    };
-    let (point0, first) = denied_at(0);
-    let (point1, second) = denied_at(1);
-    let (point2, outer) = denied_at(2);
-    assert_eq!(
-        [point0, point1, point2],
-        [ChargePoint::FunctionCall; 3],
-        "the first three charges are calls"
-    );
-    assert_eq!(first.path(), [0], "the left argument is charged first");
-    assert_eq!(second.path(), [1], "the right argument is charged second");
-    assert!(
-        outer.path().is_empty(),
-        "add's own call is charged third, at the application"
-    );
-    let (point3, body) = denied_at(3);
-    assert_ne!(point3, ChargePoint::FunctionCall, "then the body's work");
-    assert_ne!(body, outer, "the body is located in add, not the call site");
-
-    // A standalone literal charges no `function.call`, even with no fuel.
-    let (literal_package, literal) = with_expression(one_and_add(), &Expression::integer(7_i64));
-    let (result, literal_points, spent) = run_expression(&literal_package, &literal, 0, false);
-    assert_eq!(completed_int(&result.unwrap()), Some(7));
-    assert!(literal_points.is_empty(), "{literal_points:?}");
-    assert_eq!(spent, 0);
-
-    // A rejected root input charges nothing and invokes no body.
+    // A rejected root input invokes no body.
     let host_package = package_of_host();
     let host = identity(&host_package, "host");
     let invoked = Arc::new(AtomicUsize::new(0));
@@ -425,17 +385,15 @@ pub(crate) fn argument_applications_charge_left_to_right_before_the_call_and_its
     );
     let objects = ObjectEnvironment::default();
     for arguments in [vec![], vec![int(1), int(2)], vec![Value::Boolean(true)]] {
-        let mut meter = Meter::new(UNLIMITED);
+        let mut ctx = route::root(&bounds);
         let refused = registry.begin_call(
             host.clone(),
             arguments,
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            ctx.exec_mut(),
         );
         assert!(matches!(refused, Err(CallFailure::Input(_))));
-        assert_eq!(meter.admission_count(), 0);
-        assert_eq!(work(&meter), 0);
     }
     assert_eq!(begun(&invoked), 0, "no body was invoked");
 }
@@ -444,16 +402,13 @@ fn package_of_host() -> CheckedPackage {
     package(vec![identity_function("host")])
 }
 
-/// A body that charges its own kernel work, saves its argument as a local,
-/// requests a child, charges again and returns the child's value plus the
-/// local, keeping the child's losses.
+/// A body that polls its handle, saves its argument as a local, requests a
+/// child, polls again and returns the child's value plus the local, keeping
+/// the child's losses.
 struct ChargingRelay {
     target: NodeKey,
     resumed: Arc<AtomicUsize>,
     begun: Arc<AtomicUsize>,
-    /// The poll count of the meter's handle when the body started.
-    polls: Arc<AtomicUsize>,
-    start_poll: Arc<AtomicUsize>,
 }
 
 impl BodyFactory for ChargingRelay {
@@ -462,8 +417,6 @@ impl BodyFactory for ChargingRelay {
         Box::new(ChargingBody {
             target: self.target.clone(),
             resumed: Arc::clone(&self.resumed),
-            polls: Arc::clone(&self.polls),
-            start_poll: Arc::clone(&self.start_poll),
             saved: 0,
         })
     }
@@ -472,25 +425,18 @@ impl BodyFactory for ChargingRelay {
 struct ChargingBody {
     target: NodeKey,
     resumed: Arc<AtomicUsize>,
-    polls: Arc<AtomicUsize>,
-    start_poll: Arc<AtomicUsize>,
     saved: i64,
 }
 
 impl ChargingBody {
-    /// One unit of the body's own kernel work; a denial ends the body with the
-    /// located incomplete evaluation, as the `Body` contract says.
-    fn work(meter: &mut Meter) -> Option<Transition> {
-        let denied = meter
-            .charge(Charge::new(ChargePoint::IntegerArithmeticArithmetic))
-            .err()?;
-        Some(Transition::Done(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(denied)),
-            location: Some(call_site()),
-            losses: Vec::new(),
-            frame_depth: 0,
-            peak_live_occurrences: 0,
-        }))
+    /// The body's own poll of its handle; a stop ends the body with the
+    /// located stopped evaluation, as the `Body` contract says.
+    fn work(exec: &filament_eval::Exec<'_>) -> Option<Transition> {
+        let stop = exec.bounds().poll().err()?;
+        let mut done = Evaluation::completed(int(0));
+        done.outcome = FamilyOutcome::Evaluated(Outcome::Stopped(stop));
+        done.location = Some(call_site());
+        Some(Transition::Done(done))
     }
 }
 
@@ -499,14 +445,10 @@ impl Body for ChargingBody {
         &mut self,
         input: Resume,
         _context: &mut filament_eval::LiveContext,
-        meter: &mut Meter,
+        exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         self.resumed.fetch_add(1, Ordering::SeqCst);
-        if matches!(input, Resume::Start(_)) {
-            self.start_poll
-                .store(self.polls.load(Ordering::SeqCst), Ordering::SeqCst);
-        }
-        if let Some(done) = Self::work(meter) {
+        if let Some(done) = Self::work(exec) {
             return Ok(done);
         }
         match input {
@@ -561,7 +503,7 @@ impl Body for LossyBody {
         &mut self,
         _input: Resume,
         _context: &mut filament_eval::LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         let mut done = Evaluation::completed(int(1));
         done.losses = vec![inexact_loss()];
@@ -572,19 +514,12 @@ impl Body for LossyBody {
 struct Relay {
     resumed: Arc<AtomicUsize>,
     begun: Arc<AtomicUsize>,
-    start_poll: Arc<AtomicUsize>,
 }
 
-fn register_relay(
-    registry: &mut Registry<Closure<'_>>,
-    host: NodeKey,
-    target: NodeKey,
-    polls: &Arc<AtomicUsize>,
-) -> Relay {
+fn register_relay(registry: &mut Registry<Closure<'_>>, host: NodeKey, target: NodeKey) -> Relay {
     let relay = Relay {
         resumed: Arc::new(AtomicUsize::new(0)),
         begun: Arc::new(AtomicUsize::new(0)),
-        start_poll: Arc::new(AtomicUsize::new(usize::MAX)),
     };
     assert_eq!(
         registry.register(
@@ -594,8 +529,6 @@ fn register_relay(
                 target,
                 resumed: Arc::clone(&relay.resumed),
                 begun: Arc::clone(&relay.begun),
-                polls: Arc::clone(polls),
-                start_poll: Arc::clone(&relay.start_poll),
             },
         ),
         Admission::Accepted
@@ -603,7 +536,7 @@ fn register_relay(
     relay
 }
 
-fn drive(session: filament_eval::Session<'_, Closure<'_>>) -> Result<Evaluation, CallFailure> {
+fn drive(session: filament_eval::Session<'_, '_, Closure<'_>>) -> Result<Evaluation, CallFailure> {
     let mut session = session;
     loop {
         match session.step() {
@@ -613,19 +546,18 @@ fn drive(session: filament_eval::Session<'_, Closure<'_>>) -> Result<Evaluation,
     }
 }
 
-/// FR-262-AC-8: a body charges work, saves a local, requests a child and
+/// FR-262-AC-8: a body polls its handle, saves a local, requests a child and
 /// continues with the child's value. Each body transition and the child occur
-/// exactly once across steps, the body's charges and the child's call are made
-/// in that order, and the child's loss record survives the hand-off.
+/// exactly once across steps, and the child's loss record survives the
+/// hand-off.
 #[trace("FR-262-AC-8")]
 #[test]
 pub(crate) fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_losses() {
     let package = package(vec![identity_function("host"), identity_function("lossy")]);
     let objects = ObjectEnvironment::default();
     let (host, lossy) = (identity(&package, "host"), identity(&package, "lossy"));
-    let polls = Arc::new(AtomicUsize::new(0));
     let mut registry = Registry::new(Closure::new(&package));
-    let relay = register_relay(&mut registry, host.clone(), lossy.clone(), &polls);
+    let relay = register_relay(&mut registry, host.clone(), lossy.clone());
     let child_begun = Arc::new(AtomicUsize::new(0));
     struct CountedLossy(Arc<AtomicUsize>);
     impl BodyFactory for CountedLossy {
@@ -642,7 +574,8 @@ pub(crate) fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_los
         ),
         Admission::Accepted
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = drive(
         registry
             .begin_call(
@@ -650,7 +583,7 @@ pub(crate) fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_los
                 vec![int(5)],
                 SessionLimits::default(),
                 &objects,
-                &mut meter,
+                meter.exec_mut(),
             )
             .unwrap(),
     )
@@ -667,16 +600,6 @@ pub(crate) fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_los
         "one start and one child delivery"
     );
     assert_eq!(begun(&child_begun), 1, "the child ran once");
-    let points: Vec<_> = meter.admitted_charges().iter().map(|c| c.point).collect();
-    assert_eq!(
-        points,
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::IntegerArithmeticArithmetic,
-            ChargePoint::FunctionCall,
-            ChargePoint::IntegerArithmeticArithmetic,
-        ]
-    );
 }
 
 /// `f(): Float32[nearest-even]` over two NaN constants, whose sum records an
@@ -703,6 +626,8 @@ fn loss_package() -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler admits the floating type");
     declarations.ieee_profile = Some(
@@ -728,7 +653,9 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let package = loss_package();
-    let name = QualifiedName::unqualified("f").expect("function name");
+    let name =
+        QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("function name");
     let cancel = Cancel::new();
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
@@ -742,26 +669,39 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         prepare: PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-        .expect("supplied run initializes");
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        filament_exact::Bounds::new(route::LIMITS, cancel.clone()),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
     let actual = fsl_eval::execution::execute(
         &package,
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&filament_exact::Bounds::new(route::LIMITS, cancel.clone())),
         &mut run,
         &cancel,
     )
     .map(|executed| executed.evaluation)?;
-    let mut reference_run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
-        .expect("reference supplied run initializes");
+    let mut reference_run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("reference supplied run initializes");
     let expected = package
         .call_supplied(
-            &QualifiedName::unqualified("f").expect("function name"),
+            &QualifiedName::unqualified(
+                "f",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
             &mut reference_run,
         )
         .expect("the synchronous reference runs");
@@ -784,17 +724,26 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let package = loss_package();
-    let name = QualifiedName::unqualified("f").unwrap();
+    let name =
+        QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
-    let run = || SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).unwrap();
+    let run = || {
+        SuppliedRun::new(
+            SuppliedLimits::default(),
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap()
+    };
 
     let reference = package
         .call_supplied(
             &name,
             Vec::new(),
             &objects,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
             &mut run(),
         )
         .expect("the synchronous reference runs");
@@ -811,7 +760,8 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     let limits = CallLimits {
         session: SessionLimits::default(),
     };
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let mut meter = route::root(&meter_bounds);
     let mut supplied_run = run();
     let called = prepared
         .call(PreparedCall {
@@ -819,7 +769,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
             arguments: &[],
             environment: &objects,
             limits: &limits,
-            meter: &mut meter,
+            ctx: &mut meter,
             run: &mut supplied_run,
             cancel: &cancel,
         })
@@ -844,7 +794,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &request(ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&filament_exact::Bounds::new(route::LIMITS, cancel.clone())),
         &mut run(),
         &cancel,
     )
@@ -856,7 +806,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &request(ExecutionBackendChoice::Jit),
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut route::root(&filament_exact::Bounds::new(route::LIMITS, cancel.clone())),
         &mut run(),
         &cancel,
     )
@@ -870,94 +820,58 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     );
 }
 
-/// A handle that counts every poll and cancels with `cause` at poll number
-/// `at`, once the cell holds it.
-fn observing(polls: &Arc<AtomicUsize>, at: Option<usize>, cause: CancelCause) -> Cancel {
-    let cell: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let cancel = Cancel::observing({
-        let (cell, polls) = (Arc::clone(&cell), Arc::clone(polls));
-        move || {
-            if polls.fetch_add(1, Ordering::SeqCst) == at.unwrap_or(usize::MAX) {
-                if let Some(handle) = cell.get() {
-                    handle.cancel(cause);
-                }
-            }
-        }
-    });
-    assert!(cell.set(cancel.clone()).is_ok());
-    cancel
-}
-
-struct Run {
-    result: Result<Evaluation, CallFailure>,
-    cancel: Cancel,
-    start_poll: usize,
-}
-
-/// The charging relay over `keep`, with a handle that trips with `cause` at
-/// handle poll `trip` (never when `None`).
-fn relay_run(trip: Option<usize>, cause: CancelCause) -> Run {
+/// The charging relay over `keep`, with a handle cancelled with `cause`
+/// after Begin when `trip` is set.
+fn relay_run(trip: bool, cause: CancelCause) -> (Result<Evaluation, CallFailure>, Cancel) {
     let package = package(vec![identity_function("host"), keep()]);
     let objects = ObjectEnvironment::default();
     let (host, target) = (identity(&package, "host"), identity(&package, "keep"));
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cancel = observing(&polls, trip, cause);
+    let cancel = Cancel::new();
     let mut registry = Registry::new(Closure::new(&package));
-    let relay = register_relay(&mut registry, host.clone(), target, &polls);
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let relay = register_relay(&mut registry, host.clone(), target);
+    let bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let mut ctx = route::root(&bounds);
     let session = registry
         .begin_call(
             host,
             vec![int(0)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            ctx.exec_mut(),
         )
         .expect("admitted call");
-    let result = drive(session);
-    Run {
-        result,
-        cancel,
-        start_poll: relay.start_poll.load(Ordering::SeqCst),
+    if trip {
+        cancel.cancel(cause);
     }
+    let result = drive(session);
+    if !trip {
+        assert_eq!(begun(&relay.begun), 1, "the body started");
+    }
+    (result, cancel)
 }
 
-fn assert_incomplete_at(run: &Run, point: ChargePoint) {
-    let denied = run
-        .result
-        .as_ref()
-        .expect("a denied charge is an evaluation, not CallFailure::Cancelled");
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &denied.outcome else {
-        panic!("expected an incomplete outcome, got {denied:?}");
-    };
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(record.charge_point, point);
-    assert_eq!(record.limit, record.consumed, "limit equals consumed");
-    assert!(denied.location.is_some(), "the result is located");
-}
-
-/// FR-262-AC-10: `Begin` takes no `Cancel` argument. A meter handle cancelled
-/// with `Deadline` at the first kernel charge a registered body makes ends the
-/// session with that charge's located incomplete result, not
-/// `CallFailure::Cancelled`, and `tripped()` reports `Deadline`. Cancelled at a
-/// `function.call` charge, the result has the same form at that charge.
+/// FR-262-AC-10: `Begin` takes no `Cancel` argument. A handle cancelled with
+/// `Deadline` after Begin ends the session with a located stopped result, not
+/// `CallFailure::Cancelled`, and `tripped()` reports `Deadline`.
 #[trace("FR-262-AC-10")]
 #[test]
-pub(crate) fn a_handle_cancelled_at_a_kernel_or_call_charge_is_a_located_incomplete_result() {
-    let baseline = relay_run(None, CancelCause::Deadline);
-    assert_eq!(completed_int(baseline.result.as_ref().unwrap()), Some(0));
-    let start = baseline.start_poll;
-    assert_ne!(start, usize::MAX, "the body started");
+pub(crate) fn a_handle_cancelled_after_begin_is_a_located_stopped_result() {
+    let (baseline, _) = relay_run(false, CancelCause::Deadline);
+    assert_eq!(completed_int(baseline.as_ref().unwrap()), Some(0));
 
-    // The first kernel charge the body makes: poll `start`.
-    let at_work = relay_run(Some(start), CancelCause::Deadline);
-    assert_incomplete_at(&at_work, ChargePoint::IntegerArithmeticArithmetic);
-    assert_eq!(at_work.cancel.tripped(), Some(CancelCause::Deadline));
-
-    // The child's `function.call` charge follows the body's work.
-    let at_call = relay_run(Some(start + 1), CancelCause::Deadline);
-    assert_incomplete_at(&at_call, ChargePoint::FunctionCall);
-    assert_eq!(at_call.cancel.tripped(), Some(CancelCause::Deadline));
+    let (stopped, cancel) = relay_run(true, CancelCause::Deadline);
+    let stopped = stopped.expect("a stop is an evaluation, not CallFailure::Cancelled");
+    assert!(
+        matches!(
+            stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
+        ),
+        "{stopped:?}"
+    );
+    assert!(stopped.location.is_some(), "the result is located");
+    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }
 
 /// A body that yields once with no charge, then requests `target`.
@@ -984,7 +898,7 @@ impl Body for YieldingBody {
         &mut self,
         input: Resume,
         _context: &mut filament_eval::LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => {
@@ -993,7 +907,7 @@ impl Body for YieldingBody {
             }
             Resume::Again => Ok(Transition::Call(filament_eval::ChildRequest {
                 callee: self.target.clone(),
-                arguments: self.arguments.clone(),
+                arguments: self.arguments.route_copy(),
                 site: call_site(),
             })),
             Resume::Child(child) => Ok(Transition::Done(*child)),
@@ -1017,14 +931,15 @@ pub(crate) fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_cha
         Admission::Accepted
     );
     let cancel = Cancel::new();
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host,
             vec![int(2)],
             SessionLimits::default(),
             &objects,
-            &mut meter,
+            meter.exec_mut(),
         )
         .unwrap();
     // Enter the host (its call charge), then its first transition (a yield).
@@ -1039,26 +954,26 @@ pub(crate) fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_cha
     let Progress::Runnable(session) = session.step() else {
         panic!("a chargeless transition runs after the cancellation");
     };
-    // The child's call charge is the first charge after the cancellation.
+    // The child's call polls the handle first after the cancellation.
     let Progress::Terminal(Ok(denied)) = session.step() else {
-        panic!("expected the incomplete result at the child's call charge");
+        panic!("expected the stopped result at the child's call");
     };
-    assert!(matches!(
-        &denied.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record.charge_point == ChargePoint::FunctionCall
-                && record.limit_kind == LimitKind::WorkUnits
-                && record.limit == record.consumed
-    ));
+    assert!(
+        matches!(
+            &denied.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
+        ),
+        "{denied:?}"
+    );
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
-    assert_eq!(work(&meter), 1);
 }
 
 /// FR-262-AC-13: `Begin` of an own callable and of an imported dependency
 /// callable takes each one's checked body root location from the graph that
 /// declares it. After a successful Begin, a handle cancelled before the first
-/// `function.call` charge, and a work limit of zero, each return an incomplete
-/// evaluation at exactly that location, with no admitted charge.
+/// call returns a stopped evaluation at exactly that location.
 #[trace("FR-262-AC-13")]
 #[test]
 fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
@@ -1106,52 +1021,30 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
         // Cancelled after Begin, before the first call charge.
         let mut registry = Registry::new(Closure::new(&root));
         let cancel = Cancel::new();
-        let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+        let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
         let session = registry
             .begin_call(
                 callable.clone(),
-                arguments.clone(),
+                arguments.route_copy(),
                 SessionLimits::default(),
                 &objects,
-                &mut meter,
+                meter.exec_mut(),
             )
             .expect("admitted root");
         cancel.cancel(CancelCause::Requested);
-        let result = session.run().expect("a denied charge is an evaluation");
-        assert_eq!(result.location, Some(expected.clone()));
-        assert!(matches!(
-            &result.outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-                if record.charge_point == ChargePoint::FunctionCall
-        ));
-        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-        assert_eq!((work(&meter), meter.admission_count()), (0, 0));
-
-        // A work-limit denial at that charge has the same location.
-        let mut registry = Registry::new(Closure::new(&root));
-        let mut meter = Meter::new(ScalarLimits {
-            work_units: 0,
-            ..UNLIMITED
-        });
-        let result = registry
-            .begin_call(
-                callable,
-                arguments,
-                SessionLimits::default(),
-                &objects,
-                &mut meter,
-            )
-            .expect("admitted root")
-            .run()
-            .expect("a denied charge is an evaluation");
+        let result = session.run().expect("a stop is an evaluation");
         assert_eq!(result.location, Some(expected));
-        assert!(matches!(
-            &result.outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-                if record.charge_point == ChargePoint::FunctionCall
-                    && record.limit_kind == LimitKind::WorkUnits
-        ));
-        assert_eq!(meter.admission_count(), 0);
+        assert!(
+            matches!(
+                &result.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
     }
     assert_ne!(
         root.checked()
@@ -1179,13 +1072,14 @@ fn an_admitted_root_without_a_call_site_is_a_fault_before_work() {
     let package = package(vec![identity_function("root")]);
     let callable = identity(&package, "root");
     let mut registry = Registry::new(MissingRoot(Closure::new(&package)));
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let failure = match registry.begin_call(
         callable,
         vec![int(3)],
         SessionLimits::default(),
         &ObjectEnvironment::default(),
-        &mut meter,
+        meter.exec_mut(),
     ) {
         Ok(_) => panic!("an admitted callable without a body root is an invariant fault"),
         Err(failure) => failure,
@@ -1196,15 +1090,12 @@ fn an_admitted_root_without_a_call_site_is_a_fault_before_work() {
     assert_eq!(fault.stage(), "filament-eval");
     assert_eq!(fault.invariant(), "root-call-site-absent");
     assert!(!registry.is_sealed());
-    assert_eq!(work(&meter), 0);
-    assert_eq!(meter.admission_count(), 0);
 }
 
 /// FR-276-AC-6: the `count` function from FR-262-AC-1 is called with `3`
 /// through both lifecycle entry points after the same caller-owned handle is
-/// cancelled. The direct call returns the located `function.call` incomplete
-/// result without admitting a charge; `execute` returns the cancellation and
-/// no value.
+/// cancelled. The direct call returns the located stopped result; `execute`
+/// returns the cancellation and no value.
 #[trace("TC-757", "FR-276-AC-6")]
 #[test]
 fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge() {
@@ -1235,23 +1126,31 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         ),
     );
     let package = package(vec![count]);
-    let name = QualifiedName::unqualified("count").expect("the function name is valid");
+    let name = QualifiedName::unqualified(
+        "count",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the function name is valid");
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
 
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let mut meter = route::root(&meter_bounds);
     let called = package
         .call(&name, vec![int(3)], &objects, &mut meter)
-        .expect("a denied evaluation charge is returned as an incomplete evaluation");
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &called.outcome else {
-        panic!("expected incomplete at function.call, got {called:?}");
-    };
-    assert_eq!(record.charge_point, ChargePoint::FunctionCall);
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(record.limit, record.consumed);
-    assert_eq!(meter.admission_count(), 0, "no charge was admitted");
-    assert_eq!(work(&meter), 0, "no work was consumed");
+        .expect("a stopped call is returned as an evaluation");
+    assert!(
+        matches!(
+            &called.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ),
+        "{called:?}"
+    );
+    assert!(called.location.is_some(), "the stop is located");
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
 
     let limits = ExecuteLimits {
@@ -1268,7 +1167,8 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
     };
     let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        cancel.clone(),
+        filament_exact::Bounds::new(route::LIMITS, cancel.clone()),
+        route::builder(route::STORAGE_BYTES),
     )
     .expect("the supplied run initializes");
     let executed = fsl_eval::execution::execute(

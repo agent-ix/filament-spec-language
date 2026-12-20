@@ -19,11 +19,12 @@ use ix_trace_rs::implements;
 
 use super::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntryKind,
-    EntrySelection,
+    EntrySelection, PrepareFailure,
 };
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// The first checked construct outside a coverage set and its source location.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OutsideCoverage {
     /// FR-294's typed unsupported cause.
     pub construct: UntranslatableConstruct,
@@ -39,56 +40,66 @@ pub struct OutsideCoverage {
 ///
 /// # Errors
 /// Returns an internal fault if the package does not hold the function, or a
-/// checked operation has lost its semantic key.
+/// checked operation has lost its semantic key; the stop of a declaration
+/// read or type copy under `bounds` and `storage`.
 pub fn first_outside(
     package: &CheckedPackage,
     entry: &str,
     coverage: &BackendCoverage,
-) -> Result<Option<OutsideCoverage>, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<OutsideCoverage>, PrepareFailure> {
     let graph = package.checked();
-    let (parameters, body) = function_entry(graph, entry)?;
-    first_outside_body(graph, parameters, body, coverage)
+    let (parameters, body) = function_entry(graph, entry).map_err(PrepareFailure::Fault)?;
+    first_outside_body(graph, parameters, body, coverage, bounds, storage)
 }
 
 /// Find the first uncovered construct in a checked body when the backend
 /// already holds its checked graph, callable parameter list and body node.
 ///
 /// # Errors
-/// Returns an internal fault if a checked operation has lost its semantic key.
+/// Returns an internal fault if a checked operation has lost its semantic key,
+/// or the stop of a declaration read or type copy.
 #[implements("FR-560-AC-3")]
 fn first_outside_body(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
     coverage: &BackendCoverage,
-) -> Result<Option<OutsideCoverage>, InternalFault> {
-    first_outside_body_with_calls(graph, parameters, body, coverage, |_, _| {})
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<OutsideCoverage>, PrepareFailure> {
+    first_outside_body_with_calls(graph, parameters, body, coverage, bounds, storage, |_, _| {})
 }
 
 /// Visit the calls preceding the first local coverage failure in clause-node
 /// order. A backend must resolve these targets before reporting that failure.
 ///
 /// # Errors
-/// Returns an internal fault if a checked operation has lost its semantic key.
+/// Returns an internal fault if a checked operation has lost its semantic key,
+/// or the stop of a declaration read or type copy.
 #[implements("FR-560-AC-3")]
 pub fn first_outside_body_with_calls<'a>(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
     body: CheckedNode<'a>,
     coverage: &BackendCoverage,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     mut visit_call: impl FnMut(usize, CheckedNode<'a>),
-) -> Result<Option<OutsideCoverage>, InternalFault> {
+) -> Result<Option<OutsideCoverage>, PrepareFailure> {
     for (_, value_type) in parameters {
-        if !coverage.lists_type(graph, value_type) {
+        if !coverage.lists_type(graph, value_type, bounds, storage)? {
+            let value_type = value_type.checked_copy(bounds, storage)?;
             return Ok(Some(OutsideCoverage {
-                construct: UntranslatableConstruct::ValueType(Box::new(value_type.clone())),
+                construct: UntranslatableConstruct::ValueType(Box::new(value_type)),
                 location: body.location().clone(),
             }));
         }
     }
     let mut pending = vec![body];
     while let Some(node) = pending.pop() {
-        if let Some(construct) = outside_node(graph, node, coverage)? {
+        if let Some(construct) = outside_node(graph, node, coverage, bounds, storage)? {
             return Ok(Some(OutsideCoverage {
                 construct,
                 location: node.location().clone(),
@@ -108,32 +119,35 @@ pub fn first_outside_body_with_calls<'a>(
 ///
 /// # Errors
 /// Returns an internal fault if the package does not hold the selected entry,
-/// or a checked function or operation has lost its retained state.
+/// or a checked function or operation has lost its retained state; the stop
+/// of a declaration read or type copy under `bounds` and `storage`.
 pub fn entry_within_coverage(
     package: &CheckedPackage,
     entry: &EntrySelection,
     coverage: &BackendCoverage,
-) -> Result<bool, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, PrepareFailure> {
     let graph = package.checked();
     let Some(name) = entry.name() else {
         return Ok(false);
     };
     let name = name.render_double_colon();
     let (parameters, body): (&[(String, ValueType)], _) = match entry.kind() {
-        EntryKind::Function => function_entry(graph, &name)?,
+        EntryKind::Function => function_entry(graph, &name).map_err(PrepareFailure::Fault)?,
         // A clause binds its inputs itself; only its body is translated.
         EntryKind::Clause => {
             let clause = graph.state_clause(&name).ok_or_else(|| {
-                InternalFault::new(
+                PrepareFailure::Fault(InternalFault::new(
                     "execution-coverage",
                     "selected-clause-exists-in-checked-package",
-                )
+                ))
             })?;
             (&[], clause.body().root())
         }
         EntryKind::Expression => return Ok(false),
     };
-    if first_outside_body(graph, parameters, body, coverage)?.is_some() {
+    if first_outside_body(graph, parameters, body, coverage, bounds, storage)?.is_some() {
         return Ok(false);
     }
     // An explicit stack and a visited set: recursion and deep call chains
@@ -150,16 +164,23 @@ pub fn entry_within_coverage(
                     graph.functions().function_state(*callee),
                     graph.functions().function_identity_at(*callee),
                 ) else {
-                    return Err(InternalFault::new(
+                    return Err(PrepareFailure::Fault(InternalFault::new(
                         "execution-coverage",
                         "called-function-state-is-retained",
-                    ));
+                    )));
                 };
                 let Some(callable) = graph.functions().callable_by_identity(identity) else {
                     return Ok(false);
                 };
-                if first_outside_body(graph, callable.parameters(), function.body(), coverage)?
-                    .is_some()
+                if first_outside_body(
+                    graph,
+                    callable.parameters(),
+                    function.body(),
+                    coverage,
+                    bounds,
+                    storage,
+                )?
+                .is_some()
                 {
                     return Ok(false);
                 }
@@ -195,10 +216,19 @@ fn function_entry<'g>(
 }
 
 impl BackendCoverage {
-    /// Whether the checked type is in the declared type set.
-    #[must_use]
-    pub fn lists_type(&self, graph: &CheckedGraph, value_type: &ValueType) -> bool {
-        lists_type_inner(graph, &self.value_types, value_type)
+    /// Whether the checked type is in the declared type set, its composite
+    /// declarations read under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a declaration read.
+    pub fn lists_type(
+        &self,
+        graph: &CheckedGraph,
+        value_type: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        lists_type_inner(graph, &self.value_types, value_type, bounds, storage)
     }
 
     /// Whether this typed operation is listed.
@@ -216,12 +246,14 @@ fn lists_type_inner(
     graph: &CheckedGraph,
     coverage: &std::collections::BTreeSet<CoverageValueType>,
     value_type: &ValueType,
-) -> bool {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let mut visited = std::collections::BTreeSet::<filament_exact::NodeKey>::new();
     let mut pending = vec![value_type];
     while let Some(value_type) = pending.pop() {
-        if !coverage.contains(&coverage_type(graph, value_type)) {
-            return false;
+        if !coverage.contains(&coverage_type(graph, value_type, bounds, storage)?) {
+            return Ok(false);
         }
         match value_type {
             ValueType::Collection(collection) => pending.push(collection.element()),
@@ -229,31 +261,36 @@ fn lists_type_inner(
                 if !visited.insert(key.clone()) {
                     continue;
                 }
-                let Some(declaration) = graph.scope().types().composite(key.clone()) else {
-                    return false;
+                let Some(declaration) = graph.scope().types().composite(key, bounds, storage)? else {
+                    return Ok(false);
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
                         pending.extend(fields.iter().map(|field| field.value_type()));
                     }
                     CompositeShape::Tuple(elements) => pending.extend(elements.iter()),
-                    CompositeShape::Union(_) => return false,
+                    CompositeShape::Union(_) => return Ok(false),
                 }
             }
             _ => {}
         }
     }
-    true
+    Ok(true)
 }
 
-fn coverage_type(graph: &CheckedGraph, value_type: &ValueType) -> CoverageValueType {
-    match value_type {
+fn coverage_type(
+    graph: &CheckedGraph,
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CoverageValueType, Stop> {
+    Ok(match value_type {
         ValueType::Boolean => CoverageValueType::Boolean,
         ValueType::Integer | ValueType::Int(_) => CoverageValueType::Integer,
         ValueType::Rational(_) => CoverageValueType::Rational,
         ValueType::Decimal(_) => CoverageValueType::Decimal,
         ValueType::Text(_) => CoverageValueType::Text,
-        ValueType::Composite(key) => match graph.scope().types().composite(key.clone()) {
+        ValueType::Composite(key) => match graph.scope().types().composite(key, bounds, storage)? {
             Some(declaration) => match declaration.shape() {
                 CompositeShape::Record(_) => CoverageValueType::Record,
                 CompositeShape::Tuple(_) => CoverageValueType::Tuple,
@@ -277,7 +314,7 @@ fn coverage_type(graph: &CheckedGraph, value_type: &ValueType) -> CoverageValueT
         ValueType::Map(_) => CoverageValueType::Other("Map".to_owned()),
         ValueType::BoundedQuantity(_) => CoverageValueType::Other("BoundedQuantity".to_owned()),
         ValueType::Population(_) => CoverageValueType::Other("Population".to_owned()),
-    }
+    })
 }
 
 fn covered_named_population(node: CheckedNode<'_>) -> bool {
@@ -288,8 +325,10 @@ fn outside_node(
     graph: &CheckedGraph,
     node: CheckedNode<'_>,
     coverage: &BackendCoverage,
-) -> Result<Option<UntranslatableConstruct>, InternalFault> {
-    if let Some(form) = form_name(graph, node) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<UntranslatableConstruct>, PrepareFailure> {
+    if let Some(form) = form_name(graph, node, bounds, storage)? {
         if !coverage.contains_form(&form) {
             return Ok(Some(UntranslatableConstruct::ExpressionForm(form)));
         }
@@ -299,19 +338,21 @@ fn outside_node(
     // name and the declaration's single member type directly. Backends that
     // publish the population form without supporting union member types must
     // not claim coverage for multi-member populations.
-    if !covered_named_population(node) && !coverage.lists_type(graph, node.value_type()) {
-        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
-            node.value_type().clone(),
-        ))));
+    if !covered_named_population(node)
+        && !coverage.lists_type(graph, node.value_type(), bounds, storage)?
+    {
+        let value_type = node.value_type().checked_copy(bounds, storage)?;
+        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
     }
     for child in node.children_iter() {
-        if !covered_named_population(child) && !coverage.lists_type(graph, child.value_type()) {
-            return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
-                child.value_type().clone(),
-            ))));
+        if !covered_named_population(child)
+            && !coverage.lists_type(graph, child.value_type(), bounds, storage)?
+        {
+            let value_type = child.value_type().checked_copy(bounds, storage)?;
+            return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
         }
     }
-    let Some(operation) = operation_of(graph, node) else {
+    let Some(operation) = operation_of(graph, node, bounds, storage)? else {
         return Ok(None);
     };
     if coverage.lists_operation(&operation) {
@@ -323,12 +364,20 @@ fn outside_node(
             .map(UntranslatableConstruct::Operation)
             .map(Some)
             .ok_or_else(|| {
-                InternalFault::new("execution-coverage", "checked-operation-has-node-key")
+                PrepareFailure::Fault(InternalFault::new(
+                    "execution-coverage",
+                    "checked-operation-has-node-key",
+                ))
             })
     }
 }
 
-fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
+fn form_name(
+    graph: &CheckedGraph,
+    node: CheckedNode<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<String>, Stop> {
     let name = match node.kind() {
         NodeKind::Local(_) => "name",
         NodeKind::Literal(_) => "literal",
@@ -374,12 +423,13 @@ fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
         }
         NodeKind::Attribute { .. } | NodeKind::Navigate { .. } => "deref",
         NodeKind::Field { .. } => {
-            let record = node.children().first().is_some_and(|operand| {
-                matches!(
-                    coverage_type(graph, operand.value_type()),
+            let record = match node.children().first() {
+                Some(operand) => matches!(
+                    coverage_type(graph, operand.value_type(), bounds, storage)?,
                     CoverageValueType::Record
-                )
-            });
+                ),
+                None => false,
+            };
             if record {
                 "record"
             } else {
@@ -388,9 +438,9 @@ fn form_name(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<String> {
         }
         NodeKind::Reaches { .. } | NodeKind::ReachesEnd { .. } => "reaches",
         NodeKind::Case { .. } => "case",
-        other => return Some(variant_name(other)),
+        other => return Ok(Some(variant_name(other))),
     };
-    Some(name.to_owned())
+    Ok(Some(name.to_owned()))
 }
 
 /// Name a future checked form conservatively so it cannot pass a coverage
@@ -403,39 +453,52 @@ fn variant_name<C: std::fmt::Debug>(kind: &NodeKind<C>) -> String {
         .to_ascii_lowercase()
 }
 
-fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageOperation> {
+fn operation_of(
+    graph: &CheckedGraph,
+    node: CheckedNode<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<CoverageOperation>, Stop> {
+    let coverage_type =
+        |value_type: &ValueType| coverage_type(graph, value_type, bounds, storage);
     if let NodeKind::Query { visit, source, .. } = node.kind() {
         let source = node.at(*source);
-        return Some(CoverageOperation {
+        return Ok(Some(CoverageOperation {
             operator: CoverageOperator::Other(format!("query-{visit:?}").to_ascii_lowercase()),
             operand_types: vec![
                 if matches!(source.kind(), NodeKind::NamedPopulation { .. }) {
                     CoverageValueType::Collection
                 } else {
-                    coverage_type(graph, source.value_type())
+                    coverage_type(source.value_type())?
                 },
             ],
-            result_type: coverage_type(graph, node.value_type()),
-        });
+            result_type: coverage_type(node.value_type())?,
+        }));
     }
     if let NodeKind::Fold { source, .. } = node.kind() {
         let source = node.at(*source);
-        return Some(CoverageOperation {
+        return Ok(Some(CoverageOperation {
             operator: CoverageOperator::Other("fold".to_owned()),
-            operand_types: vec![coverage_type(graph, source.value_type())],
-            result_type: coverage_type(graph, node.value_type()),
-        });
+            operand_types: vec![coverage_type(source.value_type())?],
+            result_type: coverage_type(node.value_type())?,
+        }));
     }
     if matches!(node.kind(), NodeKind::AllInstances { .. }) {
-        return Some(CoverageOperation {
+        return Ok(Some(CoverageOperation {
             operator: CoverageOperator::Other("all-instances".to_owned()),
             operand_types: Vec::new(),
-            result_type: coverage_type(graph, node.value_type()),
-        });
+            result_type: coverage_type(node.value_type())?,
+        }));
     }
     if matches!(node.kind(), NodeKind::NamedPopulation { .. }) {
-        return None;
+        return Ok(None);
     }
+    let record_field = match (node.kind(), node.children_iter().next()) {
+        (NodeKind::Field { .. }, Some(child)) => {
+            coverage_type(child.value_type())? == CoverageValueType::Record
+        }
+        _ => false,
+    };
     let operator = match node.kind() {
         NodeKind::Arithmetic(Arithmetic::Add, ..) => CoverageOperator::Add,
         NodeKind::Arithmetic(Arithmetic::Subtract, ..) => CoverageOperator::Subtract,
@@ -470,11 +533,7 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         }
         NodeKind::RationalNegate(..) | NodeKind::DecimalNegate(..) => CoverageOperator::Negate,
         NodeKind::ConvertDecimal(..) => CoverageOperator::Other("convert-decimal".to_owned()),
-        NodeKind::Field { .. }
-            if node.children_iter().next().is_some_and(|child| {
-                coverage_type(graph, child.value_type()) == CoverageValueType::Record
-            }) =>
-        {
+        NodeKind::Field { .. } if record_field => {
             CoverageOperator::Other("record-field-read".to_owned())
         }
         NodeKind::Contains(..) => CoverageOperator::Other("contains".to_owned()),
@@ -495,7 +554,7 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         NodeKind::ConvertText(..) => CoverageOperator::Other("convert-text".to_owned()),
         // `ConvertScalar` is an internal equality-plan adapter. The parent
         // Equality node publishes and checks the user-visible operation.
-        NodeKind::ConvertScalar(..) => return None,
+        NodeKind::ConvertScalar(..) => return Ok(None),
         NodeKind::Local(_)
         | NodeKind::Literal(_)
         | NodeKind::Let { .. }
@@ -515,18 +574,18 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         | NodeKind::Field { .. }
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
-        | NodeKind::Case { .. } => return None,
+        | NodeKind::Case { .. } => return Ok(None),
         other => CoverageOperator::Other(variant_name(other)),
     };
     let operand_types = node
         .children_iter()
-        .map(|child| coverage_type(graph, child.value_type()))
-        .collect();
-    Some(CoverageOperation {
+        .map(|child| coverage_type(child.value_type()))
+        .collect::<Result<_, _>>()?;
+    Ok(Some(CoverageOperation {
         operator,
         operand_types,
-        result_type: coverage_type(graph, node.value_type()),
-    })
+        result_type: coverage_type(node.value_type())?,
+    }))
 }
 
 fn order_operator(operator: &OrderingOperator) -> CoverageOperator {
@@ -557,7 +616,10 @@ mod walk_tests {
         value_type: &ValueType,
         visited: &mut BTreeSet<NodeKey>,
     ) -> bool {
-        if !coverage.contains(&coverage_type(graph, value_type)) {
+        let (bounds, storage) = crate::test_support::context();
+        if !coverage
+            .contains(&coverage_type(graph, value_type, &bounds, &storage).expect("classifies"))
+        {
             return false;
         }
         match value_type {
@@ -568,7 +630,12 @@ mod walk_tests {
                 if !visited.insert(key.clone()) {
                     return true;
                 }
-                let Some(declaration) = graph.scope().types().composite(key.clone()) else {
+                let Some(declaration) = graph
+                    .scope()
+                    .types()
+                    .composite(key, &bounds, &storage)
+                    .expect("looks up")
+                else {
                     return false;
                 };
                 let members = match declaration.shape() {
@@ -606,12 +673,15 @@ mod walk_tests {
         .expect("source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("forms build");
+        let (bounds, storage) = crate::test_support::context();
         fsl_semantics::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "coverage-walk".to_owned(),
             unit,
             Vec::new(),
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("declarations assemble")
         .check(
@@ -643,20 +713,26 @@ mod walk_tests {
         } else {
             rng.below(7)
         };
+        let (bounds, storage) = crate::test_support::context();
         match choice {
             0 => ValueType::Integer,
             1 => ValueType::Boolean,
             2 => ValueType::Composite(composites[rng.below(composites.len())].clone()),
-            3 => ValueType::option(ValueType::Integer),
-            _ => ValueType::collection(CollectionType::new(
-                [
-                    CollectionKind::Sequence,
-                    CollectionKind::Set,
-                    CollectionKind::Bag,
-                ][rng.below(3)],
-                random_type(rng, composites, depth - 1),
-                None,
-            )),
+            3 => ValueType::option(ValueType::Integer, &bounds, &storage).expect("an option type"),
+            _ => ValueType::collection(
+                CollectionType::new(
+                    [
+                        CollectionKind::Sequence,
+                        CollectionKind::Set,
+                        CollectionKind::Bag,
+                    ][rng.below(3)],
+                    random_type(rng, composites, depth - 1),
+                    None,
+                ),
+                &bounds,
+                &storage,
+            )
+            .expect("a collection type"),
         }
     }
 
@@ -696,7 +772,11 @@ mod walk_tests {
             let value_type = random_type(&mut rng, &composites, depth);
             let expected =
                 lists_type_recursive(&graph, &coverage, &value_type, &mut BTreeSet::new());
-            assert_eq!(lists_type_inner(&graph, &coverage, &value_type), expected);
+            let (bounds, storage) = crate::test_support::context();
+            assert_eq!(
+                lists_type_inner(&graph, &coverage, &value_type, &bounds, &storage).expect("lists"),
+                expected
+            );
             if expected {
                 listed += 1;
             } else {

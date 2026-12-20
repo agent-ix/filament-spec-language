@@ -108,6 +108,9 @@ fn group(refusal: &CompileRefusal) -> Group {
         | CompileRefusal::Check { .. } => Group::Content,
         CompileRefusal::Intake { refusal, .. } => match refusal.cause {
             UnitIntakeCause::Limit(_) => Group::IntakeBudget,
+            // The caller's own bound or cancel stopped intake: a stop, never a
+            // defect of the unit's content.
+            UnitIntakeCause::Stopped(_) => Group::Limit,
             UnitIntakeCause::Refused(_) | UnitIntakeCause::Invariant => Group::Setup,
         },
         CompileRefusal::CheckerRefusalCustody { .. }
@@ -266,7 +269,7 @@ pub fn classify_outcome(outcome: &CallOutcome) -> Classification {
 
 fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
     ReachedLimit {
-        name: incomplete.setting_name(),
-        bound: incomplete.record.limit,
+        name: incomplete.stop.setting.unwrap_or(incomplete.stop.cause.as_str()),
+        bound: incomplete.stop.bound.unwrap_or(0),
     }
 }

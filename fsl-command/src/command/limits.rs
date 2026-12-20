@@ -17,7 +17,7 @@ use fsl_analyze::monitor::{
     MonitorLimits, DEFAULT_MAX_WINDOW_VALUES, DEFAULT_RETAINED_IDENTITIES,
     DEFAULT_RETAINED_POSITIONS,
 };
-use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{AccountingLimits, CallerLimits};
@@ -172,6 +172,13 @@ pub struct PreparationRefusal {
 }
 
 impl PreparationRefusal {
+    /// Retain the locus of the refused monitor preparation.
+    #[must_use]
+    pub fn at(mut self, locus: Locus) -> Self {
+        self.exceeded = self.exceeded.at(Some(locus));
+        self
+    }
+
     /// FSL's typed limit outcome: the setting, its kind, the configured bound
     /// and the count the refused step would have reached.
     #[must_use]
@@ -185,10 +192,14 @@ impl std::fmt::Display for PreparationRefusal {
         let setting = self.exceeded.setting().name();
         write!(
             formatter,
-            "monitor preparation reached `{setting}` (bound {}, needed {}); raise it with `--limit {setting}=<n>`",
+            "monitor preparation reached `{setting}` (bound {}, needed {})",
             self.exceeded.configured_bound(),
             self.exceeded.actual()
-        )
+        )?;
+        if let Some(locus) = self.exceeded.locus() {
+            write!(formatter, " at {locus}")?;
+        }
+        write!(formatter, "; raise it with `--limit {setting}=<n>`")
     }
 }
 
@@ -383,7 +394,8 @@ impl CommandLimits {
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
     #[implements("FR-255-AC-49")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
-        COMMON.contains(&setting)
+        setting == Setting::EvaluationDeadlineMs
+            || COMMON.contains(&setting)
             || match operation {
                 LimitedOperation::Analyze => {
                     ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
@@ -399,6 +411,14 @@ impl CommandLimits {
                 LimitedOperation::Replay => REPLAY_ONLY.contains(&setting),
                 LimitedOperation::Generate => GENERATE_ONLY.contains(&setting),
             }
+    }
+
+    /// The inherited finite deadline, measured at command intake.
+    pub fn deadline_ms(&self) -> u64 {
+        self.stage
+            .get(&Setting::EvaluationDeadlineMs)
+            .copied()
+            .unwrap_or(super::analyze::deadline::DEFAULT_DEADLINE_MS)
     }
 
     /// The generation-specific output and dispatch-work bounds.
@@ -594,7 +614,10 @@ impl CommandLimits {
     ) {
         for (setting, bound) in &self.stage {
             // The reader bound is an argument, not a request member.
-            if *setting != Setting::ReplayInputBytes {
+            if !matches!(
+                setting,
+                Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+            ) {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
@@ -634,6 +657,7 @@ impl SettingLimits for CommandLimits {
                         || self.stage.contains_key(&Setting::MonitorMaxActivations))
             })
             .collect();
+        bounds.push((Setting::EvaluationDeadlineMs, self.deadline_ms()));
         // `expansion.max_candidates` has no value until set, so the listing
         // names it at its published default, in one place either way.
         bounds.retain(|(setting, _)| *setting != Setting::ExpansionMaxCandidates);
@@ -699,6 +723,7 @@ mod tests {
     use super::*;
 
     const SOURCE_PACKAGE: &[&str] = &[
+        "evaluation.deadline_ms",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
@@ -864,7 +889,11 @@ mod tests {
                 .is_ok();
             assert_eq!(
                 replay.exposes(setting),
-                on_request || setting == Setting::ReplayInputBytes,
+                on_request
+                    || matches!(
+                        setting,
+                        Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+                    ),
                 "{setting}"
             );
         }

@@ -7,6 +7,7 @@ use super::*;
 #[trace("TC-1187", "FR-447-AC-13")]
 #[test]
 fn conformance_hybrid_and_timed_positive_references_close_and_units_match_dimensions() {
+    let (bounds, storage) = crate::term_scan::deep::limits();
     let (_fspec, directory, _) = fspec_v2_fixtures();
     for name in [
         "positive-all-families.json",
@@ -14,7 +15,8 @@ fn conformance_hybrid_and_timed_positive_references_close_and_units_match_dimens
     ] {
         let envelope = read_fixture(&directory.join(name));
         let nodes = envelope["semantic_graph"]["nodes"].as_array().unwrap();
-        let graph = WireGraph::of_package_value(&envelope).expect("fixture node ids");
+        let graph =
+            WireGraph::of_package_value(&envelope, &bounds, &storage).expect("fixture node ids");
         let ids = graph
             .keys()
             .iter()
@@ -27,6 +29,8 @@ fn conformance_hybrid_and_timed_positive_references_close_and_units_match_dimens
             ids: &std::collections::BTreeSet<NodeKey>,
             name: &str,
             package: &str,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) {
             match value {
                 Value::Object(object) => {
@@ -34,32 +38,36 @@ fn conformance_hybrid_and_timed_positive_references_close_and_units_match_dimens
                         && object.contains_key("path")
                         && object.contains_key("ordinal")
                     {
-                        let key = graph.key_of_value(value).expect("structural reference");
+                        let key = graph
+                            .key_of_value(value, bounds, storage)
+                            .expect("structural reference");
                         if object.get("package").and_then(Value::as_str) == Some(package) {
                             assert!(ids.contains(&key), "{name}: dangling NodeRef {key:?}");
                         }
                     }
                     for child in object.values() {
-                        visit(child, graph, ids, name, package);
+                        visit(child, graph, ids, name, package, bounds, storage);
                     }
                 }
                 Value::Array(values) => {
                     for child in values {
-                        visit(child, graph, ids, name, package);
+                        visit(child, graph, ids, name, package, bounds, storage);
                     }
                 }
                 _ => {}
             }
         }
         let inspection = resolved_fixture(&envelope);
-        let inspection_graph =
-            WireGraph::of_package_value(&inspection).expect("resolved fixture graph");
+        let inspection_graph = WireGraph::of_package_value(&inspection, &bounds, &storage)
+            .expect("resolved fixture graph");
         visit(
             &inspection["semantic_graph"],
             &inspection_graph,
             &ids,
             name,
             envelope["name"].as_str().unwrap(),
+            &bounds,
+            &storage,
         );
         let (_, outcome) = read_fixture_wire(&format!("fixtures/{name}"), &envelope);
         let Read::Verified { admitted, .. } = outcome else {
@@ -435,6 +443,7 @@ fn assert_admitted_binder_round_trip(
     package: &Value,
     admitted: &filament_contract_model::CheckedPackageV2,
 ) {
+    let (bounds, storage) = crate::term_scan::deep::limits();
     use filament_contract_model::CheckedNodeId;
 
     let id = case["id"].as_str().expect("a vector id");
@@ -451,9 +460,18 @@ fn assert_admitted_binder_round_trip(
     let node = &inspection["semantic_graph"]["nodes"][node_index];
     let node_id = serde_json::from_value::<CheckedNodeId>(node["node_id"].clone())
         .expect("the timed clause node has an identity");
-    let graph = WireGraph::of_package_value(package).expect("admitted fixture graph");
+    let graph =
+        WireGraph::of_package_value(package, &bounds, &storage).expect("admitted fixture graph");
+    let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
+        .with_execution(&bounds, &storage);
     let patched_binding = graph
-        .document_value_in_row(node_index, &case["patch"][0]["value"])
+        .document_value_in_row(
+            node_index,
+            &case["patch"][0]["value"],
+            &native,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            bounds.cancel(),
+        )
         .expect("binder references resolve in the patched clause holder");
     let expected_binders = patched_binding["value"]["members"]
         .as_array()
@@ -466,8 +484,9 @@ fn assert_admitted_binder_round_trip(
         .collect::<Vec<_>>();
     assert!(!expected_binders.is_empty(), "{id} publishes binders");
 
-    let projected = crate::read::timed_model::TimedModelNodes::from_admitted(admitted)
-        .unwrap_or_else(|failure| panic!("{id}: typed timed model projects: {failure}"));
+    let projected =
+        crate::read::timed_model::TimedModelNodes::from_admitted(admitted, &bounds, &storage)
+            .unwrap_or_else(|failure| panic!("{id}: typed timed model projects: {failure}"));
     let model = match id {
         "CL-57" | "CL-65" | "CL-66" => projected
             .iter()
@@ -819,8 +838,9 @@ fn insert_node(envelope: &mut Value, at: usize, mut node: Value) {
 /// Rewrite every operand index segment (FR-322) in `value`, which names a node
 /// of `from`'s graph, to the index of the node with the same key in `to`'s.
 fn rebase_index_segments(value: &mut Value, from: &Value, to: &Value) {
-    let from = WireGraph::of_package_value(from).expect("the source graph");
-    let to = WireGraph::of_package_value(to).expect("the target graph");
+    let (bounds, storage) = crate::term_scan::deep::limits();
+    let from = WireGraph::of_package_value(from, &bounds, &storage).expect("the source graph");
+    let to = WireGraph::of_package_value(to, &bounds, &storage).expect("the target graph");
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
         match value {
@@ -869,11 +889,16 @@ fn shift_index_segments(value: &mut Value, at: usize) {
 /// Sort node `position`'s dependencies by structural key, each id resolved
 /// against the envelope's graph.
 fn sort_dependencies(envelope: &mut Value, position: usize) {
-    let graph = WireGraph::of_package_value(envelope).expect("the graph");
+    let (bounds, storage) = crate::term_scan::deep::limits();
+    let graph = WireGraph::of_package_value(envelope, &bounds, &storage).expect("the graph");
     envelope["semantic_graph"]["nodes"][position]["dependencies"]
         .as_array_mut()
         .expect("node dependencies")
-        .sort_by_key(|value| graph.key_of_value(value).expect("dependency identity"));
+        .sort_by_key(|value| {
+            graph
+                .key_of_value(value, &bounds, &storage)
+                .expect("dependency identity")
+        });
 }
 
 /// FR-250's five temporal profiles are the only identities a temporal
@@ -1357,9 +1382,6 @@ fn strict_read_storage_setting_changes_only_read_storage_bytes() {
     ));
     assert_eq!(limits.storage, 11);
     assert_eq!(limits.read_storage_bytes, 23);
-    let budget = limits.native_join_budget();
-    assert_eq!(budget.storage_limit(), 11);
-    assert_eq!(budget.read_storage_limit(), 23);
     let raised = limits.with_read_storage_bytes(0);
     assert_eq!(raised.storage, 11);
     assert_eq!(raised.read_storage_bytes, 0);
@@ -1508,6 +1530,7 @@ fn conformance_fr340_frame_mutations_match_fspec_vectors() {
 )]
 #[test]
 fn conformance_node_index_vectors_refuse_malformed_wire() {
+    let (bounds, storage) = crate::term_scan::deep::limits();
     let (_fspec, directory, _) = fspec_v2_fixtures();
     let proposals = directory.parent().expect("the proposal directory");
     let vectors = read_fixture(&proposals.join("node-index-vectors.json"));
@@ -1561,8 +1584,8 @@ fn conformance_node_index_vectors_refuse_malformed_wire() {
         }
         if expected == "passes_operand_and_duplicate_checks" || expected == "passes_operand_checks"
         {
-            let graph =
-                WireGraph::of_package_value(&package).expect("published operand checks pass");
+            let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+                .expect("published operand checks pass");
             let nodes = package["semantic_graph"]["nodes"].as_array().unwrap();
             if expected == "passes_operand_and_duplicate_checks" {
                 assert_eq!(nodes[4], nodes[2], "{id}: equal node bytes");
@@ -1581,7 +1604,8 @@ fn conformance_node_index_vectors_refuse_malformed_wire() {
                     "{id}: no duplicate structural key"
                 );
             } else {
-                let before = WireGraph::of_package_value(&base).expect("base graph");
+                let before =
+                    WireGraph::of_package_value(&base, &bounds, &storage).expect("base graph");
                 for (old, node) in base["semantic_graph"]["nodes"]
                     .as_array()
                     .unwrap()
@@ -1605,8 +1629,8 @@ fn conformance_node_index_vectors_refuse_malformed_wire() {
         }
         let locus = case["locus"].as_str().expect("a refusal locus");
         if expected == "invalid_semantic_graph" {
-            let graph =
-                WireGraph::of_package_value(&package).expect("duplicate keys pass operand checks");
+            let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+                .expect("duplicate keys pass operand checks");
             let duplicate = (1..graph.keys().len())
                 .find(|at| graph.keys()[..*at].contains(&graph.keys()[*at]))
                 .expect("duplicate structural key");

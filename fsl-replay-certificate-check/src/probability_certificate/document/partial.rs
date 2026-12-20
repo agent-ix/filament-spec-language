@@ -38,7 +38,7 @@ pub(super) fn explored_subject(
     rows: &[ExactProbabilityValue],
     targets: &[ProbabilityProductKey],
     exhausted: ProbabilityDocumentError,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &super::super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {

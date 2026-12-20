@@ -445,6 +445,9 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
 
 /// The refusal a failed stage becomes.
 fn refusal(failure: spine::FrontEndFailure) -> Error {
+    if let fsl_foundation::diagnostic::StageFailure::Cancelled(cause) = failure {
+        return Error::Producer(Box::new(ReplayRefusal::Cancelled(cause)));
+    }
     Error::Producer(Box::new(match spine::refusal_or_fault(failure) {
         Ok(refusal) => ReplayRefusal::Recompile {
             refusal,
@@ -556,7 +559,15 @@ pub(crate) fn compile_inputs(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
 ) -> Result<EmittedPackageInputs, Error> {
-    compile_inputs_using(parser, inputs, |_| false)
+    compile_inputs_with_cancel(parser, inputs, &Cancel::new())
+}
+
+pub(crate) fn compile_inputs_with_cancel(
+    parser: &fsl_cst::ParserContext,
+    inputs: Inputs,
+    cancel: &Cancel,
+) -> Result<EmittedPackageInputs, Error> {
+    compile_inputs_using(parser, inputs, cancel, |_| false)
 }
 
 /// Emit a selected source plan with the original model-supplied step clock.
@@ -565,15 +576,19 @@ pub(crate) fn compile_synthesis_inputs(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
     declaration: Option<&str>,
+    cancel: &Cancel,
 ) -> Result<EmittedPackageInputs, Error> {
-    compile_inputs_using(parser, inputs, |checked| {
+    compile_inputs_using(parser, inputs, cancel, |checked| {
         let graph = checked.package().checker_record();
         match declaration {
-            Some(name) => graph.syntheses().iter().any(|item| {
-                item.name() == name && item.plan().is_some()
-            }),
-            None => matches!(graph.syntheses(), [item] if item.plan().is_some())
-                && graph.hybrid_syntheses().is_empty(),
+            Some(name) => graph
+                .syntheses()
+                .iter()
+                .any(|item| item.name() == name && item.plan().is_some()),
+            None => {
+                matches!(graph.syntheses(), [item] if item.plan().is_some())
+                    && graph.hybrid_syntheses().is_empty()
+            }
         }
     })
 }
@@ -582,6 +597,7 @@ pub(crate) fn compile_synthesis_inputs(
 fn compile_inputs_using(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
+    cancel: &Cancel,
     model_step_policies: impl FnOnce(&CheckedUnit) -> bool,
 ) -> Result<EmittedPackageInputs, Error> {
     let Inputs {
@@ -604,7 +620,6 @@ fn compile_inputs_using(
         fsl_model_intake::package_input(models.iter().map(Vec::as_slice)).map_err(|refused| {
             Error::Producer(Box::new(ReplayRefusal::DomainPackages(Box::new(refused))))
         })?;
-    let cancel = Cancel::new();
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &unit,
@@ -845,9 +860,12 @@ fn clock_selections_using(
             && source == checked.source().reference()
             && trace.is_none()
             && matches!(clock, ClockConfiguration::EventPosition { .. })
-            && clauses.iter().zip(graph.temporal_clause_facts()).any(|(node, facts)| {
-                facts.span() == span && node.clause().clock() == "model-steps"
-            });
+            && clauses
+                .iter()
+                .zip(graph.temporal_clause_facts())
+                .any(|(node, facts)| {
+                    facts.span() == span && node.clause().clock() == "model-steps"
+                });
         if (hyper || step_policy) && !named.contains(&span) {
             joined.push(selection);
         }

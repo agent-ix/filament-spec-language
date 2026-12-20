@@ -32,32 +32,49 @@ const PACKAGE: &str = "test/rover";
 #[test]
 fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let domain = Domain::SizeInteger { bits: 24 };
-    let equal = Value::Integer(Integer::from(1_234_567_i64));
     let targets = FieldTargets {
-        equations: vec![Some(equal.clone())],
+        equations: vec![Some(Value::Integer(Integer::from(1_234_567_i64)))],
         bounds: Vec::new(),
         outside_domain: false,
     };
-
-    let Allowed::Listed(positions) = Allowed::of(&domain, &targets).expect("one equation") else {
-        panic!("an equation selects listed domain positions")
-    };
-    let [position] = positions.as_slice() else {
-        panic!("one in-domain integer has one position: {positions:?}")
-    };
-    let Some(Value::Integer(actual)) = domain.nth(*position) else {
-        panic!("the selected position contains an integer")
-    };
-    assert_eq!(actual, Integer::from(1_234_567_i64));
-
     let outside = FieldTargets {
         equations: vec![Some(Value::Integer(Integer::from(1_i64 << 24)))],
         bounds: Vec::new(),
         outside_domain: false,
     };
+    // Narrowing runs inside an application's walk; any rover state gives one.
+    let world = World::new(&rover(
+        3,
+        &[("brake", brake(3))],
+        false,
+        fields(1, 3, false),
+    ));
+    let system = world.system();
+    let state = initial(&system);
+    let bounds = super::test_context::bounds();
+    let mut ctx = super::test_context::root(&bounds);
+    let (selected, excluded) = {
+        let walk = super::super::walk::walk_of(&system, &state, None, &mut ctx).expect("walks");
+        let scope = super::NarrowScope(&walk);
+        (
+            Allowed::of_selected(&domain, &targets, &scope)
+                .expect("narrowing is within the limits"),
+            Allowed::of_selected(&domain, &outside, &scope),
+        )
+    };
+    let Some(Allowed::Listed(positions)) = selected else {
+        panic!("an equation selects listed domain positions")
+    };
+    let [position] = positions.as_slice() else {
+        panic!("one in-domain integer has one position: {positions:?}")
+    };
+    let Ok(Some(Value::Integer(actual))) = domain.nth(*position, &ctx) else {
+        panic!("the selected position contains an integer")
+    };
+    assert_eq!(actual, Integer::from(1_234_567_i64));
     assert!(matches!(
-        Allowed::of(&domain, &outside),
-        Some(Allowed::Listed(positions)) if positions.is_empty()
+        excluded,
+        Ok(Some(Allowed::Listed(positions))) if positions.is_empty()
     ));
 }
 
@@ -135,21 +152,23 @@ fn fields(mode: u32, speed: u32, lidar: bool) -> serde_json::Value {
     })
 }
 
-/// The applications of `name` from the initial state, and their charge.
+/// The applications of `name` from the initial state, and the candidates it counted.
 fn apply(system: &ModelSystem<'_>, name: &str) -> (Applications, u64) {
     let state = initial(system);
-    let [row] = <[_; 1]>::try_from(rows_of(system, state.state()).expect("rows"))
-        .unwrap_or_else(|_| panic!("one rover"));
-    let operation = OperationRef {
-        declaring: row.type_id().clone(),
-        name,
-        receiver: row.type_id().clone(),
-    };
-    let mut budget = CandidateCount::new(u64::MAX);
-    let applications = system
-        .apply_operation_matching(&state, &operation, &|_| true, None, &mut budget)
-        .expect("applies");
-    (applications, budget.used())
+    crate::simulation::test_route::with_ctx(|ctx| {
+        let [row] = <[_; 1]>::try_from(rows_of(system, state.state(), ctx).expect("rows"))
+            .unwrap_or_else(|_| panic!("one rover"));
+        let operation = OperationRef {
+            declaring: row.type_id().clone(),
+            name,
+            receiver: row.type_id().clone(),
+        };
+        let mut budget = CandidateCount::new(u64::MAX);
+        let applications = system
+            .apply_operation_matching(&state, &operation, &|_| true, None, &mut budget, ctx)
+            .expect("applies");
+        (applications, budget.used())
+    })
 }
 
 /// The successors' transitions, arguments and post-states, and the
@@ -179,10 +198,10 @@ fn lose_lidar_generates_one_candidate_per_admitted_speed() {
     let posts = [("loseLidar", lose_lidar(300))];
     let narrowed = World::new(&rover(2000, &posts, false, fields(0, 800, true)));
     let enumerated = World::new(&rover(2000, &posts, true, fields(0, 800, true)));
-    let (solved, solved_charge) = apply(&narrowed.system(), "loseLidar");
-    let (full, full_charge) = apply(&enumerated.system(), "loseLidar");
-    assert_eq!(solved_charge, 1 + 301);
-    assert_eq!(full_charge, 1 + 4 * 2 * 2001);
+    let (solved, solved_candidates) = apply(&narrowed.system(), "loseLidar");
+    let (full, full_candidates) = apply(&enumerated.system(), "loseLidar");
+    assert_eq!(solved_candidates, 1 + 301);
+    assert_eq!(full_candidates, 1 + 4 * 2 * 2001);
     assert_eq!(solved.successors.len(), 301);
     assert_eq!(view(&solved), view(&full));
 }
@@ -195,10 +214,10 @@ fn brake_generates_one_candidate_per_admitted_speed() {
     let posts = [("brake", brake(100))];
     let narrowed = World::new(&rover(2000, &posts, false, fields(1, 300, false)));
     let enumerated = World::new(&rover(2000, &posts, true, fields(1, 300, false)));
-    let (solved, solved_charge) = apply(&narrowed.system(), "brake");
-    let (full, full_charge) = apply(&enumerated.system(), "brake");
-    assert_eq!(solved_charge, 1 + 101);
-    assert_eq!(full_charge, 1 + 4 * 2001);
+    let (solved, solved_candidates) = apply(&narrowed.system(), "brake");
+    let (full, full_candidates) = apply(&enumerated.system(), "brake");
+    assert_eq!(solved_candidates, 1 + 101);
+    assert_eq!(full_candidates, 1 + 4 * 2001);
     assert_eq!(view(&solved), view(&full));
 }
 
@@ -211,10 +230,10 @@ fn an_empty_interval_generates_nothing() {
     let posts = [("brake", "self.mode = 2 and self.speed < 0".to_owned())];
     let narrowed = World::new(&rover(2000, &posts, false, fields(1, 300, false)));
     let enumerated = World::new(&rover(2000, &posts, true, fields(1, 300, false)));
-    let (solved, solved_charge) = apply(&narrowed.system(), "brake");
-    let (full, full_charge) = apply(&enumerated.system(), "brake");
-    assert_eq!(solved_charge, 1);
-    assert_eq!(full_charge, 1 + 4 * 2001);
+    let (solved, solved_candidates) = apply(&narrowed.system(), "brake");
+    let (full, full_candidates) = apply(&enumerated.system(), "brake");
+    assert_eq!(solved_candidates, 1);
+    assert_eq!(full_candidates, 1 + 4 * 2001);
     assert!(solved.successors.is_empty());
     assert_eq!(view(&solved), view(&full));
 }
@@ -234,33 +253,28 @@ fn narrowing_keeps_the_exploration() {
     let narrowed = World::new(&rover(80, &posts, false, fields(0, 60, true)));
     let enumerated = World::new(&rover(80, &posts, true, fields(0, 60, true)));
     let explore = |world: &World| {
-        explore_model(
-            &world.system(),
-            10_000,
-            ExplorationLimits::default(),
-            || false,
-        )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            explore_model(
+                &world.system(),
+                10_000,
+                ExplorationLimits::default(),
+                || false,
+                ctx,
+            )
+        })
         .expect("bounded")
     };
     let solved = explore(&narrowed);
     let full = explore(&enumerated);
     assert_eq!(solved.outcome, full.outcome);
     assert_eq!(solved.findings.len(), full.findings.len());
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
-        },
-    );
     for (actual, expected) in solved.findings.iter().zip(&full.findings) {
         assert_eq!(actual.state, expected.state);
         assert_eq!(actual.depth, expected.depth);
-        assert!(crate::simulation::model::model_findings_equal_with_funding(
-            &actual.findings,
-            &expected.findings,
-            &mut owner
-        )
-        .expect("the finite finding comparison admits"));
+        assert_eq!(
+            format!("{:?}", actual.findings),
+            format!("{:?}", expected.findings)
+        );
     }
     let Outcome::Exhaustive(stats) = &solved.outcome else {
         panic!("the exploration completes: {:?}", solved.outcome);
@@ -381,13 +395,15 @@ fn keyed_applications(system: &ModelSystem<'_>, applications: &Applications) -> 
                 .reached_by()
                 .expect("a completed assignment records its step effect");
             (
-                system
-                    .state_key(
+                crate::simulation::test_route::with_ctx(|ctx| {
+                    system.state_key(
                         &applied.state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        ctx,
                     )
-                    .expect("a canonical key")
-                    .0,
+                })
+                .expect("a canonical key")
+                .0,
                 (applied.transition.clone(), Some(effect.clone())),
             )
         })
@@ -413,17 +429,12 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
     let post = "self.a = pre(self.b) and self.b = pre(self.a)";
     let solved = cell_with_bounds(post, false, 99, 3, 5, &[]);
     let general = cell_with_bounds(post, true, 99, 3, 5, &[]);
-    let mut solved_system = solved.system();
-    let mut general_system = general.system();
-    solved_system.probability_work =
-        Some(filament_exact::WorkScope::new(solved_system.meter_limits()));
-    general_system.probability_work = Some(filament_exact::WorkScope::new(
-        general_system.meter_limits(),
-    ));
-    let (fast, fast_charge) = apply(&solved_system, "set");
-    let (full, full_charge) = apply(&general_system, "set");
-    assert_eq!(fast_charge, 2);
-    assert_eq!(full_charge, 10_001);
+    let solved_system = solved.system();
+    let general_system = general.system();
+    let (fast, fast_candidates) = apply(&solved_system, "set");
+    let (full, full_candidates) = apply(&general_system, "set");
+    assert_eq!(fast_candidates, 2);
+    assert_eq!(full_candidates, 10_001);
     assert_eq!(fast.successors.len(), 1);
     let state = &fast.successors[0].state;
     assert_eq!(integer_field(state, "a"), Integer::from(5_i64));
@@ -435,9 +446,10 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
     assert!(fast.findings.is_empty());
     assert!(full.findings.is_empty());
     for (budget, completes) in [(1, false), (2, true)] {
-        let mut system = solved.system_within(budget);
-        system.probability_work = Some(filament_exact::WorkScope::new(system.meter_limits()));
-        let expansion = system.successors(&initial(&system));
+        let system = solved.system_within(budget);
+        let expansion = crate::simulation::test_route::with_ctx(|ctx| {
+            system.successors(&initial(&system), ctx)
+        });
         if completes {
             assert_eq!(
                 expansion.expect("the exact charge fits").successors.len(),
@@ -461,7 +473,7 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
 /// the post remains a direct assignment in both generator comparisons.
 #[trace("FR-120-AC-30")]
 #[test]
-fn guarded_partial_assignment_preserves_unsolved_values_effects_and_charges() {
+fn guarded_partial_assignment_preserves_unsolved_values_effects_and_candidatess() {
     let post = "self.a = pre(self.a) + 1";
     let solved = cell_with_precondition(post, false, 99, 3, 5, &[], Some("self.a <= 98"));
     let general = cell_with_precondition(post, true, 99, 3, 5, &[], Some("self.a <= 98"));
@@ -469,17 +481,12 @@ fn guarded_partial_assignment_preserves_unsolved_values_effects_and_charges() {
 }
 
 fn assert_partial_assignment(solved: World, general: World) {
-    let mut solved_system = solved.system();
-    let mut general_system = general.system();
-    solved_system.probability_work =
-        Some(filament_exact::WorkScope::new(solved_system.meter_limits()));
-    general_system.probability_work = Some(filament_exact::WorkScope::new(
-        general_system.meter_limits(),
-    ));
-    let (fast, fast_charge) = apply(&solved_system, "set");
-    let (full, full_charge) = apply(&general_system, "set");
-    assert_eq!(fast_charge, 101);
-    assert_eq!(full_charge, 10_001);
+    let solved_system = solved.system();
+    let general_system = general.system();
+    let (fast, fast_candidates) = apply(&solved_system, "set");
+    let (full, full_candidates) = apply(&general_system, "set");
+    assert_eq!(fast_candidates, 101);
+    assert_eq!(full_candidates, 10_001);
     assert_eq!(fast.successors.len(), 100);
     let mut bs: Vec<_> = fast
         .successors
@@ -504,16 +511,14 @@ fn assert_partial_assignment(solved: World, general: World) {
     assert!(full.findings.is_empty());
     let system = general.system_within(300);
     assert_eq!(
-        system
-            .successors(&initial(&system))
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&initial(&system), ctx))
             .expect_err("the enumerated form cannot fit300")
             .limit,
         Some(ExpansionLimit::MaxCandidates)
     );
     let system = solved.system_within(300);
     assert_eq!(
-        system
-            .successors(&initial(&system))
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&initial(&system), ctx))
             .expect("the solved form fits300")
             .successors
             .len(),
@@ -532,33 +537,28 @@ fn guarded_assignment_and_reference_preserve_full_canonical_exploration() {
 
 fn assert_increment_exploration(solved: World, general: World) {
     let explore = |world: &World| {
-        explore_model(
-            &world.system(),
-            10_000,
-            ExplorationLimits::default(),
-            || false,
-        )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            explore_model(
+                &world.system(),
+                10_000,
+                ExplorationLimits::default(),
+                || false,
+                ctx,
+            )
+        })
         .expect("the finite Cell family admits")
     };
     let fast = explore(&solved);
     let full = explore(&general);
     assert_eq!(fast.outcome, full.outcome);
     assert_eq!(fast.findings.len(), full.findings.len());
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
-        },
-    );
     for (actual, expected) in fast.findings.iter().zip(&full.findings) {
         assert_eq!(actual.state, expected.state);
         assert_eq!(actual.depth, expected.depth);
-        assert!(crate::simulation::model::model_findings_equal_with_funding(
-            &actual.findings,
-            &expected.findings,
-            &mut owner
-        )
-        .expect("the finite finding comparison admits"));
+        assert_eq!(
+            format!("{:?}", actual.findings),
+            format!("{:?}", expected.findings)
+        );
     }
     let Outcome::Exhaustive(stats) = fast.outcome else {
         panic!("the bounded increment family must finish")
@@ -595,10 +595,10 @@ fn an_undefined_leading_conjunct_narrows_nothing() {
     let post = "self.nonZero() and self.a = 2 and self.b <= 10";
     let narrowed = cell(post, false);
     let enumerated = cell(post, true);
-    let (solved, solved_charge) = apply(&narrowed.system(), "set");
-    let (full, full_charge) = apply(&enumerated.system(), "set");
-    assert_eq!(solved_charge, 401);
-    assert_eq!(full_charge, 401);
+    let (solved, solved_candidates) = apply(&narrowed.system(), "set");
+    let (full, full_candidates) = apply(&enumerated.system(), "set");
+    assert_eq!(solved_candidates, 401);
+    assert_eq!(full_candidates, 401);
     assert_eq!(solved.successors.len(), 11);
     let findings = undetermined(&solved);
     assert_eq!(findings.len(), 100, "{:?}", solved.findings);
@@ -613,8 +613,7 @@ fn an_undefined_leading_conjunct_narrows_nothing() {
     let expand = |world: &World, max: u64| {
         let system = world.system_within(max);
         let state = initial(&system);
-        system
-            .successors(&state)
+        crate::simulation::test_route::with_ctx(|ctx| system.successors(&state, ctx))
             .map(|expansion| format!("{expansion:?}"))
     };
     let complete = expand(&narrowed, 404).expect("the expansion fits 404 candidates");
@@ -637,10 +636,10 @@ fn an_undefined_leading_conjunct_narrows_nothing() {
 #[test]
 fn an_undefined_trailing_conjunct_keeps_the_prefix_narrowing() {
     let post = "self.a = 2 and self.b <= 10 and self.nonZero()";
-    let (solved, solved_charge) = apply(&cell(post, false).system(), "set");
-    let (full, full_charge) = apply(&cell(post, true).system(), "set");
-    assert_eq!(solved_charge, 12);
-    assert_eq!(full_charge, 401);
+    let (solved, solved_candidates) = apply(&cell(post, false).system(), "set");
+    let (full, full_candidates) = apply(&cell(post, true).system(), "set");
+    assert_eq!(solved_candidates, 12);
+    assert_eq!(full_candidates, 401);
     assert_eq!(solved.successors.len(), 11);
     assert!(solved.findings.is_empty(), "{:?}", solved.findings);
     assert_eq!(view(&solved), view(&full));
@@ -655,10 +654,10 @@ fn an_undefined_trailing_conjunct_keeps_the_prefix_narrowing() {
 #[test]
 fn an_equation_over_a_defined_pre_state_query_is_solved() {
     let post = "self.a = pre(self.mirror()) and self.b = pre(self.b)";
-    let (solved, solved_charge) = apply(&cell_with(post, false, 50, &[MIRROR]).system(), "set");
-    let (full, full_charge) = apply(&cell_with(post, true, 50, &[MIRROR]).system(), "set");
-    assert_eq!(solved_charge, 2);
-    assert_eq!(full_charge, 401);
+    let (solved, solved_candidates) = apply(&cell_with(post, false, 50, &[MIRROR]).system(), "set");
+    let (full, full_candidates) = apply(&cell_with(post, true, 50, &[MIRROR]).system(), "set");
+    assert_eq!(solved_candidates, 2);
+    assert_eq!(full_candidates, 401);
     assert_eq!(solved.successors.len(), 1);
     assert!(solved.findings.is_empty(), "{:?}", solved.findings);
     assert_eq!(view(&solved), view(&full));
@@ -673,10 +672,11 @@ fn an_equation_over_a_defined_pre_state_query_is_solved() {
 #[test]
 fn an_equation_over_an_undefined_pre_state_query_is_enumerated() {
     let post = "self.a = pre(self.mirror()) and self.b = pre(self.b)";
-    let (unsolved, unsolved_charge) = apply(&cell_with(post, false, 5, &[MIRROR]).system(), "set");
-    let (full, full_charge) = apply(&cell_with(post, true, 5, &[MIRROR]).system(), "set");
-    assert_eq!(unsolved_charge, 401);
-    assert_eq!(full_charge, 401);
+    let (unsolved, unsolved_candidates) =
+        apply(&cell_with(post, false, 5, &[MIRROR]).system(), "set");
+    let (full, full_candidates) = apply(&cell_with(post, true, 5, &[MIRROR]).system(), "set");
+    assert_eq!(unsolved_candidates, 401);
+    assert_eq!(full_candidates, 401);
     assert!(unsolved.successors.is_empty());
     let findings = undetermined(&unsolved);
     assert_eq!(findings.len(), 400, "{:?}", unsolved.findings);
@@ -684,39 +684,4 @@ fn an_equation_over_an_undefined_pre_state_query_is_enumerated() {
         .iter()
         .all(|finding| finding.contains("PreconditionFalse")));
     assert_eq!(view(&unsolved), view(&full));
-}
-
-/// FR-120-AC-43: the solver's evaluation runs on the shared evaluation meter
-/// when the request shares one, so its work is charged there; with no shared
-/// meter it runs on a fresh one and the shared meter is untouched.
-#[trace("TC-1418", "FR-120-AC-43")]
-#[test]
-fn the_solver_evaluation_is_charged_to_the_shared_evaluation_meter() {
-    use filament_exact::{Charge, ChargePoint, LimitKind};
-    let post = "self.a = pre(self.b) and self.b = pre(self.a)";
-    let world = cell_with_bounds(post, false, 99, 3, 5, &[]);
-    let system = world.system();
-    let work = |system: &ModelSystem<'_>| {
-        system
-            .shared_meter
-            .lock()
-            .expect("evaluation meter lock")
-            .consumed(LimitKind::WorkUnits)
-    };
-    let charge_one = |meter: &mut filament_exact::Meter| {
-        meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
-            .expect("one work unit fits");
-    };
-    let unshared = work(&system);
-    system.with_narrowing_meter(None, &mut |meter| charge_one(meter));
-    assert_eq!(work(&system), unshared, "no shared meter: a fresh meter");
-    system.share_evaluation_meter(system.meter_limits());
-    let before = work(&system);
-    system.with_narrowing_meter(None, &mut |meter| charge_one(meter));
-    assert_eq!(
-        work(&system),
-        before + 1,
-        "the shared meter carries the work"
-    );
 }

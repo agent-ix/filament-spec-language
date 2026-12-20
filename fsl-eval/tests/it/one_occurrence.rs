@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1335 (FR-093-AC-59): `dropFirst` and `removeOne` through S1, S2, the
-//! checker and the evaluator, with the values and the charges FSpec FR-145
+//! checker and the evaluator, with the values FSpec FR-145
 //! states (FR-145-AC-10 and AC-11, TC-190).
 
+use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    admit_text, CardinalityBound, ChargePoint, CollectionKind, CollectionType, IllTypedCause,
-    Integer, Meter, Outcome, ScalarLimits, TextPayload, TextProfile, TextType, Value, ValueType,
+    admit_text, CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Integer, Outcome,
+    TextPayload, TextProfile, TextType, Value, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -17,20 +18,6 @@ use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// `declarations` as one unit, checked.
 fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -55,6 +42,8 @@ fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusa
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
     declarations.ieee_profile =
@@ -98,10 +87,14 @@ fn collection(
         element,
         Some(CardinalityBound::new(bound.0, bound.1).unwrap()),
     );
-    filament_exact::form_collection(&collection_type, items, &mut Meter::new(UNLIMITED))
-        .unwrap()
-        .completed()
-        .unwrap()
+    filament_exact::form_collection(
+        &collection_type,
+        items,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .completed()
+    .unwrap()
 }
 
 fn integers(kind: CollectionKind, bound: (u64, u64), items: &[i64]) -> Value {
@@ -113,17 +106,22 @@ fn integers(kind: CollectionKind, bound: (u64, u64), items: &[i64]) -> Value {
     )
 }
 
-/// What a call completed with and the charge points it admitted, in order.
+/// What a call completed with.
 struct Called {
     outcome: Outcome<Value>,
-    charges: Vec<ChargePoint>,
 }
 
 fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Called {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function).expect("an identifier"),
+            &QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,
@@ -132,10 +130,7 @@ fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Call
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    Called {
-        outcome,
-        charges: crate::support::admitted_charge_points(&meter),
-    }
+    Called { outcome }
 }
 
 /// The collection a call completed with, as its `Debug` text.
@@ -284,9 +279,16 @@ fn remove_one_compares_text_members_under_their_profile() {
     let text = |payload: &str| {
         Value::Text(
             admit_text(
-                &TextPayload::from_utf8(payload.as_bytes()).unwrap(),
+                &TextPayload::construct(
+                    payload,
+                    None,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &text_type,
-                &mut Meter::new(UNLIMITED),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .completed()
             .unwrap(),
@@ -306,58 +308,4 @@ fn remove_one_compares_text_members_under_their_profile() {
         vec![texts(vec![text("a"), text("a"), text("b")]), text("a")],
     );
     assert_eq!(result_of(&removed), format!("{:?}", [text("a"), text("b")]));
-}
-
-#[trace("FR-093-AC-59", "TC-1335", "FSpec-FR-145-AC-10")]
-#[test]
-fn drop_first_charges_only_the_formation_of_the_survivors() {
-    let package = compile(
-        "function d using v(s: Sequence<Integer>[0, 9]): Sequence<Integer>[0, 8] pure { dropFirst(s) }",
-    )
-    .unwrap();
-    let called = call(
-        &package,
-        "d",
-        vec![integers(CollectionKind::Sequence, (0, 9), &[1, 2, 3])],
-    );
-    assert_eq!(result_of(&called), ints_text(&[2, 3]));
-    // Formation of the two survivors only: no visit, no member walk or test.
-    assert_eq!(
-        called.charges,
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::CollectionBound,
-            ChargePoint::CollectionResultRetain
-        ]
-    );
-}
-
-#[trace("FR-093-AC-59", "TC-1335", "FSpec-FR-145-AC-11")]
-#[test]
-fn remove_one_charges_the_contains_scan_then_the_formation() {
-    let package = compile(
-        "function r using v(s: Sequence<Integer>[0, 9]): Sequence<Integer>[0, 9] pure { removeOne(s, 2) }\n\
-         function c using v(s: Sequence<Integer>[0, 9]): Boolean pure { contains(s, 2) }",
-    )
-    .unwrap();
-    let source = || vec![integers(CollectionKind::Sequence, (0, 9), &[1, 2, 3])];
-    let removed = call(&package, "r", source());
-    assert_eq!(result_of(&removed), ints_text(&[1, 3]));
-    // The scan of `1` and `2` (a walk and a test each, stopping at `2`), then
-    // the formation of two survivors; `contains` ends instead with a scalar
-    // retain, which removeOne does not charge.
-    assert_eq!(
-        removed.charges,
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::CollectionMemberWalk,
-            ChargePoint::CollectionMemberTest,
-            ChargePoint::CollectionMemberWalk,
-            ChargePoint::CollectionMemberTest,
-            ChargePoint::CollectionBound,
-            ChargePoint::CollectionResultRetain
-        ]
-    );
-    let scanned = call(&package, "c", source());
-    assert_eq!(removed.charges[..5], scanned.charges[..5]);
 }

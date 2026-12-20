@@ -83,8 +83,6 @@ pub(crate) mod package_admission {
     pub(crate) use fsl_package_read::internal::test_support::package_admission::*;
 }
 #[cfg(test)]
-pub(crate) use filament_contract_model::NativeJoinBudget;
-#[cfg(test)]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowErrorCode;
 #[cfg(test)]
 pub(crate) use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
@@ -105,8 +103,6 @@ pub(crate) use fsl_package_read::reader_protocol_projection::{ReaderSlot, Unsupp
 #[cfg(test)]
 pub(crate) use fsl_package_read::source_enum_catalog::EnumScope;
 
-#[cfg(feature = "std")]
-pub(crate) use fsl_package_base::internal::native_row;
 #[cfg(feature = "std")]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowError;
 #[cfg(feature = "std")]

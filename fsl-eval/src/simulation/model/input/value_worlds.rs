@@ -15,6 +15,8 @@ impl PackageModelInput<'_> {
         declaring: &BarePackage<'_>,
         function: &fsl_package_read::analysis_view::ValueFunction,
         declaration: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Option<
             std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>,
@@ -25,32 +27,17 @@ impl PackageModelInput<'_> {
         if !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);
         }
-        let world = self.value_world_for(declaring)?;
-        let key = self.prepare_node_key(declaring, &function.node)?;
+        let world = self.value_world_for(declaring, bounds, storage)?;
+        let key = self.prepare_node_key(declaring, &function.node, bounds, storage)?;
         if declaration.node() != &key
             || declaration.origin().role().as_str() != function.declaration.role.as_wire()
             || declaration.origin().ordinal() != function.declaration.ordinal
         {
             return Err(PendingPackageForm::InvalidBinding);
         }
-        let unavailable = || {
-            PendingPackageForm::from(InputPreparationFailure::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-            ))
-        };
-        let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|original| {
-            PendingPackageForm::World(Box::new(
-                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
-                    "reference-budget",
-                    original,
-                ))
-                .into(),
-            ))
-        })?;
         let mut preparation = InputPreparation::new(
-            Some(&mut budget),
-            &self.preparation_cancel,
+            bounds,
+            storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "callable-signature-input",
@@ -130,17 +117,9 @@ impl PackageModelInput<'_> {
                 )
             })?;
         for bytes in [entry_bytes, arc_bytes] {
-            filament_contract_model::CheckedTraversalBudget::charge(
-                &mut preparation,
-                filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                    bytes,
-                    locus: filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "callable-signature-input",
-                    },
-                },
-            )
-            .map_err(InputPreparationFailure::from)?;
+            preparation
+                .storage(1, bytes as u128)
+                .map_err(InputPreparationFailure::from)?;
         }
         facts.try_reserve_exact(1).map_err(|original| {
             InputPreparationFailure::Graph(
@@ -162,26 +141,13 @@ impl PackageModelInput<'_> {
     pub fn value_world_for(
         &self,
         package: &BarePackage<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<std::sync::Arc<fsl_package_read::BareWorld>, PendingPackageForm> {
         if !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);
         }
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
-        let unavailable = || {
-            PendingPackageForm::from(InputPreparationFailure::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-            ))
-        };
-        let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|original| {
-            PendingPackageForm::World(Box::new(
-                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
-                    "reference-budget",
-                    original,
-                ))
-                .into(),
-            ))
-        })?;
         let mut worlds = self.value_worlds.lock().map_err(|original| {
             PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
@@ -193,8 +159,8 @@ impl PackageModelInput<'_> {
         })?;
         {
             let mut preparation = InputPreparation::new(
-                Some(&mut budget),
-                &self.preparation_cancel,
+                bounds,
+                storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "model-test-value-world",
@@ -210,7 +176,7 @@ impl PackageModelInput<'_> {
                 admitted |= std::ptr::eq(dependency, package);
             }
             if !admitted {
-                return Err(unavailable());
+                return Err(PendingPackageForm::InvalidBinding);
             }
             for world in worlds.iter() {
                 preparation.work(1).map_err(InputPreparationFailure::from)?;
@@ -227,7 +193,7 @@ impl PackageModelInput<'_> {
         }
         let world = std::sync::Arc::new(
             package
-                .world_with_native_budget(&mut budget)
+                .world(bounds, storage)
                 .map_err(|original| PendingPackageForm::World(Box::new(original)))?,
         );
         worlds.try_reserve(1).map_err(|source| {

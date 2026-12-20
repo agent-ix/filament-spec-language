@@ -30,7 +30,7 @@ impl ProbabilityCertificatePart {
 }
 
 /// The exact rational value certified for one probabilistic product state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ExactProbabilityValue {
     /// The complete canonical product-state key.
     pub state: ProbabilityProductKey,
@@ -43,7 +43,7 @@ pub struct ExactProbabilityValue {
 /// This certificate form does not itself establish graph completeness. The
 /// replay facade must re-enumerate the subject and pass that checker-owned
 /// graph to the independent checker before accepting the certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ExactProbabilityCertificate {
     /// One value for every state in the checker-owned graph, in key order.
     pub values: Vec<ExactProbabilityValue>,

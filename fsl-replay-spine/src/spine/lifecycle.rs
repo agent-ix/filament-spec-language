@@ -40,7 +40,7 @@ use std::sync::Arc;
 
 use super::SourceWriter;
 use filament_checked::model::correspondence::CorrespondenceConflict;
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_cst::SyntaxLimits as SourceLimits;
@@ -68,9 +68,8 @@ use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{
-    admit_unit_with_cancel, admit_units_with_cancel, SelectedModel, SelectedModels, UnitIntakeCause,
+    admit_unit, admit_units, SelectedModel, SelectedModels, UnitIntakeCause,
 };
-use fsl_semantics::value::identity_limit;
 use ix_trace_rs::implements;
 
 use super::subject::StaticSubjectInput;
@@ -195,31 +194,22 @@ impl StageError {
     }
 }
 
-/// The charges `run` made against `cancel`, added to `counter`: the work of
-/// one stage (FR-275-AC-5).
-fn charged<T>(cancel: &Cancel, counter: &mut u64, run: impl FnOnce() -> T) -> T {
-    let before = cancel.charges();
-    let output = run();
-    *counter = counter.saturating_add(u64::from(cancel.charges().saturating_sub(before)));
-    output
+/// Run one stage's `run`, counting its work into `counter` (FR-275-AC-5).
+/// The bounded kernel keeps no count of a stage's charges: its `Cancel`
+/// handle and `Bounds` poll without counting, so a stage adds no work here.
+fn charged<T>(_cancel: &Cancel, _counter: &mut u64, run: impl FnOnce() -> T) -> T {
+    run()
 }
 
-/// Keep output-owner cancellation polls out of the compiler's own stage count.
+/// [`charged`] for the check stage, whose authoring polls an output owner
+/// also observes.
 fn charged_check<T>(
     cancel: &Cancel,
     counter: &mut u64,
-    authoring: Option<&AuthoringObservation>,
+    _authoring: Option<&AuthoringObservation>,
     run: impl FnOnce() -> T,
 ) -> T {
-    let Some(query) = authoring else {
-        return charged(cancel, counter, run);
-    };
-    let before = query.counted_polls();
-    let mut combined = 0;
-    let output = charged(cancel, &mut combined, run);
-    let observed = query.counted_polls().saturating_sub(before);
-    *counter = counter.saturating_add(combined.saturating_sub(observed));
-    output
+    charged(cancel, counter, run)
 }
 
 /// The one place an operation's outcome is decided. A handle already
@@ -240,9 +230,6 @@ where
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
-    // The stages' charges are counted while the operation runs; an
-    // evaluation that counts nothing polls with a load alone.
-    let _counting = cancel.count_charges();
     let mut work = StageWork::default();
     let result = run(&mut work);
     if let Some(cause) = cancel.tripped() {
@@ -354,7 +341,7 @@ fn limit_of_leaf(
                 })
             {
                 return Some(at(
-                    identity_limit(bound, required),
+                    LimitExceeded::new(Setting::IdentityInputBytes, bound, u128::from(required)),
                     located[index].region.as_ref(),
                 ));
             }
@@ -373,9 +360,9 @@ fn limit_of_leaf(
         }
         CompileRefusal::Assembly { refusal } => {
             refusal.iter().find_map(|pair| match &pair.first().cause {
-                AssemblyCause::TypeLimit(limit)
-                | AssemblyCause::DecimalScaleLimit(limit)
-                | AssemblyCause::IdentityLimit(limit) => Some(limit.clone()),
+                AssemblyCause::TypeLimit(limit) | AssemblyCause::DecimalScaleLimit(limit) => {
+                    Some(limit.clone())
+                }
                 _ => None,
             })
         }
@@ -1157,12 +1144,16 @@ pub enum ObligationState {
 }
 
 test_support_public!(pub(crate),
-/// Read the source-owned type report from the checked graph.
+/// Read the source-owned type report from the checked graph. A stop of the
+/// caller's bounds or storage while keying a check obligation is the check
+/// refusal [`fsl_semantics::check::CheckCause::Stopped`] at that check.
 #[implements("FR-514-AC-1")]
 fn type_report(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     source: &RawSourceRef,
-) -> TypeReport {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<TypeReport, Box<CompileRefusal>> {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1255,8 +1246,20 @@ fn type_report(
                 let Some(end) = usize::try_from(region.end()).ok() else {
                     continue;
                 };
-                let occurrence =
-                    filament_semantic_value::provenance::OccurrenceKey::declaration(node.clone());
+                let occurrence = filament_semantic_value::provenance::OccurrenceKey::declaration(
+                    node.clone(),
+                    bounds,
+                    storage,
+                )
+                .map_err(|stop| {
+                    Box::new(check_failure([(
+                        fsl_semantics::check::SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(fsl_semantics::check::CheckCause::Stopped(stop)),
+                        },
+                        Some(region.clone()),
+                    )]))
+                })?;
                 obligations.push(PendingObligation {
                     node: node.clone(),
                     occurrence,
@@ -1311,11 +1314,11 @@ fn type_report(
                 &right.capability_kind,
             ))
     });
-    TypeReport {
+    Ok(TypeReport {
         declarations,
         requirements,
         obligations,
-    }
+    })
 }
 );
 
@@ -1367,7 +1370,7 @@ fn protocol_check_sites(
 /// context when the caller requests one.
 #[derive(Clone, Debug)]
 pub struct EmittedUnit<C = ()> {
-    emission: pkg::Emission,
+    emission: Arc<pkg::Emission>,
     sources: Vec<Source>,
     static_subject: Result<StaticSubject, SubjectUnavailable>,
     build_provenance: BuildProvenance,
@@ -1745,11 +1748,13 @@ pub fn select(
     parsed: &ParsedUnitSource,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Staged<AdmittedModels>, FrontEndFailure> {
+    let cancel = bounds.cancel();
     stage(cancel, &|_| None, |work| {
         let models = charged(cancel, &mut work.i1, || {
-            select_models(parsed, packages, limits, cancel)
+            select_models(parsed, packages, limits, bounds, storage)
         })?;
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
             limits,
@@ -1790,14 +1795,16 @@ pub(super) fn select_inventory_clause(
     parsed: &ParsedUnitSource,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &filament_checked::key::DeclarationKey,
     clause_id: &str,
     expression: fsl_forms::Expression,
 ) -> Result<Staged<Option<AdmittedModels>>, FrontEndFailure> {
+    let cancel = bounds.cancel();
     stage(cancel, &|_| None, |work| {
         let models = charged(cancel, &mut work.i1, || {
-            admit_models(parsed, packages, limits, cancel)
+            admit_models(parsed, packages, limits, bounds, storage)
         })?;
         Ok::<_, Box<CompileRefusal>>(
             models
@@ -1821,8 +1828,10 @@ pub fn select_units(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
     source_limits: SourceLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Staged<AdmittedModels>, FrontEndFailure> {
+    let cancel = bounds.cancel();
     let source_len = |identity: &SourceIdentity| {
         admitted
             .units()
@@ -1837,7 +1846,7 @@ pub fn select_units(
             .map(|unit| unit.unit().selections().models.as_slice())
             .collect();
         let models = charged(cancel, &mut work.i1, || {
-            admit_units_with_cancel(&selections, packages, limits, cancel).map_err(|refusal| {
+            admit_units(&selections, packages, limits, bounds, storage).map_err(|refusal| {
                 let source = admitted
                     .units()
                     .iter()
@@ -1856,7 +1865,7 @@ pub fn select_units(
             })
         })?;
         let models = parse_type_invariants(
-            parse_operation_clauses(models, source_limits)?,
+            parse_operation_clauses(models, source_limits, cancel)?,
             source_limits,
         )?;
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
@@ -1880,8 +1889,10 @@ pub struct UnitCheckOptions<'a> {
     pub dependencies: &'a DependencyInput,
     /// The stage limits.
     pub limits: SpineLimits,
-    /// The caller's cancel handle.
-    pub cancel: &'a Cancel,
+    /// The caller's route bounds; their cancel handle stops the check.
+    pub bounds: &'a Bounds,
+    /// The caller's route storage, which model intake reserves from.
+    pub storage: &'a StorageBudget,
     /// The caller-supplied integer-division law (FR-767). It applies to the
     /// request's own units; libraries retain their own header laws.
     pub integer_division: Option<crate::AdmittedIntegerDivision>,
@@ -1909,14 +1920,16 @@ impl<'a> UnitCheckOptions<'a> {
         models: &'a AdmittedModels,
         dependencies: &'a DependencyInput,
         limits: SpineLimits,
-        cancel: &'a Cancel,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
     ) -> Self {
         Self {
             package_name,
             models,
             dependencies,
             limits,
-            cancel,
+            bounds,
+            storage,
             integer_division: None,
             temporal_selections: &[],
             clocks: None,
@@ -2104,13 +2117,15 @@ pub fn check_units_controlled<W: SourceWriter>(
         models,
         dependencies,
         limits,
-        cancel,
+        bounds,
+        storage,
         integer_division,
         temporal_selections,
         clocks,
         refinement_internals,
         check_mode,
     } = options;
+    let cancel = bounds.cancel();
     let source_len = |identity: &SourceIdentity| {
         admitted
             .units()
@@ -2142,6 +2157,8 @@ pub fn check_units_controlled<W: SourceWriter>(
             packages: &models.packages,
             continuation_source: first.source().reference().clone(),
             limits,
+            bounds,
+            storage,
             cancel,
             temporal_selections,
             clocks,
@@ -2231,7 +2248,7 @@ pub fn check_units_controlled<W: SourceWriter>(
                 limits,
                 usage: resolution.work,
             };
-            let type_report = type_report(package.checker_record(), source.reference());
+            let type_report = type_report(package.checker_record(), source.reference(), bounds, storage)?;
             let protocol_check_sites =
                 protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
@@ -2318,13 +2335,15 @@ fn check_observed<W: SourceWriter>(
         models,
         dependencies,
         limits,
-        cancel,
+        bounds,
+        storage,
         integer_division,
         temporal_selections,
         clocks,
         refinement_internals,
         check_mode,
     } = options;
+    let cancel = bounds.cancel();
     let CheckControls {
         external_package_bytes,
         continue_protocol_refusals,
@@ -2355,6 +2374,8 @@ fn check_observed<W: SourceWriter>(
             packages: &models.packages,
             continuation_source: parsed.source().reference().clone(),
             limits,
+            bounds,
+            storage,
             cancel,
             temporal_selections,
             clocks,
@@ -2406,7 +2427,12 @@ fn check_observed<W: SourceWriter>(
             }
         }
         let package = Arc::new(package);
-        let type_report = type_report(package.checker_record(), parsed.source().reference());
+        let type_report = type_report(
+            package.checker_record(),
+            parsed.source().reference(),
+            bounds,
+            storage,
+        )?;
         let resolved_libraries: Vec<_> = library_names
             .iter()
             .map(|identity| identity.as_str().to_owned())
@@ -2575,7 +2601,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
             // original checked source captures under the caller's limits.
             let mut owner = W::begin(limits.emit(), cancel);
             let output = std::sync::OnceLock::new();
-            let protocol_emission = charged(cancel, &mut work.e4, || {
+            let mut protocol_emission = charged(cancel, &mut work.e4, || {
                 produce(
                     &mut owner,
                     &checked.package,
@@ -2608,7 +2634,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                         );
                         return Err(StageError::with_protocol_results(refusal, results));
                     }
-                    protocol_emission.emission.as_ref().ok_or_else(|| {
+                    protocol_emission.emission.take().map(Arc::new).ok_or_else(|| {
                         Box::new(CompileRefusal::Emit(
                             fsl_package_base::EmitRefusal::NothingToEmit {
                                 omitted: Vec::new(),
@@ -2665,7 +2691,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                 .cloned()
                 .collect();
             Ok(EmittedUnit {
-                emission: emission.clone(),
+                emission,
                 sources,
                 static_subject: checked.static_subject.clone(),
                 build_provenance: checked.build_provenance,
@@ -2794,12 +2820,13 @@ pub(crate) fn parse_unit(
         ),
     }
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
-    build_parsed_unit(parsed, held)
+    build_parsed_unit(parsed, held, cancel)
 }
 
 fn build_parsed_unit(
     parsed: fsl_cst::ParsedSource,
     held: &HeldExtensions,
+    cancel: &Cancel,
 ) -> Result<ParsedUnitSource, StageError> {
     let raw = parsed.source().reference().clone();
     let (unit, forms_refusals) = match fsl_forms::build_unit_with_protocol_results(&parsed) {
@@ -2811,7 +2838,7 @@ fn build_parsed_unit(
                 let diagnostic = &parsed.diagnostics()[0];
                 let report = ParseReport::from_parsed(&parsed);
                 if let Some(results) =
-                    bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic)
+                    bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic, cancel)
                 {
                     return Err(StageError::with_protocol_results(refusal, results)
                         .with_parsed_report(report));
@@ -2897,6 +2924,7 @@ fn source_diagnostics_refusal(
 fn bounded_protocol_results_around_nonprotocol_diagnostic(
     parsed: &fsl_cst::ParsedSource,
     diagnostic: &fsl_cst::CompleteDiagnostic,
+    cancel: &Cancel,
 ) -> Option<Vec<super::ProtocolResult>> {
     use fsl_cst::TokenClass;
 
@@ -2904,7 +2932,7 @@ fn bounded_protocol_results_around_nonprotocol_diagnostic(
     if diagnostic_span.start >= parsed.source().text().len() {
         return None;
     }
-    let protocols = bounded_protocol_clause_declarations(parsed)?;
+    let protocols = bounded_protocol_clause_declarations(parsed, cancel)?;
     if protocols.is_empty()
         || protocols
             .iter()
@@ -2942,6 +2970,7 @@ fn bounded_protocol_results_around_nonprotocol_diagnostic(
 /// only when the resulting CST contains a top-level `ProtocolClause`.
 fn bounded_protocol_clause_declarations(
     parsed: &fsl_cst::ParsedSource,
+    cancel: &Cancel,
 ) -> Option<Vec<(String, fsl_foundation::Span)>> {
     use fsl_cst::Production;
 
@@ -2998,7 +3027,7 @@ fn bounded_protocol_clause_declarations(
             parsed.source().path(),
             isolated_text.as_bytes(),
             parsed.effective_limits(),
-            &Cancel::new(),
+            cancel,
         )
         .ok()?;
         if !isolated.is_admissible() {
@@ -3459,12 +3488,14 @@ fn select_models(
     parsed: &ParsedUnitSource,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
-    let models = admit_models(parsed, packages, limits, cancel)?;
+    let cancel = bounds.cancel();
+    let models = admit_models(parsed, packages, limits, bounds, storage)?;
     let source_limits = parsed.syntax.effective_limits();
     parse_type_invariants(
-        parse_operation_clauses(models, source_limits)?,
+        parse_operation_clauses(models, source_limits, cancel)?,
         source_limits,
     )
 }
@@ -3473,10 +3504,11 @@ fn admit_models(
     parsed: &ParsedUnitSource,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let raw = parsed.source().reference();
-    admit_unit_with_cancel(&parsed.unit.selections().models, packages, limits, cancel)
+    admit_unit(&parsed.unit.selections().models, packages, limits, bounds, storage)
         .map_err(|refusal| {
             Box::new(CompileRefusal::Intake {
                 region: region(raw, refusal.span),
@@ -3515,6 +3547,7 @@ fn parse_type_invariants(
 fn parse_operation_clauses(
     models: SelectedModels,
     limits: SourceLimits,
+    cancel: &Cancel,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     models
@@ -3523,7 +3556,7 @@ fn parse_operation_clauses(
                 &parser_context,
                 text,
                 limits,
-                &filament_exact::Cancel::new(),
+                cancel,
             )
         })
         .map_err(|failure| {
@@ -3582,7 +3615,7 @@ fn emit_unit<W: SourceWriter>(
     selections: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
     limits: PackageEmissionLimits,
-) -> Result<Emission, Box<CompileRefusal>> {
+) -> Result<Arc<Emission>, Box<CompileRefusal>> {
     let emission = W::dependency(package, selections, limits.emit(), cancel)
         .map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
@@ -3692,6 +3725,8 @@ struct Resolution<'a, W> {
     function_modes: Option<&'a BTreeMap<String, CheckMode>>,
     authoring: Option<&'a AuthoringObservation>,
     limits: SpineLimits,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     cancel: &'a Cancel,
     temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The request's `clocks` member (FR-640), which serves a library unit
@@ -4076,7 +4111,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             })
             .map_err(|error| error.refusal)?;
             let models = charged(cancel, &mut self.work.i1, || {
-                select_models(&parsed, packages, limits.model, cancel)
+                select_models(&parsed, packages, limits.model, self.bounds, self.storage)
             })?;
             let refinement_internals = self.dependencies.refinement_internals(&identity).cloned();
             self.check_unit(
@@ -4154,7 +4189,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             .map(|unit| unit.unit().selections().models.as_slice())
             .collect();
         let models = charged(cancel, &mut self.work.i1, || {
-            let models = admit_units_with_cancel(&selections, packages, limits.model, cancel)
+            let models = admit_units(&selections, packages, limits.model, self.bounds, self.storage)
                 .map_err(|refusal| {
                     let source = admitted
                         .units()
@@ -4173,7 +4208,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     })
                 })?;
             let models = parse_type_invariants(
-                parse_operation_clauses(models, limits.source)?,
+                parse_operation_clauses(models, limits.source, cancel)?,
                 limits.source,
             )?;
             Ok::<_, Box<CompileRefusal>>(models)
@@ -4251,7 +4286,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     models,
                     admitted,
                     limits.assembly,
-                    cancel,
+                    self.bounds,
+                    self.storage,
                 )
             } else if let Some(authoring) = self
                 .authoring
@@ -4265,7 +4301,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     admitted,
                     limits.assembly,
                     fsl_semantics::check::AssemblyRun {
-                        cancel,
+                        bounds: self.bounds,
+                        storage: self.storage,
                         execution_points,
                     },
                     authoring.clone(),
@@ -4279,7 +4316,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     admitted,
                     limits.assembly,
                     fsl_semantics::check::AssemblyRun {
-                        cancel,
+                        bounds: self.bounds,
+                        storage: self.storage,
                         execution_points,
                     },
                 )
@@ -4345,7 +4383,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         // that did not link is reported if the check cannot resolve a call
         // for want of it.
         let pending = charged_check(cancel, &mut self.work.s3, self.authoring, || {
-            declarations.link_dispatch(limits.model)
+            declarations.link_dispatch(limits.model, self.bounds, self.storage)
         })
         .map_err(|refusals| {
             let regions = declarations.regions();
@@ -4730,8 +4768,8 @@ fn retains_source_owner(
         return false;
     };
     state.cancel == *cancel
-        && state.ledger.work_limit() == limits.use_location_work_units
-        && state.ledger.storage_limit() == limits.use_location_storage
+        && state.ledger.visit_limit() == limits.use_location_work_units
+        && state.ledger.storage().bound() == limits.use_location_storage
         && state.first_denial.is_none()
         && state.retention_grant.is_none()
         && state

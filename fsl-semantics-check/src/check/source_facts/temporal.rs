@@ -20,7 +20,7 @@ use fsl_foundation::Span;
 use crate::check::temporal_clause::{CheckedFairnessMember, CheckedOperator, TimeNominalNode};
 
 /// What the checker knows of one temporal clause beside the provider's record.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TemporalClauseFacts {
     pub(crate) span: Span,
     pub(crate) profile_ref: DefinitionRef,

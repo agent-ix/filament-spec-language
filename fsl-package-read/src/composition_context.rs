@@ -7,7 +7,7 @@ use filament_contract_model::{
 };
 use filament_exact::{EffectiveId, NodeKey};
 
-use crate::native_row::{self, NativeRowError};
+use crate::native_row::{self, NativeLedger, NativeRowError};
 use crate::{BarePackage, BareSelectionFailure, OwnedNodeRef};
 
 /// Equal model declaration facts may be retained by several component
@@ -79,8 +79,11 @@ impl<'p> BarePackage<'p> {
     pub fn model_context_with_budget<'a>(
         &'a self,
         candidates: &[OwnedNodeRef<'p>],
-        budget: &mut NativeJoinBudget,
+        native: &mut NativeJoinBudget,
     ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
+        let mut ledger = NativeLedger::of(&*native)
+            .map_err(crate::row_ledger::stopped("composition_model_context"))?;
+        let budget = &mut ledger;
         let locus = native_row::start(budget, "composition_model_context")?;
         native_row::work(budget, locus, 1)?;
         native_row::items(budget, locus, candidates.len())?;
@@ -120,14 +123,15 @@ impl<'p> BarePackage<'p> {
             }
             rows.push(found.ok_or(CompositionModelContextRefusal::MissingObject)?);
         }
-        common_rows(&rows, budget, locus)
+        drop(ledger);
+        common_rows(&rows, native, locus)
     }
 }
 
 fn equal_text(
     left: &str,
     right: &str,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<bool, NativeRowError> {
     let (mut left, mut right) = (left.bytes(), right.bytes());
@@ -143,7 +147,7 @@ fn equal_text(
 fn equal_effective(
     left: &EffectiveId,
     right: &EffectiveId,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<bool, NativeRowError> {
     let (mut left, mut right) = (left.owner_chain().iter(), right.owner_chain().iter());
@@ -164,9 +168,12 @@ fn equal_effective(
 }
 fn common_rows_impl<'a>(
     rows: &[&'a SelectedExactDeclarationRow],
-    budget: &mut NativeJoinBudget,
+    owner: &NativeJoinBudget,
     locus: NativeJoinLocus,
 ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
+    let mut ledger =
+        NativeLedger::of(owner).map_err(|stop| NativeRowError::stopped(stop, locus))?;
+    let budget = &mut ledger;
     let mut keys = StructuralKeys::default();
     let mut common: Option<CompositionModelContext<'a>> = None;
     for row in rows {
@@ -174,11 +181,11 @@ fn common_rows_impl<'a>(
         let SelectedExactIdentity::Object(identity) = &row.exact_identity else {
             return Err(CompositionModelContextRefusal::MissingObject);
         };
-        let node = match keys.try_key(&row.structural_node, budget, locus) {
+        let node = match keys.try_key(&row.structural_node, owner, locus) {
             Ok(node) => node,
             Err(StructuralKeyMaterializationError::Wire(error)) => return Err(error.into()),
-            Err(StructuralKeyMaterializationError::Budget { denied, .. }) => {
-                return Err(NativeRowError::exhausted(denied, budget).into());
+            Err(StructuralKeyMaterializationError::Stopped { stop, locus }) => {
+                return Err(NativeRowError::stopped(stop, locus).into());
             }
             Err(StructuralKeyMaterializationError::Allocation(error)) => return Err(error.into()),
         };
@@ -206,18 +213,18 @@ fn common_rows_impl<'a>(
 #[cfg(not(feature = "test-support"))]
 pub(crate) fn common_rows<'a>(
     rows: &[&'a SelectedExactDeclarationRow],
-    budget: &mut NativeJoinBudget,
+    owner: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
 ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
-    common_rows_impl(rows, budget, locus)
+    common_rows_impl(rows, owner, locus)
 }
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn common_rows<'a>(
     rows: &[&'a SelectedExactDeclarationRow],
-    budget: &mut NativeJoinBudget,
+    owner: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
 ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
-    common_rows_impl(rows, budget, locus)
+    common_rows_impl(rows, owner, locus)
 }

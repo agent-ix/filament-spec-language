@@ -29,7 +29,7 @@ pub enum MalformedReason {
 }
 
 /// Why the S3 check refused a `hybrid` declaration.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HybridCause {
     /// A second hybrid declaration of one name:
     /// `conflicting_declaration` / `duplicate-declaration`, at the second.

@@ -5,6 +5,7 @@ use super::{
     ArithmeticOp, CheckedFunctionRef, CompareOp, Exp, LogicOp, RangeRole, RecursiveCall,
     ResultKind, TermLocus, ValueRange,
 };
+use crate::hybrid_replay::q;
 use filament_exact::Rational;
 use ix_trace_rs::trace;
 use std::fmt;
@@ -155,7 +156,7 @@ fn call(arguments: Vec<Exp>) -> RecursiveCall {
         arguments,
         measured: vec![false, true],
         result: ResultKind::Number(ValueRange {
-            lower: Some(Rational::from_integer((-17_i64).into())),
+            lower: Some(q(-17)),
             upper: None,
         }),
         locus: locus(),
@@ -183,7 +184,7 @@ fn mixed(depth: usize) -> Exp {
                 value: child,
                 range: ValueRange {
                     lower: None,
-                    upper: Some(Rational::from_integer(31_i64.into())),
+                    upper: Some(q(31)),
                 },
                 role: RangeRole::Result {
                     function: CheckedFunctionRef::new(255),
@@ -248,7 +249,7 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         Exp::Activation(17),
         Exp::Capture(255),
         Exp::Parameter(31),
-        Exp::Number(Rational::from_integer((-17_i64).into())),
+        Exp::Number(q(-17)),
         Exp::Boolean(false),
         Exp::Recursive(call(vec![])),
         Exp::Recursive(RecursiveCall {

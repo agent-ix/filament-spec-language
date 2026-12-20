@@ -104,25 +104,44 @@ impl<'a> UnionRef<'a> {
         self.members.iter().map(UnionMemberDeclaration::identifier)
     }
     /// The union a `case` scrutinee of static type `scrutinee` ranges over,
-    /// or `None` when the type is no declared union.
-    pub(crate) fn of(types: &'a TypeEnvironment, scrutinee: &ValueType) -> Option<Self> {
+    /// or `None` when the type is no declared union; the declaration is looked
+    /// up under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the lookup.
+    pub(crate) fn of(
+        types: &'a TypeEnvironment,
+        scrutinee: &ValueType,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
         let ValueType::Composite(declaration) = scrutinee else {
-            return None;
+            return Ok(None);
         };
-        let composite = types.composite(declaration.clone())?;
+        let Some(composite) = types.composite(declaration, exact.bounds(), exact.storage())? else {
+            return Ok(None);
+        };
         let CompositeShape::Union(members) = composite.shape() else {
-            return None;
+            return Ok(None);
         };
-        Some(Self {
+        Ok(Some(Self {
             declaration: declaration.clone(),
             name: composite.name(),
             members,
-        })
+        }))
     }
 
     /// The union declared as `declaration`, or `None` when that is no union.
-    pub(crate) fn declared(types: &'a TypeEnvironment, declaration: NodeKey) -> Option<Self> {
-        Self::of(types, &ValueType::Composite(declaration))
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of`].
+    pub(crate) fn declared(
+        types: &'a TypeEnvironment,
+        declaration: NodeKey,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
+        Self::of(types, &ValueType::Composite(declaration), exact)
     }
 
     /// The position of the member named exactly `member`.
@@ -163,11 +182,15 @@ impl<'a> UnionRef<'a> {
 pub fn mint_union_member_key(
     declaration: &NodeKey,
     member: &str,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeKey, filament_exact::Stop> {
     crate::value::node_path::node_key(
         declaration.package(),
-        crate::value::node_path::union_member_path(declaration, member)?,
+        crate::value::node_path::union_member_path(declaration, member, bounds)?,
         0,
+        bounds,
+        storage,
     )
 }
 

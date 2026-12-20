@@ -4,10 +4,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRegion,
-    CheckedUseLocation, CheckedUseLocationRoot, CheckedUseSemanticLocation, NativeJoinChargeKind,
+    CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTraversalBudget,
+    CheckedUseLocation, CheckedUseLocationRoot, CheckedUseSemanticLocation,
 };
-use filament_exact::NodeKey;
+use filament_exact::{length_amount, LimitKind, NodeKey};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -19,24 +19,17 @@ use ix_trace_rs::implements;
 use super::location_paths::Paths;
 use super::{checked_occurrence, source_artifact, EmitRefusal, OutputMeter};
 
-/// The same producer allowance, using the shared ID and text copy owners.
-pub(crate) trait UseProducerBudget: SourceUseBudget<Error = EmitRefusal> {
-    fn node_copy(&mut self, node: &CheckedNodeId, locus: SourceUseLocus)
-        -> Result<(), EmitRefusal>;
-    fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal>;
+/// The producer's one handle: `visit` observes the caller's cancellation,
+/// and `bounds`/`storage` are the caller's value bounds and live storage
+/// owner for every bounded copy or key the producer builds.
+pub(crate) trait UseProducerBudget:
+    SourceUseBudget<Error = EmitRefusal> + CheckedTraversalBudget<Error = EmitRefusal>
+{
 }
 
-impl<B: UseProducerBudget + ?Sized> UseProducerBudget for &mut B {
-    fn node_copy(
-        &mut self,
-        node: &CheckedNodeId,
-        locus: SourceUseLocus,
-    ) -> Result<(), EmitRefusal> {
-        (**self).node_copy(node, locus)
-    }
-    fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal> {
-        (**self).text_copy(text, locus)
-    }
+impl<B> UseProducerBudget for B where
+    B: SourceUseBudget<Error = EmitRefusal> + CheckedTraversalBudget<Error = EmitRefusal> + ?Sized
+{
 }
 
 struct SourceEntry {
@@ -128,7 +121,7 @@ pub(super) fn checked_use_locations(
     let mut source_entries = Vec::new();
     for (index, source_key) in source_keys.iter().enumerate() {
         let locus = SourceUseLocus::SourceMap(index);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let class = order
             .class(source_key, budget, locus)
             .map_err(super::source_use_refusal)?;
@@ -140,11 +133,7 @@ pub(super) fn checked_use_locations(
         });
     }
     heap_order(&mut source_entries, budget, &mut |left, right, budget| {
-        budget.charge(
-            NativeJoinChargeKind::Work,
-            1,
-            SourceUseLocus::SourceMap(left.original),
-        )?;
+        budget.visit(1, SourceUseLocus::SourceMap(left.original))?;
         let a = &source_map[left.original];
         let b = &source_map[right.original];
         Ok(left
@@ -154,11 +143,7 @@ pub(super) fn checked_use_locations(
             .then(a.ordinal.cmp(&b.ordinal)))
     })?;
     for pair in source_entries.windows(2) {
-        budget.charge(
-            NativeJoinChargeKind::Work,
-            1,
-            SourceUseLocus::SourceMap(pair[1].original),
-        )?;
+        budget.visit(1, SourceUseLocus::SourceMap(pair[1].original))?;
         let a = &source_map[pair[0].original];
         let b = &source_map[pair[1].original];
         if pair[0].key == pair[1].key && a.role == b.role && a.ordinal == b.ordinal {
@@ -167,7 +152,7 @@ pub(super) fn checked_use_locations(
     }
     while let Some(root) = next_root {
         let locus = root.locus();
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let class = order
             .class(root.declaration, budget, locus)
             .map_err(super::source_use_refusal)?;
@@ -189,11 +174,11 @@ pub(super) fn checked_use_locations(
             .map_err(super::source_use_refusal)?
         {
             let locus = selected.locus;
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let selected_region = regions(selected.location)
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-            budget.text_copy(selected_region.source().authority(), locus)?;
-            budget.text_copy(selected_region.source().identity(), locus)?;
+            admit_text(budget, selected_region.source().authority())?;
+            admit_text(budget, selected_region.source().identity())?;
             let region = CheckedSourceRegion {
                 source: source_artifact(selected_region.source()),
                 start: selected_region.start(),
@@ -218,11 +203,7 @@ pub(super) fn checked_use_locations(
             while low < high {
                 let middle = low + (high - low) / 2;
                 let indexed = &source_entries[middle];
-                budget.charge(
-                    NativeJoinChargeKind::Work,
-                    1,
-                    SourceUseLocus::SourceMap(indexed.original),
-                )?;
+                budget.visit(1, SourceUseLocus::SourceMap(indexed.original))?;
                 let entry = &source_map[indexed.original];
                 match indexed
                     .key
@@ -252,7 +233,7 @@ pub(super) fn checked_use_locations(
                 filament_contract_model::CheckedUseLocationSlot::TemporalInterval { .. }
             );
             if interval_row {
-                budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+                budget.visit(1, locus)?;
                 member = source_map[source_entry.original]
                     .temporal_intervals
                     .iter()
@@ -264,7 +245,7 @@ pub(super) fn checked_use_locations(
                 .iter()
                 .filter(|_| !interval_row)
             {
-                budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+                budget.visit(1, locus)?;
                 let authority = source_use_text_order(
                     &candidate.source.authority,
                     &region.source.authority,
@@ -294,8 +275,6 @@ pub(super) fn checked_use_locations(
             previous = current;
             let term_ordinal =
                 ordinals.next(source_entry.key, occurrence.ordinal, budget, locus)?;
-            budget.node_copy(declaration, locus)?;
-            budget.node_copy(application, locus)?;
             reserve_slot(&mut rows, budget, locus)?;
             reserve_slot(&mut structural_roots, budget, locus)?;
             let row = CheckedUseSemanticLocation {
@@ -344,7 +323,7 @@ fn excludes_region(
     let mut low = 0;
     let mut high = excluded.len();
     while low < high {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let middle = low + (high - low) / 2;
         let candidate = &excluded[middle];
         let order = candidate
@@ -360,7 +339,7 @@ fn excludes_region(
     let Some(candidate) = low.checked_sub(1).and_then(|index| excluded.get(index)) else {
         return Ok(false);
     };
-    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    budget.visit(1, locus)?;
     Ok(candidate.source == region.source
         && candidate.start <= region.start
         && region.end <= candidate.end)
@@ -381,9 +360,9 @@ fn insert_canonical(
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<Option<Publication>, EmitRefusal> {
-    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    budget.visit(1, locus)?;
     while index.len() <= key {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         reserve_slot(index, budget, locus)?;
         index.push(None);
     }
@@ -397,13 +376,13 @@ fn insert_omitted(
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<(), EmitRefusal> {
-    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    budget.visit(1, locus)?;
     // A final written identity or its original timed alias is authoritative.
     if index.get(key).copied().flatten().is_some() {
         return Ok(());
     }
     while index.len() <= key {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         reserve_slot(index, budget, locus)?;
         index.push(None);
     }
@@ -418,7 +397,7 @@ fn published_position(
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<Option<usize>, EmitRefusal> {
-    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    budget.visit(1, locus)?;
     match index.get(key).copied().flatten() {
         Some(Publication::Written(position)) => Ok(Some(position)),
         Some(Publication::ExplicitlyOmitted) => Ok(None),
@@ -470,10 +449,7 @@ pub(crate) fn reserve_slot<T>(
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<(), EmitRefusal> {
-    if values.capacity() == 0 {
-        budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
-    }
-    budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
+    budget.visit(1, locus)?;
     if values.len() == values.capacity() {
         let required = values.len().checked_add(1).ok_or_else(|| {
             super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::SizeOverflow(locus))
@@ -485,11 +461,20 @@ pub(crate) fn reserve_slot<T>(
             .max(required)
             .max(4);
         if !values.is_empty() {
-            budget.charge(NativeJoinChargeKind::Work, values.len() as u128, locus)?;
+            budget.visit(values.len() as u128, locus)?;
         }
         reserve_to(values, capacity, locus)?;
     }
     Ok(())
+}
+
+/// Admit an owned copy of `text` under the caller's text-byte bound.
+#[implements("FR-531-AC-68")]
+pub(crate) fn admit_text(budget: &impl UseProducerBudget, text: &str) -> Result<(), EmitRefusal> {
+    budget
+        .bounds()
+        .check(LimitKind::TextInputBytes, length_amount(text.len()))
+        .map_err(EmitRefusal::from)
 }
 
 /// Heap ordering charges comparisons before inspection and owns no scratch.
@@ -562,7 +547,7 @@ impl GroupCounts {
         budget: &mut impl UseProducerBudget,
         locus: SourceUseLocus,
     ) -> Result<usize, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
         occurrence.hash(&mut hasher);
@@ -577,7 +562,7 @@ impl GroupCounts {
             super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::SizeOverflow(locus))
         })?;
         for _ in 0..slots.len() {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             match slots[at] {
                 None => return Ok(at),
                 Some((held, ordinal, _)) if held == key && ordinal == occurrence => return Ok(at),
@@ -602,13 +587,12 @@ impl GroupCounts {
                 ))
             })?
         };
-        budget.charge(NativeJoinChargeKind::Storage, 1 + capacity as u128, locus)?;
-        budget.charge(NativeJoinChargeKind::Work, capacity as u128, locus)?;
+        budget.visit(capacity as u128, locus)?;
         let mut replacement = Vec::new();
         reserve_to(&mut replacement, capacity, locus)?;
         replacement.resize(capacity, None);
         for entry in &self.slots {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             if let Some((key, occurrence, _)) = entry {
                 let at = Self::position(&replacement, *key, *occurrence, budget, locus)?;
                 replacement[at] = *entry;
@@ -635,7 +619,6 @@ impl GroupCounts {
                 self.grow(budget, locus)?;
                 at = Self::position(&self.slots, key, occurrence, budget, locus)?;
             }
-            budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
             self.slots[at] = Some((key, occurrence, 0));
             self.used += 1;
         }
@@ -666,7 +649,7 @@ fn sort_rows(
         right: usize,
         budget: &mut impl UseProducerBudget,
     ) -> Result<bool, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, roots[left].1)?;
+        budget.visit(1, roots[left].1)?;
         Ok(roots[left]
             .0
             .cmp(&roots[right].0)
@@ -696,7 +679,7 @@ fn sort_rows(
             if !greater(rows, roots, child, parent, budget)? {
                 return Ok(());
             }
-            budget.charge(NativeJoinChargeKind::Work, 1, roots[parent].1)?;
+            budget.visit(1, roots[parent].1)?;
             rows.swap(parent, child);
             roots.swap(parent, child);
             parent = child;
@@ -707,7 +690,7 @@ fn sort_rows(
         sift(rows, roots, parent, length, budget)?;
     }
     for end in (1..length).rev() {
-        budget.charge(NativeJoinChargeKind::Work, 1, roots[0].1)?;
+        budget.visit(1, roots[0].1)?;
         rows.swap(0, end);
         roots.swap(0, end);
         sift(rows, roots, 0, end, budget)?;
@@ -734,7 +717,7 @@ mod tests {
             ("pkg", "other"),
         ]
         .map(|(package, alias)| {
-            NodeKey::new(package, vec![PathSegment::Text(alias.into())], 0).unwrap()
+            crate::emit::tests::node_key(package, vec![PathSegment::Text(alias.into())], 0)
         });
         let mut order = SourceUseKeyOrder::new();
         let classes = keys
@@ -782,3 +765,6 @@ mod tests {
         );
     }
 }
+
+
+

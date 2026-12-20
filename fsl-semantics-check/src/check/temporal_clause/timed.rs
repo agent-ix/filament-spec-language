@@ -30,8 +30,8 @@
 
 use crate::model::carried::ClockFact;
 use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
-use filament_exact::{Integer, Rational, ValueType};
-use filament_semantic_value::bound::TimedInterval;
+use filament_exact::{Integer, Rational, Stop, ValueType};
+use filament_semantic_value::bound::{TimedInterval, TimedIntervalError};
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
@@ -41,6 +41,7 @@ use fsl_foundation::{Setting, Span};
 use ix_trace_rs::implements;
 
 use super::{located, TemporalDeclarations};
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::AdmittedModel;
 use crate::check::probabilistic::{exact_value, ExactFault};
 use crate::check::refusal::{
@@ -56,7 +57,7 @@ const MODEL_STEPS: &str = "model-steps";
 
 /// The checked time source of one timed model (FR-230's `TimedModel`, as
 /// far as a `model-time` binding reads it).
-#[derive(Clone, Eq, Hash, PartialEq)]
+#[derive(Eq, Hash, PartialEq)]
 pub struct ModelTimeSource {
     /// The model: the alias of the `model` declaration that selects its
     /// domain package, or the package identity when no alias names it.
@@ -129,42 +130,142 @@ impl DebugWith for ModelTimeSource {
 }
 
 impl ModelTimeSource {
+    /// A copy of this time source, its tick period copied under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying the period.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            model: self.model.clone(),
+            span: self.span,
+            declared_in: self.declared_in.clone(),
+            model_node: self.model_node.clone(),
+            tick_operation_key: self.tick_operation_key.clone(),
+            tick_operation_span: self.tick_operation_span,
+            tick_operation_anchor: self.tick_operation_anchor.clone(),
+            source: copy_source(&self.source, Exact::new(bounds, storage))?,
+            unit: self.unit.clone(),
+            unit_node: self.unit_node.clone(),
+            time_dimension: self.time_dimension.clone(),
+            nominal_nodes: self.nominal_nodes.clone(),
+        })
+    }
+
     /// The source-free time source evaluation reads: this one without its
     /// spans, declaring unit and nominal nodes.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a tick period under `bounds` and
+    /// `storage`.
     #[implements("FR-400-AC-74")]
-    pub fn checked_ref(&self) -> filament_checked::model::timed::CheckedTimeSourceRef {
-        filament_checked::construct::checked_time_source_ref(
+    pub fn checked_ref(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_checked::model::timed::CheckedTimeSourceRef, Stop> {
+        Ok(filament_checked::construct::checked_time_source_ref(
             self.model.clone(),
             self.model_node.clone(),
-            self.source.clone(),
+            copy_source(&self.source, Exact::new(bounds, storage))?,
             self.tick_operation_key.clone(),
             self.tick_operation_anchor.clone(),
             self.unit.clone(),
             self.unit_node.clone(),
             self.time_dimension.clone(),
-        )
+        ))
     }
 
     /// Whether this is the time source of `model`: the model of its alias
     /// whose state object is its model node. Two units may bind one alias to
     /// two packages (FR-480 "Selections and imports"), so the alias alone
     /// does not name the model.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of keying `model`'s object types under `exact`.
     #[implements("FR-230-AC-73")]
-    pub(crate) fn times(&self, model: &AdmittedModel) -> bool {
-        (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
-            && self.covers_clocks_of(model)
+    pub(crate) fn times(&self, model: &AdmittedModel, exact: Exact<'_>) -> Result<bool, Stop> {
+        Ok(
+            (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
+                && self.covers_clocks_of(model, exact)?,
+        )
     }
 
     /// Multiple aliases of one selected package share its clocks. Membership
     /// uses the authenticated object node, while `times` retains the alias
     /// written on the one timed root.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of keying `model`'s object types under `exact`.
     #[implements("FR-230-AC-73", "FR-230-AC-76")]
-    pub(crate) fn covers_clocks_of(&self, model: &AdmittedModel) -> bool {
-        model
-            .object_type_model_node_keys()
-            .contains(&self.model_node)
+    pub(crate) fn covers_clocks_of(
+        &self,
+        model: &AdmittedModel,
+        exact: Exact<'_>,
+    ) -> Result<bool, Stop> {
+        Ok(model
+            .object_type_model_node_keys(exact)?
+            .contains(&self.model_node))
     }
+}
+
+/// The first of `sources` that times `model` ([`ModelTimeSource::times`]).
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of keying `model`'s object types under `exact`.
+pub(crate) fn time_source_of<'s>(
+    sources: impl IntoIterator<Item = &'s ModelTimeSource>,
+    model: &AdmittedModel,
+    exact: Exact<'_>,
+) -> Result<Option<&'s ModelTimeSource>, Stop> {
+    for source in sources {
+        if source.times(model, exact)? {
+            return Ok(Some(source));
+        }
+    }
+    Ok(None)
+}
+
+/// The first of `models` that `source` times ([`ModelTimeSource::times`]).
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of keying a model's object types under `exact`.
+pub(crate) fn timed_model_of<'m>(
+    source: &ModelTimeSource,
+    models: impl IntoIterator<Item = &'m AdmittedModel>,
+    exact: Exact<'_>,
+) -> Result<Option<&'m AdmittedModel>, Stop> {
+    for model in models {
+        if source.times(model, exact)? {
+            return Ok(Some(model));
+        }
+    }
+    Ok(None)
+}
+
+/// A copy of `source`, its tick period copied under `exact`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of copying the period.
+pub(crate) fn copy_source(source: &TimeSourceKind, exact: Exact<'_>) -> Result<TimeSourceKind, Stop> {
+    Ok(match source {
+        TimeSourceKind::Dense => TimeSourceKind::Dense,
+        TimeSourceKind::Tick { operation, period } => TimeSourceKind::Tick {
+            operation: operation.clone(),
+            period: exact.copy_rational(period)?,
+        },
+    })
 }
 
 impl std::fmt::Debug for ModelTimeSource {
@@ -205,7 +306,7 @@ pub struct TimeNominalNode {
     pub dependencies: Vec<filament_exact::NodeKey>,
     /// The terms, target and exact conversion of a dimension or unit node,
     /// for source-owned and model-selected nodes alike.
-    pub nominal: Option<crate::value::nominal_payload::NominalPayload>,
+    pub nominal: Option<filament_exact::StorageBox<crate::value::nominal_payload::NominalPayload>>,
 }
 
 impl DebugWith for TimeNominalNode {
@@ -271,7 +372,7 @@ impl TimeNominalNode {
     /// The facts the node carries beyond its key: a dimension's terms, or a
     /// unit's dimension, target and exact `factor`/`offset`.
     pub fn nominal_payload(&self) -> Option<&crate::value::nominal_payload::NominalPayload> {
-        self.nominal.as_ref()
+        self.nominal.as_deref()
     }
 
     /// The declaration's qualified name segments (FR-322): `Some` for a
@@ -305,45 +406,59 @@ pub(crate) struct TimedReader<'a> {
     /// clock role over a record trace subject, FR-933 "Bounds"); under
     /// `model-time` such a bound refuses `ill_typed`/`type-mismatch`.
     pub(crate) unit_free: bool,
+    /// The bounds and storage each bound is read and converted under.
+    pub(crate) exact: Exact<'a>,
 }
 
 /// The model a clause over the object type `object` binds, and its time
 /// source when the model is timed.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of matching the model's time source under `exact`.
 fn model_of<'a>(
     declarations: &'a TemporalDeclarations<'_>,
     object: filament_exact::EffectiveId,
-) -> Option<(String, Option<&'a ModelTimeSource>)> {
-    let model = declarations
+    exact: Exact<'_>,
+) -> Result<Option<(String, Option<&'a ModelTimeSource>)>, Stop> {
+    let Some(model) = declarations
         .models
         .iter()
-        .find(|model| model.declaration_key(object.clone()).is_some())?;
+        .find(|model| model.declaration_key(object.clone()).is_some())
+    else {
+        return Ok(None);
+    };
     let name = model
         .alias()
         .map_or_else(|| model.selection().identity.clone(), str::to_owned);
-    let source = declarations
-        .timed
-        .time_sources
-        .iter()
-        .find(|source| source.times(model));
-    Some((name, source))
+    let source = time_source_of(declarations.timed.time_sources, model, exact)?;
+    Ok(Some((name, source)))
 }
 
 /// Whether a clause whose `over` parameter has type `over` is over a timed
 /// model, one with a `time` member of either source, `dense` or `tick`
 /// (FR-243): its item is EN-6's, under any profile.
-pub(crate) fn over_timed(over: &ValueType, declarations: &TemporalDeclarations<'_>) -> bool {
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of matching the model's time source under `exact`.
+pub(crate) fn over_timed(
+    over: &ValueType,
+    declarations: &TemporalDeclarations<'_>,
+    exact: Exact<'_>,
+) -> Result<bool, Stop> {
     let ValueType::Reference(object) = over else {
-        return false;
+        return Ok(false);
     };
-    model_of(declarations, object.clone())
+    Ok(model_of(declarations, object.clone(), exact)?
         .and_then(|(_, source)| source)
-        .is_some()
+        .is_some())
 }
 
 /// How a clause under the timed profile binds its clock (FR-233, FR-642):
 /// `model-time` over a timed model, or a clock role over a record trace
 /// subject bound by the role's `timed` configuration.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub(crate) enum TimedBinding {
     /// `model-time` over a timed model.
     Model(ModelTimeBinding),
@@ -374,18 +489,21 @@ pub(crate) fn binding(
     declarations: &TemporalDeclarations<'_>,
     name: &str,
     clause: Span,
+    exact: Exact<'_>,
 ) -> Result<TimedBinding, TemporalCause> {
     let ValueType::Reference(object) = over else {
-        return role_binding(clock, over, declarations, name, clause);
+        return role_binding(clock, over, declarations, name, clause, exact);
     };
-    let Some((model, source)) = model_of(declarations, object.clone()) else {
+    let Some((model, source)) =
+        model_of(declarations, object.clone(), exact).map_err(TemporalCause::Stopped)?
+    else {
         return Err(TemporalCause::TimedTraceSubject { span: clause });
     };
     match (clock.text.as_str(), source) {
         (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(
             filament_checked::construct::model_time_binding(
                 model,
-                source.source.clone(),
+                copy_source(&source.source, exact).map_err(TemporalCause::Stopped)?,
                 source.unit.clone(),
             ),
         )),
@@ -413,6 +531,7 @@ fn role_binding(
     declarations: &TemporalDeclarations<'_>,
     name: &str,
     clause: Span,
+    exact: Exact<'_>,
 ) -> Result<TimedBinding, TemporalCause> {
     if !matches!(over, ValueType::Composite(_)) {
         return Err(TemporalCause::TimedTraceSubject { span: clause });
@@ -455,8 +574,9 @@ fn role_binding(
             }));
         }
     };
-    match declarations.timed.units.target(&unit) {
+    match declarations.timed.units.target(&unit, exact) {
         Ok(Some(_)) => Ok(TimedBinding::Role { unit }),
+        Err(TimeUnitCause::Stopped(stop)) => Err(TemporalCause::Stopped(stop)),
         Ok(None) => Err(fault(ClockSelectionFault::ClockUnitDimension { unit })),
         Err(TimeUnitCause::UnknownUnit { .. } | TimeUnitCause::NoTimeDimension { .. }) => {
             Err(fault(ClockSelectionFault::UnknownClockUnit { unit }))
@@ -481,25 +601,32 @@ impl TimedReader<'_> {
     /// One bound converted exactly to the binding's unit.
     fn bound(&self, quantity: &QuantityForm) -> Result<Rational, IntervalFailure> {
         let ceiling = self.rational_bits;
-        let magnitude = exact_value(&quantity.magnitude, ceiling).map_err(|fault| match fault {
-            ExactFault::ZeroDenominator => IntervalFailure::Cause(TemporalCause::ZeroDenominator {
-                span: quantity.magnitude.span,
-            }),
-            ExactFault::AboveCeiling { bits } => {
-                let limit = LimitExceeded::new(Setting::S3RationalBits, ceiling, u128::from(bits));
-                IntervalFailure::Stop(match self.declarations {
-                    Some(declarations) => located(limit, declarations, quantity.magnitude.span),
-                    None => StageFailure::Limit(limit),
-                })
+        let magnitude = exact_value(&quantity.magnitude, ceiling, self.exact).map_err(|fault| {
+            match fault {
+                ExactFault::ZeroDenominator => {
+                    IntervalFailure::Cause(TemporalCause::ZeroDenominator {
+                        span: quantity.magnitude.span,
+                    })
+                }
+                ExactFault::AboveCeiling { bits } => {
+                    let limit =
+                        LimitExceeded::new(Setting::S3RationalBits, ceiling, u128::from(bits));
+                    IntervalFailure::Stop(match self.declarations {
+                        Some(declarations) => located(limit, declarations, quantity.magnitude.span),
+                        None => StageFailure::Limit(limit),
+                    })
+                }
+                ExactFault::Stopped(stop) => IntervalFailure::stopped(stop),
             }
         })?;
         self.units
-            .convert(&magnitude, &quantity.unit.name, &self.target)
-            .map_err(|cause| {
-                IntervalFailure::Cause(TemporalCause::TimeQuantity {
+            .convert(&magnitude, &quantity.unit.name, &self.target, self.exact)
+            .map_err(|cause| match cause {
+                TimeUnitCause::Stopped(stop) => IntervalFailure::stopped(stop),
+                cause => IntervalFailure::Cause(TemporalCause::TimeQuantity {
                     cause: Box::new(cause),
                     span: quantity.unit.span,
-                })
+                }),
             })
     }
 
@@ -507,23 +634,28 @@ impl TimedReader<'_> {
     /// the binding unit: each bound the magnitude it writes (FR-933
     /// "Bounds"), read when [`Self::unit_free`] holds.
     pub(crate) fn unit_free_interval(
+        &self,
         written: &fsl_forms::IntervalForm,
-    ) -> Result<TimedInterval, TemporalCause> {
-        let magnitude = |value: u64| Rational::from_integer(Integer::from(value));
-        let fsl_forms::IntervalUpper::Finite(upper) = written.upper else {
-            return TimedInterval::unbounded(magnitude(written.lower), true).map_err(|reason| {
-                TemporalCause::InvalidTimedInterval {
-                    reason,
-                    span: written.span,
-                }
-            });
+    ) -> Result<TimedInterval, IntervalFailure> {
+        let magnitude = |value: u64| {
+            self.exact
+                .of_integer(&Integer::from(value))
+                .map_err(IntervalFailure::stopped)
         };
-        TimedInterval::new(magnitude(written.lower), true, magnitude(upper), true).map_err(
-            |reason| TemporalCause::InvalidTimedInterval {
-                reason,
-                span: written.span,
-            },
+        let invalid = |error| IntervalFailure::invalid(error, written.span);
+        let lower = magnitude(written.lower)?;
+        let fsl_forms::IntervalUpper::Finite(upper) = written.upper else {
+            return TimedInterval::unbounded(lower, true, self.exact.bounds()).map_err(invalid);
+        };
+        TimedInterval::new(
+            lower,
+            true,
+            magnitude(upper)?,
+            true,
+            self.exact.bounds(),
+            self.exact.storage(),
         )
+        .map_err(invalid)
     }
 
     /// The validated interval `written` denotes in the binding's unit.
@@ -531,25 +663,41 @@ impl TimedReader<'_> {
         &self,
         written: &TimedIntervalForm,
     ) -> Result<TimedInterval, IntervalFailure> {
+        let invalid = |error| IntervalFailure::invalid(error, written.span);
         let lower = self.bound(&written.lower)?;
         let TimedUpper::Finite(upper) = &written.upper else {
             // `[q, *]` (FR-943): a least distance and no upper bound.
-            return TimedInterval::unbounded(lower, written.lower_closed).map_err(|reason| {
-                IntervalFailure::Cause(TemporalCause::InvalidTimedInterval {
-                    reason,
-                    span: written.span,
-                })
-            });
+            return TimedInterval::unbounded(lower, written.lower_closed, self.exact.bounds())
+                .map_err(invalid);
         };
         let upper = self.bound(upper)?;
-        TimedInterval::new(lower, written.lower_closed, upper, written.upper_closed).map_err(
-            |reason| {
-                IntervalFailure::Cause(TemporalCause::InvalidTimedInterval {
-                    reason,
-                    span: written.span,
-                })
-            },
+        TimedInterval::new(
+            lower,
+            written.lower_closed,
+            upper,
+            written.upper_closed,
+            self.exact.bounds(),
+            self.exact.storage(),
         )
+        .map_err(invalid)
+    }
+}
+
+impl IntervalFailure {
+    /// The failure of a stop: it ends the clause's check.
+    fn stopped(stop: Stop) -> Self {
+        Self::Stop(super::refuse(TemporalCause::Stopped(stop)))
+    }
+
+    /// The failure of building the interval at `span`: an invalid interval
+    /// joins the refusals, a stop ends the check.
+    fn invalid(error: TimedIntervalError, span: Span) -> Self {
+        match error {
+            TimedIntervalError::Invalid(reason) => {
+                Self::Cause(TemporalCause::InvalidTimedInterval { reason, span })
+            }
+            TimedIntervalError::Stopped(stop) => Self::stopped(stop),
+        }
     }
 }
 

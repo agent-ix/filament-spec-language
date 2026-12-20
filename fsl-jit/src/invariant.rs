@@ -6,8 +6,6 @@
 pub(crate) enum JitInvariant {
     /// `jit-value-handle-overflow`.
     ValueHandleOverflow,
-    /// `jit-frame-depth-does-not-underflow`.
-    FrameDepthUnderflow,
     /// `jit-live-occurrences-do-not-underflow`.
     LiveOccurrencesUnderflow,
     /// `jit-call-frame-index`.
@@ -20,7 +18,6 @@ impl JitInvariant {
     pub(crate) const fn invariant(self) -> &'static str {
         match self {
             Self::ValueHandleOverflow => "jit-value-handle-overflow",
-            Self::FrameDepthUnderflow => "jit-frame-depth-does-not-underflow",
             Self::LiveOccurrencesUnderflow => "jit-live-occurrences-do-not-underflow",
             Self::CallFrameIndex => "jit-call-frame-index",
         }

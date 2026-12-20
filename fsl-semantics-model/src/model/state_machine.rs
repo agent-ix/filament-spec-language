@@ -8,7 +8,9 @@
 use crate::model::domain_package::{
     DomainPackageRecord, StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord,
 };
-use crate::model::intake::{member_identity_name, read_record_value_type, NodeCtx, OperationNames};
+use crate::model::intake::{
+    member_identity_name, read_record_value_type, NodeCtx, OperationNames, ReadFailure,
+};
 use crate::model::normalize::ModelRefusal;
 use filament_checked::key::DeclarationKey;
 use serde_json::Value;
@@ -152,7 +154,7 @@ fn key_for(package: &str, node: &str) -> DeclarationKey {
     key(package, node)
 }
 
-pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ModelRefusal> {
+pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ReadFailure> {
     let ctx = NodeCtx::new(context.type_value, context.at);
     let supertypes = ctx.identity_keys(context.package, "supertypes")?;
     let states = read_states(
@@ -183,6 +185,8 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Mo
         context.records,
         OperationNames::Validated,
         context.pending,
+        context.bounds,
+        context.storage,
     )?;
     let type_key = key(context.package, context.node);
     let Some(record) = context.records.iter_mut().find(

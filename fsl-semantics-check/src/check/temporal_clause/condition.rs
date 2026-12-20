@@ -23,6 +23,8 @@ use fsl_forms::{ActivationForm, ClauseKind, TemporalNodeForm};
 
 use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};
+use crate::check::exact_ops::Exact;
+use crate::check::stage_exec::stop_refusal;
 use crate::check::facts::Definedness;
 use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
 use crate::check::observations_of;
@@ -198,17 +200,21 @@ fn check_conditions_into(
     // FR-337: the activation precedes the body, so its guard is typed first
     // and a defect in both refuses at the guard. The guard reads the `over`
     // parameter at slot 0 and the trigger binder at slot 1.
-    let trigger = checked
-        .trigger()
-        .map(|(name, value_type)| (name.to_owned(), value_type.clone()));
-    let guard = match (&form.activation, &trigger) {
+    let over_at = temporal_location(clause, TemporalSite::Over);
+    let trigger_at = temporal_location(clause, TemporalSite::Trigger);
+    let (over_name, over_type) = checked.over();
+    let trigger = checked.trigger();
+    let guard = match (&form.activation, trigger) {
         (
             ActivationForm::Each {
                 when: Some(when), ..
             },
-            Some(trigger),
+            Some((trigger_name, trigger_type)),
         ) => {
-            let bound = [checked.over().clone(), trigger.clone()];
+            let bound = [
+                copy_binder(over_name, over_type, &over_at, cx)?,
+                copy_binder(trigger_name, trigger_type, &trigger_at, cx)?,
+            ];
             Some((when, bound, temporal_location(clause, TemporalSite::Guard)))
         }
         _ => None,
@@ -228,8 +234,10 @@ fn check_conditions_into(
         )?);
     }
     // Then the captures in source order, each over the binders before it.
-    let mut visible = vec![checked.over().clone()];
-    visible.extend(trigger.clone());
+    let mut visible = vec![copy_binder(over_name, over_type, &over_at, cx)?];
+    if let Some((trigger_name, trigger_type)) = trigger {
+        visible.push(copy_binder(trigger_name, trigger_type, &trigger_at, cx)?);
+    }
     for (index, ((name, declared), written)) in checked.captures().iter().zip(&form.captures).enumerate() {
         let location = temporal_location(clause, TemporalSite::CaptureValue(index));
         let typed = type_condition(
@@ -245,15 +253,14 @@ fn check_conditions_into(
             refused,
         )?;
         conditions.captures.push(typed);
-        visible.push((name.to_owned(), declared.clone()));
+        visible.push(copy_binder(name, declared, &location, cx)?);
     }
     // A `holds` condition reads `over` and the captures: the trigger binder
     // keeps its slot under a name no source writes.
-    let mut bound = vec![checked.over().clone()];
-    if let Some((_, value_type)) = &trigger {
-        bound.push((HIDDEN_TRIGGER.to_owned(), value_type.clone()));
+    let mut bound = visible;
+    if let (Some(_), Some((name, _))) = (trigger, bound.get_mut(1)) {
+        HIDDEN_TRIGGER.clone_into(name);
     }
-    bound.extend(visible.into_iter().skip(1 + usize::from(trigger.is_some())));
     for (id, node) in form.formula.iter() {
         match node {
             TemporalNodeForm::Holds { condition, .. } => {
@@ -276,7 +283,11 @@ fn check_conditions_into(
                 let at =
                     |part| temporal_location(clause, TemporalSite::Aggregate(id.index(), part));
                 let mut typed =
-                    |goal, expression, part, refused: &mut Vec<SemanticCheckRefusal>| {
+                    |goal,
+                     expression,
+                     part,
+                     refused: &mut Vec<SemanticCheckRefusal>,
+                     cx: &mut CheckContext<'_, Scope>| {
                         type_condition(
                             goal,
                             expression,
@@ -294,7 +305,7 @@ fn check_conditions_into(
                     .term
                     .value
                     .as_ref()
-                    .map(|value| typed(Goal::Any, value, AggregatePart::Value, refused))
+                    .map(|value| typed(Goal::Any, value, AggregatePart::Value, refused, cx))
                     .transpose()?;
                 // FSpec FR-370 "Window aggregate atom": a value is of
                 // family `integer`, `rational` or `quantity`. A carried
@@ -311,19 +322,19 @@ fn check_conditions_into(
                             filament_exact::IllTypedCause::TypeMismatch,
                         )),
                     });
-                let aggregate_value_type =
-                    value
-                        .as_ref()
-                        .map(|value| match value.body.root().value_type() {
-                            ValueType::CarriedQuantity(carried) => {
-                                ValueType::Quantity(carried.unit().clone())
-                            }
-                            other => other.clone(),
-                        });
+                let carried_unit = value.as_ref().and_then(|value| {
+                    match value.body.root().value_type() {
+                        ValueType::CarriedQuantity(carried) => {
+                            Some(ValueType::Quantity(carried.unit().clone()))
+                        }
+                        _ => None,
+                    }
+                });
+                let aggregate_value_type: Option<&ValueType> = carried_unit
+                    .as_ref()
+                    .or_else(|| value.as_ref().map(|value| value.body.root().value_type()));
                 if let Some(refusal) = value_refusal {
-                    if aggregate_value_type
-                        .as_ref()
-                        .is_none_or(|value_type| family(value_type).is_none())
+                    if aggregate_value_type.is_none_or(|value_type| family(value_type).is_none())
                     {
                         return Err(refusal);
                     }
@@ -333,7 +344,7 @@ fn check_conditions_into(
                     .term
                     .filter
                     .as_ref()
-                    .map(|filter| typed(Goal::Boolean, filter, AggregatePart::Filter, refused))
+                    .map(|filter| typed(Goal::Boolean, filter, AggregatePart::Filter, refused, cx))
                     .transpose()?;
                 let predicate = match &atom.term.kind {
                     fsl_forms::AggregateKindForm::Fraction(predicate) => Some(typed(
@@ -341,6 +352,7 @@ fn check_conditions_into(
                         predicate,
                         AggregatePart::Predicate,
                         refused,
+                        cx,
                     )?),
                     fsl_forms::AggregateKindForm::Count
                     | fsl_forms::AggregateKindForm::Sum
@@ -355,18 +367,21 @@ fn check_conditions_into(
                     &atom.threshold,
                     input.checking_limits.rational_bits(),
                     &at(AggregatePart::Threshold),
+                    Exact::new(cx.exec.bounds(), cx.exec.storage()),
                 )? {
                     Some((form, point)) => typed(
                         Goal::Declared(&point),
                         &form,
                         AggregatePart::Threshold,
                         refused,
+                        cx,
                     )?,
                     None => typed(
-                        Goal::Threshold(aggregate_value_type.as_ref()),
+                        Goal::Threshold(aggregate_value_type),
                         &atom.threshold,
                         AggregatePart::Threshold,
                         refused,
+                        cx,
                     )?,
                 };
                 // FSpec FR-370: the threshold is of the aggregate's result
@@ -383,7 +398,7 @@ fn check_conditions_into(
                     | fsl_forms::AggregateKindForm::Min
                     | fsl_forms::AggregateKindForm::Max
                     | fsl_forms::AggregateKindForm::Quantile(_) => {
-                        aggregate_value_type.as_ref().and_then(family)
+                        aggregate_value_type.and_then(family)
                     }
                 };
                 // FR-194-AC-7, FSpec FR-370 step 5: a quantity threshold the
@@ -447,9 +462,10 @@ pub(crate) fn guard_refusal(
     else {
         return Vec::new();
     };
+    let exact = Exact::new(cx.exec.bounds(), cx.exec.storage());
     let resolve = |type_form| {
         crate::check::type_form::resolve_form(
-            &input.scope.for_declaration(&form.name.name),
+            &input.scope.for_declaration(&form.name.name, exact),
             type_form,
         )
         .ok()
@@ -536,6 +552,7 @@ fn exact_fraction(
     threshold: &fsl_forms::ExpressionForm,
     ceiling: u64,
     location: &Location,
+    exact: Exact<'_>,
 ) -> Result<Option<(fsl_forms::ExpressionForm, ValueType)>, SemanticCheckRefusal> {
     use fsl_forms::{BinaryOperator, ExprNode};
     let expression = &threshold.expression;
@@ -565,24 +582,51 @@ fn exact_fraction(
         second: denominator,
         span: fsl_foundation::Span { start: 0, end: 0 },
     };
-    let value = crate::check::probabilistic::quantity_magnitude(&written, ceiling, location)?;
+    let value =
+        crate::check::probabilistic::quantity_magnitude(&written, ceiling, location, exact)?;
+    let stopped = |stop: filament_exact::Stop| stop_refusal(location, &stop);
     let point = |value: &filament_exact::Integer| {
-        filament_exact::IntegerInterval::new(value.clone(), value.clone())
+        exact.interval(exact.copy(value)?, exact.copy(value)?)
     };
-    let (Some(numerators), Some(denominators)) = (
-        point(value.numerator()).ok(),
-        point(value.denominator()).ok(),
+    let numerators = point(value.numerator()).map_err(stopped)?;
+    let denominators = point(value.denominator()).map_err(stopped)?;
+    let domain = filament_exact::RationalDomain::construct(
+        numerators,
+        denominators,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(stopped)?;
+    let literal = |value: &filament_exact::Integer| {
+        exact
+            .text(value)
+            .map(|text| fsl_forms::IntegerLiteral::parse(&text))
+    };
+    let (Some(numerator), Some(denominator)) = (
+        literal(value.numerator()).map_err(stopped)?,
+        literal(value.denominator()).map_err(stopped)?,
     ) else {
         return Ok(None);
     };
-    let Ok(domain) = filament_exact::RationalDomain::new(numerators, denominators) else {
-        return Ok(None);
-    };
-    let leaf = ExprNode::Rational(value.numerator().clone(), value.denominator().clone());
+    let leaf = ExprNode::Rational(numerator, denominator);
     let Some(form) = threshold.cut(root.id(), &BTreeMap::from([(root.id(), leaf)])) else {
         return Ok(None);
     };
     Ok(Some((form, ValueType::Rational(domain))))
+}
+
+/// The binder `name: value_type`, its type copied under the stage's bounds
+/// and storage, or the refusal of the copy's stop at `location`.
+fn copy_binder(
+    name: &str,
+    value_type: &ValueType,
+    location: &Location,
+    cx: &CheckContext<'_, Scope>,
+) -> Result<(String, ValueType), SemanticCheckRefusal> {
+    let copied = value_type
+        .checked_copy(cx.exec.bounds(), cx.exec.storage())
+        .map_err(|stop| stop_refusal(location, &stop))?;
+    Ok((name.to_owned(), copied))
 }
 
 /// Whether `node` is an integer literal.
@@ -670,6 +714,7 @@ fn type_condition(
             bound.len(),
             input.dispatch_tables,
             &input.scope.dispatch_operations,
+            Exact::new(cx.exec.bounds(), cx.exec.storage()),
         )
         .with_observations(&observations)
         .check(body.root())?;

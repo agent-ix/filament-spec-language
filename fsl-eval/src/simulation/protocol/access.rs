@@ -20,6 +20,7 @@
 //! reads outside its own writes (FR-155 "Derivation"), so a write whose
 //! postcondition only fixes the new value is a store.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::{CheckedProtocol, ControlStep};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +40,6 @@ use super::ProtocolRefusal;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc, EncOwnership};
-use crate::simulation::model::FootprintError;
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem, OperationRef};
 
 /// What one instantiated attempt is (ADR-025 MA-2, MA-4).
@@ -670,18 +670,18 @@ pub(crate) fn classify(
     protocol: &CheckedProtocol,
     program: &Program<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
+    over: Over<'_>,
     mode: ClassificationMode,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     classify_with(
         model,
         ClassificationSource::Checked(protocol),
         program,
         governing,
-        initial,
         over,
         mode,
+        ctx,
     )
 }
 
@@ -692,9 +692,9 @@ pub(crate) fn classify_package(
     program: &Program<'_>,
     package: &super::PackageProtocolProgram<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
+    over: Over<'_>,
     mode: ClassificationMode,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     classify_with(
         model,
@@ -704,10 +704,18 @@ pub(crate) fn classify_package(
         },
         program,
         governing,
-        initial,
         over,
         mode,
+        ctx,
     )
+}
+
+/// The `over` value one classification runs for, and the initial state whose
+/// identities it lists; no initial state classifies nothing.
+#[derive(Clone, Copy)]
+pub(crate) struct Over<'a> {
+    pub(crate) initial: Option<&'a ModelSimState>,
+    pub(crate) value: &'a Value,
 }
 
 /// The selected route's source of binders and attempt orderings.
@@ -725,10 +733,14 @@ fn classify_with(
     source: ClassificationSource<'_>,
     program: &Program<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
+    over: Over<'_>,
     mode: ClassificationMode,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
+    let Over {
+        initial,
+        value: over,
+    } = over;
     let (protocol, package_constraints) = match source {
         ClassificationSource::Checked(protocol) => (Some(protocol), None),
         ClassificationSource::Package { over, controls } => (None, Some((over, controls))),
@@ -765,11 +777,16 @@ fn classify_with(
     // it. A `finish` and a node outside every weak `parallel` are not.
     let mut node_reads: BTreeMap<ProtocolNodeId, BTreeSet<Location>> = BTreeMap::new();
     let mut reader_chains: BTreeMap<ProtocolNodeId, Chain> = BTreeMap::new();
-    let parameters: Vec<(String, ValueType)> = protocol
+    let mut parameters: Vec<(String, ValueType)> = Vec::new();
+    for binder in protocol
         .into_iter()
         .flat_map(|protocol| protocol.slots().scopes().binders().iter())
-        .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
-        .collect();
+    {
+        let value_type = binder
+            .value_type()
+            .checked_copy(ctx.bounds(), ctx.builder())?;
+        parameters.push((binder.name().to_owned(), value_type));
+    }
     let constraints = program
         .events
         .iter()
@@ -789,61 +806,42 @@ fn classify_with(
             _ => None,
         };
         let path = program.text(*node)?;
-        let reads =
-            match (constraint, package_constraints) {
-                (None, None) => continue,
-                (Some(body), None) => model.node_reads(path, &parameters, body, over).map_err(
-                    |error| match error {
-                        FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
-                            node: path.to_owned(),
-                            refusal,
-                        },
-                        FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
-                            ProtocolRefusal::fault("a-node-constraint-has-a-footprint")
-                        }
-                    },
-                )?,
-                (None, Some((over_key, controls))) => {
-                    let slot = controls
-                        .get(node)
-                        .and_then(|control| control.constraint.as_ref())
-                        .ok_or_else(|| {
-                            ProtocolRefusal::fault("a-package-message-has-a-constraint-slot")
-                        })?;
-                    let package_name = model
-                        .input()
-                        .admitted_package()
-                        .ok_or_else(|| {
-                            ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
-                        })?
-                        .name();
-                    model
-                        .package_node_reads(path, slot, over_key, over)
-                        .map_err(|error| match error {
-                            crate::simulation::model::ProtocolNodeReadError::Selection(failure) => {
-                                ProtocolRefusal::PackageNodeFootprint {
-                                    package: package_name.to_owned(),
-                                    node: path.to_owned(),
-                                    failure,
-                                }
-                            }
-                            crate::simulation::model::ProtocolNodeReadError::Footprint(refusal) => {
-                                ProtocolRefusal::NodeFootprint {
-                                    node: path.to_owned(),
-                                    refusal,
-                                }
-                            }
-                        })?
-                }
-                _ => {
-                    return Err(ProtocolRefusal::fault(
-                        "a-constraint-has-its-selected-route-form",
-                    ))
-                }
+        let reads = match (constraint, package_constraints) {
+            (None, None) => continue,
+            (Some(body), None) => model
+                .node_reads(path, &parameters, body, over, ctx)
+                .map_err(|error| {
+                    super::footprint_refusal(error, path, "a-node-constraint-has-a-footprint")
+                })?,
+            (None, Some((over_key, controls))) => {
+                let slot = controls
+                    .get(node)
+                    .and_then(|control| control.constraint.as_ref())
+                    .ok_or_else(|| {
+                        ProtocolRefusal::fault("a-package-message-has-a-constraint-slot")
+                    })?;
+                let package_name = model
+                    .input()
+                    .admitted_package()
+                    .ok_or_else(|| {
+                        ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
+                    })?
+                    .name();
+                model
+                    .package_node_reads(path, slot, over_key, over, ctx)
+                    .map_err(|error| {
+                        super::node_read_refusal(package_name, path.to_owned(), error)
+                    })?
             }
-            .ok_or_else(|| {
-                ProtocolRefusal::fault("a-weak-node-model-read-has-a-reference-over-input")
-            })?;
+            _ => {
+                return Err(ProtocolRefusal::fault(
+                    "a-constraint-has-its-selected-route-form",
+                ))
+            }
+        }
+        .ok_or_else(|| {
+            ProtocolRefusal::fault("a-weak-node-model-read-has-a-reference-over-input")
+        })?;
         node_reads.insert(*node, reads);
         reader_chains.insert(*node, chain);
     }
@@ -861,12 +859,12 @@ fn classify_with(
         };
         let transitions = match mode {
             ClassificationMode::Potential => model
-                .attempt_identities(initial, &operation)
+                .attempt_identities(initial, &operation, ctx)
                 .map_err(classification_stop)?,
             ClassificationMode::Contracted => {
                 let selected = |clause| attempt.contracts.contains(&clause);
                 model
-                    .apply_operation(initial, &operation, &selected, &mut model.budget())
+                    .apply_operation(initial, &operation, &selected, &mut model.budget(), ctx)
                     .map_err(classification_stop)?
                     .successors
                     .into_iter()
@@ -878,15 +876,9 @@ fn classify_with(
         let path = program.text(*node)?;
         for transition in transitions {
             let footprint = model
-                .footprint_selecting(&transition, Some(&attempt.contracts))
-                .map_err(|error| match error {
-                    FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
-                        node: path.to_owned(),
-                        refusal,
-                    },
-                    FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
-                        ProtocolRefusal::fault("an-attempt-transition-has-a-footprint")
-                    }
+                .footprint_selecting(&transition, Some(&attempt.contracts), ctx)
+                .map_err(|error| {
+                    super::footprint_refusal(error, path, "an-attempt-transition-has-a-footprint")
                 })?;
             let model_only = |locations: BTreeSet<Location>| -> BTreeSet<Location> {
                 locations
@@ -967,7 +959,7 @@ fn classify_with(
             cells.entry(touch.location.clone())
         {
             if let Some(cell) = model
-                .cell_of(initial, &touch.location)
+                .cell_of(initial, &touch.location, ctx)
                 .map_err(classification_stop)?
             {
                 slot.insert(cell);
@@ -1059,6 +1051,14 @@ fn classify_with(
     })
 }
 
+/// One reachable protocol state's model state and the applications and
+/// readers enabled at it.
+pub(crate) struct EnabledState<'a> {
+    pub(crate) observed: &'a ModelSimState,
+    pub(crate) applications: Vec<EnabledApplication>,
+    pub(crate) readers: Vec<EnabledReader>,
+}
+
 /// Classify only the applications and readers enabled at one reachable
 /// protocol state. Applications have already passed their selected
 /// preconditions and attempt constraints over their thread observations.
@@ -1067,9 +1067,8 @@ pub(crate) fn classify_enabled_state(
     protocol: &CheckedProtocol,
     program: &Program<'_>,
     weak_ancestors: &BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>,
-    observed: &ModelSimState,
-    applications: Vec<EnabledApplication>,
-    readers: Vec<EnabledReader>,
+    enabled: EnabledState<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     let ordering_of = protocol
         .memory()
@@ -1081,10 +1080,9 @@ pub(crate) fn classify_enabled_state(
         model,
         program,
         weak_ancestors,
-        observed,
-        applications,
-        readers,
+        enabled,
         &ordering_of,
+        ctx,
     )
 }
 
@@ -1093,19 +1091,17 @@ pub(crate) fn classify_enabled_package_state(
     model: &ModelSystem<'_>,
     program: &Program<'_>,
     weak_ancestors: &BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>,
-    observed: &ModelSimState,
-    applications: Vec<EnabledApplication>,
-    readers: Vec<EnabledReader>,
+    enabled: EnabledState<'_>,
     orderings: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     classify_enabled_with_orderings(
         model,
         program,
         weak_ancestors,
-        observed,
-        applications,
-        readers,
+        enabled,
         orderings,
+        ctx,
     )
 }
 
@@ -1113,11 +1109,15 @@ fn classify_enabled_with_orderings(
     model: &ModelSystem<'_>,
     program: &Program<'_>,
     weak_ancestors: &BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>,
-    observed: &ModelSimState,
-    applications: Vec<EnabledApplication>,
-    readers: Vec<EnabledReader>,
+    enabled: EnabledState<'_>,
     ordering_of: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
+    let EnabledState {
+        observed,
+        applications,
+        readers,
+    } = enabled;
     let chain_of = |node: ProtocolNodeId| {
         weak_ancestors
             .get(&node)
@@ -1247,10 +1247,7 @@ fn classify_enabled_with_orderings(
     let mut cells = BTreeMap::new();
     for (_, _, _, location, _) in &touches {
         if let std::collections::btree_map::Entry::Vacant(slot) = cells.entry(location.clone()) {
-            if let Some(cell) = model
-                .cell_of(observed, location)
-                .map_err(|_| ProtocolRefusal::fault("enabled-footprint-cell-is-listable"))?
-            {
+            if let Some(cell) = model.cell_of(observed, location, ctx)? {
                 slot.insert(cell);
             }
         }
@@ -1758,16 +1755,18 @@ mod tests {
     fn a_budget_stop_is_a_stop_and_a_broken_one_a_fault() {
         for limit in [
             ExpansionLimit::MaxCandidates,
-            ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits),
+            ExpansionLimit::ValueLimit(LimitKind::ValueOccurrences),
+            ExpansionLimit::Storage(filament_exact::StorageClass::Workspace),
         ] {
-            let stop = ExpansionStop {
+            let stop = || ExpansionStop {
                 allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(limit),
+                kernel: None,
             };
-            let refusal = classification_stop(stop);
+            let refusal = classification_stop(stop());
             assert!(
-                matches!(&refusal, ProtocolRefusal::InitialStop(stopped) if *stopped == stop),
+                matches!(&refusal, ProtocolRefusal::InitialStop(stopped) if *stopped == stop()),
                 "{refusal:?}"
             );
             assert_eq!(
@@ -1779,6 +1778,7 @@ mod tests {
             allocation_requested: None,
             cause: BROKEN,
             limit: None,
+            kernel: None,
         });
         let ProtocolRefusal::Fault(fault) = &refusal else {
             panic!("{refusal:?}");
@@ -2107,16 +2107,25 @@ mod tests {
     #[trace("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
     #[test]
     fn candidate_locations_keep_plain_sides_of_a_multi_location_footprint() {
-        let location = |field: &str| Location::Field {
-            object: filament_exact::ObjectReference::new(
-                crate::test_ids::universe_id(b"cells"),
-                crate::test_ids::effective_id(b"Cell"),
-                filament_exact::ObjectId::new("x").expect("object key"),
-            ),
-            field: DeclarationKey {
-                package: "cells".to_owned(),
-                node: field.to_owned(),
-            },
+        let location = |field: &str| {
+            let (bounds, storage) = crate::test_support::context();
+            Location::Field {
+                object: crate::test_support::built(filament_exact::ObjectReference::construct(
+                    crate::test_ids::universe_id(b"cells"),
+                    crate::test_ids::effective_id(b"Cell"),
+                    crate::test_support::built(filament_exact::ObjectId::construct(
+                        "x".to_owned(),
+                        &bounds,
+                        &storage,
+                    )),
+                    &bounds,
+                    &storage,
+                )),
+                field: DeclarationKey {
+                    package: "cells".to_owned(),
+                    node: field.to_owned(),
+                },
+            }
         };
         let (load, store, rmw) = (location("a"), location("b"), location("c"));
         let mut tree = Tree::default();

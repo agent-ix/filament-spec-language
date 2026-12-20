@@ -2,10 +2,10 @@
 //! Classify retained input owners without reducing their typed failures.
 
 use super::*;
-use ix_trace_rs::implements;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_foundation::Code;
 use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, BareUseProjectionRefusal};
+use ix_trace_rs::implements;
 
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<CatalogCode> {
@@ -25,6 +25,8 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
             super::super::PendingClauseForm::Read(BareClauseRefusal::Selection(original)) => {
                 selection(original)
             }
+            // A stop is the run's stop, not a package failure.
+            super::super::PendingClauseForm::Read(BareClauseRefusal::Stopped(_)) => return None,
             super::super::PendingClauseForm::Build(original) => {
                 use fsl_semantics::source::PackageClauseRefusal as R;
                 match original {
@@ -36,9 +38,11 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
                     R::Domains(fsl_semantics::family::ClassifyFailure::Fault(fault)) => {
                         fault.catalog_code()
                     }
+                    R::Domains(fsl_semantics::family::ClassifyFailure::Stopped(_)) => return None,
                     R::Arena | R::Shape | R::ClockBinding => {
                         code(Code::RuntimeInvariant, "established-invariant-broken")
                     }
+                    R::Stopped(_) => return None,
                 }
             }
         },

@@ -8,6 +8,7 @@ use crate::{BarePackage, BareSupply};
 /// Whether the bytes-route world of `package` holds the IEEE profile, and
 /// whether its lock selects the profile law.
 fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emission = emit(package);
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("the emitted package reads back");
@@ -27,7 +28,7 @@ fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
             &mut crate::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply")
-        .world()
+        .world(&bounds, &storage)
         .expect("the world reads");
     let ieee = DefinitionRole::IeeeProfile.reference();
     let ieee = json!({"authority": ieee.authority, "identity": ieee.identity});

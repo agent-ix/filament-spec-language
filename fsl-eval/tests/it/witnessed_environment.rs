@@ -10,10 +10,11 @@
 //! The witnesses are produced by FR-106 admission of real snapshot and
 //! invocation documents, never built by hand.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Outcome, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
@@ -34,20 +35,6 @@ use serde_json::{json, Value as Json};
     reason = "other test modules also load the K2 builder"
 )]
 mod k2;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// The attributes of `Gauge` other than its identity, each modified by
 /// `tick`.
@@ -162,7 +149,12 @@ const CLAUSE: &str = "post Ticked using v on M::Gauge::tick { true }";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -184,6 +176,8 @@ fn package() -> CheckedPackage {
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the fixture package");
     let declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -192,6 +186,8 @@ fn package() -> CheckedPackage {
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds");
     CheckedPackage::link(
@@ -248,7 +244,12 @@ fn gauge(digits: [i64; 7]) -> Json {
 /// in-range pre state to the post state `post`.
 fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let model = json!({"identity": k2::PACKAGE});
     let snapshot = |label: &str, observation: &str, digits: [i64; 7]| {
         let identity = document_ref(label);
@@ -295,7 +296,10 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: operation
+                .declaration()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route admits the operation copy"),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
@@ -318,6 +322,8 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
             post_state: PostStateRange::Witness,
             ..ObservationLimits::default()
         },
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|failure| panic!("FR-106 admits the witnessed post state: {failure:?}"))
 }
@@ -330,10 +336,12 @@ fn reads(
 ) -> Vec<(String, Result<bool, CallFailure>)> {
     let post = observations.post.as_ref().expect("the post observation");
     let reference = observations.self_object.clone();
-    let parameters = vec![(
-        "g".to_owned(),
-        ValueType::Reference(reference.object_type().clone()),
-    )];
+    let parameters = || {
+        vec![(
+            "g".to_owned(),
+            ValueType::Reference(reference.object_type().clone()),
+        )]
+    };
     let completed = |result: Result<filament_eval::Evaluation, CallFailure>| {
         result.map(|evaluation| {
             matches!(
@@ -349,7 +357,7 @@ fn reads(
             let checked = package
                 .checker_record()
                 .check_expression(
-                    parameters.clone(),
+                    parameters(),
                     &expression,
                     None,
                     CheckMode::Kernel,
@@ -360,7 +368,7 @@ fn reads(
                 &checked,
                 vec![Value::Reference(reference.clone())],
                 &post.environment,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             );
             ((*name).to_owned(), completed(result))
         })

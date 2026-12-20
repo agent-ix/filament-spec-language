@@ -85,22 +85,22 @@ impl Forms<'_> {
                         return Err(wrong_kind_at(path, "value"));
                     }
                 } else {
-                    integer_text(&object["value"], path, "value")?;
+                    integer_text(&object["value"], path, "value", self.exec)?;
                 }
                 Ok(json!({wanted: object["value"]}))
             }
             ValueType::Rational(_) => {
                 closed(object, &["type", "numerator", "denominator"], path)?;
-                integer_text(&object["numerator"], path, "numerator")?;
-                integer_text(&object["denominator"], path, "denominator")?;
+                integer_text(&object["numerator"], path, "numerator", self.exec)?;
+                integer_text(&object["denominator"], path, "denominator", self.exec)?;
                 Ok(native_form(object, "rational"))
             }
             ValueType::Decimal(_) => {
                 closed(object, &["type", "coefficient", "scale"], path)?;
-                integer_text(&object["coefficient"], path, "coefficient")?;
-                integer_text(&object["scale"], path, "scale")?;
+                integer_text(&object["coefficient"], path, "coefficient", self.exec)?;
+                integer_text(&object["scale"], path, "scale", self.exec)?;
                 let mut value = native_form(object, "decimal");
-                let _ = integer_text(&object["scale"], path, "scale")?;
+                let _ = integer_text(&object["scale"], path, "scale", self.exec)?;
                 value["scale"] = object["scale"].clone();
                 Ok(value)
             }
@@ -129,7 +129,7 @@ impl Forms<'_> {
             }
             ValueType::Timestamp => {
                 closed(object, &["type", "nanoseconds"], path)?;
-                integer_text(&object["nanoseconds"], path, "nanoseconds")?;
+                integer_text(&object["nanoseconds"], path, "nanoseconds", self.exec)?;
                 Ok(native_form(object, wanted))
             }
             ValueType::Option(payload) => {
@@ -209,8 +209,8 @@ impl Forms<'_> {
             | ValueType::CarriedQuantity(_) => {
                 if quantity_decimal {
                     closed(object, &["type", "coefficient", "scale", "unit"], path)?;
-                    integer_text(&object["coefficient"], path, "coefficient")?;
-                    integer_text(&object["scale"], path, "scale")?;
+                    integer_text(&object["coefficient"], path, "coefficient", self.exec)?;
+                    integer_text(&object["scale"], path, "scale", self.exec)?;
                     let unit = string_member(object, "unit", path)?;
                     let unit = crate::id_text::unit_from_text(unit)
                         .and_then(|unit| self.unit_name(&unit))

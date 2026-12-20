@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed projection of FSpec FR-322's admitted timed-model graph.
 
-use std::str::FromStr;
-
 use filament_contract_model::{
     CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence,
     CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind, TimedModelForm,
 };
-use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
 mod error;
@@ -597,8 +594,12 @@ pub struct ClockConstraintNode {
 
 impl CheckedClockPlace {
     /// The typed place of the emitted `clock_place` node `node`.
-    pub(crate) fn project(node: &CheckedSemanticNodeV2) -> Result<Self, TimedModelError> {
-        project_place(node)
+    pub(crate) fn project(
+        node: &CheckedSemanticNodeV2,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, TimedModelReadFailure> {
+        project_place(node, bounds, storage)
     }
 
     /// The admitted direct model-union path needed to recover guarded
@@ -628,11 +629,17 @@ impl TimedModelNodes {
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
     #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
-    pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
-        Self::project_admitted(
-            package.resolved_graph().nodes.iter(),
-            &funding::Funding::unfunded(),
-        )
+    ///
+    /// # Errors
+    /// A shape the closed form does not admit, or the caller's stop.
+    pub fn from_admitted(
+        package: &CheckedPackageV2,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<Self>, TimedModelReadFailure> {
+        let funding = funding::Funding::unfunded(bounds, storage);
+        let models = Self::project_admitted(package.resolved_graph().nodes.iter(), &funding);
+        funding.finish(models)
     }
 
     /// Project once on the caller's original native allowance and cancellation.
@@ -672,7 +679,7 @@ impl TimedModelNodes {
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
-        Self::project_admitted(wire_nodes.iter(), &funding::Funding::unfunded())
+        fixture_funded(|funding| Self::project_admitted(wire_nodes.iter(), funding))
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
@@ -1438,17 +1445,20 @@ fn normalized_rational_funded(
     funding.work(value.len() as u128 + 1)?;
     funding.storage(1, value.len().saturating_mul(4))?;
     let (numerator, denominator) = value.split_once('/').unwrap_or((value, "1"));
+    let numerator = funding
+        .exact(|bounds, storage| crate::exact::integer(numerator, bounds, storage))?
+        .ok_or(TimedModelError::RationalNumeratorIsMalformed)?;
+    let denominator = funding
+        .exact(|bounds, storage| crate::exact::integer(denominator, bounds, storage))?
+        .ok_or(TimedModelError::RationalDenominatorIsMalformed)?;
+    let rational = funding
+        .exact(|bounds, storage| crate::exact::ratio(&numerator, &denominator, bounds, storage))?
+        .ok_or(TimedModelError::RationalDenominatorIsZero)?;
     let numerator =
-        Integer::from_str(numerator).map_err(|_| TimedModelError::RationalNumeratorIsMalformed)?;
-    let denominator = Integer::from_str(denominator)
-        .map_err(|_| TimedModelError::RationalDenominatorIsMalformed)?;
-    let rational = Rational::new(numerator, denominator)
-        .map_err(|_| TimedModelError::RationalDenominatorIsZero)?;
-    Ok(format!(
-        "{}/{}",
-        rational.numerator(),
-        rational.denominator()
-    ))
+        funding.exact(|bounds, storage| rational.numerator().to_decimal_text(bounds, storage))?;
+    let denominator =
+        funding.exact(|bounds, storage| rational.denominator().to_decimal_text(bounds, storage))?;
+    Ok(format!("{numerator}/{denominator}"))
 }
 
 #[implements("FR-940-AC-39", "FR-940-AC-67")]
@@ -1505,52 +1515,67 @@ fn find_literal_type_funded(
     None
 }
 
-fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, TimedModelError> {
-    project_place_funded(node, &funding::Funding::unfunded())
+fn project_place(
+    node: &CheckedSemanticNodeV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedClockPlace, TimedModelReadFailure> {
+    let funding = funding::Funding::unfunded(bounds, storage);
+    let place = project_place_funded(node, &funding);
+    funding.finish(place)
+}
+
+/// Project `node` with a fixture allowance-free context.
+#[cfg(test)]
+fn fixture_funded<T>(
+    project: impl FnOnce(&funding::Funding<'_, '_>) -> Result<T, TimedModelError>,
+) -> Result<T, TimedModelError> {
+    let execution = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    project(&funding::Funding::unfunded(execution.bounds(), execution.storage()))
 }
 
 #[cfg(test)]
 fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, TimedModelError> {
-    project_source_funded(node, &funding::Funding::unfunded())
+    fixture_funded(|funding| project_source_funded(node, funding))
 }
 
 #[cfg(test)]
 fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedModelError> {
-    project_reset_funded(node, &funding::Funding::unfunded())
+    fixture_funded(|funding| project_reset_funded(node, funding))
 }
 
 #[cfg(test)]
 fn project_constraint(
     node: &CheckedSemanticNodeV2,
 ) -> Result<ClockConstraintNode, TimedModelError> {
-    project_constraint_funded(node, &funding::Funding::unfunded())
+    fixture_funded(|funding| project_constraint_funded(node, funding))
 }
 
 fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, TimedModelError> {
-    project_path_step_funded(value, &funding::Funding::unfunded())
+    project_path_step_funded(value, &funding::Funding::shape_only())
 }
 
 #[cfg(test)]
 fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<UrgencyNode, TimedModelError> {
-    project_urgency_funded(node, &funding::Funding::unfunded())
+    fixture_funded(|funding| project_urgency_funded(node, funding))
 }
 
 fn aggregate(value: &CheckedTerm) -> Result<&[CheckedTerm], TimedModelError> {
-    aggregate_funded(value, &funding::Funding::unfunded())
+    aggregate_funded(value, &funding::Funding::shape_only())
 }
 
 #[cfg(test)]
 fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
-    literal_type_funded(value, &funding::Funding::unfunded())
+    literal_type_funded(value, &funding::Funding::shape_only())
 }
 
 #[cfg(test)]
 fn reference(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
-    reference_funded(value, &funding::Funding::unfunded())
+    reference_funded(value, &funding::Funding::shape_only())
 }
 
 fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, TimedModelError> {
-    binding_funded(value, name, &funding::Funding::unfunded())
+    binding_funded(value, name, &funding::Funding::shape_only())
 }
 #[cfg(test)]
 mod intake_proofs {
@@ -1733,9 +1758,14 @@ mod intake_proofs {
         let text_type = literal_type(binding(&source.body, "kind").unwrap()).unwrap();
         let text = |value: &str| CheckedTerm::literal_text(text_type.clone(), value);
         let integer = |value| CheckedTerm::literal_integer(text_type.clone(), value);
+        let (bounds, storage) = crate::term_scan::deep::limits();
         let integer_type = || {
             checked_id(
-                fsl_semantics::check::builtin_integer_type_key(&source.node_id.package)
+                fsl_semantics::check::builtin_integer_type_key(
+                    &source.node_id.package,
+                    &bounds,
+                    &storage,
+                )
                     .expect("the built-in integer key"),
             )
         };

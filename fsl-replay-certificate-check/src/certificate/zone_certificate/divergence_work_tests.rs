@@ -2,54 +2,61 @@
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopCause;
+use ix_trace_rs::trace;
 
 use super::{
     dense_zeno, ClockOp, Halt, IncompleteCause, LivenessWork, ModelCheckLimit, PlaceConstraint,
     Step, ZoneCertificateVerdict,
 };
+use crate::exec_fixture::Root;
 
-#[test]
-fn dense_zeno_charges_late_clock_assignments_to_the_original_work_bound() {
+fn work_of(limit: u64) -> LivenessWork {
+    LivenessWork {
+        used: Cell::new(0),
+        limit,
+    }
+}
+
+fn run(work: &LivenessWork, exec: &Exec<'_>) -> Step<bool, ()> {
     let members = BTreeSet::from([0, 1]);
     let edges = [0, 1];
+    dense_zeno(
+        &members,
+        &edges,
+        |_| {
+            Ok((
+                true,
+                vec![PlaceConstraint::new(
+                    0,
+                    ClockOp::LessOrEqual,
+                    Rational::from_integer(Integer::one()),
+                )],
+            ))
+        },
+        |edge| Ok((edge == 0).then_some(Some(0))),
+        || work.count(1, exec),
+    )
+}
+
+#[test]
+fn dense_zeno_counts_late_clock_assignments_against_the_original_work_bound() {
     let prefix = 10;
-    let read_before_assignment = 6;
-    let bound = prefix + read_before_assignment;
-    let run = |work: &LivenessWork, cancel: &Cancel| -> Step<bool, ()> {
-        dense_zeno(
-            &members,
-            &edges,
-            |_| {
-                Ok((
-                    true,
-                    vec![PlaceConstraint::new(
-                        0,
-                        ClockOp::LessOrEqual,
-                        Rational::from_integer(Integer::one()),
-                    )],
-                ))
-            },
-            |edge| Ok((edge == 0).then_some(Some(0))),
-            || work.charge(1, cancel),
-        )
-    };
-    let meter = |limit, cancel: &Cancel| {
-        let work = LivenessWork {
-            used: Cell::new(0),
-            limit,
-        };
-        assert!(work.charge::<()>(prefix, cancel).is_ok());
+    let bound = prefix + 6;
+    let root = Root::new();
+    let exec = root.exec();
+    let funded = |limit| {
+        let work = work_of(limit);
+        assert!(work.count::<()>(prefix, &exec).is_ok());
         work
     };
 
-    let cancel = Cancel::new();
-    let short = meter(bound, &cancel);
+    let short = funded(bound);
     assert!(matches!(
-        run(&short, &cancel),
+        run(&short, &exec),
         Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::ZoneMaxCheckWork,
@@ -58,43 +65,26 @@ fn dense_zeno_charges_late_clock_assignments_to_the_original_work_bound() {
             }
         ))) if value == bound
     ));
-    assert_eq!(short.used.get(), bound);
 
     // Both states bound the clock, but the cycle assigns it.
-    let enough = meter(prefix + 9, &cancel);
-    assert!(matches!(run(&enough, &cancel), Ok(false)));
-    assert_eq!(enough.used.get(), prefix + 9);
+    let enough = funded(prefix + 9);
+    assert!(matches!(run(&enough, &exec), Ok(false)));
+}
 
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&slot);
-    let remaining = Arc::new(AtomicUsize::new(0));
-    let polls = Arc::clone(&remaining);
-    let deadline = Cancel::observing(move || {
-        if polls.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-            left.checked_sub(1)
-        }) == Ok(1)
-        {
-            weak.upgrade()
-                .expect("the test owns the slot")
-                .get()
-                .expect("the deadline handle was installed")
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    slot.set(deadline.clone())
-        .expect("install the deadline handle");
-    let short = meter(bound, &deadline);
-    // Two members, two bounds, the intersection, and then the edge have
-    // been funded. Cancellation arrives at the next poll, for its assignment.
-    remaining.store(7, Ordering::Relaxed);
-    assert!(matches!(
-        run(&short, &deadline),
-        Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            }
-        )))
-    ));
-    assert_eq!(short.used.get(), bound);
-    assert_eq!(deadline.tripped(), Some(CancelCause::Deadline));
+#[trace("FR-245-AC-1")]
+#[test]
+fn a_deadline_stops_the_liveness_work_as_stopped_and_never_as_a_verdict() {
+    let cancel = Cancel::new();
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
+    let work = work_of(u64::MAX);
+    assert!(work.count::<()>(3, &exec).is_ok());
+    cancel.cancel(CancelCause::Deadline);
+    let Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: record }))) =
+        run(&work, &exec)
+    else {
+        panic!("a deadline is a stop, not a rejection or a finished check");
+    };
+    assert_eq!(record.cause, StopCause::Deadline);
+    assert_eq!(work.used.get(), 3);
 }

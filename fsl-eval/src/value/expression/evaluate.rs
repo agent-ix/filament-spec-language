@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The metered evaluator of checked expressions and function calls.
+//! The evaluator of checked expressions and function calls.
 //!
 //! Evaluation runs on an explicit task stack, so neither expression nesting
-//! nor recursive call depth consumes host stack; `function.call` and every
-//! per-element charge bound the work an evaluation can do. Literals,
-//! parameters, `let` names, field projections, `present`, `value` and `if`
-//! make no charge.
+//! nor recursive call depth consumes host stack. The value limits, the live-frame
+//! limit, the route's search bounds and cancellation bound the work an
+//! evaluation can do; the execution context counts each dispatched task once.
 
 use filament_checked::node::{
     Arithmetic, AuthoredBound, Connective, ConnectiveOrigin, EndSide, IndexedKind,
@@ -18,24 +17,25 @@ use std::sync::Arc;
 
 use super::causes::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
-    NativeAllocation, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
-    ProtocolClauseSnapshot, UnsupportedConstruct,
+    NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause, ProtocolClauseSnapshot,
+    UnsupportedConstruct,
 };
 use super::consequent::{
     ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
     OccurrenceParts,
 };
 use super::population::{bound_refusal, CheckedBounds};
-use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 #[cfg(test)]
 use super::s6a::separation::InvocationIdentity;
 use super::s6a::separation::{
-    locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
+    allocation_stop, copy_path, locatable, occurrence_at, occurrence_at_ref, ComparisonReport,
     InvocationBinding, Provenance, RuntimeValuePath, Separation, SeparationStep, StopReport, Trail,
     ValuePathStep, ValuePathSubject, WitnessClaim,
 };
 use super::slot_admission;
+use crate::context::EvalContext;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
+use crate::value::stop::{admit_occurrences, from_stop, into_stop, refused, undefined};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::function::FormedUnits;
@@ -45,16 +45,19 @@ use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::CheckedNode;
 use filament_checked::node::Slot;
 use filament_checked::CheckedGraph;
-use filament_eval::modulo as integer_modulo;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
+use filament_eval::{FrameRecord, StopRecord};
 use filament_eval::{
     LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
     SessionLimits, StateModelUndefined, StepReadNoProtocolPosition,
 };
+use filament_exact::modulo as integer_modulo;
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
+use filament_exact::Stop;
+use filament_exact::StorageBox;
 use filament_exact::{
     admit_quantity_result, compare_text, BoundedQuantityType, ComparisonOperator,
     QuantityResultInterval,
@@ -64,24 +67,23 @@ use filament_exact::{
     IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth,
 };
 use filament_exact::{
-    compare_keys, form, form_grouped, retain_composite, ClockPlaceReference, CollectionValue,
-    CompositeValue, FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value,
-    ValueArc, ValueType,
+    compare_keys, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
+    FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value, ValueArc, ValueType,
 };
 use filament_exact::{
     evaluate_boolean, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers,
-    retain_boolean, ArithmeticOperator, BooleanConnective, IntegerArithmetic, OrderedOperands,
-    OrderingOperator, RationalArithmetic,
+    ArithmeticOperator, BooleanConnective, IntegerArithmetic, OrderedOperands, OrderingOperator,
+    RationalArithmetic,
 };
 use filament_exact::{evaluate_decimal, Decimal, DecimalOperation, DecimalType};
 use filament_exact::{
-    BoundViolation, CardinalityBound, Charge, ChargePoint, CollectionKind, Incomplete, Integer,
-    LimitKind, Meter, PopulationId,
+    BoundViolation, CardinalityBound, CollectionKind, Integer, LimitKind, Needed, PopulationId,
+    SemanticStop,
 };
 use filament_exact::{Component, ConstructionCause};
 use filament_exact::{DivisionMember, IntegerDomain, IntegerInterval};
 use filament_exact::{FloatType, Rational};
-use filament_exact::{Outcome, Refusal, Undefined};
+use filament_exact::{Outcome, PhysicalStop, Refusal, Undefined};
 use filament_semantic_value::catalog::{render_identity, CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::declaration::{
     operand_value, CompositeShape, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
@@ -94,7 +96,7 @@ use filament_semantic_value::quantity::{
     QuantityTarget, UnitScope,
 };
 use filament_semantic_value::relationship_extent::Resolution;
-use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
+use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::key::PopulationKey;
@@ -108,13 +110,17 @@ use ix_trace_rs::implements;
 /// The checked-operand layer reports target admission as an invariant.
 /// Standalone narrowing in Kernel mode exposes the refused domain.
 #[implements("FR-093-AC-67")]
-fn standalone_refusal(
-    result: &Result<Value, Stop>,
+fn standalone_refusal<T>(
+    result: &Result<T, Stop>,
     source_type: &ValueType,
     target_type: &ValueType,
     units: &UnitScope<'_>,
-) -> Option<Stop> {
-    let stop = result.as_ref().err()?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Stop>, Stop> {
+    let Some(stop) = result.as_ref().err() else {
+        return Ok(None);
+    };
     // Standalone narrowing can meet an unproved obligation in
     // Kernel mode. Equality's target admission is the usual refusal.
     use filament_exact::CheckedInvariantCause;
@@ -127,36 +133,38 @@ fn standalone_refusal(
             source_type,
             target_type,
             units,
-        );
-    Some(match (stop, target_type) {
+            bounds,
+            storage,
+        )?;
+    Ok(Some(match (stop, target_type) {
         (
-            Stop::Refused(Refusal::CheckedInvariant {
+            Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
                 cause:
                     CheckedInvariantCause::EqualityOperandTargetNotAdmitted
                     | CheckedInvariantCause::EqualityConversionShapeMismatch,
-            }),
+            })),
             ValueType::Int(target),
-        ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
-            target: Box::new(target.clone()),
+        ) if narrowing => refused(Refusal::IntegerOutOfDomain {
+            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
         }),
         (
-            Stop::Refused(Refusal::CheckedInvariant {
+            Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
                 cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-            }),
+            })),
             ValueType::Rational(target),
-        ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
-            target: Box::new(target.clone()),
+        ) if narrowing => refused(Refusal::RationalOutOfDomain {
+            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
         }),
         (
-            Stop::Refused(Refusal::CheckedInvariant {
+            Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
                 cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-            }),
+            })),
             ValueType::Decimal(target),
-        ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
-            target: Box::new(target.clone()),
+        ) if narrowing => refused(Refusal::DecimalOutOfDomain {
+            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
         }),
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
 }
 
 #[cfg(kani)]
@@ -251,60 +259,36 @@ pub(crate) use world::World;
 /// `None` when no record exists: the outcome is no refusal, a family cause
 /// has no FR-096 key-table row, or a kernel refusal has no catalog code
 /// (FR-096-AC-8, [`kernel_refusal_record`]).
+///
+/// A kernel refusal's values are spelled under `spelling`'s bounds.
+///
+/// # Errors
+///
+/// The kernel stop of spelling a refusal's values.
 pub fn refusal_record(
     evaluation: &Evaluation,
     resolve: impl Fn(&Location) -> Option<SourceRegion>,
-) -> Option<RefusalRecord> {
+    spelling: &fsl_foundation::diagnostic::Spelling<'_>,
+) -> Result<Option<RefusalRecord>, Stop> {
     let locus = evaluation
         .location
         .as_ref()
         .and_then(resolve)
         .map(Locus::Region);
     match &evaluation.outcome {
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
-            fsl_foundation::diagnostic::refusal_record(cause.as_ref(), locus)
-        }
-        FamilyOutcome::Evaluated(Outcome::Refused(refusal)) => {
-            kernel_refusal_record(refusal, locus)
-        }
-        _ => None,
-    }
-}
-
-/// Run the same native scalar owner with this Machine's selected funding.
-/// The ordinary route retains its original policy; the diagnostic route
-/// forwards original events and moves the first native failure unchanged.
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn native_scalar<T>(
-    funding: &mut Option<NativeFunding<'_>>,
-    meter: &mut Meter,
-    ordinary: impl FnOnce(&mut Meter) -> T,
-    funded: impl FnOnce(
-        &mut Meter,
-        &mut dyn FnMut(
-            filament_exact::ValueFundingRequest,
-        ) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
-    ) -> Result<
-        T,
-        filament_exact::ValueFundingError<fsl_foundation::budget::DiagnosticStop>,
-    >,
-) -> Result<T, Halt> {
-    match funding.as_mut() {
-        Some(NativeFunding::Diagnostic { allocation, denied }) => funded(meter, &mut |request| {
-            super::diagnostic::reservation_request(&mut **allocation, *denied, request)
-        })
-        .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original))),
-        Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
-            Ok(ordinary(meter))
-        }
-        None => Err(invariant("a-native-scalar-has-its-selected-funding-owner")),
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => Ok(
+            fsl_foundation::diagnostic::refusal_record(cause.as_ref(), locus),
+        ),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            refusal,
+        )))) => kernel_refusal_record(refusal, locus, spelling),
+        _ => Ok(None),
     }
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn ordered_numbers(
-    funding: &mut Option<NativeFunding<'_>>,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
     operator: OrderingOperator,
     kind: OrderedKind,
     left: &Value,
@@ -322,17 +306,13 @@ fn ordered_numbers(
         }
         _ => return Err(invariant("ordered-operand-kind-invalid")),
     };
-    let outcome = native_scalar(
-        funding,
-        meter,
-        |meter| order_numbers(operator, operands, meter),
-        |meter, before| {
-            filament_exact::order_numbers_with_funding(operator, operands, meter, &mut |request| {
-                before(request)
-            })
-        },
-    )?;
-    outcome_into_stop(outcome).map_err(Into::into)
+    into_stop(order_numbers(
+        operator,
+        operands,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+    .map_err(Into::into)
 }
 
 fn comparison(operator: OrderingOperator) -> ComparisonOperator {
@@ -352,8 +332,8 @@ fn comparison(operator: OrderingOperator) -> ComparisonOperator {
 /// `Family` becomes `Ok(Evaluation { outcome: FamilyOutcome::
 /// FamilyEvaluated(_), .. })` located at the current task like a `Stop`
 /// (FR-090-OQ-3), and `Stop` goes through [`Self::stopped`]/
-/// [`outcome_from_stop`]. No `Stop` variant carries a fault, so no
-/// `Stop`-returning helper can pass one to [`outcome_from_stop`].
+/// [`from_stop`]. No `Stop` variant carries a fault, so no
+/// `Stop`-returning helper can pass one to [`from_stop`].
 enum Halt {
     /// An ordinary evaluator stop, to be converted to an `Outcome` as usual.
     Stop(Stop),
@@ -376,6 +356,15 @@ enum Halt {
     Fault(InternalFault),
 }
 
+/// Whether `stop` is a kernel checked-invariant refusal: an S6a invariant
+/// break, never a verdict.
+fn is_checked_invariant(stop: &Stop) -> bool {
+    matches!(
+        stop,
+        Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant { .. }))
+    )
+}
+
 /// A [`Stop`] and the location it reports, boxed in [`Halt::Located`] to keep
 /// `Halt` small.
 struct LocatedStop {
@@ -384,8 +373,7 @@ struct LocatedStop {
 }
 
 use crate::value::collections::{
-    self, charge_element, charge_visit, retain_scalar, Absorbed, Flow, Iteration as IterationState,
-    Sequence, Shape, Spec,
+    self, Absorbed, Flow, Iteration as IterationState, Sequence, Shape, Spec,
 };
 use crate::value::composite::{self, construct_record, construct_tuple, present_slots, read_field};
 
@@ -430,39 +418,70 @@ impl From<Stop> for Halt {
     }
 }
 
-impl From<Incomplete> for Halt {
-    fn from(record: Incomplete) -> Self {
-        Self::Stop(Stop::Incomplete(record))
+impl From<composite::CompositeHalt> for Halt {
+    fn from(halt: composite::CompositeHalt) -> Self {
+        match halt {
+            composite::CompositeHalt::Stop(stop) => Self::Stop(stop),
+            composite::CompositeHalt::Fault(fault) => invariant(fault),
+        }
     }
 }
 
 /// FR-090-AC-8, AC-12: a population query's halt as the `StateModel`
 /// family's own evaluation-time result.
-impl From<ModelQueryHalt> for Halt {
-    fn from(halt: ModelQueryHalt) -> Self {
-        match halt {
-            ModelQueryHalt::Fault(fault) => Self::Fault(fault),
-            ModelQueryHalt::Stop(stop) => Self::Stop(stop),
-            ModelQueryHalt::Refused(refusal) => Self::Family(FamilyResult::Refused(Box::new(
-                ModelQueryRefusal::from(*refusal),
-            ))),
-            ModelQueryHalt::AbsentKey { population, key } => Self::Family(FamilyResult::Undefined(
-                Box::new(StateModelUndefined::AbsentKey {
-                    binding: population.node().to_string(),
+/// The halt for a population manifest that could not be read: its stop, or
+/// the invariant `cause`.
+fn manifest_halt(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+    cause: &'static str,
+) -> Halt {
+    match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Stop(stop),
+        _ => invariant(cause),
+    }
+}
+
+/// The evaluator's halt for a model query's halt; an absent key's population
+/// is spelled as its canonical node text under `ctx`'s bounds and storage.
+fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
+    match halt {
+        ModelQueryHalt::Fault(fault) => Halt::Fault(fault),
+        ModelQueryHalt::Stop(stop) => Halt::Stop(stop),
+        ModelQueryHalt::Refused(refusal) => Halt::Family(FamilyResult::Refused(Box::new(
+            ModelQueryRefusal::from(*refusal),
+        ))),
+        ModelQueryHalt::AbsentKey { population, key } => {
+            let binding = match fsl_foundation::node_wire::node_key_to_text(
+                population.node(),
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(binding) => binding,
+                Err(stop) => return Halt::Stop(stop),
+            };
+            Halt::Family(FamilyResult::Undefined(Box::new(
+                StateModelUndefined::AbsentKey {
+                    binding: binding.as_str().to_owned(),
                     key: render_identity(&key),
-                }),
-            )),
-            ModelQueryHalt::IncompleteClosure {
+                },
+            )))
+        }
+        ModelQueryHalt::IncompleteClosure {
+            queried_type,
+            uncovered_subtypes,
+        } => Halt::Family(FamilyResult::Undefined(Box::new(
+            StateModelUndefined::IncompleteClosure {
                 queried_type,
                 uncovered_subtypes,
-            } => Self::Family(FamilyResult::Undefined(Box::new(
-                StateModelUndefined::IncompleteClosure {
-                    queried_type,
-                    uncovered_subtypes,
-                },
-            ))),
-        }
+            },
+        ))),
     }
+}
+
+/// The canonical key order of two values under the evaluation's bounds;
+/// `None` when the keys are not comparable.
+fn key_order(ctx: &EvalContext<'_>, left: &Value, right: &Value) -> Result<Option<Ordering>, Stop> {
+    compare_keys(left, right, ctx.bounds(), ctx.builder())
 }
 
 /// FSpec FR-207 "Computed collections": the source position of each
@@ -473,27 +492,59 @@ impl From<ModelQueryHalt> for Halt {
 /// key order, so the results are matched in that order. `None` when an
 /// element matches no result, which forming never produces.
 fn formed_sources(
+    ctx: &EvalContext<'_>,
     kind: CollectionKind,
     sources: &[usize],
     results: &[Value],
     formed: &[Value],
-) -> Option<Vec<usize>> {
-    let mut order: Vec<usize> = (0..results.len()).collect();
+) -> Result<Option<Vec<usize>>, Stop> {
+    let mut order = Vec::new();
+    order
+        .try_reserve_exact(results.len())
+        .map_err(|_| allocation_stop::<usize>(results.len()))?;
+    order.extend(0..results.len());
     if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
-        order.sort_by(|left, right| {
-            compare_keys(&results[*left], &results[*right]).unwrap_or(Ordering::Equal)
-        });
+        fsl_eval_kernel::try_sort_by(&mut order, |left, right| {
+            Ok(key_order(ctx, &results[*left], &results[*right])?.unwrap_or(Ordering::Equal))
+        })?;
     }
+    let mut positions = Vec::new();
+    positions
+        .try_reserve_exact(formed.len())
+        .map_err(|_| allocation_stop::<usize>(formed.len()))?;
     let mut candidates = order.into_iter();
-    formed
-        .iter()
-        .map(|element| {
-            candidates
-                .by_ref()
-                .find(|i| compare_keys(&results[*i], element) == Some(Ordering::Equal))
-                .and_then(|i| sources.get(i).copied())
-        })
-        .collect()
+    for element in formed {
+        let mut found = None;
+        for candidate in candidates.by_ref() {
+            if key_order(ctx, &results[candidate], element)? == Some(Ordering::Equal) {
+                found = Some(candidate);
+                break;
+            }
+        }
+        let Some(source) = found.and_then(|i| sources.get(i).copied()) else {
+            return Ok(None);
+        };
+        positions.push(source);
+    }
+    Ok(Some(positions))
+}
+
+/// A collection's recorded provenance, or the one built for a collection
+/// with none.
+enum FoundProvenance<'a> {
+    Recorded(&'a Provenance),
+    Built(Provenance),
+}
+
+impl core::ops::Deref for FoundProvenance<'_> {
+    type Target = Provenance;
+
+    fn deref(&self) -> &Provenance {
+        match self {
+            Self::Recorded(provenance) => provenance,
+            Self::Built(provenance) => provenance,
+        }
+    }
 }
 
 /// A completed evaluation's value, or the evaluation that completed none.
@@ -509,22 +560,33 @@ fn completed(evaluation: Evaluation) -> Result<Value, Box<Evaluation>> {
 
 /// The inclusive exact result interval of a bounded quantity type; a type
 /// with an open endpoint never reaches evaluation, as `check` refuses it.
-fn bounded_result_interval(bounded: &BoundedQuantityType) -> Result<QuantityResultInterval, Halt> {
+fn bounded_result_interval(
+    ctx: &EvalContext<'_>,
+    bounded: &BoundedQuantityType,
+) -> Result<QuantityResultInterval, Halt> {
     let (Some(min), Some(max)) = (bounded.min(), bounded.max()) else {
         return Err(invariant("bounded-quantity-result-endpoints-expected"));
     };
     Ok(QuantityResultInterval::new(
         bounded.unit().clone(),
-        min.magnitude().clone(),
-        max.magnitude().clone(),
+        min.magnitude().checked_copy(ctx.bounds(), ctx.builder())?,
+        max.magnitude().checked_copy(ctx.bounds(), ctx.builder())?,
     ))
 }
 
 /// The `size` of a text (its profile length); a collection is sized by
 /// [`collections::size`] and any other operand is an invariant fault.
-fn size_of(operand: Value) -> Result<Integer, Halt> {
+fn size_of(
+    operand: Value,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Integer, Halt> {
     match operand {
-        Value::Text(text) => Ok(Integer::from(text.length())),
+        Value::Text(text) => Ok(Integer::from(text.text_type().profile().length(
+            text.retained(),
+            bounds,
+            storage,
+        )?)),
         Value::Map(map) => Ok(Integer::from(map.entries().len())),
         Value::Bytes(_) => Err(unsupported_construct("bytes")),
         Value::JsonObject(_) => Err(unsupported_construct("json_object")),
@@ -627,25 +689,32 @@ fn diagnostic_filled<T: Clone>(
     Ok(values)
 }
 
-#[implements("FR-262-AC-14")]
-fn integer_copy_using(
-    integer: &Integer,
-    funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
-) -> Result<Result<Integer, filament_exact::IntegerCopyError>, Halt> {
-    let (allocation, denied) = funding;
-    let bytes = integer.copy_footprint().bytes;
-    if bytes != 0 {
-        allocation.reserve(bytes).map_err(|_| denied())?;
-    }
-    Ok(integer.try_clone())
+/// A bounded copy of a carried quantity's carrier: each bound is copied
+/// under the caller's bounds and storage.
+fn carrier_copy(
+    carrier: &filament_exact::QuantityCarrier,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::QuantityCarrier, Stop> {
+    use filament_exact::QuantityCarrier;
+    Ok(match carrier {
+        QuantityCarrier::Decimal(decimal) => {
+            QuantityCarrier::Decimal(decimal.checked_copy(bounds, storage)?)
+        }
+        QuantityCarrier::Integer { domain, rounding } => QuantityCarrier::Integer {
+            domain: domain.checked_copy(bounds, storage)?,
+            rounding: *rounding,
+        },
+        QuantityCarrier::Rational(domain) => {
+            QuantityCarrier::Rational(domain.checked_copy(bounds, storage)?)
+        }
+    })
 }
 
 fn native_allocation_halt(requested: usize) -> Halt {
-    Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
-}
-
-fn diagnostic_allocation_halt(requested: usize) -> Halt {
-    Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::Allocation { requested })
+    Halt::Stop(Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: requested,
+    }))
 }
 
 fn clock_identity_halt(
@@ -661,9 +730,9 @@ fn clock_identity_halt(
             ))),
         ),
         IdentityError::Canonical(filament_canonical::Error::Allocation { requested }) => {
-            Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
+            native_allocation_halt(requested)
         }
-        IdentityError::Preparation(never) => match never {},
+        IdentityError::Stopped(stop) => Halt::Stop(stop),
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
             invariant("checked-clock-place-identity-is-canonical")
         }
@@ -671,7 +740,7 @@ fn clock_identity_halt(
 }
 
 /// The one target of a single-valued navigation end `[lower, upper]` (FR-364
-/// step 4): the count is decided with no charge, and a count outside the
+/// step 4): a count outside the
 /// bound is the kernel's `cardinality_out_of_bound` refusal, whose
 /// collection kind is `Set` for a `unique` end and `Bag` otherwise, with a
 /// repeated instance of a non-unique end counted once per instance.
@@ -692,7 +761,7 @@ fn single_target(
     if let Some(violation) = violation {
         let bound = CardinalityBound::new(lower, upper)
             .map_err(|_| invariant("navigate-single-valued-bound-invalid"))?;
-        return Err(Halt::Stop(Stop::Refused(Refusal::CardinalityOutOfBound {
+        return Err(Halt::Stop(refused(Refusal::CardinalityOutOfBound {
             violation,
             kind: if unique {
                 CollectionKind::Set
@@ -704,28 +773,6 @@ fn single_target(
         })));
     }
     Ok(elements.pop())
-}
-
-/// The scratch meter for the ordering-part numeric-equality decision. Its
-/// charges do not reach the evaluation's own meter (FR-397 "Evaluate once"),
-/// and this decision retains no projection bytes.
-const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: 0,
-};
-
-/// `function.call`: one work unit per checked call.
-fn charge_call(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::FunctionCall))?)
 }
 
 /// The declared population `node` reads directly: its objects, or all
@@ -766,66 +813,31 @@ fn is_named<'a, N: NodeSource<'a>>(node: N) -> bool {
     matches!(node.kind(), NodeKind::NamedPopulation { .. })
 }
 
-/// One charge at `point`, one work unit, no size or result units
-/// (FR-107: `model.deref`, `model.navigate`, `graph.expand`, `graph.edge`,
-/// `graph.result-retain`).
-fn charge_named(meter: &mut Meter, point: ChargePoint) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(point))?)
-}
-
-/// A model dereference or navigation reads one semantic value occurrence.
-fn charge_model_read(meter: &mut Meter, point: ChargePoint) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(point).size(LimitKind::ValueOccurrences, 1))?)
-}
-
-/// The `discovered`th `graph.expand` of one `reaches` walk (`value-accounting.md`:
-/// `value_occurrences=k`, the distinct nodes discovered including this one;
-/// one work unit).
-fn charge_graph_expand(meter: &mut Meter, discovered: u64) -> Result<(), Stop> {
-    Ok(meter.charge(
-        Charge::new(ChargePoint::GraphExpand).size(LimitKind::ValueOccurrences, discovered),
-    )?)
-}
-
-/// The number of nodes a walk has discovered, as a charge size.
-fn discovered_count(discovered: &BTreeSet<ObjectReference>) -> u64 {
-    u64::try_from(discovered.len()).unwrap_or(u64::MAX)
-}
-
-/// `graph.result-retain`: the walk's Boolean (`value-accounting.md`: one work
-/// unit and one result unit).
-fn charge_graph_result_retain(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::GraphResultRetain).results(1))?)
-}
-
-/// `dispatch.select`: one dispatched `receiver.member(args)` call, sized by
-/// `candidates`, the table's total distinct-candidate count
-/// (`value-accounting.md`: `value_occurrences=c`; `work_units += c`).
-fn charge_dispatch_select(meter: &mut Meter, candidates: u64) -> Result<(), Stop> {
-    Ok(meter.charge(
-        Charge::new(ChargePoint::DispatchSelect)
-            .size(LimitKind::ValueOccurrences, candidates)
-            .work(Integer::from(candidates)),
-    )?)
-}
-
 /// The empty sum of the numeric family of `N`: its additive zero (FR-145).
-fn sum_zero(value_type: &ValueType) -> Result<Value, Halt> {
-    if let Some(zero) = collections::exact_zero(value_type) {
+fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt> {
+    if let Some(zero) = collections::exact_zero(value_type, ctx)? {
         return Ok(zero);
     }
+    let zero_rational = || {
+        Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    };
     Ok(match value_type {
         ValueType::Float(float) => Value::Float(match float.width() {
             IeeeWidth::Binary32 => IeeeValue::binary32(0),
             IeeeWidth::Binary64 => IeeeValue::binary64(0),
         }),
         ValueType::Quantity(unit) => Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::zero()),
+            zero_rational()?,
             unit.clone(),
         )),
         // Zero is not a member of every carrier; the caller decides that.
         ValueType::CarriedQuantity(carried) => Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::zero()),
+            zero_rational()?,
             carried.unit().clone(),
         )),
         _ => return Err(invariant("sum-family-invalid")),
@@ -835,13 +847,12 @@ fn sum_zero(value_type: &ValueType) -> Result<Value, Halt> {
 /// Whether `value` is a member of the total type `N` of a `sum<N>`: a carried
 /// quantity is a quantity of its unit inside its carrier (FR-142 "Carried
 /// quantity sum"), which the kernel's `admits` does not decide.
-fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
+fn sum_admits(value_type: &ValueType, value: &Value, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
     match (value_type, value) {
-        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => {
-            quantity.unit() == carried.unit()
-                && carried_sum::carrier_admits(carried, quantity.magnitude())
-        }
-        _ => value_type.admits(value),
+        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
+            == carried.unit()
+            && carried_sum::carrier_admits(carried, quantity.magnitude(), ctx)?),
+        _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
     }
 }
 
@@ -855,29 +866,30 @@ pub(crate) type DiagnosticRun = (
 );
 
 /// The arguments a call popped, with whether each forwards the absent-key
-/// parameter and the binder each derives from.
+/// parameter.
 struct PoppedArguments {
     values: Vec<Value>,
     provenance: Vec<bool>,
-    owners: Vec<Owner>,
     reference_origins: Vec<ReferenceOrigins>,
 }
 
-type OwnedPoppedArguments = (Vec<Value>, Vec<Owner>, Vec<ReferenceOrigins>);
+/// The values a call popped with the population origins each carries.
+type PoppedValues = (Vec<Value>, Vec<ReferenceOrigins>);
 
 /// One live occurrence for the call frame plus all occurrences retained by
 /// the values bound to its parameters, matching `filament_eval::Session`.
-fn frame_occurrences(arguments: &[Value]) -> Integer {
-    arguments
-        .iter()
-        .fold(Integer::one(), |sum, argument| sum.add(&argument.occ()))
-}
-
-/// The binder of each root-frame source slot and the routing of one call's
-/// charge intervals onto them (FR-520-AC-11).
-struct BinderRouting {
-    slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
-    routing: ChargeRouting,
+fn frame_occurrences(ctx: &EvalContext<'_>, arguments: &[Value]) -> Result<Integer, Stop> {
+    let mut sum = Integer::one();
+    for argument in arguments {
+        let occurrences = argument.occ(ctx.bounds(), ctx.builder())?;
+        sum = into_stop(evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&sum, &occurrences),
+            None,
+            ctx.bounds(),
+            ctx.builder(),
+        ))?;
+    }
+    Ok(sum)
 }
 
 /// An unavailable binder read: the binder, the supplier's cause and the
@@ -919,14 +931,6 @@ impl Position {
             Self::Parts | Self::Tail | Self::NotPart | Self::Part => Self::Part,
         }
     }
-}
-
-/// Whether an applied node charges the meter: an ordering part decides
-/// without charging (FR-397 "Ordering parts").
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Application {
-    Standalone,
-    OrderingPart,
 }
 
 /// What one node-kind group's apply step produced: a value to push with its
@@ -1021,9 +1025,6 @@ enum Task<'a, N> {
     /// Apply a division operator against the bounded consumer domain of a
     /// direct `Coerce` wrapper, so the kernel refuses before retaining it.
     ApplyDivisionInDomain(N, IntegerInterval),
-    /// FR-397 "Ordering parts": a `numeric_equal` evaluated as an ordering
-    /// part, which decides without charging.
-    ApplyPart(N),
     /// Evaluate `N` at a position of an ordering composition.
     EvalAt(N, Position),
     Branch(N),
@@ -1031,14 +1032,12 @@ enum Task<'a, N> {
     /// FR-322: the `case` at this node has evaluated its scrutinee; select
     /// the arm of its active member and evaluate only that arm's body.
     Select(N),
-    /// The right operand of a connective is evaluated; carries the left
-    /// operand's owner, which the connective's own operation absorbs.
-    Retain(N, Owner),
+    /// The right operand of a connective is evaluated.
+    Retain(N),
     /// A function call's body has returned; its result now belongs to the
     /// call application at `node`.
     ObserveApplication(N),
     Bind(Slot),
-    ChargeElement(N),
     Return,
     Iterate(Box<Iteration<N>>),
     /// FR-139: a `seq(i in low .. high: e)` in progress.
@@ -1078,8 +1077,6 @@ struct DispatchGuard<N> {
     /// the whole expression's root and `precondition-false`'s
     /// `UndefinedRecord` reports the wrong locus.
     node: N,
-    /// The owner of each dispatched argument, receiver first.
-    owners: Vec<Owner>,
     reference_origins: Vec<ReferenceOrigins>,
 }
 
@@ -1106,20 +1103,12 @@ struct Iteration<N> {
     source_origins: ReferenceOrigins,
     population_origin: Option<ReferenceOrigins>,
     stable_sequence: bool,
-    /// The binder the source derives from; element slots take it.
-    source_owner: Owner,
-    /// The binder the source and every result so far derive from.
-    owner: Owner,
 }
 
 /// A `seq(i in low .. high: e)` in progress (FR-139).
 struct SeqIteration<N> {
     node: N,
     state: Sequence,
-    /// The binder the bounds derive from; the element slot takes it.
-    source_owner: Owner,
-    /// The binder the bounds and every result so far derive from.
-    owner: Owner,
 }
 
 /// The selection a recorded read evaluated (FR-107 "Read paths").
@@ -1131,36 +1120,12 @@ enum ReadStep<'s> {
     Attribute(&'s str),
 }
 
-/// Which value family a [`Machine`] evaluates (SR-750 FND-011 round 2):
-/// set once by the constructor, never inferred from `reads.is_some()` at
-/// each call to [`Machine::is_protocol_clause`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EvaluationFamily {
-    /// [`Machine::new`]: the `Value` family, no state-clause observations.
-    Value,
-    /// [`Machine::with_pre`]: FR-107's `ProtocolClause` family (S6a).
-    Protocol,
-}
-
-/// One explicitly selected native construction owner. The borrowed ordinary
-/// form permits the same no-quota policy through a real allocator decorator;
-/// diagnostic construction always carries its actual first-stop callback.
-enum NativeFunding<'meter> {
-    OrdinaryNoQuota(fsl_foundation::native_allocation::NoQuotaReservation),
-    BorrowedOrdinary(&'meter mut dyn filament_exact::Reservation),
-    Diagnostic {
-        allocation: &'meter mut dyn filament_exact::Reservation,
-        denied: &'meter dyn Fn() -> fsl_foundation::budget::DiagnosticStop,
-    },
-}
-
-pub(crate) struct Machine<'a, 'm, N> {
+pub(crate) struct Machine<'a, 'm, 'b, N> {
     /// The package the body evaluates against: a checked package's scope
     /// and function table, or a bytes-only package's own world (FR-533).
     world: World<'a>,
     objects: &'a ObjectEnvironment,
     checked_population_bounds: Option<CheckedBounds<'a>>,
-    native_funding: Option<NativeFunding<'m>>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1171,7 +1136,6 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// Ready native points belong to the authenticated original setup. Ordinary
     /// evaluators have no table and keep their existing point behavior.
     diagnostic_points: Option<&'a super::diagnostic::PreparedDiagnosticPoints<'a>>,
-    diagnostic_copies: Option<&'m dyn super::diagnostic::NativeCopies>,
     diagnostic_locus:
         std::cell::RefCell<Option<Option<filament_semantic_value::provenance::OccurrenceKey>>>,
     diagnostic_report_override: Option<(N, World<'a>)>,
@@ -1195,30 +1159,25 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// The declared refinement row whose value is being evaluated, when
     /// supplied by the refinement mapping evaluator.
     enclosing_row: Option<String>,
-    /// Which family this `Machine` evaluates (SR-750 FND-011 round 2): set
-    /// once, explicitly, by whichever constructor built it, rather than
-    /// inferred from `reads.is_some()`. [`Self::new`] always builds
-    /// [`EvaluationFamily::Value`]; [`Self::with_pre`] always builds
-    /// [`EvaluationFamily::Protocol`], since every call site of
-    /// `with_pre` (`s6a::protocol_clause` and this module's own tests)
-    /// supplies a `reads` map.
-    family: EvaluationFamily,
     /// Plan objectives compare their integer literal goal against the full
     /// mathematical integer domain. A model field may be bounded more
     /// narrowly; that does not make an out-of-range target a conversion.
     plan_objective_evaluation: bool,
-    meter: &'m mut Meter,
+    /// The route's execution context: the bounds, the storage budgets, the
+    /// one step counter and the frame stack every nested machine shares.
+    ctx: &'m mut EvalContext<'b>,
+    /// The number of call frames the context held when this machine began;
+    /// the machine closes every frame it opened above it when it ends.
+    base_frame_height: usize,
     /// Completed operator occurrences and their values, when a caller needs
     /// expression-level evidence (FR-484 scalar-operation obligations).
     observed_applications: Option<&'m mut Vec<(Location, Value)>>,
-    /// Capture drained at every actual machine step, including failed steps.
-    operation_capture: Option<&'m mut super::OperationCapture>,
     /// Whether this checked package calls a dependency whose body is absent.
     /// Only the ValueValidity observer interprets that typed refusal.
     unavailable_imported_call: Option<&'m mut bool>,
     /// Case budget for each value-function body evaluation in this call.
     function_case_limit: Option<u64>,
-    /// Function-body evaluations charged by this call and its nested calls.
+    /// Function-body evaluations counted by this call and its nested calls.
     function_evaluations: Option<&'m mut u64>,
     /// Whether a nested body evaluation was refused by `max_cases`.
     function_case_limit_reached: Option<&'m mut bool>,
@@ -1260,11 +1219,6 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// protocol-slot API can retain the exact read location. A reader-backed
     /// read has no location.
     unavailable_read: Option<UnavailableRead>,
-    /// FR-520-AC-11: the binder each root-frame source slot holds, and the
-    /// routing of this call's charge intervals onto those binders.
-    binder_routing: Option<BinderRouting>,
-    /// FR-520-AC-11: the binder each stack value and frame slot derives from.
-    owners: Option<Owners>,
     tasks: Vec<Task<'a, N>>,
     // Ordinary evaluation publishes this log; the private diagnostic entry
     // requests only its value/stop and never constructs an unused loss copy.
@@ -1275,6 +1229,10 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// The package's quantity units, then every compound unit a product or
     /// quotient formed during this evaluation.
     units: UnitScope<'a>,
+    /// The kernel stop met while preparing this run (seeding its formed units
+    /// or copying its root arguments); the run reports it at its root through
+    /// the ordinary halt path before any step.
+    entry_stop: Option<Stop>,
     /// ADR-013 T-6 (last sentence): the checked `VariantId -> EnumValue`
     /// index, built once with the `Scope` and borrowed here,
     /// consulted by the `Enum` equality schedule and `OrderedKind::Enums`
@@ -1311,6 +1269,14 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// FR-1000/W38: the subject table for each hyper component. A created
     /// literal selects the table indexed by its checked `@ trace` location.
     component_reference_bindings: Option<&'a [&'a ReferenceBindings]>,
+}
+
+impl<N> Drop for Machine<'_, '_, '_, N> {
+    fn drop(&mut self) {
+        while self.ctx.frame_height() > self.base_frame_height {
+            self.ctx.pop_frame();
+        }
+    }
 }
 
 /// The component environments a hyper atom's condition reads (FR-487
@@ -1351,22 +1317,24 @@ struct AbsentParameter {
     key: Option<ObjectReference>,
 }
 
-impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
+impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// A value-family evaluator over the declarations held by a bytes-only
     /// package and the caller's admitted object environment.
     pub(crate) fn from_bare_package(
         world: &'a fsl_package_read::BareWorld,
         objects: &'a ObjectEnvironment,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
     ) -> Self {
         Self::build(
             World::Bytes(world),
             None,
             objects,
-            PreObservation { pre_objects: None, reads: None },
-            meter,
+            PreObservation {
+                pre_objects: None,
+                reads: None,
+            },
+            ctx,
             &[],
-            EvaluationFamily::Value,
         )
     }
 
@@ -1374,12 +1342,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     pub(crate) fn observing_bare_package(
         world: &'a fsl_package_read::BareWorld,
         objects: &'a ObjectEnvironment,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
         observation: super::ApplicationObserver<'m>,
     ) -> Self {
-        let mut machine = Self::from_bare_package(world, objects, meter);
+        let mut machine = Self::from_bare_package(world, objects, ctx);
         machine.observed_applications = Some(observation.observed);
-        machine.operation_capture = Some(observation.capture);
         machine.unavailable_imported_call = Some(observation.unavailable_imported_call);
         machine.function_case_limit = Some(observation.function_case_limit);
         machine.function_evaluations = Some(observation.function_evaluations);
@@ -1394,7 +1361,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
         Self::build(
@@ -1405,18 +1372,48 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            PreObservation { pre_objects: None, reads: None },
-            meter,
+            PreObservation {
+                pre_objects: None,
+                reads: None,
+            },
+            ctx,
             dispatch_tables,
-            EvaluationFamily::Value,
         )
     }
 
     /// Retain compound units formed by the checker for this exact checked
     /// body. Evaluation may read those identities at conversion boundaries.
+    ///
+    /// A seed that meets a kernel stop of the bounds or storage is held, and
+    /// the run reports that stop at its root before evaluating anything, so
+    /// a partial scope is never read.
     pub(crate) fn with_formed_units(mut self, formed: &FormedUnits) -> Self {
-        formed.seed(&mut self.units);
+        let original =
+            std::mem::replace(&mut self.units, UnitScope::new(self.world.types().units()));
+        match original.seed(formed.units(), self.ctx.bounds(), self.ctx.builder()) {
+            Ok(units) => self.units = units,
+            Err(stop) => self.entry_stop = Some(stop),
+        }
         self
+    }
+
+    /// The stop a preparation met, taken from the machine: a diagnostic
+    /// caller reports it with no VM point instead of at the root.
+    pub(crate) fn take_entry_stop(&mut self) -> Option<Stop> {
+        self.entry_stop.take()
+    }
+
+    /// The root arguments of a preparation that may have stopped. A stop is
+    /// held and reported at the root before any step; its run binds no
+    /// argument.
+    pub(crate) fn with_entry(mut self, arguments: Result<Vec<Value>, Stop>) -> (Self, Vec<Value>) {
+        match arguments {
+            Ok(arguments) => (self, arguments),
+            Err(stop) => {
+                self.entry_stop = Some(stop);
+                (self, Vec::new())
+            }
+        }
     }
 
     /// Reuse bounds already checked across this clause's admitted observations.
@@ -1429,46 +1426,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
-    /// Seed the same original scope through the native borrowed-row copier.
-    /// A stopped seed never returns a machine that can run a partial scope.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(crate) fn with_funded_formed_units(
-        mut self,
-        formed: &FormedUnits,
-        copies: &super::diagnostic::CopyAdmission<'_>,
-    ) -> Result<Self, fsl_foundation::budget::DiagnosticStop> {
-        let original =
-            std::mem::replace(&mut self.units, UnitScope::new(self.world.types().units()));
-        self.units = original
-            .seed_with_funding(formed.units(), &mut |request| {
-                copies.funding_request(request)
-            })
-            .map_err(super::diagnostic::funding_stop)?;
-        Ok(self)
-    }
-
-    /// Register the actual owned result through the original scope owner.
-    /// Native construction already owns the unit; this funds only the real
-    /// id copy, lookup and insertion performed by UnitScope itself.
+    /// Register the formed `unit` in this evaluation's scope.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn form_unit(
         &mut self,
         unit: filament_semantic_value::quantity::IdentifiedUnit,
     ) -> Result<(), Halt> {
-        match self.diagnostic_copies {
-            Some(copies) => self
-                .units
-                .form_with_funding(unit, &mut |request| copies.funding_request(request))
-                .map(|_| ())
-                .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original))),
-            None if self.diagnostic_work.is_some() => Err(invariant(
-                "diagnostic-unit-formation-has-original-copy-owner",
-            )),
-            None => {
-                self.units.form(unit);
-                Ok(())
-            }
-        }
+        self.units
+            .form(unit, self.ctx.bounds(), self.ctx.builder())
+            .map(|_| ())
+            .map_err(Halt::Stop)
     }
 
     /// Apply the configured live-occurrence bound to calls held in this
@@ -1505,13 +1472,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
         dispatch_tables: &'a [DispatchTable],
         observation: super::ApplicationObserver<'m>,
     ) -> Self {
-        let mut machine = Self::new(scope, graph, clocks, objects, meter, dispatch_tables);
+        let mut machine = Self::new(scope, graph, clocks, objects, ctx, dispatch_tables);
         machine.observed_applications = Some(observation.observed);
-        machine.operation_capture = Some(observation.capture);
         machine.unavailable_imported_call = Some(observation.unavailable_imported_call);
         machine.function_case_limit = Some(observation.function_case_limit);
         machine.function_evaluations = Some(observation.function_evaluations);
@@ -1533,7 +1499,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         >,
         objects: &'a ObjectEnvironment,
         observation: PreObservation<'a, 'a>,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
         Self::build(
@@ -1545,9 +1511,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             clocks,
             objects,
             observation,
-            meter,
+            ctx,
             dispatch_tables,
-            EvaluationFamily::Protocol,
         )
     }
 
@@ -1564,7 +1529,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_checked::model::observation::Observation,
             >,
         >,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
         Self::build(
@@ -1572,9 +1537,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             None,
             objects,
             PreObservation { pre_objects, reads },
-            meter,
+            ctx,
             dispatch_tables,
-            EvaluationFamily::Protocol,
         )
     }
 
@@ -1585,23 +1549,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         >,
         objects: &'a ObjectEnvironment,
         observation: PreObservation<'a, 'a>,
-        meter: &'m mut Meter,
+        ctx: &'m mut EvalContext<'b>,
         dispatch_tables: &'a [DispatchTable],
-        family: EvaluationFamily,
     ) -> Self {
         let PreObservation { pre_objects, reads } = observation;
         let enum_members = world.enum_member_index();
+        let base_frame_height = ctx.frame_height();
         Self {
             world,
             objects,
             checked_population_bounds: None,
-            native_funding: Some(NativeFunding::OrdinaryNoQuota(
-                fsl_foundation::native_allocation::NoQuotaReservation,
-            )),
             clock_declarations: clocks.cloned(),
             pre_objects,
             diagnostic_points: None,
-            diagnostic_copies: None,
             diagnostic_locus: std::cell::RefCell::new(None),
             diagnostic_report_override: None,
             diagnostic_imported_world: None,
@@ -1612,11 +1572,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             prepared_pre_reads: None,
             reads,
             enclosing_row: None,
-            family,
             plan_objective_evaluation: false,
-            meter,
+            ctx,
+            base_frame_height,
             observed_applications: None,
-            operation_capture: None,
             unavailable_imported_call: None,
             function_case_limit: None,
             function_evaluations: None,
@@ -1637,12 +1596,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             frame_guard_provenance: Vec::new(),
             unavailable_slots: std::collections::BTreeMap::new(),
             unavailable_read: None,
-            binder_routing: None,
-            owners: None,
             tasks: Vec::new(),
             losses: Some(Vec::new()),
             anchor: Anchor::Post,
             units: UnitScope::new(world.types().units()),
+            entry_stop: None,
             enum_members,
             imported: Vec::new(),
             trail: None,
@@ -1655,26 +1613,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
-    /// Lend the ordinary native allocator policy to the same task loop.
-    /// Callers supply the explicit no-quota capability; physical allocator
-    /// failures remain the original native errors.
-    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
-    pub(crate) fn with_ordinary_allocation(
-        mut self,
-        allocation: &'m mut dyn filament_exact::Reservation,
-    ) -> Self {
-        self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
-        self.diagnostic_work = None;
-        self.diagnostic_storage = None;
-        self.diagnostic_identity = None;
-        self
-    }
-
-    /// Project an observed integer through the selected native allocator.
-    /// Observation values are already admitted, but cloning a `LargeDigits`
-    /// integer still owns a native allocation. Keep that copy at the actual
-    /// Attribute read so its reservation and failure retain the read's source
-    /// location. `None` and non-integer projections retain shared behavior.
+    /// Project an observed integer through the bounded copy. Observation
+    /// values are already admitted, but copying a `LargeDigits` integer still
+    /// owns an allocation. Keep that copy at the actual Attribute read so its
+    /// stop retains the read's source location. `None` and non-integer
+    /// projections retain shared behavior.
     #[implements("FR-262-AC-14")]
     fn project_with_native_integer_copy(
         &mut self,
@@ -1693,29 +1636,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 FieldValue::Present(value @ Value::Integer(integer)),
                 true,
                 ValueType::Option(payload),
-            ) if matches!(payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
+            ) if matches!(&**payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
                 if !witnessed {
-                    match self.world.types().admits(payload, value) {
+                    use filament_semantic_value::declaration::{
+                        EnvironmentError, EnvironmentFailure,
+                    };
+                    let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                    match self.world.types().admits(payload, value, bounds, storage) {
                         Ok(true) => {}
                         Ok(false) => return Err(invariant("field-option-payload-rejected")),
-                        Err(
-                            filament_semantic_value::declaration::EnvironmentFailure::Allocation(_),
-                        ) => {
-                            return Err(invariant(
-                                "field-option-payload-admission-allocation-denied",
-                            ));
-                        }
-                        Err(
-                            filament_semantic_value::declaration::EnvironmentFailure::Capacity(_),
-                        ) => {
-                            return Err(invariant(
-                                "field-option-payload-admission-capacity-overflow",
-                            ));
-                        }
-                        Err(
-                            filament_semantic_value::declaration::EnvironmentFailure::Limit(_)
-                            | filament_semantic_value::declaration::EnvironmentFailure::Refused(_),
-                        ) => {
+                        Err(EnvironmentError::Stopped(stop)) => return Err(stop.into()),
+                        Err(EnvironmentError::Failure(
+                            EnvironmentFailure::Limit(_) | EnvironmentFailure::Refused(_),
+                        )) => {
                             return Err(invariant(
                                 "field-option-payload-admission-contract-broken",
                             ));
@@ -1723,12 +1656,22 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     }
                 }
                 let copied = self.native_integer_copy(integer)?;
-                Ok(OptionValue::from_admitted(
-                    (**payload).clone(),
+                let payload = payload.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
+                Ok(into_stop(OptionValue::construct(
+                    payload,
                     Some(Value::Integer(copied)),
-                ))
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?)
             }
-            _ => Self::project(self.world.types(), slot, optional, value_type, witnessed),
+            _ => Self::project(
+                self.world.types(),
+                slot,
+                optional,
+                value_type,
+                witnessed,
+                self.ctx,
+            ),
         }
     }
 
@@ -1749,15 +1692,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         points: &'a super::diagnostic::PreparedDiagnosticPoints<'a>,
     ) -> Self {
         self.diagnostic_points = Some(points);
-        self
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_diagnostic_copies(
-        mut self,
-        copies: &'m dyn super::diagnostic::NativeCopies,
-    ) -> Self {
-        self.diagnostic_copies = Some(copies);
         self
     }
 
@@ -1799,7 +1733,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// an owned location or a boxed wrapper after the detecting native failure.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn sum_seed_stop(&mut self, body: N) -> Halt {
-        let stop = Stop::Undefined(Undefined::SumOutOfDomain);
+        let stop = undefined(Undefined::SumOutOfDomain);
         if self.diagnostic_points.is_some() {
             self.diagnostic_report_override = Some((body, self.world));
             Halt::Stop(stop)
@@ -1811,10 +1745,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
-    pub(crate) fn with_diagnostic_allocation(
+    pub(crate) fn with_diagnostic_accounting(
         mut self,
-        allocation: &'m mut dyn filament_exact::Reservation,
-        denied: &'m dyn Fn() -> fsl_foundation::budget::DiagnosticStop,
         work: &'m dyn Fn(u64) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
         storage: &'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -1822,7 +1754,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.diagnostic_work = Some(work);
         self.diagnostic_storage = Some(storage);
         self.diagnostic_identity = Some(identity);
-        self.native_funding = Some(NativeFunding::Diagnostic { allocation, denied });
         self
     }
 
@@ -1874,83 +1805,32 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let work = self
             .diagnostic_work
             .ok_or_else(|| invariant("a-paid-read-comparison-has-its-original-work-owner"))?;
-        let units =
-            super::diagnostic::location_comparison_work(left, right).map_err(Halt::Diagnostic)?;
-        work(units).map_err(Halt::Diagnostic)?;
+        work(1).map_err(Halt::Diagnostic)?;
         Ok(left == right)
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn boolean(&mut self, connective: BooleanConnective) -> Result<bool, Halt> {
-        let outcome = native_scalar(
-            &mut self.native_funding,
-            self.meter,
-            |meter| evaluate_boolean(connective, meter),
-            |meter, before| {
-                filament_exact::evaluate_boolean_with_funding(connective, meter, &mut |request| {
-                    before(request)
-                })
-            },
-        )?;
-        outcome_into_stop(outcome).map_err(Into::into)
+        into_stop(evaluate_boolean(connective, self.ctx.bounds())).map_err(Into::into)
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn retained_boolean(&mut self, value: bool) -> Result<bool, Halt> {
-        native_scalar(
-            &mut self.native_funding,
-            self.meter,
-            |meter| retain_boolean(value, meter),
-            |meter, before| {
-                filament_exact::retain_boolean_with_funding(value, meter, &mut |request| {
-                    before(request)
-                })
-            },
-        )?
-        .map_err(Into::into)
+    /// An owned copy of `value` under the evaluation's bounds and builder.
+    fn copy_value(&self, value: &Value) -> Result<Value, Halt> {
+        value
+            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(Halt::Stop)
+    }
+
+    /// An owned copy of each of `values`, in order.
+    fn copy_values(&self, values: &[Value]) -> Result<Vec<Value>, Halt> {
+        values.iter().map(|value| self.copy_value(value)).collect()
     }
 
     #[implements("FR-262-AC-14")]
     fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
-        let mut funding = self
-            .native_funding
-            .take()
-            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
-        let result = (|| match &mut funding {
-            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
-                integer,
-                (allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
-            )?
-            .map_err(|original| match original {
-                filament_exact::IntegerCopyError::Allocation { requested } => {
-                    native_allocation_halt(requested)
-                }
-            }),
-            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
-                integer,
-                (*allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
-            )?
-            .map_err(|original| match original {
-                filament_exact::IntegerCopyError::Allocation { requested } => {
-                    native_allocation_halt(requested)
-                }
-            }),
-            NativeFunding::Diagnostic { allocation, denied } => {
-                integer_copy_using(integer, (*allocation, &|| Halt::Diagnostic(denied())))?.map_err(
-                    |original| match original {
-                        filament_exact::IntegerCopyError::Allocation { requested } => {
-                            diagnostic_allocation_halt(requested)
-                        }
-                    },
-                )
-            }
-        })();
-        self.native_funding = Some(funding);
-        result
+        integer
+            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(Halt::Stop)
     }
 
     #[implements("FR-230-AC-71")]
@@ -1963,67 +1843,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         place: &NodeKey,
         selectors: Vec<Value>,
     ) -> Result<ClockPlaceReference, Halt> {
-        let mut funding = self
-            .native_funding
-            .take()
-            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
-        let result = match &mut funding {
-            NativeFunding::OrdinaryNoQuota(allocation) => self.clock_place_reference_using(
-                node,
-                owner,
-                origins,
-                place,
-                selectors,
-                (
-                    allocation,
-                    &|| invariant("ordinary-no-quota-reservation-never-denies"),
-                    &native_allocation_halt,
-                ),
-            ),
-            NativeFunding::BorrowedOrdinary(allocation) => self.clock_place_reference_using(
-                node,
-                owner,
-                origins,
-                place,
-                selectors,
-                (
-                    *allocation,
-                    &|| invariant("ordinary-no-quota-reservation-never-denies"),
-                    &native_allocation_halt,
-                ),
-            ),
-            NativeFunding::Diagnostic { allocation, denied } => self.clock_place_reference_using(
-                node,
-                owner,
-                origins,
-                place,
-                selectors,
-                (
-                    *allocation,
-                    &|| Halt::Diagnostic(denied()),
-                    &diagnostic_allocation_halt,
-                ),
-            ),
-        };
-        self.native_funding = Some(funding);
-        result
-    }
-
-    #[implements("FR-1040-AC-13")]
-    fn clock_place_reference_using(
-        &self,
-        node: N,
-        owner: &ObjectReference,
-        origins: &ReferenceOrigins,
-        place: &NodeKey,
-        selectors: Vec<Value>,
-        funding: (
-            &mut dyn filament_exact::Reservation,
-            &dyn Fn() -> Halt,
-            &dyn Fn(usize) -> Halt,
-        ),
-    ) -> Result<ClockPlaceReference, Halt> {
-        let (allocation, denied, allocation_failed) = funding;
         use fsl_semantics::model::clock_reference::identity::{
             Decimal, PathEntry, PlaceIdentity, SlotIndex,
         };
@@ -2078,8 +1897,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             let Value::Integer(index) = selector else {
                 return Err(invariant("place-reference-selector-is-integer"));
             };
-            let index = Decimal::try_from(&index)
-                .map_err(|_| Halt::Stop(Stop::Undefined(Undefined::NoElement)))?;
+            let index = match Decimal::from_integer(&index, self.ctx.bounds(), self.ctx.builder()) {
+                Ok(index) => index,
+                Err(fsl_semantics::model::clock_reference::identity::IdentityError::Malformed) => {
+                    return Err(Halt::Stop(undefined(Undefined::NoElement)));
+                }
+                Err(error) => return Err(clock_identity_halt(error)),
+            };
             indices.push(SlotIndex {
                 path_position: u64::try_from(position)
                     .map(Decimal::from)
@@ -2099,8 +1923,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             owner,
             declarations,
             self.world.types(),
-        ) {
-            return Err(Stop::Undefined(Undefined::NoElement).into());
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )? {
+            return Err(undefined(Undefined::NoElement).into());
         }
         let text = identity
             .encode(filament_canonical::Limits::new(
@@ -2115,23 +1941,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .map_err(|original| match original {
                 fsl_semantics::model::clock_reference::identity::IdentityError::Canonical(
                     filament_canonical::Error::Allocation { requested },
-                ) => allocation_failed(requested),
+                ) => native_allocation_halt(requested),
                 original => clock_identity_halt(original),
             })?;
-        use filament_exact::{ClockPlaceReferenceError, ClockPlaceReferenceReserveError};
-        ClockPlaceReference::new(owner.universe().clone(), &text, allocation).map_err(|failure| {
-            match failure {
-                ClockPlaceReferenceError::Construction(_) => {
-                    invariant("checked-clock-place-identity-is-canonical")
-                }
-                ClockPlaceReferenceError::Reservation(
-                    ClockPlaceReferenceReserveError::Allocation { requested },
-                ) => allocation_failed(requested),
-                ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
-                    denied()
-                }
-            }
-        })
+        ClockPlaceReference::new(
+            owner.universe().clone(),
+            &text,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(Halt::Stop)
     }
 
     /// FR-1000: evaluate against the reference literals admitted with the
@@ -2220,12 +2039,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-265: retain a completed authored comparison on the claim's own
     /// level, alongside its result and operands.
-    fn note_comparison(&mut self, node: N, left: &Value, right: &Value, result: bool) {
+    fn note_comparison(
+        &mut self,
+        node: N,
+        left: &Value,
+        right: &Value,
+        result: bool,
+    ) -> Result<(), Halt> {
         if !self.on_claim_level() {
-            return;
+            return Ok(());
         }
         let Some(location) = node.location() else {
-            return;
+            return Ok(());
         };
         // A source node's occurrence is the one its checked graph records at
         // the location; a package node carries its `protocol_locations`
@@ -2236,18 +2061,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .and_then(|graph| occurrence_at(graph, location, Some(Operator::Binary)))
             .or_else(|| node.occurrence())
         else {
-            return;
+            return Ok(());
         };
+        let operands = [self.copy_value(left)?, self.copy_value(right)?];
         if let Some(trail) = self.trail.as_mut() {
             trail.compared(
                 location,
                 ComparisonReport {
                     comparison,
-                    operands: [left.clone(), right.clone()],
+                    operands,
                     result,
                 },
             );
         }
+        Ok(())
     }
 
     /// Evaluate against `package` from now on, returning the package this
@@ -2263,28 +2090,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Evaluate `root` with `arguments` in its first slots.
     ///
-    /// **No entry-level `function.call` charge here (PR #302 review finding
-    /// 2).** `ValueFunctionFamily::evaluate` (`family.rs`) charges the
-    /// top-level call's `function.call` to the caller's meter, then runs this
-    /// machine against that same meter, so a charge here would
-    /// count the one call twice. Every *nested* `NodeKind::Call`/dispatch
-    /// site this method's own task loop reaches charges `function.call`
-    /// against `self.meter` (`charge_call`, called directly at those sites)
-    /// -- those are genuinely separate calls.
-    ///
     /// **`Err(InternalFault)` (FR-090-AC-10, FR-096-AC-15).** Two distinct
     /// invariant breaks return `Err` from here, never `Ok(Evaluation {
-    /// outcome: Outcome::Refused(_), .. })`: [`Self::resolve_population`]
-    /// returns `Err(Stop::Fault(_))` rather than a `Refusal` when a
-    /// `Value::Population` argument reaches it unresolved or with a
-    /// mismatched declared maximum -- a condition admission already rules
-    /// out for any checked program reached through `CheckedPackage::call` or
-    /// `CheckedPackage::evaluate` -- and this loop matches `Stop::Fault` out
-    /// the moment a task fails, before `Self::stopped` ever converts the
-    /// remaining `Stop` shapes into an `Outcome`; and a kernel
-    /// `Stop::Refused(Refusal::CheckedInvariant { .. })`, which `Self::stopped`
-    /// itself turns into `Err(InternalFault)` rather than an `Outcome`
-    /// (FR-096-AC-15).
+    /// outcome: Outcome::Stopped(_), .. })`: [`Self::resolve_population`]
+    /// returns a fault rather than a refusal when a `Value::Population`
+    /// argument reaches it unresolved or with a mismatched declared maximum
+    /// -- a condition admission already rules out for any checked program
+    /// reached through `CheckedPackage::call` or `CheckedPackage::evaluate` --
+    /// and a kernel `Refusal::CheckedInvariant { .. }` stop, which
+    /// [`Self::stopped_owned`] itself turns into `Err(InternalFault)` rather
+    /// than an `Outcome` (FR-096-AC-15).
     pub(crate) fn run(
         self,
         root: N,
@@ -2294,7 +2109,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.run_with_root_frame(root, slots, arguments, false, false)
     }
 
-    /// Evaluate a call frame whose `function.call` charge was already granted.
+    /// Evaluate a call frame the caller already admitted against the live
+    /// occurrence bound.
     pub(crate) fn run_call(
         self,
         root: N,
@@ -2305,7 +2121,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     /// Evaluate an expression root, which contributes a live frame to nested
-    /// calls but has no call charge and is not itself tested against the bound.
+    /// calls and is not itself tested against the bound.
     pub(crate) fn run_expression(
         self,
         root: N,
@@ -2368,7 +2184,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         frame: Vec<Option<Value>>,
     ) -> Result<DiagnosticRun, InternalFault> {
         let provenance = vec![false; frame.len()];
-        self.push_frame(frame, provenance, None)
+        self.push_frame(frame, provenance)
             .map_err(|original| match original {
                 Halt::Fault(original) => original,
                 _ => InternalFault::new("S6a", "ordinary-root-frame-has-no-diagnostic-allocation"),
@@ -2378,7 +2194,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-390's protocol-slot frame with unavailable caller sources. An
     /// unavailable source stops only when the checked expression reads its
-    /// local slot, preserving all charges made before that read.
+    /// local slot.
     pub(crate) fn run_protocol_frame(
         self,
         root: N,
@@ -2390,13 +2206,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::catalog::CatalogCode,
             ),
         >,
-        binder_slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
-    ) -> Result<(Result<Evaluation, UnavailableRead>, BinderCharges), InternalFault> {
-        self.run_protocol_frame_preserving::<false>(root, frame, unavailable, binder_slots)
-            .map(|(result, charges)| (result.map(|(evaluation, _, _)| evaluation), charges))
+    ) -> Result<Result<Evaluation, UnavailableRead>, InternalFault> {
+        self.run_protocol_frame_preserving::<false>(root, frame, unavailable)
+            .map(|result| result.map(|(evaluation, _, _)| evaluation))
     }
 
-    /// Preserve native result origins and occurrence data beside charge routing.
+    /// Preserve native result origins and occurrence data.
     #[implements("FR-226-AC-16", "FR-390-AC-64")]
     pub(crate) fn run_protocol_frame_preserving<const PRESERVE: bool>(
         mut self,
@@ -2409,11 +2224,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::catalog::CatalogCode,
             ),
         >,
-        binder_slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
-    ) -> Result<(Result<DiagnosticRun, UnavailableRead>, BinderCharges), InternalFault> {
-        let result =
-            self.protocol_frame_parts::<PRESERVE>(root, frame, unavailable, Some(binder_slots))?;
-        Ok((result, self.finish_protocol_routing()?))
+    ) -> Result<Result<DiagnosticRun, UnavailableRead>, InternalFault> {
+        self.protocol_frame_parts::<PRESERVE>(root, frame, unavailable)
     }
 
     /// Same original frame/task loop, direct original diagnostic finalizer.
@@ -2430,21 +2242,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::catalog::CatalogCode,
             ),
         >,
-        _binder_slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
     ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault>
     {
         self.losses = None;
-        let run = self.protocol_frame_parts::<true>(root, frame, unavailable, None);
+        let run = self.protocol_frame_parts::<true>(root, frame, unavailable);
         // Consume the actual cause FIRST, before interpreting its private
         // unwind sentinel. No scalar/native fault can replace this record.
         let evaluation = match self.diagnostic_native_stop.take() {
             Some(original) => original,
-            None => super::diagnostic::evaluation(run?, self.meter),
+            None => super::diagnostic::evaluation(run?, self.ctx),
         };
-        // This private entry returns only the requested native evaluation.
-        // Keep the existing call-owned interval drain boundary without making
-        // the unused binder log, owner annotations or key copies.
-        let _ = self.meter.take_charge_accounting();
         Ok(evaluation)
     }
 
@@ -2460,25 +2267,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::catalog::CatalogCode,
             ),
         >,
-        binder_slots: Option<std::collections::BTreeMap<Slot, filament_exact::NodeKey>>,
     ) -> Result<Result<DiagnosticRun, UnavailableRead>, InternalFault> {
         self.unavailable_slots = unavailable;
-        self.binder_routing = binder_slots.map(|slots| BinderRouting {
-            slots,
-            routing: ChargeRouting::new(),
-        });
-        let track_owners = self.binder_routing.is_some();
         if let Some(storage) = self.diagnostic_storage {
             let result = frame
                 .len()
-                .checked_mul(
-                    std::mem::size_of::<bool>()
-                        + if track_owners {
-                            std::mem::size_of::<Owner>()
-                        } else {
-                            0
-                        },
-                )
+                .checked_mul(std::mem::size_of::<bool>())
                 .ok_or(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
                 .and_then(storage);
             if let Err(original) = result {
@@ -2493,33 +2287,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         } else {
             vec![false; frame.len()]
         };
-        let mut source_owners = if track_owners {
-            Some(if self.diagnostic_storage.is_some() {
-                match diagnostic_filled(frame.len(), Owner::None) {
-                    Ok(owners) => owners,
-                    Err(original) => return Err(self.diagnostic_root_stop(root, original)?),
-                }
-            } else {
-                vec![Owner::None; frame.len()]
-            })
-        } else {
-            None
-        };
-        if let (Some(binders), Some(source_owners)) =
-            (self.binder_routing.as_ref(), source_owners.as_mut())
-        {
-            for slot in binders.slots.keys() {
-                if let Some(owner) = source_owners.get_mut(*slot) {
-                    *owner = Owner::Binder(*slot);
-                }
-            }
-        }
-        self.owners = track_owners.then(Owners::default);
-        if let Err(original) = self.push_frame(frame, provenance, source_owners) {
+        if let Err(original) = self.push_frame(frame, provenance) {
             return Err(match original {
                 Halt::Diagnostic(cause) => self.diagnostic_root_stop(root, cause)?,
                 Halt::Fault(original) => original,
-                _ => InternalFault::new("FR-520", "protocol-root-frame-owner-storage"),
+                _ => InternalFault::new("S6a", "protocol-root-frame-storage"),
             });
         }
         let result = match self.drive_preserving::<PRESERVE>(root) {
@@ -2532,18 +2304,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(result)
     }
 
-    fn finish_protocol_routing(&mut self) -> Result<BinderCharges, InternalFault> {
-        let mut routing = self
-            .binder_routing
-            .take()
-            .map(|binders| binders.routing)
-            .ok_or_else(|| InternalFault::new("FR-520", "protocol-slot-routing-present"))?;
-        routing.attribute(self.meter, None).ok_or_else(|| {
-            InternalFault::new("FR-520", "protocol-slot-meter-captures-charge-intervals")
-        })?;
-        Ok(routing.finish())
-    }
-
     /// FR-265: [`Self::run`] over a state clause's body, returning the
     /// evaluation and the trail recorded beside it. The machine must carry
     /// a trail ([`Self::with_trail`]).
@@ -2553,12 +2313,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         slots: usize,
         arguments: Vec<Value>,
     ) -> Result<(Evaluation, Trail), InternalFault> {
-        self.enter_frame(slots, arguments, false, false)
-            .map_err(|halt| match halt {
-                Halt::Fault(fault) => fault,
-                _ => InternalFault::new("S6a", "traced-root-frame-unexpected-limit"),
-            })?;
-        let evaluation = self.drive(root)?;
+        let evaluation = match self.enter_frame(slots, arguments, false, false) {
+            Ok(()) => self.drive(root)?,
+            Err(Halt::Stop(stop)) => self.stopped(stop, root.location())?,
+            Err(Halt::Fault(fault)) => return Err(fault),
+            Err(_) => {
+                return Err(InternalFault::new(
+                    "S6a",
+                    "traced-root-frame-unexpected-limit",
+                ))
+            }
+        };
         let trail = self
             .trail
             .take()
@@ -2575,12 +2340,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         enforce_limit: bool,
     ) -> Result<(), Halt> {
         let occurrences = if count_occurrences {
-            frame_occurrences(&arguments)
+            frame_occurrences(self.ctx, &arguments)?
         } else {
             Integer::zero()
         };
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-        frame.resize(slots.max(frame.len()), None);
+        frame.resize_with(slots.max(frame.len()), || None);
         let mut provenance = vec![false; frame.len()];
         for absent in &self.absent_parameters {
             if let Some(slot) = provenance.get_mut(absent.slot) {
@@ -2588,13 +2353,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
         }
         let origins = std::mem::take(&mut self.root_reference_origins);
+        // Under a session the scheduler already opened this application's
+        // frame, so the mirrored root frame records none of its own.
+        let record = self.live_context.is_none().then_some(FrameRecord {
+            callee: None,
+            site: None,
+        });
         self.push_frame_owned(
             frame,
             provenance,
-            Vec::new(),
             origins,
             occurrences,
             enforce_limit,
+            record,
         )
     }
 
@@ -2603,7 +2374,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         slots: usize,
         provenance: usize,
         origins: usize,
-        owners: usize,
     ) -> Result<(), Halt> {
         if let Some(storage) = self.diagnostic_storage {
             let fixed = std::mem::size_of::<Vec<Option<Value>>>()
@@ -2620,17 +2390,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         .and_then(|extra| n.checked_add(extra))
                 })
                 .and_then(|n| n.checked_add(fixed))
-                .and_then(|n| {
-                    if self.owners.is_some() {
-                        slots
-                            .saturating_sub(owners)
-                            .checked_mul(std::mem::size_of::<Owner>())
-                            .and_then(|extra| n.checked_add(extra))
-                            .and_then(|n| n.checked_add(std::mem::size_of::<Vec<Owner>>()))
-                    } else {
-                        Some(n)
-                    }
-                })
                 .ok_or_else(|| {
                     Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
                 })?;
@@ -2643,25 +2402,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
-    fn push_frame(
-        &mut self,
-        frame: Vec<Option<Value>>,
-        provenance: Vec<bool>,
-        source_owners: Option<Vec<Owner>>,
-    ) -> Result<(), Halt> {
+    /// Push a root frame the machine does not count against the live bound.
+    fn push_frame(&mut self, frame: Vec<Option<Value>>, provenance: Vec<bool>) -> Result<(), Halt> {
         let mut origins = std::mem::take(&mut self.root_reference_origins);
-        let owners = source_owners.unwrap_or_default();
-        self.admit_frame_storage(frame.len(), provenance.len(), origins.len(), owners.len())?;
-        // The real root owners enter the original tracking stack directly;
-        // there is no temporary all-None frame immediately replaced by them.
-        if let Some(tracked) = self.owners.as_mut() {
-            tracked.push_frame(owners, frame.len());
-        }
+        self.admit_frame_storage(frame.len(), provenance.len(), origins.len())?;
         if self.diagnostic_storage.is_some() {
             let extra = frame.len().saturating_sub(origins.len());
             diagnostic_reserve_additional(&mut origins, extra)?;
         }
         origins.resize_with(frame.len(), ReferenceOrigins::default);
+        self.ctx.push_frame(FrameRecord {
+            callee: None,
+            site: None,
+        });
         self.frame_reference_origins.push(origins);
         self.frames.push(frame);
         self.frame_guard_provenance.push(provenance);
@@ -2669,15 +2422,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
-    /// Push a frame whose first slots derive from `owners`, one per argument.
+    /// Push a call frame, admitting `next_charge` live occurrences against
+    /// the bound when `enforce_limit`. `record` names the callee and the call
+    /// site a stop inside the frame reports; `None` opens no context frame.
     fn push_frame_owned(
         &mut self,
         frame: Vec<Option<Value>>,
         mut provenance: Vec<bool>,
-        owners: Vec<Owner>,
         mut reference_origins: Vec<ReferenceOrigins>,
         next_charge: Integer,
         enforce_limit: bool,
+        record: Option<FrameRecord>,
     ) -> Result<(), Halt> {
         let (occurrences, total) = if let Some(context) = self.live_context.as_mut() {
             if enforce_limit {
@@ -2693,22 +2448,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 && (admitted_occurrences.is_none()
                     || total.is_none_or(|total| total > self.live_occurrences_limit))
             {
-                return Err(Halt::Stop(Stop::Incomplete(Incomplete {
-                    limit_kind: LimitKind::LiveOccurrences,
-                    limit: self.live_occurrences_limit,
-                    consumed: self.live_occurrences,
-                    next_charge,
-                    charge_point: ChargePoint::FunctionCall,
-                })));
+                return Err(Halt::Stop(Stop::ValueLimit {
+                    limit: LimitKind::LiveOccurrences,
+                    bound: self.live_occurrences_limit,
+                    needed: total.map_or(Needed::Unrepresentable, Needed::Exact),
+                }));
             }
             (occurrences, total.unwrap_or(u64::MAX))
         };
-        self.admit_frame_storage(
-            frame.len(),
-            provenance.len(),
-            reference_origins.len(),
-            owners.len(),
-        )?;
+        self.admit_frame_storage(frame.len(), provenance.len(), reference_origins.len())?;
         if self.diagnostic_storage.is_some() {
             let extra_provenance = frame.len().saturating_sub(provenance.len());
             let extra_origins = frame.len().saturating_sub(reference_origins.len());
@@ -2717,8 +2465,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         provenance.resize(frame.len(), false);
         reference_origins.resize_with(frame.len(), ReferenceOrigins::default);
-        if let Some(tracked) = self.owners.as_mut() {
-            tracked.push_frame(owners, frame.len());
+        if let Some(record) = record {
+            self.ctx.push_frame(record);
         }
         self.frames.push(frame);
         self.frame_reference_origins.push(reference_origins);
@@ -2733,6 +2481,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(occurrences) = self.frame_live_occurrences.pop() else {
             return Err(invariant("evaluation-live-occurrence-frame-missing"));
         };
+        self.ctx.pop_frame();
         if let Some(context) = self.live_context.as_mut() {
             if occurrences > 0 {
                 context.close(occurrences);
@@ -2781,12 +2530,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 | Task::ApplyDivisionInDomain(node, _)
                 | Task::Branch(node)
                 | Task::Short(node, _)
-                | Task::ApplyPart(node)
                 | Task::EvalAt(node, _)
                 | Task::Select(node)
-                | Task::Retain(node, _)
-                | Task::ObserveApplication(node)
-                | Task::ChargeElement(node) => *node,
+                | Task::Retain(node)
+                | Task::ObserveApplication(node) => *node,
                 Task::Iterate(iteration) => iteration.node,
                 Task::IterateSeq(iteration) => iteration.node,
                 Task::DispatchGuard(guard) => guard.node,
@@ -2806,11 +2553,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             | NodeKind::Dispatch { .. }
                     )
             );
-            if let Some(owners) = self.owners.as_mut() {
-                owners.begin_step();
-            }
             let on_clause_frame = self.trail.is_some() && self.frames.len() == 1;
-            let stepped = self.step(task);
+            let stepped = match self.entry_stop.take() {
+                Some(stop) => Err(Halt::Stop(stop)),
+                None => match self.ctx.begin_dispatch() {
+                    Ok(_) => self.step(task),
+                    Err(stop) => Err(Halt::Stop(stop)),
+                },
+            };
             // FR-269 (TC-3121): a call the clause's own frame makes into a
             // function body, kept so a stop inside it names the clause's call.
             if on_clause_frame && self.frames.len() > 1 {
@@ -2818,10 +2568,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     trail.enter_call(located.location());
                 }
             }
-            if let Some(capture) = self.operation_capture.as_deref_mut() {
-                capture.drain(self.meter, located.location());
-            }
-            self.route_step_charges()?;
             if let Err(halt) = stepped {
                 if self.frames.len() > 1 {
                     if let Some(trail) = self.trail.as_mut() {
@@ -2856,14 +2602,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let ordinary_fault = self.diagnostic_points.is_none()
                     && match &halt {
                         Halt::Fault(_) => true,
-                        Halt::Stop(Stop::Refused(Refusal::CheckedInvariant { .. })) => true,
-                        Halt::Located(at) => {
-                            matches!(&at.stop, Stop::Refused(Refusal::CheckedInvariant { .. }))
-                        }
-                        Halt::Diagnostic(_)
-                        | Halt::Unavailable { .. }
-                        | Halt::Family(_)
-                        | Halt::Stop(_) => false,
+                        Halt::Stop(stop) => is_checked_invariant(stop),
+                        Halt::Located(at) => is_checked_invariant(&at.stop),
+                        Halt::Diagnostic(_) | Halt::Unavailable { .. } | Halt::Family(_) => false,
                     };
                 let (reported_location, locus) = if ordinary_fault {
                     (None, None)
@@ -2904,13 +2645,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     }
                     // FR-090-OQ-3 ruling: a family-owned result is located
                     // like a `Stop`, at the task that produced it.
-                    Halt::Family(result) => Ok(Evaluation {
-                        outcome: FamilyOutcome::FamilyEvaluated(result),
-                        location: reported_location,
-                        losses: Vec::new(),
-                        frame_depth: self.frame_depth(),
-                        peak_live_occurrences: 0,
-                    }),
+                    Halt::Family(result) => Ok(self.family_stopped(result, reported_location)),
                     Halt::Stop(stop) => self.stopped_owned(stop, reported_location),
                     Halt::Located(at) => self.stopped_owned(at.stop, reported_location),
                 }?;
@@ -2920,16 +2655,27 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     located,
                 ));
             } else if applied {
-                if let Some(observed) = self.observed_applications.as_deref_mut() {
-                    if let Some(value) = self.values.last() {
-                        if let Some(location) = located.location() {
-                            observed.push((location.clone(), value.clone()));
+                if let (Some(observed), Some(value), Some(location)) = (
+                    self.observed_applications.as_deref_mut(),
+                    self.values.last(),
+                    located.location(),
+                ) {
+                    match value.checked_copy(self.ctx.bounds(), self.ctx.builder()) {
+                        Ok(copy) => observed.push((location.clone(), copy)),
+                        Err(stop) => {
+                            let evaluation =
+                                self.stopped_owned(stop, located.location().cloned())?;
+                            return Ok(self.preserved::<PRESERVE>(
+                                evaluation,
+                                ReferenceOrigins::default(),
+                                located,
+                            ));
                         }
                     }
                 }
             }
         }
-        let (value, _, origins) = match self.pop_owned_with_origins() {
+        let (value, origins) = match self.pop_with_origins() {
             Ok(value) => value,
             Err(Halt::Diagnostic(cause)) => {
                 return Err(self.diagnostic_root_stop(root, cause)?);
@@ -2946,13 +2692,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if self.diagnostic_points.is_some() {
                     *self.diagnostic_locus.borrow_mut() = Some(locus);
                 }
-                let evaluation = Evaluation {
-                    outcome: FamilyOutcome::FamilyEvaluated(result),
-                    location,
-                    losses: Vec::new(),
-                    frame_depth: self.frame_depth(),
-                    peak_live_occurrences: 0,
-                };
+                let evaluation = self.family_stopped(result, location);
                 return Ok(self.preserved::<PRESERVE>(
                     evaluation,
                     ReferenceOrigins::default(),
@@ -2986,7 +2726,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             location: None,
             losses: self.losses.take().unwrap_or_default(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         };
         Ok(self.preserved::<PRESERVE>(evaluation, origins, root))
@@ -3029,8 +2769,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// `lets` are the `let` nodes on the path from the claim's root to
     /// `quantifier`, outermost first: their values are bound before the
     /// domain evaluates (ADR-031 SW-4). The machine must carry a trail, so
-    /// the domain's provenance is recorded. Every evaluation is charged to
-    /// this machine's meter.
+    /// the domain's provenance is recorded. Every evaluation runs under this
+    /// machine's context.
     pub(crate) fn separate(
         mut self,
         slots: usize,
@@ -3051,11 +2791,23 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(fault());
         };
         let (source, body) = (quantifier.at(*source), quantifier.at(*body));
-        self.enter_frame(slots, arguments, false, false)
-            .map_err(|halt| match halt {
-                Halt::Fault(fault) => fault,
-                _ => InternalFault::new("S6a", "separation-root-frame-unexpected-limit"),
-            })?;
+        match self.enter_frame(slots, arguments, false, false) {
+            Ok(()) => {}
+            Err(Halt::Fault(fault)) => return Err(fault),
+            Err(Halt::Stop(stop)) => {
+                let stopped = self.stopped(stop, quantifier.location())?;
+                return Ok(Separation::Stopped(
+                    SeparationStep::Domain,
+                    Box::new(stopped),
+                ));
+            }
+            Err(_) => {
+                return Err(InternalFault::new(
+                    "S6a",
+                    "separation-root-frame-unexpected-limit",
+                ));
+            }
+        }
         for binding in lets {
             let NodeKind::Let { slot, value, .. } = binding.kind() else {
                 return Err(fault());
@@ -3079,12 +2831,35 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(element) = found else {
             return Ok(Separation::Unmet(SeparationStep::Element));
         };
-        if !runtime_value_paths_match(&provenance.path(claim.index), claim.value_path)
-            || compare_keys(element, claim.element) != Some(Ordering::Equal)
-        {
-            return Ok(Separation::Unmet(SeparationStep::Element));
-        }
-        *self.slot(*slot).map_err(|_| fault())? = Some(element.clone());
+        let matched =
+            provenance
+                .path_matches(
+                    claim.index,
+                    claim.value_path,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .and_then(|matched| {
+                    Ok(matched
+                        && key_order(self.ctx, element, claim.element)? == Some(Ordering::Equal))
+                })
+                .and_then(|matched| {
+                    matched
+                        .then(|| element.checked_copy(self.ctx.bounds(), self.ctx.builder()))
+                        .transpose()
+                });
+        let element = match matched {
+            Ok(Some(element)) => element,
+            Ok(None) => return Ok(Separation::Unmet(SeparationStep::Element)),
+            Err(stop) => {
+                let stopped = self.stopped(stop, quantifier.location())?;
+                return Ok(Separation::Stopped(
+                    SeparationStep::Element,
+                    Box::new(stopped),
+                ));
+            }
+        };
+        *self.slot(*slot).map_err(|_| fault())? = Some(element);
         let separates = match completed(self.drive(body)?) {
             Ok(Value::Boolean(holds)) => match visit {
                 Visit::Forall => !holds,
@@ -3110,18 +2885,25 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// collection the expression at `node` builds inside the claim
     /// (FSpec FR-207).
     #[implements("FR-107-AC-23")]
-    fn provenance_of(&self, collection: &ValueArc<CollectionValue>, node: N) -> Option<Provenance> {
+    fn provenance_of(
+        &self,
+        collection: &ValueArc<CollectionValue>,
+        node: N,
+    ) -> Option<FoundProvenance<'_>> {
         let trail = self.trail.as_ref()?;
         if let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(collection)))
         {
-            return Some(provenance.clone());
+            return Some(FoundProvenance::Recorded(provenance));
         }
         let occurrence = self
             .world
             .graph()
             .and_then(|graph| occurrence_at(graph, node.location()?, None))
             .or_else(|| node.occurrence())?;
-        Some(Provenance::built(trail.observation.clone(), occurrence))
+        Some(FoundProvenance::Built(Provenance::built(
+            trail.observation.clone(),
+            occurrence,
+        )))
     }
 
     /// Converts a stop to an `Evaluation`. A kernel `CheckedInvariant` is an
@@ -3133,9 +2915,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         stop: Stop,
         location: Option<&Location>,
     ) -> Result<Evaluation, InternalFault> {
-        let mut evaluation = Self::stopped_at_depth(stop, location, self.frame_depth())?;
-        evaluation.peak_live_occurrences = self.live_peak();
-        Ok(evaluation)
+        self.stopped_owned(stop, location.cloned())
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -3145,9 +2925,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         node: N,
         location: Option<&Location>,
     ) -> Result<Evaluation, InternalFault> {
-        if self.diagnostic_points.is_none()
-            && matches!(&stop, Stop::Refused(Refusal::CheckedInvariant { .. }))
-        {
+        if self.diagnostic_points.is_none() && is_checked_invariant(&stop) {
             return self.stopped(stop, location);
         }
         let (location, locus) = self.point(self.world, node, location)?;
@@ -3163,7 +2941,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         stop: Stop,
         location: Option<Location>,
     ) -> Result<Evaluation, InternalFault> {
-        if let Stop::Refused(Refusal::CheckedInvariant { cause }) = stop {
+        if let Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant { cause })) = stop {
             return Err(InternalFault::from_kernel(
                 "S6a",
                 "checked-program-invariant",
@@ -3171,51 +2949,49 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             ));
         }
         Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
+            outcome: FamilyOutcome::Evaluated(from_stop(Err(stop))),
             location,
             losses: Vec::new(),
-            frame_depth: self.frame_depth(),
+            stop: Some(self.stop_record()),
             peak_live_occurrences: self.live_peak(),
         })
     }
 
-    fn stopped_at_depth(
-        stop: Stop,
-        location: Option<&Location>,
-        frame_depth: u32,
-    ) -> Result<Evaluation, InternalFault> {
-        if let Stop::Refused(Refusal::CheckedInvariant { cause }) = stop {
-            return Err(InternalFault::from_kernel(
-                "S6a",
-                "checked-program-invariant",
-                cause,
-            ));
-        }
-        Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
-            location: location.cloned(),
+    /// The evaluation of a family-owned result located at `location`.
+    fn family_stopped(&self, result: FamilyResult, location: Option<Location>) -> Evaluation {
+        Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(result),
+            location,
             losses: Vec::new(),
-            frame_depth,
+            stop: Some(self.stop_record()),
             peak_live_occurrences: 0,
-        })
+        }
     }
 
-    /// The call frames above the selected call's own frame (FR-100).
-    fn frame_depth(&self) -> u32 {
-        u32::try_from(self.frames.len().saturating_sub(1)).unwrap_or(u32::MAX)
+    /// The record of a stop arising now: the open call frames and the step
+    /// of the dispatch. The evaluation's own `location` is the node's
+    /// expression location, so the record names no checked occurrence.
+    fn stop_record(&self) -> Box<StopRecord> {
+        Box::new(self.ctx.stop_record(None))
+    }
+
+    /// The call frame a call of the function at `function` opens.
+    fn frame_record(&self, function: usize) -> FrameRecord {
+        FrameRecord {
+            callee: self
+                .world
+                .graph()
+                .and_then(|graph| graph.functions().function_identity_at(function))
+                .cloned(),
+            site: None,
+        }
     }
 
     fn pop(&mut self) -> Result<Value, Halt> {
-        Ok(self.pop_owned()?.0)
+        Ok(self.pop_with_origins()?.0)
     }
 
-    /// [`Self::pop`] with the owner of the popped value.
-    fn pop_owned(&mut self) -> Result<(Value, Owner), Halt> {
-        let (value, owner, _) = self.pop_owned_with_origins()?;
-        Ok((value, owner))
-    }
-
-    fn pop_owned_with_origins(&mut self) -> Result<(Value, Owner, ReferenceOrigins), Halt> {
+    fn pop_with_origins(&mut self) -> Result<(Value, ReferenceOrigins), Halt> {
         let value = self
             .values
             .pop()
@@ -3224,7 +3000,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .value_guard_provenance
             .pop()
             .ok_or_else(|| invariant("evaluation-provenance-stack-underflow"))?;
-        let owner = self.pop_owners(1)?.first().copied().unwrap_or(Owner::None);
         let origins = self
             .value_reference_origins
             .pop()
@@ -3232,7 +3007,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         if provenance {
             return Err(self.absent_key_halt(&value)?);
         }
-        Ok((value, owner, origins))
+        Ok((value, origins))
     }
 
     /// Pop a value while preserving whether it forwards the absent-key
@@ -3246,7 +3021,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .value_guard_provenance
             .pop()
             .ok_or_else(|| invariant("evaluation-provenance-stack-underflow"))?;
-        self.pop_owners(1)?;
         let origins = self
             .value_reference_origins
             .pop()
@@ -3284,19 +3058,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         origins: ReferenceOrigins,
     ) -> Result<(), Halt> {
         if let Some(storage) = self.diagnostic_storage {
-            let mut bytes = std::mem::size_of::<Value>()
+            let bytes = std::mem::size_of::<Value>()
                 .checked_add(std::mem::size_of::<bool>())
                 .and_then(|n| n.checked_add(std::mem::size_of::<ReferenceOrigins>()))
                 .ok_or_else(|| {
                     Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
                 })?;
-            if self.owners.is_some() {
-                bytes = bytes
-                    .checked_add(std::mem::size_of::<Owner>())
-                    .ok_or_else(|| {
-                        Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
-                    })?;
-            }
             storage(bytes).map_err(Halt::Diagnostic)?;
             diagnostic_reserve_one(&mut self.values)?;
             diagnostic_reserve_one(&mut self.value_guard_provenance)?;
@@ -3305,62 +3072,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.values.push(value);
         self.value_guard_provenance.push(provenance);
         self.value_reference_origins.push(origins);
-        if let Some(owners) = self.owners.as_mut() {
-            owners.push_value();
-        }
         Ok(())
     }
 
-    /// Pop the owners of the top `count` values; none when owners are untracked.
-    fn pop_owners(&mut self, count: usize) -> Result<Vec<Owner>, Halt> {
-        let Some(owners) = self.owners.as_mut() else {
-            return Ok(Vec::new());
-        };
-        owners
-            .take_values(count)
-            .ok_or_else(|| invariant("evaluation-owner-stack-underflow"))
-    }
-
-    fn pop_frame_owners(&mut self) -> Result<(), Halt> {
-        match self.owners.as_mut() {
-            Some(owners) => owners
-                .pop_frame()
-                .ok_or_else(|| invariant("evaluation-owner-frame-underflow")),
-            None => Ok(()),
-        }
-    }
-
-    /// The owner of the operands the running step has popped so far.
-    fn step_owner(&self) -> Owner {
-        self.owners.as_ref().map_or(Owner::None, Owners::step)
-    }
-
-    fn absorb_owner(&mut self, owner: Owner) {
-        if let Some(owners) = self.owners.as_mut() {
-            owners.absorb(owner);
-        }
-    }
-
-    fn set_slot_owner(&mut self, slot: Slot, owner: Owner) -> Result<(), Halt> {
-        match self.owners.as_mut() {
-            Some(owners) => owners
-                .set_slot(slot, owner)
-                .ok_or_else(|| invariant("evaluation-owner-frame-underflow")),
-            None => Ok(()),
-        }
-    }
-
-    /// [`Self::pop_many`] with the owner of each popped value.
-    fn pop_many_owned(&mut self, count: usize) -> Result<(Vec<Value>, Vec<Owner>), Halt> {
-        let (values, owners, _) = self.pop_many_owned_with_origins(count)?;
-        Ok((values, owners))
-    }
-
-    fn pop_many_owned_with_origins(&mut self, count: usize) -> Result<OwnedPoppedArguments, Halt> {
+    /// [`Self::pop_many`] with the population origins of each popped value.
+    fn pop_many_with_origins(&mut self, count: usize) -> Result<PoppedValues, Halt> {
         let PoppedArguments {
             values,
             provenance,
-            owners,
             reference_origins,
         } = self.pop_many_forwarded(count)?;
         if let Some(index) = provenance.iter().position(|provenance| *provenance) {
@@ -3369,11 +3088,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 .ok_or_else(|| invariant("forwarded-value-missing"))?;
             return Err(self.absent_key_halt(reference)?);
         }
-        Ok((values, owners, reference_origins))
+        Ok((values, reference_origins))
     }
 
     fn pop_many(&mut self, count: usize) -> Result<Vec<Value>, Halt> {
-        Ok(self.pop_many_owned(count)?.0)
+        Ok(self.pop_many_with_origins(count)?.0)
     }
 
     fn pop_many_forwarded(&mut self, count: usize) -> Result<PoppedArguments, Halt> {
@@ -3382,11 +3101,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .len()
             .checked_sub(count)
             .ok_or_else(|| invariant("evaluation-value-stack-underflow"))?;
-        let owners = self.pop_owners(count)?;
         Ok(PoppedArguments {
             values: self.values.split_off(start),
             provenance: self.value_guard_provenance.split_off(start),
-            owners,
             reference_origins: self.value_reference_origins.split_off(start),
         })
     }
@@ -3440,14 +3157,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(invariant("ieee-profile-unresolved"));
         }
         let (width, rounding) = (target.width(), target.rounding());
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let outcome = match value {
-            Value::Float(float) => convert_ieee_width(*float, width, rounding, self.meter),
-            Value::Integer(integer) => exact_to_ieee(integer, width, rounding, self.meter),
-            Value::Rational(rational) => exact_to_ieee(rational, width, rounding, self.meter),
-            Value::Decimal(decimal) => exact_to_ieee(decimal, width, rounding, self.meter),
+            Value::Float(float) => convert_ieee_width(*float, width, rounding, bounds, storage),
+            Value::Integer(integer) => exact_to_ieee(integer, width, rounding, bounds, storage),
+            Value::Rational(rational) => exact_to_ieee(rational, width, rounding, bounds, storage),
+            Value::Decimal(decimal) => exact_to_ieee(decimal, width, rounding, bounds, storage),
             _ => return Err(invariant("ieee-conversion-operand-expected")),
         };
-        let result = outcome_into_stop(outcome)?;
+        let result = into_stop(outcome)?;
         if result.flags() != IeeeFlags::EMPTY {
             self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
         }
@@ -3487,7 +3205,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let value_type = node.value_type();
         // The exact families run the shared step, which the JIT runs too.
         if collections::is_exact_sum(value_type) {
-            let stepped = collections::sum_exact(value_type, total, summand, self.meter)
+            let stepped = collections::sum_exact(value_type, total, summand, self.ctx)
                 .ok_or_else(|| invariant("sum-family-invalid"))?;
             let (value, loss) = stepped.map_err(|halt| match halt {
                 collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
@@ -3499,7 +3217,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Ok(value);
         }
         let Some(total) = total else {
-            if !sum_admits(value_type, &summand) {
+            if !sum_admits(value_type, &summand, self.ctx)? {
                 return Err(self.sum_seed_stop(body));
             }
             return Ok(summand);
@@ -3509,11 +3227,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                let result = outcome_into_stop(
+                let result = into_stop(
                     evaluate_ieee(
                         IeeeOperation::Add(total, summand),
                         float.rounding(),
-                        self.meter,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -3528,10 +3247,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 else {
                     return Err(unresolved_unit());
                 };
-                let (outcome, unit) =
-                    evaluate_quantity_unit(QuantityOperation::Add(left, right), self.meter)
-                        .map_err(|_| invariant("quantity-operation-rejected"))?;
-                let quantity = outcome_into_stop(outcome)?;
+                let (quantity, unit) = into_stop(
+                    evaluate_quantity_unit(
+                        QuantityOperation::Add(left, right),
+                        IDENTITY_LIMITS,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("quantity-operation-rejected"))?,
+                )?;
                 self.form_unit(unit)?;
                 Ok(Value::Quantity(quantity))
             }
@@ -3542,8 +3266,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             ) => {
                 // FR-142: no unit edge, no rounding and no loss record; the
                 // bound is decided after every addition.
-                let quantity =
-                    carried_sum::add(carried, &total, &summand, self.meter).map_err(Halt::from)?;
+                let quantity = carried_sum::add(carried, &total, &summand, self.ctx)?;
                 Ok(Value::Quantity(quantity))
             }
             _ => Err(invariant("sum-accumulator-value-invalid")),
@@ -3557,11 +3280,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         operation: DecimalOperation<'_>,
         target: &DecimalType,
     ) -> Result<Value, Halt> {
-        let result = outcome_into_stop(evaluate_decimal(operation, target, self.meter))?;
-        if let Some(loss) = result.loss() {
-            self.record(node, || ValueLoss::Decimal(loss.clone()))?;
+        let result = into_stop(evaluate_decimal(
+            operation,
+            target,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        ))?;
+        let (value, loss) = result.into_parts();
+        if let Some(loss) = loss {
+            self.record(node, || ValueLoss::Decimal(loss))?;
         }
-        Ok(Value::Decimal(result.value().clone()))
+        Ok(Value::Decimal(value))
     }
 
     /// Bind `value` to `slot` in the current frame.
@@ -3595,8 +3324,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .last_mut()
             .and_then(|frame| frame.get_mut(slot))
             .ok_or_else(|| invariant("evaluation-local-reference-origin-unbound"))? = origins;
-        let owner = self.step_owner();
-        self.set_slot_owner(slot, owner)
+        Ok(())
     }
 
     fn slot_has_guard_provenance(&self, slot: Slot) -> Result<bool, Halt> {
@@ -3616,7 +3344,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-322: select the one arm of the `case` at `node` whose member is the
     /// scrutinee's active member, bind its payload positionally and queue only
-    /// that arm's body. Selecting and binding charge nothing. A scrutinee that
+    /// that arm's body. A scrutinee that
     /// matches no arm broke an invariant admission (FR-321) and
     /// exhaustiveness (FR-318) establish.
     fn select_arm(&mut self, node: N) -> Result<(), Halt> {
@@ -3632,7 +3360,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let (position, _) = self
             .world
             .types()
-            .union_member(declaration.clone(), scrutinee.variant().clone())
+            .union_member(declaration, scrutinee.variant(), self.ctx.bounds())?
             .ok_or_else(|| invariant("case-scrutinee-member-unresolved"))?;
         let arm = arms
             .iter()
@@ -3642,7 +3370,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(invariant("case-arm-binder-arity"));
         }
         for (slot, value) in arm.binders.iter().zip(scrutinee.payload()) {
-            self.bind(*slot, value.clone())?;
+            let copy = self.copy_value(value)?;
+            self.bind(*slot, copy)?;
         }
         self.push_task(Task::Eval(node.at(arm.body)))?;
         Ok(())
@@ -3763,7 +3492,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
-    /// Charge one nested value-function body against FR-484's `max_cases`.
+    /// Count one nested value-function body against FR-484's `max_cases`.
     fn enter_function_case(&mut self) -> Result<(), Halt> {
         let Some(limit) = self.function_case_limit else {
             return Ok(());
@@ -3775,13 +3504,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             if let Some(reached) = self.function_case_limit_reached.as_deref_mut() {
                 *reached = true;
             }
-            return Err(Halt::Stop(Stop::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit,
-                consumed: limit,
-                next_charge: Integer::from(1_i64),
-                charge_point: ChargePoint::FunctionCall,
-            })));
+            return Err(Halt::Stop(Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound: limit,
+                needed: Needed::Exact(limit.saturating_add(1)),
+            }));
         }
         *evaluations += 1;
         Ok(())
@@ -3806,7 +3533,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             Task::ApplyDivisionInDomain(node, domain) => {
                 self.apply_division_in_domain(node, domain)
             }
-            Task::ApplyPart(node) => self.apply_ordering_part(node),
             Task::EvalAt(node, position) => self.eval_at(node, position),
             Task::Branch(node) => {
                 let NodeKind::If {
@@ -3832,9 +3558,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let NodeKind::Connective(connective, origin, _, right) = node.kind() else {
                     return Err(invariant("evaluation-connective-node-expected"));
                 };
-                let (left, left_owner) = match self.pop_owned()? {
-                    (Value::Boolean(value), owner) => (value, owner),
-                    _ => return Err(invariant("boolean-value-expected")),
+                let Value::Boolean(left) = self.pop()? else {
+                    return Err(invariant("boolean-value-expected"));
                 };
                 // Only a connective the source wrote has a decision (FR-265);
                 // the checker's own composition of a float ordering has none.
@@ -3844,11 +3569,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 match short_circuit(connective, left) {
                     Some(result) => {
                         self.observe_skipped(node.at(*right));
-                        let result = self.retained_boolean(result)?;
                         self.push_value(Value::Boolean(result), false)?;
                     }
                     None => {
-                        self.push_task(Task::Retain(node, left_owner))?;
+                        self.push_task(Task::Retain(node))?;
                         let right_position =
                             position.map(|position| position.right(node.at(*right)));
                         self.push_operand(node.at(*right), right_position)?;
@@ -3856,11 +3580,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 Ok(())
             }
-            Task::Retain(_, left_owner) => {
-                self.absorb_owner(left_owner);
+            Task::Retain(_) => {
                 let value = self.pop_boolean()?;
-                let result = self.retained_boolean(value)?;
-                self.push_value(Value::Boolean(result), false)?;
+                self.push_value(Value::Boolean(value), false)?;
                 Ok(())
             }
             Task::ObserveApplication(node) => {
@@ -3870,7 +3592,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         .last()
                         .ok_or_else(|| invariant("evaluation-call-result-missing"))?;
                     if let Some(location) = node.location() {
-                        observed.push((location.clone(), value.clone()));
+                        let copy = value
+                            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+                            .map_err(Halt::Stop)?;
+                        observed.push((location.clone(), copy));
                     }
                 }
                 Ok(())
@@ -3880,7 +3605,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.bind_with_origins(slot, value, provenance, origins)
             }
             Task::Select(node) => self.select_arm(node),
-            Task::ChargeElement(_) => charge_element(self.meter).map_err(Into::into),
             Task::Return => {
                 self.frames
                     .pop()
@@ -3892,7 +3616,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .pop()
                     .ok_or_else(|| invariant("evaluation-return-reference-origin-frame-missing"))?;
                 self.pop_live_frame()?;
-                self.pop_frame_owners()?;
                 Ok(())
             }
             Task::DispatchGuard(guard) => {
@@ -3901,7 +3624,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     arguments,
                     failure,
                     node,
-                    owners,
                     reference_origins,
                 } = *guard;
                 let holds = self.pop_boolean()?;
@@ -3915,7 +3637,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .pop()
                     .ok_or_else(|| invariant("evaluation-return-reference-origin-frame-missing"))?;
                 self.pop_live_frame()?;
-                self.pop_frame_owners()?;
                 if !holds {
                     // ADR-013 O-16, FR-090-AC-11: a `StateModel` family-owned
                     // undefined result.
@@ -3926,23 +3647,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let callable = node
                     .callee(self.world.graph(), body_function)
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
-                // The call is made over its arguments, so its charge belongs to
-                // the binder they derive from.
-                for owner in &owners {
-                    self.absorb_owner(*owner);
-                }
-                charge_call(self.meter)?;
-                let next_charge = frame_occurrences(&arguments);
+                let next_charge = frame_occurrences(self.ctx, &arguments)?;
                 let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-                frame.resize(callable.slots.max(frame.len()), None);
+                frame.resize_with(callable.slots.max(frame.len()), || None);
                 let provenance = vec![false; frame.len()];
+                let record = self.frame_record(body_function);
                 self.push_frame_owned(
                     frame,
                     provenance,
-                    owners,
                     reference_origins,
                     next_charge,
                     true,
+                    Some(record),
                 )?;
                 self.push_task(Task::ObserveApplication(node))?;
                 self.push_task(Task::Return)?;
@@ -3968,78 +3684,35 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
-    /// FR-520-AC-11: a read of the root frame's source `slot` registers its
-    /// binder as read.
-    fn route_binder_read(&mut self, slot: Slot) {
-        if self.frames.len() != 1 {
-            return;
-        }
-        if let Some(binders) = self.binder_routing.as_mut() {
-            if let Some(binder) = binders.slots.get(&slot) {
-                binders.routing.register(binder);
-            }
-        }
-    }
-
-    /// Drain the meter's interval onto the binder that owns the step just run.
-    fn route_step_charges(&mut self) -> Result<(), InternalFault> {
-        let owner = self.step_owner();
-        let Some(binders) = self.binder_routing.as_mut() else {
-            return Ok(());
-        };
-        let binder = match owner {
-            Owner::Binder(slot) => binders.slots.get(&slot),
-            Owner::None | Owner::Mixed => None,
-        };
-        binders
-            .routing
-            .attribute(self.meter, binder)
-            .ok_or_else(|| {
-                InternalFault::new("FR-520", "protocol-slot-meter-captures-charge-intervals")
-            })
-    }
-
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn eval_local(&mut self, slot: Slot) -> Result<(), Halt> {
-        self.route_binder_read(slot);
-        let owner = self
-            .owners
-            .as_ref()
-            .map_or(Owner::None, |owners| owners.slot(slot));
-        self.absorb_owner(owner);
         // Supplied unavailability belongs ONLY to the original caller
         // frame. Function locals reuse slot numbers in their own frames.
         if self.frames.len() == 1 {
             if let Some((binder, cause)) = self.unavailable_slots.get(&slot) {
                 return Err(Halt::Unavailable {
                     slot,
-                    binder: match self.diagnostic_copies {
-                        Some(copies) => copies.node(binder).map_err(Halt::Diagnostic)?,
-                        None => binder.clone(),
-                    },
+                    binder: binder.clone(),
                     cause: *cause,
                 });
             }
         }
-        let copies = self.diagnostic_copies;
         let original = self
-            .slot(slot)?
-            .as_ref()
+            .frames
+            .last()
+            .and_then(|frame| frame.get(slot))
+            .and_then(Option::as_ref)
             .ok_or_else(|| invariant("evaluation-local-value-unbound"))?;
-        let value = match copies {
-            Some(copies) => copies.value(original).map_err(Halt::Diagnostic)?,
-            None => original.clone(),
-        };
+        let value = original
+            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(Halt::Stop)?;
         let provenance = self.slot_has_guard_provenance(slot)?;
-        let original = self
+        let origins = self
             .frame_reference_origins
             .last()
             .and_then(|frame| frame.get(slot))
-            .ok_or_else(|| invariant("evaluation-local-reference-origin-unbound"))?;
-        let origins = match copies {
-            Some(copies) => copies.origins(original).map_err(Halt::Diagnostic)?,
-            None => original.clone(),
-        };
+            .ok_or_else(|| invariant("evaluation-local-reference-origin-unbound"))?
+            .clone();
         self.push_value_with_origins(value, provenance, origins)?;
         Ok(())
     }
@@ -4115,7 +3788,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Ok(())
             }
             (Position::Part, NodeKind::IeeeNumericEquality(left, right)) => {
-                self.push_task(Task::ApplyPart(node))?;
+                self.push_task(Task::Apply(node))?;
                 self.push_task(Task::Eval(node.at(*right)))?;
                 self.push_task(Task::Eval(node.at(*left)))?;
                 Ok(())
@@ -4125,15 +3798,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     fn apply(&mut self, node: N) -> Result<(), Halt> {
-        self.apply_as(node, Application::Standalone, None)
+        self.apply_as(node, None)
     }
 
     fn apply_division_in_domain(&mut self, node: N, domain: IntegerInterval) -> Result<(), Halt> {
-        self.apply_as(node, Application::Standalone, Some(domain))
-    }
-
-    fn apply_ordering_part(&mut self, node: N) -> Result<(), Halt> {
-        self.apply_as(node, Application::OrderingPart, None)
+        self.apply_as(node, Some(domain))
     }
 
     /// Mark the synthetic evaluator used by native plan objectives. This
@@ -4145,21 +3814,25 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-755-AC-2")]
-    fn plan_equality_literal(&self, operand: N) -> Option<N> {
+    fn plan_equality_literal(&self, operand: N) -> Result<Option<N>, Stop> {
         if !self.plan_objective_evaluation {
-            return None;
+            return Ok(None);
         }
         let NodeKind::Coerce(inner, target) = operand.kind() else {
-            return None;
+            return Ok(None);
         };
         let literal = operand.at(*inner);
         let NodeKind::Literal(value) = literal.kind() else {
-            return None;
+            return Ok(None);
         };
-        match N::literal(value) {
-            Value::Integer(value) if !target.contains(value) => Some(literal),
+        Ok(match N::literal(value) {
+            Value::Integer(value)
+                if !crate::value::interval_contains(target, value, self.ctx.bounds())? =>
+            {
+                Some(literal)
+            }
             _ => None,
-        }
+        })
     }
 
     #[implements("FR-1040-AC-10")]
@@ -4180,8 +3853,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
             {
                 let division = node.at(*operand);
-                self.tasks
-                    .push(Task::ApplyDivisionInDomain(division, domain.clone()));
+                self.tasks.push(Task::ApplyDivisionInDomain(
+                    division,
+                    domain.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                ));
                 for child in division.children().rev() {
                     self.push_task(Task::Eval(child))?;
                 }
@@ -4228,19 +3903,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     } => {
                         let objects = self.objects_for(node)?;
                         self.log_reference_membership_read(node, objects, populations);
-                        let reference = populations.iter().find_map(|population| {
-                            objects
-                                .population_members(&PopulationKey::from_declaration(population))
-                                .into_iter()
-                                .flatten()
-                                .find(|reference| {
-                                    reference.object().as_str() == identity
-                                        && self.world.types().conforms(
-                                            reference.object_type().clone(),
-                                            object_type.clone(),
-                                        )
-                                })
-                        });
+                        let mut reference = None;
+                        'populations: for population in populations {
+                            let members = objects
+                                .population_members(&PopulationKey::from_declaration(population));
+                            for candidate in members.into_iter().flatten() {
+                                if candidate.object().as_str() == identity
+                                    && self.world.types().conforms(
+                                        candidate.object_type(),
+                                        object_type,
+                                        self.ctx.bounds(),
+                                        self.ctx.builder(),
+                                    )?
+                                {
+                                    reference = Some(candidate);
+                                    break 'populations;
+                                }
+                            }
+                        }
                         let Some(reference) = reference else {
                             return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                                 StateModelUndefined::AbsentKey {
@@ -4255,10 +3935,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return Ok(());
             }
             NodeKind::Literal(literal) => {
-                let value = match N::literal(literal) {
-                    Value::Integer(integer) => Value::Integer(self.native_integer_copy(integer)?),
-                    other => other.clone(),
-                };
+                let value = self.copy_value(N::literal(literal))?;
                 self.push_value(value, false)?;
                 return Ok(());
             }
@@ -4284,24 +3961,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             NodeKind::Equality(_, _, left, right)
                 if self.plan_objective_evaluation
-                    && (self.plan_equality_literal(node.at(*left)).is_some()
-                        || self.plan_equality_literal(node.at(*right)).is_some()) =>
+                    && (self.plan_equality_literal(node.at(*left))?.is_some()
+                        || self.plan_equality_literal(node.at(*right))?.is_some()) =>
             {
                 self.tasks.push(Task::Apply(node));
                 let right = node.at(*right);
                 let left = node.at(*left);
                 self.tasks.push(Task::Eval(
-                    self.plan_equality_literal(right).unwrap_or(right),
+                    self.plan_equality_literal(right)?.unwrap_or(right),
                 ));
-                self.tasks
-                    .push(Task::Eval(self.plan_equality_literal(left).unwrap_or(left)));
+                self.tasks.push(Task::Eval(
+                    self.plan_equality_literal(left)?.unwrap_or(left),
+                ));
                 return Ok(());
             }
             NodeKind::Collection { elements, .. } => {
                 self.push_task(Task::Apply(node))?;
                 for element in elements.iter().rev() {
                     self.push_task(Task::Eval(node.at(*element)))?;
-                    self.push_task(Task::ChargeElement(node))?;
                 }
                 return Ok(());
             }
@@ -4310,7 +3987,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 for (key, value) in entries.iter().rev() {
                     self.tasks.push(Task::Eval(node.at(*value)));
                     self.tasks.push(Task::Eval(node.at(*key)));
-                    self.tasks.push(Task::ChargeElement(node));
                 }
                 return Ok(());
             }
@@ -4391,12 +4067,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn apply_as(
-        &mut self,
-        node: N,
-        application: Application,
-        division_domain: Option<IntegerInterval>,
-    ) -> Result<(), Halt> {
+    fn apply_as(&mut self, node: N, division_domain: Option<IntegerInterval>) -> Result<(), Halt> {
         let applied = match node.kind() {
             NodeKind::Literal(_)
             | NodeKind::ReferenceLiteral { .. }
@@ -4460,7 +4131,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::SlotPresence { .. }
             | NodeKind::PlacePresence { .. }
             | NodeKind::PlaceReference { .. }
-            | NodeKind::Value(_) => self.apply_comparison_and_read(node, application)?,
+            | NodeKind::Value(_) => self.apply_comparison_and_read(node)?,
             NodeKind::Call { .. }
             | NodeKind::ImportedCall { .. }
             | NodeKind::Tuple { .. }
@@ -4508,8 +4179,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let value = match node.kind() {
             NodeKind::StepIdentityProject { member, .. } => {
                 let operand = self.pop()?;
-                filament_eval::project_step_identity(&operand, *member, node.value_type())
-                    .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?
+                into_stop(
+                    filament_eval::project_step_identity(
+                        &operand,
+                        *member,
+                        node.value_type(),
+                        self.ctx.exec_mut(),
+                    )
+                    .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?,
+                )?
             }
             NodeKind::StepRead {
                 field,
@@ -4529,18 +4207,27 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let ValueType::Option(payload) = node.value_type() else {
                     return Err(invariant("step-identity-read-is-optional"));
                 };
-                let ValueType::Composite(identity_type) = payload.as_ref() else {
+                let ValueType::Composite(identity_type) = &**payload.as_ref() else {
                     return Err(invariant("step-identity-read-has-a-composite-payload"));
                 };
-                let identity = position
-                    .identity(*field, protocol_node.index())
-                    .map(|bytes| {
-                        filament_exact::from_admitted_slots(
+                let identity = match position.identity(*field, protocol_node.index()) {
+                    Some(bytes) => {
+                        let bytes = Value::bytes(bytes, self.ctx.bounds(), self.ctx.builder())?;
+                        Some(into_stop(filament_exact::from_admitted_slots(
                             identity_type.clone(),
-                            Box::new([FieldValue::Present(Value::Bytes(bytes.to_vec()))]),
-                        )
-                    });
-                OptionValue::from_admitted((**payload).clone(), identity)
+                            Box::new([FieldValue::Present(bytes)]),
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        ))?)
+                    }
+                    None => None,
+                };
+                into_stop(OptionValue::construct(
+                    (**payload).checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                    identity,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?
             }
             NodeKind::TupleProject {
                 operand,
@@ -4550,7 +4237,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if node.at(*operand).value_type() != &ValueType::Composite(declaration.clone()) {
                     return Err(invariant("tuple-project-operand-type-mismatch"));
                 }
-                let (value, _, origins) = self.pop_owned_with_origins()?;
+                let (value, origins) = self.pop_with_origins()?;
                 let Value::Composite(tuple) = value else {
                     return Err(invariant("tuple-project-composite-value-expected"));
                 };
@@ -4560,7 +4247,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let positions = match self
                     .world
                     .types()
-                    .composite(declaration.clone())
+                    .composite(declaration, self.ctx.bounds(), self.ctx.builder())?
                     .map(|declaration| declaration.shape())
                 {
                     Some(CompositeShape::Tuple(positions)) => positions,
@@ -4573,15 +4260,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     return Err(invariant("tuple-project-position-unavailable"));
                 };
                 // FR-143: a tuple position read retains exactly like a record
-                // field projection. It adds no charge of its own.
+                // field projection.
                 result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Index(*position),
                 );
-                value.clone()
+                self.copy_value(value)?
             }
             // FSpec FR-144 "Indexing": a map entry is located by its key's
-            // canonical key; selection charges one `collection.element` and
-            // retains the value; an absent key has no element.
+            // canonical key and copied; an absent key has no element.
             NodeKind::Index {
                 kind: IndexedKind::Map,
                 ..
@@ -4590,11 +4276,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let Value::Map(map) = self.pop()? else {
                     return Err(invariant("map-value-expected"));
                 };
-                let value = crate::value::map_entry(&map, &key)
-                    .cloned()
-                    .ok_or(Stop::Undefined(Undefined::NoElement))?;
-                collections::charge_element(self.meter)?;
-                collections::retain_accumulator(value, self.meter)?
+                self.ctx.bounds().poll()?;
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                let value = crate::value::map_entry(&map, &key, bounds, storage)?
+                    .ok_or_else(|| undefined(Undefined::NoElement))?;
+                self.copy_value(value)?
             }
             NodeKind::Index {
                 index,
@@ -4602,7 +4288,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 ..
             } => {
                 let position = self.pop_integer()?;
-                let (value, _, origins) = self.pop_owned_with_origins()?;
+                let (value, origins) = self.pop_with_origins()?;
                 let Value::Collection(collection) = value else {
                     return Err(invariant("collection-value-expected"));
                 };
@@ -4623,16 +4309,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .to_u64()
                     .and_then(|position| usize::try_from(position).ok())
                 else {
-                    return Err(Stop::Undefined(Undefined::NoElement).into());
+                    return Err(undefined(Undefined::NoElement).into());
                 };
                 let Some(value) = collection.elements().get(position) else {
-                    return Err(Stop::Undefined(Undefined::NoElement).into());
+                    return Err(undefined(Undefined::NoElement).into());
                 };
                 result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Index(position),
                 );
-                charge_element(self.meter)?;
-                retain_scalar(value.clone(), self.meter)?
+                self.copy_value(value)?
             }
             NodeKind::ConvertText(target, _) => {
                 if matches!(target, ValueType::Float(_)) && !self.world.has_ieee_profile() {
@@ -4644,7 +4329,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     &self.units,
                     target,
                     &source,
-                    self.meter,
+                    self.ctx,
                 )
                 .map_err(Halt::from)?;
                 if let Some(loss) = loss {
@@ -4657,8 +4342,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // checking proved each payload against its position (FR-317), so
             // the member is only resolved and its arity confirmed -- a
             // re-admission of each payload would walk every nested union again
-            // and make a depth-n construction chain quadratic. One
-            // `composite.result-retain` follows the arguments.
+            // and make a depth-n construction chain quadratic. The result is
+            // retained once, after the arguments.
             NodeKind::UnionValue {
                 declaration,
                 member,
@@ -4668,7 +4353,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let binding = match self
                     .world
                     .types()
-                    .composite(declaration.clone())
+                    .composite(declaration, self.ctx.bounds(), self.ctx.builder())?
                     .map(|union| union.shape())
                 {
                     Some(CompositeShape::Union(members)) => members
@@ -4678,9 +4363,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     _ => None,
                 }
                 .ok_or_else(|| invariant("union-member-unresolved"))?;
-                outcome_into_stop(retain_composite(
-                    UnionValue::from_admitted(binding.clone(), payload),
-                    self.meter,
+                into_stop(UnionValue::construct_admitted(
+                    binding.clone(),
+                    payload,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
                 ))?
             }
             NodeKind::OptionSome(_) => {
@@ -4688,8 +4375,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     return Err(invariant("option-some-result-type-invalid"));
                 };
                 let payload = self.pop()?;
-                let value = OptionValue::from_admitted((**payload_type).clone(), Some(payload));
-                outcome_into_stop(retain_composite(value, self.meter))?
+                into_stop(OptionValue::construct(
+                    (**payload_type).checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                    Some(payload),
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?
             }
             // FR-107: `reaches(source, target, edge)`, checked
             // only inside a state clause.
@@ -4813,15 +4504,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn apply_arithmetic(
         &mut self,
         node: N,
-        division_domain: Option<IntegerInterval>,
+        mut division_domain: Option<IntegerInterval>,
     ) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
             NodeKind::Coerce(_, target) => {
                 let value = self.pop_integer()?;
-                if !target.contains(&value) {
-                    return Err(Stop::Refused(Refusal::IntegerOutOfDomain {
-                        target: Box::new(target.clone()),
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                if !crate::value::interval_contains(target, &value, bounds)? {
+                    return Err(refused(Refusal::IntegerOutOfDomain {
+                        target: StorageBox::admitted(
+                            target.checked_copy(bounds, storage)?,
+                            bounds,
+                            storage,
+                        )?,
                     })
                     .into());
                 }
@@ -4835,8 +4531,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     Arithmetic::Subtract => IntegerArithmetic::Subtract(&left, &right),
                     Arithmetic::Multiply => IntegerArithmetic::Multiply(&left, &right),
                 };
-                Value::Integer(outcome_into_stop(evaluate_integer_arithmetic(
-                    operation, None, self.meter,
+                Value::Integer(into_stop(evaluate_integer_arithmetic(
+                    operation,
+                    None,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
                 ))?)
             }
             NodeKind::IntegerDivision {
@@ -4864,33 +4563,32 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             &left,
                             &right,
                             &division_domain
-                                .as_ref()
-                                .map_or(IntegerDomain::Mathematical, |domain| {
-                                    IntegerDomain::Bounded(domain.clone())
-                                }),
-                            self.meter,
+                                .take()
+                                .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
                         )
                     }
                     IntegerDivisionOperator::Mod => integer_modulo(
                         &left,
                         &right,
                         &division_domain
-                            .as_ref()
-                            .map_or(IntegerDomain::Mathematical, |domain| {
-                                IntegerDomain::Bounded(domain.clone())
-                            }),
-                        self.meter,
+                            .take()
+                            .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
                     ),
                 };
-                Value::Integer(outcome_into_stop(outcome)?)
+                Value::Integer(into_stop(outcome)?)
             }
             NodeKind::Negate(_) => match node.value_type() {
                 ValueType::Integer | ValueType::Int(_) => {
                     let operand = self.pop_integer()?;
-                    Value::Integer(outcome_into_stop(evaluate_integer_arithmetic(
+                    Value::Integer(into_stop(evaluate_integer_arithmetic(
                         IntegerArithmetic::Negate(&operand),
                         None,
-                        self.meter,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
                     ))?)
                 }
                 ValueType::Float(float) => {
@@ -4900,9 +4598,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     if !self.world.has_ieee_profile() {
                         return Err(invariant("ieee-profile-unresolved"));
                     }
-                    let result = outcome_into_stop(
-                        evaluate_ieee(IeeeOperation::Negate(operand), float.rounding(), self.meter)
-                            .map_err(|_| invariant("ieee-operation-rejected"))?,
+                    let result = into_stop(
+                        evaluate_ieee(
+                            IeeeOperation::Negate(operand),
+                            float.rounding(),
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )
+                        .map_err(|_| invariant("ieee-operation-rejected"))?,
                     )?;
                     if result.flags() != IeeeFlags::EMPTY {
                         self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
@@ -4972,8 +4675,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     self.decimal(node, DecimalOperation::Round(&source), target)?
                 }
                 Value::Rational(source) => {
-                    let numerator = Decimal::new(source.numerator().clone(), 0);
-                    let denominator = Decimal::new(source.denominator().clone(), 0);
+                    let numerator = self.native_integer_copy(source.numerator())?;
+                    let denominator = self.native_integer_copy(source.denominator())?;
+                    let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                    let numerator = Decimal::from_coefficient(numerator, 0, bounds, storage)?;
+                    let denominator = Decimal::from_coefficient(denominator, 0, bounds, storage)?;
                     self.decimal(
                         node,
                         DecimalOperation::Divide(&numerator, &denominator),
@@ -4995,8 +4701,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                let result = outcome_into_stop(
-                    evaluate_ieee(operation, *rounding, self.meter)
+                let result = into_stop(
+                    evaluate_ieee(operation, *rounding, self.ctx.bounds(), self.ctx.builder())
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
@@ -5011,9 +4717,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                let result = outcome_into_stop(
-                    evaluate_ieee(IeeeOperation::SquareRoot(operand), *rounding, self.meter)
-                        .map_err(|_| invariant("ieee-operation-rejected"))?,
+                let result = into_stop(
+                    evaluate_ieee(
+                        IeeeOperation::SquareRoot(operand),
+                        *rounding,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
                     self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
@@ -5029,11 +4740,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                let result = outcome_into_stop(
+                let result = into_stop(
                     evaluate_ieee(
                         IeeeOperation::FusedMultiplyAdd(left, right, addend),
                         *rounding,
-                        self.meter,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -5054,9 +4766,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                Value::Boolean(outcome_into_stop(
-                    compare_ieee(comparison, left, right, self.meter)
-                        .map_err(|_| invariant("ieee-operation-rejected"))?,
+                Value::Boolean(into_stop(
+                    compare_ieee(
+                        comparison,
+                        left,
+                        right,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?)
             }
             NodeKind::Quantity(operator, _, _) => {
@@ -5074,9 +4792,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     ArithmeticOperator::Multiply => QuantityOperation::Multiply(l, r),
                     ArithmeticOperator::Divide => QuantityOperation::Divide(l, r),
                 };
-                let (outcome, unit) = evaluate_quantity_unit(operation, self.meter)
-                    .map_err(|_| invariant("quantity-operation-rejected"))?;
-                let quantity = outcome_into_stop(outcome)?;
+                let (quantity, unit) = into_stop(
+                    evaluate_quantity_unit(
+                        operation,
+                        IDENTITY_LIMITS,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("quantity-operation-rejected"))?,
+                )?;
                 // A later operation reads this result's unit by its id; the
                 // scope keeps one entry per distinct unit.
                 self.form_unit(unit)?;
@@ -5085,9 +4809,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::QuantityScale { .. } | NodeKind::QuantityScaleDiv { .. } => {
                 let division = matches!(node.kind(), NodeKind::QuantityScaleDiv { .. });
                 let factor = match self.pop()? {
-                    Value::Integer(value) => Rational::from_integer(value),
+                    Value::Integer(value) => Rational::from_parts(
+                        &value,
+                        &Integer::one(),
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )?,
                     Value::Rational(value) => value,
-                    Value::Decimal(value) => value.normalized().to_rational(),
+                    Value::Decimal(value) => value
+                        .representation()
+                        .to_rational(self.ctx.bounds(), self.ctx.builder())?,
                     Value::Boolean(_)
                     | Value::Float(_)
                     | Value::Quantity(_)
@@ -5117,33 +4848,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     return Err(unresolved_unit());
                 }
                 if division && factor.numerator() == &filament_exact::Integer::zero() {
-                    return Err(Stop::Undefined(Undefined::DivisionByZero).into());
+                    return Err(undefined(Undefined::DivisionByZero).into());
                 }
                 let operation = if division {
                     RationalArithmetic::Divide(quantity.magnitude(), &factor)
                 } else {
                     RationalArithmetic::Multiply(quantity.magnitude(), &factor)
                 };
-                self.meter.charge(
-                    Charge::new(ChargePoint::UnitIdentityRead)
-                        .size(LimitKind::ValueOccurrences, 1)
-                        .size(LimitKind::IntegerBits, quantity.magnitude().max_part_bits()),
-                )?;
-                self.meter
-                    .charge(Charge::new(ChargePoint::UnitRationalArithmetic).exact_size(
-                        LimitKind::IntegerBits,
-                        filament_exact::rational_arithmetic_bits(operation),
-                    ))?;
-                let magnitude = if division {
-                    quantity
-                        .magnitude()
-                        .div(&factor)
-                        .ok_or(Stop::Undefined(Undefined::DivisionByZero))?
-                } else {
-                    quantity.magnitude().mul(&factor)
-                };
-                self.meter
-                    .charge(Charge::new(ChargePoint::UnitResultRetain).results(1))?;
+                let magnitude = into_stop(evaluate_rational_arithmetic(
+                    operation,
+                    None,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?;
                 Value::Quantity(Quantity::new(magnitude, quantity.unit().clone()))
             }
             NodeKind::QuantityNegate(_) => {
@@ -5153,10 +4870,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let Some(unit_operand) = self.units.resolve(&operand) else {
                     return Err(unresolved_unit());
                 };
-                let (outcome, unit) =
-                    evaluate_quantity_unit(QuantityOperation::Negate(unit_operand), self.meter)
-                        .map_err(|_| invariant("quantity-operation-rejected"))?;
-                let quantity = outcome_into_stop(outcome)?;
+                let (quantity, unit) = into_stop(
+                    evaluate_quantity_unit(
+                        QuantityOperation::Negate(unit_operand),
+                        IDENTITY_LIMITS,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("quantity-operation-rejected"))?,
+                )?;
                 self.form_unit(unit)?;
                 Value::Quantity(quantity)
             }
@@ -5168,20 +4890,23 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let Some(unit_base) = self.units.resolve(&base) else {
                     return Err(unresolved_unit());
                 };
-                let (outcome, unit) = evaluate_quantity_unit(
-                    QuantityOperation::Power(unit_base, &exponent),
-                    self.meter,
-                )
-                .map_err(|_| invariant("quantity-operation-rejected"))?;
-                let quantity = outcome_into_stop(outcome)?;
+                let (quantity, unit) = into_stop(
+                    evaluate_quantity_unit(
+                        QuantityOperation::Power(unit_base, &exponent),
+                        IDENTITY_LIMITS,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("quantity-operation-rejected"))?,
+                )?;
                 self.form_unit(unit)?;
                 Value::Quantity(quantity)
             }
             NodeKind::DropFirst(_) => {
                 let source = self.pop_collection()?;
-                let outcome = filament_eval::collection::drop_first(&source, self.meter)
+                let outcome = filament_eval::collection::drop_first(&source, self.ctx.exec_mut())
                     .map_err(|_| invariant("collection-removal-rejected"))?;
-                let value = outcome_into_stop(outcome)?;
+                let value = into_stop(outcome)?;
                 self.note_built(node, &value);
                 value
             }
@@ -5192,17 +4917,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     &source,
                     &probe,
                     self.world.types(),
-                    self.meter,
+                    self.ctx.exec_mut(),
                 )
                 .map_err(|_| invariant("collection-removal-rejected"))?;
                 let value = match outcome {
                     filament_eval::collection::RemovalOutcome::Kernel(original) => {
-                        outcome_into_stop(original)?
+                        into_stop(original)?
                     }
                     filament_eval::collection::RemovalOutcome::Incomplete(original) => {
                         // This semantic incomplete owner retains its exact unavailable
                         // sequence index. The enclosing native task supplies its own
-                        // source location/locus; no kernel accounting is fabricated.
+                        // source location and locus.
                         return Err(Halt::Family(FamilyResult::Incomplete(Box::new(original))));
                     }
                 };
@@ -5274,18 +4999,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// presence reads.
     #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
-    fn apply_comparison_and_read(
-        &mut self,
-        node: N,
-        application: Application,
-    ) -> Result<Applied, Halt> {
+    fn apply_comparison_and_read(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
             NodeKind::Order(operator, kind, _, _) => {
                 let right = self.pop()?;
                 let left = self.pop()?;
                 let result = self.order(*operator, *kind, &left, &right)?;
-                self.note_comparison(node, &left, &right, result);
+                self.note_comparison(node, &left, &right, result)?;
                 Value::Boolean(result)
             }
             NodeKind::Equality(operator, checked, left_node, right_node) => {
@@ -5297,28 +5018,33 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 // compare by value whatever their declared range, so such
                 // a pair compares directly. Only a witnessed value gets
                 // this: any other operand outside its type still faults.
-                let outside_declared_range = |id, value: &Value| {
-                    matches!(value, Value::Integer(_))
-                        && !node.at(id).value_type().admits(value)
-                        && self.reads_witnessed(node.at(id))
+                let outside_declared_range = |id, value: &Value| -> Result<bool, Stop> {
+                    Ok(matches!(value, Value::Integer(_))
+                        && !node.at(id).value_type().admits(
+                            value,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?
+                        && self.reads_witnessed(node.at(id)))
                 };
                 let result = match (&left, &right) {
                     (Value::Integer(l), Value::Integer(r))
-                        if self.plan_equality_literal(node.at(*left_node)).is_some()
-                            || self.plan_equality_literal(node.at(*right_node)).is_some()
-                            || outside_declared_range(*left_node, &left)
-                            || outside_declared_range(*right_node, &right) =>
+                        if self.plan_equality_literal(node.at(*left_node))?.is_some()
+                            || self.plan_equality_literal(node.at(*right_node))?.is_some()
+                            || outside_declared_range(*left_node, &left)?
+                            || outside_declared_range(*right_node, &right)? =>
                     {
                         direct_integer_equality(*operator, l, r)
                     }
-                    _ => outcome_into_stop(checked.evaluate(
+                    _ => into_stop(checked.evaluate(
                         self.world.types(),
                         &left,
                         &right,
-                        self.meter,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
                     ))?,
                 };
-                self.note_comparison(node, &left, &right, result);
+                self.note_comparison(node, &left, &right, result)?;
                 Value::Boolean(result)
             }
             NodeKind::IeeeNumericEquality(_, _) => {
@@ -5330,33 +5056,25 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         "typed-ieee-equality-operands-are-not-floats",
                     )));
                 };
-                if application == Application::Standalone {
-                    // A standalone `=` or `numericEqual` is the one owned
-                    // core of FR-148: it charges its operands and result.
-                    if !self.world.has_ieee_profile() {
-                        return Err(invariant("ieee-profile-unresolved"));
-                    }
-                    let result = outcome_into_stop(
-                        compare_ieee(IeeeComparison::NumericEqual, left, right, self.meter)
-                            .map_err(|_| invariant("ieee-operation-rejected"))?,
-                    )?;
-                    self.note_comparison(node, &Value::Float(left), &Value::Float(right), result);
-                    Value::Boolean(result)
-                } else {
-                    // FR-397 "Evaluate once": the numeric-equality parts of
-                    // an ordering's composition add no charge. The decision
-                    // is the owned core's, run on a scratch meter with no
-                    // limits so the evaluation's own meter is untouched. The
-                    // checker types both operands at one width and the call
-                    // boundary rejects a mismatched argument, so the core's
-                    // ill-typed refusal is an invariant fault, as it is for a
-                    // standalone node.
-                    let mut scratch = Meter::new(UNMETERED);
-                    let numeric_equal =
-                        compare_ieee(IeeeComparison::NumericEqual, left, right, &mut scratch)
-                            .map_err(|_| invariant("ieee-operation-rejected"))?;
-                    Value::Boolean(outcome_into_stop(numeric_equal)?)
+                // The checker types both operands at one width and the call
+                // boundary rejects a mismatched argument, so the core's
+                // ill-typed refusal is an invariant fault; a stop is the
+                // evaluation's own.
+                if !self.world.has_ieee_profile() {
+                    return Err(invariant("ieee-profile-unresolved"));
                 }
+                let result = into_stop(
+                    compare_ieee(
+                        IeeeComparison::NumericEqual,
+                        left,
+                        right,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
+                )?;
+                self.note_comparison(node, &Value::Float(left), &Value::Float(right), result)?;
+                Value::Boolean(result)
             }
             NodeKind::Not(_) => {
                 let operand = self.pop_boolean()?;
@@ -5367,19 +5085,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 field,
                 optional,
             } => {
-                let (record, _, origins) = self.pop_owned_with_origins()?;
+                let (record, origins) = self.pop_with_origins()?;
                 let world = self.world;
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
                 let read = read_field(
                     world.types(),
                     record,
                     field,
-                    |declaration, field| world.record_slot(declaration, field),
+                    |declaration, field| world.record_slot(declaration, field, bounds, storage),
                     *optional,
                     node.value_type(),
-                )
-                .map_err(invariant)?;
-                self.note_field(&read.composite, read.index, &read.value);
-                self.note_read(node, *operand, ReadStep::Field(field.name()), None);
+                    self.ctx,
+                )?;
+                self.note_field(&read.composite, read.index, &read.value)?;
+                self.note_read(node, *operand, ReadStep::Field(field.name()), None)?;
                 result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Field(field.name().to_owned()),
                 );
@@ -5389,28 +5108,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 reference: operand,
                 field,
                 optional,
-                derefed,
+                ..
             } => {
-                let (value, _, owner_origins) = self.pop_owned_with_origins()?;
+                let (value, owner_origins) = self.pop_with_origins()?;
                 let Value::Reference(reference) = value else {
                     return Err(invariant("attribute-reference-value-expected"));
                 };
-                // FR-107's own model.deref/model.navigate charges are an
-                // S6a accounting rule (`value-accounting.md`, cited by
-                // FR-107's Behavior section), never a `Value`-family one:
-                // this `Attribute` arm is shared by both families, and
-                // charging it unconditionally would add charge units to
-                // every `Value`-family attribute read that had none before
-                // FR-107 (SR-750 FND-008). `model.deref` charges once per
-                // explicit `deref(...)` in the source, never for a bare
-                // `self.f`/`r.f` read that types identically (SR-750
-                // FND-008 round 2, `derefed`, `check/ir.rs`'s own doc).
-                if self.is_protocol_clause() {
-                    if *derefed {
-                        charge_model_read(self.meter, ChargePoint::ModelDeref)?;
-                    }
-                    charge_model_read(self.meter, ChargePoint::ModelNavigate)?;
-                }
                 let read_reference = reference.clone();
                 let reference = if self.read_is_pre(node)? {
                     self.trail
@@ -5472,7 +5175,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     *operand,
                     ReadStep::Attribute(&field.name),
                     Some(&read_reference),
-                );
+                )?;
                 value
             }
             NodeKind::History { field, .. } => {
@@ -5482,14 +5185,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 // FR-138: a history field is the refinement's, kept beside
                 // the observation; `pre(..)` reads the pre-state's.
                 // A failed update leaves no value to read: undetermined.
-                self.objects_for(node)?
+                let history = self
+                    .objects_for(node)?
                     .history(&reference, field)
-                    .cloned()
                     .ok_or_else(|| {
                         Halt::Family(FamilyResult::Refused(Box::new(HistoryUnresolved {
                             field: field.clone(),
                         })))
-                    })?
+                    })?;
+                self.copy_value(history)?
             }
             NodeKind::Present(_) => {
                 let Value::Option(option) = self.pop()? else {
@@ -5532,7 +5236,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .len()
                     .checked_add(1)
                     .ok_or_else(|| invariant("place-reference-child-count-overflow"))?;
-                let (children, _, origins) = self.pop_many_owned_with_origins(count)?;
+                let (children, origins) = self.pop_many_with_origins(count)?;
                 let mut children = children.into_iter();
                 let Some(Value::Reference(owner)) = children.next() else {
                     return Err(invariant("place-reference-owner-expected"));
@@ -5549,24 +5253,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )?)
             }
             NodeKind::Value(_) => {
-                let (value, _, origins) = self.pop_owned_with_origins()?;
+                let (value, origins) = self.pop_with_origins()?;
                 let Value::Option(option) = value else {
                     return Err(invariant("option-value-expected"));
                 };
-                // Not the FR-063 seam: the inner match is over `Value` (every
-                // non-integer payload is copied as is), not `NodeKind`.
-                #[allow(clippy::wildcard_enum_match_arm)]
                 let payload = option
                     .payload()
-                    .map(|payload| match payload {
-                        Value::Integer(integer) => {
-                            self.native_integer_copy(integer).map(Value::Integer)
-                        }
-                        other => Ok(other.clone()),
-                    })
+                    .map(|payload| self.copy_value(payload))
                     .transpose()?
-                    .ok_or(Stop::Undefined(Undefined::NoneValue))?;
-                self.note_unwrapped(&option, &payload);
+                    .ok_or_else(|| undefined(Undefined::NoneValue))?;
+                self.note_unwrapped(&option, &payload)?;
                 result_origins =
                     origins.select(&filament_semantic_value::admission::PathStep::OptionValue);
                 payload
@@ -5659,47 +5355,58 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 arguments,
             } => {
                 let arguments = self.pop_many(arguments.len())?;
-                let value = construct_tuple(self.world.types(), declaration, arguments)
-                    .map_err(invariant)?;
-                outcome_into_stop(retain_composite(value, self.meter))?
+                construct_tuple(self.world.types(), declaration, arguments, self.ctx)?
             }
             NodeKind::Record { declaration, slots } => {
                 let values = self.pop_many(present_slots(slots))?;
-                let value = construct_record(self.world.types(), declaration, slots, values)
-                    .map_err(invariant)?;
-                outcome_into_stop(retain_composite(value, self.meter))?
+                construct_record(self.world.types(), declaration, slots, values, self.ctx)?
             }
             NodeKind::Collection {
                 collection_type,
                 elements,
             } => {
                 let occurrences = self.pop_many(elements.len())?;
-                let value = outcome_into_stop(form(collection_type, occurrences, self.meter))?;
+                admit_occurrences(
+                    self.ctx.bounds(),
+                    u64::try_from(occurrences.len()).unwrap_or(u64::MAX),
+                )?;
+                let value = into_stop(form(
+                    collection_type,
+                    occurrences,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?;
                 self.note_built(node, &value);
                 value
             }
             NodeKind::Map { map_type, entries } => {
-                let operands = self.pop_many(entries.len() * 2)?;
-                let values = operands
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| (pair[0].clone(), pair[1].clone()))
-                    .collect();
-                let value = match filament_exact::from_admitted_map(map_type.clone(), values) {
+                let mut operands = self.pop_many(entries.len() * 2)?.into_iter();
+                let mut values = Vec::with_capacity(entries.len());
+                while let (Some(key), Some(value)) = (operands.next(), operands.next()) {
+                    values.push((key, value));
+                }
+                let value = match filament_exact::from_admitted_map(
+                    map_type.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                    values,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ) {
                     Ok(value) => value,
-                    Err(refusal) => match (refusal.component, refusal.cause) {
-                        (Component::Element(index), ConstructionCause::DuplicateMember) => {
-                            let Some((key, _)) = entries.get(index) else {
-                                return Err(invariant("map-duplicate-refusal-index-invalid"));
-                            };
-                            let Some(location) = node.at(*key).location().cloned() else {
-                                return Err(invariant("map-duplicate-key-location-missing"));
-                            };
-                            return Err(duplicate_map_key_refusal(location));
+                    Err(Stop::Semantic(SemanticStop::Construction(refusal))) => {
+                        match (refusal.component, refusal.cause) {
+                            (Component::Element(index), ConstructionCause::DuplicateMember) => {
+                                let Some((key, _)) = entries.get(index) else {
+                                    return Err(invariant("map-duplicate-refusal-index-invalid"));
+                                };
+                                let Some(location) = node.at(*key).location().cloned() else {
+                                    return Err(invariant("map-duplicate-key-location-missing"));
+                                };
+                                return Err(duplicate_map_key_refusal(location));
+                            }
+                            _ => return Err(invariant("map-construction-rejected")),
                         }
-                        _ => return Err(invariant("map-construction-rejected")),
-                    },
+                    }
+                    Err(stop) => return Err(stop.into()),
                 };
                 self.note_built(node, &value);
                 value
@@ -5708,14 +5415,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let source = self.pop_collection()?;
                 // Only a traced run reads the kept elements again.
                 let (value, kept) =
-                    collections::convert(target, &source, self.trail.is_some(), self.meter)?;
+                    collections::convert(target, &source, self.trail.is_some(), self.ctx)?;
                 if let Some(kept) = kept {
-                    self.note_converted(&source, &kept, &value);
+                    self.note_converted(&source, &kept, &value)?;
                 }
                 value
             }
             NodeKind::ConvertScalar(operand, source_node) => {
-                self.convert_scalar(node, (*operand).clone(), *source_node)?
+                self.convert_scalar(node, operand, *source_node)?
             }
             NodeKind::IeeeToRational(_, domain) => {
                 let Value::Float(value) = self.pop()? else {
@@ -5724,11 +5431,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
-                let exact = outcome_into_stop(ieee_to_exact(value, domain, self.meter))?;
+                let exact = into_stop(ieee_to_exact(
+                    value,
+                    domain,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?;
                 if let Some(loss) = exact.loss() {
                     self.record(node, || ValueLoss::IeeeExact(loss))?;
                 }
-                Value::Rational(exact.value().clone())
+                Value::Rational(
+                    exact
+                        .value()
+                        .checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                )
             }
             NodeKind::Query { .. } | NodeKind::Fold { .. } => {
                 return self.start_iteration(node).map(|()| Applied::Queued);
@@ -5742,7 +5458,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     return Err(invariant("flatten-collection-result-expected"));
                 }
                 let outer = self.pop_collection()?;
-                collections::flatten(node.value_type(), &outer, self.meter).map_err(lift)?
+                collections::flatten(node.value_type(), &outer, self.ctx).map_err(lift)?
             }
             NodeKind::Size(_) => {
                 if let Some(value) = self.apply_clock_size(node)? {
@@ -5750,19 +5466,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 let operand = self.pop()?;
                 if let Value::Collection(collection) = &operand {
-                    collections::size(collection, self.meter)?
+                    collections::size(collection, self.ctx)?
                 } else {
-                    retain_scalar(Value::Integer(size_of(operand)?), self.meter)?
+                    Value::Integer(size_of(operand, self.ctx.bounds(), self.ctx.builder())?)
                 }
             }
             NodeKind::BytesLength(_) => {
                 let Value::Bytes(bytes) = self.pop()? else {
                     return Err(invariant("bytes-length-operand-kind"));
                 };
-                retain_scalar(
-                    Value::Integer(filament_eval::bytes::length(&bytes)),
-                    self.meter,
-                )?
+                Value::Integer(filament_eval::bytes::length(bytes.as_slice()))
             }
             NodeKind::BytesConcat(_, _) => {
                 let Value::Bytes(right) = self.pop()? else {
@@ -5771,21 +5484,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let Value::Bytes(left) = self.pop()? else {
                     return Err(invariant("bytes-concat-left-kind"));
                 };
-                let bytes = filament_eval::bytes::concat(&left, &right)
+                let bytes = filament_eval::bytes::concat(left.as_slice(), right.as_slice())
                     .map_err(|_| invariant("bytes-concat-failed"))?;
-                retain_scalar(Value::Bytes(bytes), self.meter)?
+                Value::bytes(&bytes, self.ctx.bounds(), self.ctx.builder())?
             }
             NodeKind::Contains(_, _) => {
                 let item = self.pop()?;
                 match self.pop()? {
                     Value::Collection(collection) => {
-                        collections::contains(&item, &collection, self.meter)?
+                        collections::contains(&item, &collection, self.ctx)?
                     }
                     // FSpec FR-144 "Map values": `contains(m, k)` tests keys
                     // only.
                     Value::Map(map) => {
-                        let found = crate::value::map_entry(&map, &item).is_some();
-                        collections::retain_scalar(Value::Boolean(found), self.meter)?
+                        self.ctx.bounds().poll()?;
+                        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                        Value::Boolean(
+                            crate::value::map_entry(&map, &item, bounds, storage)?.is_some(),
+                        )
                     }
                     Value::Boolean(_)
                     | Value::Integer(_)
@@ -5891,23 +5607,22 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let PoppedArguments {
             values: arguments,
             provenance,
-            owners: argument_owners,
             reference_origins,
         } = self.pop_many_forwarded(arguments_len)?;
-        let next_charge = frame_occurrences(&arguments);
-        charge_call(self.meter)?;
+        let next_charge = frame_occurrences(self.ctx, &arguments)?;
         self.enter_function_case()?;
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-        frame.resize(callable.slots.max(frame.len()), None);
+        frame.resize_with(callable.slots.max(frame.len()), || None);
         let mut frame_provenance = provenance;
         frame_provenance.resize(frame.len(), false);
+        let record = self.frame_record(*function);
         self.push_frame_owned(
             frame,
             frame_provenance,
-            argument_owners,
             reference_origins,
             next_charge,
             true,
+            Some(record),
         )?;
         // shared-grammar.md: "self, result and pre(...) are ... unavailable
         // ... inside a reusable predicate" -- the callee's own body is never
@@ -5949,23 +5664,25 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let PoppedArguments {
             values: arguments,
             provenance,
-            owners: argument_owners,
             reference_origins,
         } = self.pop_many_forwarded(arguments_len)?;
-        let next_charge = frame_occurrences(&arguments);
-        charge_call(self.meter)?;
+        let next_charge = frame_occurrences(self.ctx, &arguments)?;
         self.enter_function_case()?;
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-        frame.resize(callable.slots.max(frame.len()), None);
+        frame.resize_with(callable.slots.max(frame.len()), || None);
         let mut frame_provenance = provenance;
         frame_provenance.resize(frame.len(), false);
+        let record = FrameRecord {
+            callee: Some(callee.clone()),
+            site: None,
+        };
         self.push_frame_owned(
             frame,
             frame_provenance,
-            argument_owners,
             reference_origins,
             next_charge,
             true,
+            Some(record),
         )?;
         let observed_site = self.observation_site(node);
         let previous = self.enter(PackageContext {
@@ -5996,7 +5713,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn convert_scalar(
         &mut self,
         node: N,
-        operand: filament_semantic_value::declaration::EqualityOperand,
+        operand: &filament_semantic_value::declaration::EqualityOperand,
         source_node: N::Child,
     ) -> Result<Value, Halt> {
         let value = self.pop()?;
@@ -6019,7 +5736,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             } else if let ValueType::CarriedQuantity(target) = target_type {
                 (
                     target.unit().clone(),
-                    QuantityTarget::Carried(target.carrier().clone()),
+                    QuantityTarget::Carried(carrier_copy(
+                        target.carrier(),
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )?),
                 )
             } else {
                 return Err(invariant("carried-quantity-conversion-target-expected"));
@@ -6035,28 +5756,29 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             let Some(unit) = self.units.get(unit_id.clone()) else {
                 return Err(unresolved_unit());
             };
-            let conversion = convert_quantity(source, unit, &target, self.meter)
-                .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
-            let conversion = outcome_into_stop(conversion)?;
+            let conversion =
+                convert_quantity(source, unit, &target, self.ctx.bounds(), self.ctx.builder())
+                    .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
+            let conversion = into_stop(conversion)?;
+            if let Some(loss) = conversion.value().loss() {
+                let loss = loss.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
+                self.record(node, || ValueLoss::Decimal(loss))?;
+            }
+            let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
             let magnitude = match conversion.value() {
-                ConvertedValue::Exact(exact) => exact.clone(),
-                ConvertedValue::Decimal(result) => {
-                    if let Some(loss) = result.loss() {
-                        self.record(node, || ValueLoss::Decimal(loss.clone()))?;
-                    }
-                    result.value().normalized().to_rational()
-                }
-                ConvertedValue::Integer { value, loss } => {
-                    if let Some(loss) = loss {
-                        self.record(node, || ValueLoss::Decimal(loss.clone()))?;
-                    }
-                    Rational::from_integer(value.value().clone())
+                ConvertedValue::Exact(exact) => exact.checked_copy(bounds, storage)?,
+                ConvertedValue::Decimal(result) => result
+                    .value()
+                    .representation()
+                    .to_rational(bounds, storage)?,
+                ConvertedValue::Integer { value, .. } => {
+                    Rational::from_parts(value, &Integer::one(), bounds, storage)?
                 }
             };
             return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
         }
         if matches!(target_type, ValueType::Integer)
-            && source_type.admits(&value)
+            && source_type.admits(&value, self.ctx.bounds(), self.ctx.builder())?
             && matches!(&value, Value::Rational(value) if !value.is_integer())
         {
             // Integer has no finite domain to put in an IntegerOutOfDomain
@@ -6067,23 +5789,38 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         let converted = operand_value(
             self.world.types(),
-            &operand,
+            operand,
             &value,
             &self.units,
-            self.meter,
+            self.ctx.bounds(),
+            self.ctx.builder(),
         );
-        if let Some(replacement) =
-            standalone_refusal(&converted, source_type, target_type, &self.units)
-        {
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+        if let Some(replacement) = standalone_refusal(
+            &converted,
+            source_type,
+            target_type,
+            &self.units,
+            bounds,
+            storage,
+        )? {
             return Err(replacement.into());
         }
-        let converted = converted?;
+        let converted = match converted? {
+            filament_semantic_value::declaration::OperandValue::Owned(converted) => converted,
+            filament_semantic_value::declaration::OperandValue::Borrowed(_) => value,
+        };
         match (target_type, converted) {
             (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
-                let interval = bounded_result_interval(bounded)?;
-                let admitted = admit_quantity_result(quantity, &interval, self.meter)
-                    .map_err(|_| invariant("bounded-quantity-result-unit-mismatch"))?;
-                Ok(Value::Quantity(outcome_into_stop(admitted)?))
+                let interval = bounded_result_interval(self.ctx, bounded)?;
+                let admitted = admit_quantity_result(
+                    quantity,
+                    &interval,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .map_err(|_| invariant("bounded-quantity-result-unit-mismatch"))?;
+                Ok(Value::Quantity(into_stop(admitted)?))
             }
             (ValueType::BoundedQuantity(_), _) => {
                 Err(invariant("bounded-quantity-conversion-quantity-expected"))
@@ -6143,7 +5880,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let objects = self.objects_for(node)?;
                 Self::require_complete_population(objects, binding.population_key())?;
                 self.log_membership_read(binding, None);
-                evaluate_all_instances(binding, collection_type, self.meter)?
+                evaluate_all_instances(
+                    binding,
+                    collection_type,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .map_err(|halt| model_query_halt(halt, self.ctx))?
             }
             NodeKind::Lookup {
                 reference,
@@ -6169,7 +5912,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 let target_key = match node.value_type() {
                     ValueType::Reference(key) => key.clone(),
-                    ValueType::Option(payload) => match &**payload {
+                    ValueType::Option(payload) => match payload.payload() {
                         ValueType::Reference(key) => key.clone(),
                         _ => return Err(invariant("lookup-reference-result-expected")),
                     },
@@ -6189,8 +5932,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     reference_value,
                     *absence,
                     node.value_type(),
-                    self.meter,
-                )?
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .map_err(|halt| model_query_halt(halt, self.ctx))?
             }
             NodeKind::Dispatch {
                 table,
@@ -6198,16 +5943,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 arguments,
                 ..
             } => {
-                let (arguments, argument_owners, argument_origins) =
-                    self.pop_many_owned_with_origins(arguments.len())?;
-                let (Value::Reference(reference), receiver_owner, receiver_origins) =
-                    self.pop_owned_with_origins()?
+                let (arguments, argument_origins) = self.pop_many_with_origins(arguments.len())?;
+                let (Value::Reference(reference), receiver_origins) = self.pop_with_origins()?
                 else {
                     return Err(invariant("dispatch-reference-value-expected"));
                 };
-                let mut full_owners = Vec::with_capacity(argument_owners.len() + 1);
-                full_owners.push(receiver_owner);
-                full_owners.extend(argument_owners);
                 let mut full_origins = Vec::with_capacity(argument_origins.len() + 1);
                 full_origins.push(receiver_origins);
                 full_origins.extend(argument_origins);
@@ -6226,18 +5966,22 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?
                             .name
                             .to_owned();
-                        let next_charge = frame_occurrences(&full_arguments);
-                        let mut frame: Vec<Option<Value>> =
-                            full_arguments.clone().into_iter().map(Some).collect();
-                        frame.resize(callable.slots.max(frame.len()), None);
+                        let next_charge = frame_occurrences(self.ctx, &full_arguments)?;
+                        let mut frame: Vec<Option<Value>> = self
+                            .copy_values(&full_arguments)?
+                            .into_iter()
+                            .map(Some)
+                            .collect();
+                        frame.resize_with(callable.slots.max(frame.len()), || None);
                         let provenance = vec![false; frame.len()];
+                        let record = self.frame_record(precondition_function);
                         self.push_frame_owned(
                             frame,
                             provenance,
-                            full_owners.clone(),
                             full_origins.clone(),
                             next_charge,
                             true,
+                            Some(record),
                         )?;
                         self.push_task(Task::DispatchGuard(Box::new(DispatchGuard {
                             body_function: body,
@@ -6248,7 +5992,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                                 reference,
                             ),
                             node,
-                            owners: full_owners,
                             reference_origins: full_origins,
                         })))?;
                         let site = self.observation_site(node);
@@ -6260,19 +6003,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         let callable = node
                             .callee(self.world.graph(), body)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
-                        charge_call(self.meter)?;
-                        let next_charge = frame_occurrences(&full_arguments);
+                        let next_charge = frame_occurrences(self.ctx, &full_arguments)?;
                         let mut frame: Vec<Option<Value>> =
                             full_arguments.into_iter().map(Some).collect();
-                        frame.resize(callable.slots.max(frame.len()), None);
+                        frame.resize_with(callable.slots.max(frame.len()), || None);
                         let provenance = vec![false; frame.len()];
+                        let record = self.frame_record(body);
                         self.push_frame_owned(
                             frame,
                             provenance,
-                            full_owners,
                             full_origins,
                             next_charge,
                             true,
+                            Some(record),
                         )?;
                         self.push_task(Task::ObserveApplication(node))?;
                         self.push_task(Task::Return)?;
@@ -6523,15 +6266,23 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(invariant("population-objects-collection-result-expected"));
         };
         self.log_membership_of(population, None);
+        admit_occurrences(
+            self.ctx.bounds(),
+            u64::try_from(members.len()).unwrap_or(u64::MAX),
+        )?;
         let elements = members.iter().cloned().map(Value::Reference).collect();
-        Ok(outcome_into_stop(form(result_type, elements, self.meter))?)
+        Ok(into_stop(form(
+            result_type,
+            elements,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        ))?)
     }
 
     /// FR-391: `allInstances<T>(M::P)`, and a named population read as a
     /// domain, over the population the snapshot of the node's observation
-    /// lists: every member whose type conforms to `T`, one `population.visit`
-    /// charge per member, FR-084's typed incomplete result when no declared
-    /// member type covers `T`.
+    /// lists: every member whose type conforms to `T`, FR-084's typed
+    /// incomplete result when no declared member type covers `T`.
     fn named_all_instances(
         &mut self,
         node: N,
@@ -6547,45 +6298,56 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.named_covers(members, target.clone())?;
         let types = self.world.types();
         let listed = self.named_members(node, population)?;
+        admit_occurrences(
+            self.ctx.bounds(),
+            u64::try_from(listed.len()).unwrap_or(u64::MAX),
+        )?;
         let mut selected = Vec::new();
         for reference in listed {
-            charge_named(self.meter, ChargePoint::PopulationVisit)?;
-            if types.conforms(reference.object_type().clone(), target.clone()) {
+            self.ctx.bounds().poll()?;
+            if types.conforms(
+                reference.object_type(),
+                target,
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            )? {
                 selected.push(Value::Reference(reference.clone()));
             }
         }
-        let count = u64::try_from(selected.len()).unwrap_or(u64::MAX);
-        self.meter.charge(
-            Charge::new(ChargePoint::CollectionBound).size(LimitKind::ValueOccurrences, count),
-        )?;
         self.log_membership_of(population, None);
-        Ok(outcome_into_stop(form(result_type, selected, self.meter))?)
+        Ok(into_stop(form(
+            result_type,
+            selected,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        ))?)
     }
 
     /// FR-084's coverage check for a named population (FR-391 "Typing"):
     /// FR-084's typed incomplete result when no declared member type of the
-    /// population covers `target`. It charges nothing.
+    /// population covers `target`.
     fn named_covers(
         &self,
         members: &[filament_exact::EffectiveId],
         target: filament_exact::EffectiveId,
     ) -> Result<(), Halt> {
         let types = self.world.types();
-        if members
-            .iter()
-            .any(|member| types.conforms(target.clone(), member.clone()))
-        {
-            return Ok(());
+        for member in members {
+            if types.conforms(&target, member, self.ctx.bounds(), self.ctx.builder())? {
+                return Ok(());
+            }
         }
         let queried = self
             .world
             .object_type_node(target)
             .ok_or_else(|| invariant("named-queried-type-declared"))?;
-        Err(ModelQueryHalt::IncompleteClosure {
-            queried_type: queried.clone(),
-            uncovered_subtypes: vec![queried],
-        }
-        .into())
+        Err(model_query_halt(
+            ModelQueryHalt::IncompleteClosure {
+                queried_type: queried.clone(),
+                uncovered_subtypes: vec![queried],
+            },
+            self.ctx,
+        ))
     }
 
     /// The objects the snapshot of `node`'s observation lists for
@@ -6628,11 +6390,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(invariant("lookup-reference-result-expected"));
         };
         self.named_covers(members, target.clone())?;
-        if !self
-            .world
-            .types()
-            .conforms(reference.object_type().clone(), target.clone())
-        {
+        if !self.world.types().conforms(
+            reference.object_type(),
+            target,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )? {
             return Err(Halt::Family(FamilyResult::Refused(Box::new(
                 ModelQueryRefusal::from(
                     fsl_semantics::model::normalize::ModelRefusal::type_mismatch(
@@ -6646,37 +6409,37 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 ),
             ))));
         }
-        self.meter
-            .charge(Charge::new(ChargePoint::LookupKey).size(LimitKind::ValueOccurrences, 1))?;
+        admit_occurrences(self.ctx.bounds(), 1)?;
         let present = self.named_members(node, population)?.contains(&reference);
         self.log_membership_of(population, Some(reference.clone()));
-        let retain = |meter: &mut Meter, occurrences: u64| -> Result<(), Halt> {
-            Ok(meter.charge(
-                Charge::new(ChargePoint::LookupResultRetain)
-                    .size(LimitKind::ValueOccurrences, occurrences)
-                    .results(occurrences),
-            )?)
-        };
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let payload = || match node.value_type() {
-            ValueType::Option(payload) => Ok((**payload).clone()),
+            ValueType::Option(payload) => Ok((**payload).checked_copy(bounds, storage)?),
             _ => Err(invariant("lookup-option-result-expected")),
         };
         let key = render_identity(reference.object().as_str().as_bytes());
         match (present, absence) {
             (true, AbsenceMode::Empty) => {
-                retain(self.meter, 2)?;
-                Ok(OptionValue::from_admitted(
+                admit_occurrences(bounds, 2)?;
+                Ok(into_stop(OptionValue::construct(
                     payload()?,
                     Some(Value::Reference(reference)),
-                ))
+                    bounds,
+                    storage,
+                ))?)
             }
             (true, AbsenceMode::Undefined | AbsenceMode::Refused) => {
-                retain(self.meter, 1)?;
+                admit_occurrences(bounds, 1)?;
                 Ok(Value::Reference(reference))
             }
             (false, AbsenceMode::Empty) => {
-                retain(self.meter, 1)?;
-                Ok(OptionValue::from_admitted(payload()?, None))
+                admit_occurrences(bounds, 1)?;
+                Ok(into_stop(OptionValue::construct(
+                    payload()?,
+                    None,
+                    bounds,
+                    storage,
+                ))?)
             }
             (false, AbsenceMode::Undefined) => Err(Halt::Family(FamilyResult::Undefined(
                 Box::new(StateModelUndefined::AbsentKey {
@@ -6702,37 +6465,32 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.iterate_seq(Box::new(SeqIteration {
             node,
             state: Sequence::new(low, high),
-            source_owner: self.step_owner(),
-            owner: self.step_owner(),
         }))
     }
 
-    /// FR-139: bind the next integer and evaluate the element, charging one
-    /// work unit per element; the sequence is empty when `high < low`.
+    /// FR-139: bind the next integer and evaluate the element; the sequence
+    /// is empty when `high < low`.
     #[implements("FR-107-AC-21")]
     fn iterate_seq(&mut self, mut iteration: Box<SeqIteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
             return Err(invariant("seq-node-expected"));
         };
-        self.absorb_owner(iteration.owner);
         let result = if iteration.state.awaiting {
             Some(self.pop()?)
         } else {
             None
         };
-        let Some(bound) = iteration.state.step(result, self.meter)? else {
+        let Some(bound) = iteration.state.step(result, self.ctx)? else {
             self.iterations = self.iterations.saturating_sub(1);
             let value = iteration
                 .state
-                .finish(node.value_type(), self.meter)
+                .finish(node.value_type(), self.ctx)
                 .map_err(lift)?;
             self.push_value(value, false)?;
             return Ok(());
         };
         *self.slot(*slot)? = Some(Value::Integer(bound));
-        iteration.owner = self.step_owner();
-        self.set_slot_owner(*slot, iteration.source_owner)?;
         // `results` contains exactly the earlier body results after step().
         let index = u64::try_from(iteration.state.results.len());
         self.push_task(Task::IterateSeq(iteration))?;
@@ -6751,13 +6509,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-364 "Runtime navigation reads only the extent of its relationship":
     /// `r.role` over the relationship end nearest `r` (`near`), stopping at
-    /// the first outcome. Charges `model.navigate`; an extent that is not
-    /// complete is `incomplete_population`/`incomplete-scope` with no further
-    /// charge; each selected reference, in reference-key order, is decided
-    /// by `resolve` (present, dangling or undecidable, over the observation's
-    /// own manifest and closure) before its `collection.visit`, so a missing
-    /// target decides before the count bound; then the multiplicity-
-    /// determined value is bounded and retained.
+    /// the first outcome. An extent that is not complete is
+    /// `incomplete_population`/`incomplete-scope`; each selected reference,
+    /// in reference-key order, is decided by `resolve` (present, dangling or
+    /// undecidable, over the observation's own manifest and closure) before
+    /// it is visited, so a missing target decides before the count bound;
+    /// then the multiplicity-determined value is bounded and retained.
     fn navigate(
         &mut self,
         node: N,
@@ -6768,7 +6525,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Value::Reference(receiver) = self.pop()? else {
             return Err(invariant("navigate-reference-value-expected"));
         };
-        charge_model_read(self.meter, ChargePoint::ModelNavigate)?;
+        admit_occurrences(self.ctx.bounds(), 1)?;
         let objects = self.objects_for(node)?;
         let refuse =
             |cause: NavigationRefusal| Halt::Family(FamilyResult::Refused(Box::new(cause)));
@@ -6787,8 +6544,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         let types = self.world.types();
         let manifest = extents
-            .manifest(types)
-            .map_err(|_| invariant("navigate-manifest-unavailable"))?;
+            .manifest(types, self.ctx.bounds(), self.ctx.builder())
+            .map_err(|failure| manifest_halt(failure, "navigate-manifest-unavailable"))?;
         let multi_valued = matches!(node.value_type(), ValueType::Collection(_));
         let mut elements = Vec::with_capacity(selected.len());
         for target in selected {
@@ -6808,15 +6565,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
             }
             if multi_valued {
-                charge_visit(self.meter)?;
+                self.ctx.bounds().poll()?;
             }
             elements.push(Value::Reference(target.clone()));
         }
         match node.value_type() {
-            ValueType::Collection(collection_type) => Ok(outcome_into_stop(form_grouped(
+            ValueType::Collection(collection_type) => Ok(into_stop(form_grouped(
                 collection_type,
                 elements,
-                self.meter,
+                self.ctx.bounds(),
+                self.ctx.builder(),
             ))?),
             ValueType::Reference(_) => {
                 let reference = single_target(elements, 1, 1, unique)?;
@@ -6824,7 +6582,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             ValueType::Option(payload) => {
                 let target = single_target(elements, 0, 1, unique)?;
-                Ok(OptionValue::from_admitted((**payload).clone(), target))
+                Ok(into_stop(OptionValue::construct(
+                    (**payload).checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                    target,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ))?)
             }
             // The checker types a navigation to exactly the three shapes
             // above (`state_model::navigation`); any other type is an
@@ -6832,15 +6595,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             #[allow(clippy::wildcard_enum_match_arm)]
             _ => Err(invariant("navigate-result-type-unexpected")),
         }
-    }
-
-    /// Whether this `Machine` is running a `ProtocolClause` (FR-107):
-    /// `self.family` is set once, explicitly, by whichever constructor
-    /// built it (SR-750 FND-011 round 2), never inferred per-call from
-    /// `self.reads.is_some()`. Consulted to apply protocol-specific model
-    /// read accounting.
-    fn is_protocol_clause(&self) -> bool {
-        self.family == EvaluationFamily::Protocol
     }
 
     /// Walks outside a clause preflight still enforce their own authored bound.
@@ -6860,19 +6614,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         let key = PopulationKey::from_declaration(population);
         match bound_refusal(objects, &key, maximum).map_err(Halt::Fault)? {
-            Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
+            Some(refusal) => Err(Halt::Stop(refused(refusal))),
             None => Ok(()),
         }
     }
 
-    /// FR-107: `reaches(source, target, edge)`, evaluated as
-    /// `value-accounting.md`'s "Model and graph evaluation" paragraph
-    /// states: charge `graph.expand` for `source` and enqueue it; for each
+    /// FR-107: `reaches(source, target, edge)`: enqueue `source`; for each
     /// dequeued node and each target `t` of `edge`, in the edge's own
-    /// order, charge one `graph.edge`, return `true` when `t` is `target`,
-    /// and otherwise charge `graph.expand` for an undiscovered `t` and
-    /// enqueue it; an empty queue gives `false`; then charge
-    /// `graph.result-retain`.
+    /// order, return `true` when `t` is `target`, and otherwise enqueue an
+    /// undiscovered `t`; an empty queue gives `false`. Each edge visited
+    /// polls the evaluation's bounds.
     #[implements("FR-380-AC-7")]
     fn evaluate_reaches(
         &mut self,
@@ -6884,7 +6635,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         if let Some(bound) = node.reader_point().and_then(|(p, i)| p.population_bound(i)) {
             self.check_walk_bound(node, self.objects_for(node)?, bound)?;
         }
-        charge_named(self.meter, ChargePoint::GraphExpand)?;
+        self.ctx.bounds().poll()?;
         let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
         discovered.insert(source.clone());
         let mut queue: VecDeque<ObjectReference> = VecDeque::new();
@@ -6892,18 +6643,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let mut found = false;
         'walk: while let Some(current) = queue.pop_front() {
             for next in self.edge_targets(node, &current, edge)? {
-                charge_named(self.meter, ChargePoint::GraphEdge)?;
+                self.ctx.bounds().poll()?;
                 if next == *target {
                     found = true;
                     break 'walk;
                 }
                 if discovered.insert(next.clone()) {
-                    charge_named(self.meter, ChargePoint::GraphExpand)?;
                     queue.push_back(next);
                 }
             }
         }
-        charge_named(self.meter, ChargePoint::GraphResultRetain)?;
         Ok(found)
     }
 
@@ -6911,12 +6660,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// `relationship` in the clause's observation, reading only `complete`,
     /// `targets` (a forward role) or `sources` (an inverse role) and
     /// `resolve`, stopping at the first outcome. `source` is decided by
-    /// `resolve` with no charge; `graph.expand` is charged for it; an extent
-    /// that is not complete is `incomplete_population`/`incomplete-scope`; each
-    /// dequeued node's neighbours, in the order the read returns them, are
-    /// decided by `resolve` before their `graph.edge`; the target is compared
-    /// by whole-key identity and need not be held; `graph.result-retain` is
-    /// charged last. No neighbour count is compared with a multiplicity.
+    /// `resolve`; an extent that is not complete is
+    /// `incomplete_population`/`incomplete-scope`; each dequeued node's
+    /// neighbours, in the order the read returns them, are decided by
+    /// `resolve` before each edge is visited; the target is compared by
+    /// whole-key identity and need not be held. No neighbour count is
+    /// compared with a multiplicity.
     #[implements("FR-380-AC-7")]
     fn evaluate_reaches_end(
         &mut self,
@@ -6930,7 +6679,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let objects = self.objects_for(node)?;
         // FR-380: a population with an authored bound holds at most that
         // many objects; more refuses `cardinality_out_of_bound` before any
-        // charge, and is no resource outcome (ADR-014 B-1).
+        // walk, and is no resource outcome (ADR-014 B-1).
         if let Some(bound) = population
             .map(|bound| (&bound.population, bound.maximum))
             .or_else(|| node.reader_point().and_then(|(p, i)| p.population_bound(i)))
@@ -6942,9 +6691,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let extents = objects.extents();
         let types = self.world.types();
         let manifest = extents
-            .map(|extents| extents.manifest(types))
+            .map(|extents| extents.manifest(types, self.ctx.bounds(), self.ctx.builder()))
             .transpose()
-            .map_err(|_| invariant("reaches-manifest-unavailable"))?;
+            .map_err(|failure| manifest_halt(failure, "reaches-manifest-unavailable"))?;
         // A neighbour or the start decided as `navigate` decides a target.
         let decide = |reference: &ObjectReference| match &manifest {
             Some(manifest) => match objects.objects().resolve(reference, types, manifest) {
@@ -6961,7 +6710,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             None => Ok(()),
         };
         decide(source)?;
-        charge_graph_expand(self.meter, 1)?;
+        self.ctx.bounds().poll()?;
         let Some(extents) = extents.filter(|extents| extents.complete(relationship)) else {
             return Err(refuse(NavigationRefusal::ExtentIncomplete {
                 relationship: relationship.clone(),
@@ -6980,18 +6729,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             };
             for next in neighbours {
                 decide(next)?;
-                charge_named(self.meter, ChargePoint::GraphEdge)?;
+                self.ctx.bounds().poll()?;
                 if next == target {
                     found = true;
                     break 'walk;
                 }
                 if discovered.insert(next.clone()) {
-                    charge_graph_expand(self.meter, discovered_count(&discovered))?;
                     queue.push_back(next.clone());
                 }
             }
         }
-        charge_graph_result_retain(self.meter)?;
         Ok(found)
     }
 
@@ -7143,10 +6890,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             slot,
             &witnesses,
             objects.holds_out_of_range(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
         ) {
             Ok(true) => Ok((slot, !witnesses.is_empty())),
             Ok(false) => Err(refuse()),
-            Err(failure) => Err(invariant(slot_admission::fault_identifier(&failure))),
+            Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => {
+                Err(Halt::Stop(stop))
+            }
+            Err(filament_semantic_value::declaration::EnvironmentError::Failure(failure)) => {
+                Err(invariant(slot_admission::fault_identifier(&failure)))
+            }
         }
     }
 
@@ -7157,8 +6911,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         optional: bool,
         value_type: &ValueType,
         witnessed: bool,
+        ctx: &EvalContext<'_>,
     ) -> Result<Value, Halt> {
-        composite::project(types, slot, optional, value_type, witnessed).map_err(invariant)
+        Ok(composite::project(
+            types, slot, optional, value_type, witnessed, ctx,
+        )?)
     }
 
     /// Whether `operand` reads a slot FR-106 check 6.5 witnessed out of
@@ -7195,40 +6952,52 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Result<bool, Halt> {
         match (kind, left, right) {
             (OrderedKind::Integers | OrderedKind::Rationals | OrderedKind::Decimals, _, _) => {
-                ordered_numbers(
-                    &mut self.native_funding,
-                    self.meter,
-                    operator,
-                    kind,
-                    left,
-                    right,
-                )
+                ordered_numbers(self.ctx, operator, kind, left, right)
             }
             (OrderedKind::Enums, Value::Enum(l), Value::Enum(r)) => {
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
                 let (Some(l), Some(r)) = (
-                    self.enum_members.resolve(l.variant().clone()),
-                    self.enum_members.resolve(r.variant().clone()),
+                    self.enum_members.resolve(l.variant(), bounds, storage)?,
+                    self.enum_members.resolve(r.variant(), bounds, storage)?,
                 ) else {
                     return Err(invariant("ordered-enumeration-variant-unresolved"));
                 };
-                outcome_into_stop(
-                    compare_enum(comparison(operator), l, r, self.meter)
-                        .map_err(|_| invariant("ordered-enumeration-comparison-rejected"))?,
+                into_stop(
+                    compare_enum(
+                        comparison(operator),
+                        l,
+                        r,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("ordered-enumeration-comparison-rejected"))?,
                 )
                 .map_err(Into::into)
             }
-            (OrderedKind::Texts, Value::Text(l), Value::Text(r)) => outcome_into_stop(
-                compare_text(comparison(operator), l, r, self.meter)
-                    .map_err(|_| invariant("ordered-text-comparison-rejected"))?,
+            (OrderedKind::Texts, Value::Text(l), Value::Text(r)) => into_stop(
+                compare_text(
+                    comparison(operator),
+                    l,
+                    r,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .map_err(|_| invariant("ordered-text-comparison-rejected"))?,
             )
             .map_err(Into::into),
             (OrderedKind::Quantities, Value::Quantity(l), Value::Quantity(r)) => {
                 let (Some(l), Some(r)) = (self.units.resolve(l), self.units.resolve(r)) else {
                     return Err(unresolved_unit());
                 };
-                outcome_into_stop(
-                    compare_quantity(comparison(operator), l, r, self.meter)
-                        .map_err(|_| invariant("ordered-quantity-comparison-rejected"))?,
+                into_stop(
+                    compare_quantity(
+                        comparison(operator),
+                        l,
+                        r,
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(|_| invariant("ordered-quantity-comparison-rejected"))?,
                 )
                 .map_err(Into::into)
             }
@@ -7243,12 +7012,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Fold { .. } => Shape::Fold,
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        let source_is_filter = matches!(
-            node.kind(),
-            NodeKind::Query { source, .. }
-                if matches!(node.at(*source).kind(), NodeKind::Query { visit: Visit::Filter, .. })
-        );
-        Ok(Spec::new(shape, node.value_type(), source_is_filter))
+        Ok(Spec::new(shape, node.value_type()))
     }
 
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
@@ -7300,7 +7064,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let source = self.pop_collection()?;
         let stable_sequence = source.collection_type().kind() == CollectionKind::Sequence;
         let spec = Self::iteration_spec(node)?;
-        let state = match IterationState::start(&spec, source, identity, reduce, self.meter) {
+        let state = match IterationState::start(&spec, source, identity, reduce, self.ctx) {
             Ok(state) => state,
             Err(collections::ValueCollectionHalt::OnlyNotOne { .. }) => {
                 self.iterations = self.iterations.saturating_sub(1);
@@ -7326,8 +7090,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             source_origins,
             population_origin,
             stable_sequence,
-            source_owner: self.step_owner(),
-            owner: self.step_owner(),
         }))
     }
 
@@ -7339,17 +7101,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             Err(fault) => {
                 // A node that is neither query nor fold is detected where the
                 // step would first touch it: after the pending result is taken
-                // or after the element visit is charged.
-                self.absorb_owner(iteration.owner);
+                // or before the element is visited.
                 if iteration.state.awaiting {
                     self.pop()?;
                 } else {
-                    collections::charge_visit(self.meter)?;
+                    self.ctx.bounds().poll()?;
                 }
                 return Err(fault);
             }
         };
-        self.absorb_owner(iteration.owner);
         if iteration.state.awaiting {
             let result = self.pop()?;
             // Only a `sum` locates a stop at the body.
@@ -7365,13 +7125,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Absorbed::Exit { found } => {
                     self.iterations = self.iterations.saturating_sub(1);
                     self.note_stop(&iteration)?;
-                    let value = retain_scalar(Value::Boolean(found), self.meter)?;
-                    self.push_value(value, false)?;
+                    self.push_value(Value::Boolean(found), false)?;
                     return Ok(());
                 }
             }
         }
-        let (element, position) = match iteration.state.next(&spec, self.meter).map_err(lift)? {
+        let (element, position) = match iteration.state.next(self.ctx).map_err(lift)? {
             Flow::Exhausted => return self.finish(*iteration),
             Flow::Visit { element, position } => (element, position),
         };
@@ -7386,15 +7145,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Query {
                 slot, body, source, ..
             } => {
-                self.note_element(node.at(*source), &iteration.state.source, *slot, position);
+                self.note_element(node.at(*source), &iteration.state.source, *slot, position)?;
                 *self.slot(*slot)? = Some(element);
                 *self
                     .frame_reference_origins
                     .last_mut()
                     .and_then(|frame| frame.get_mut(*slot))
                     .ok_or_else(|| invariant("query-binder-origin-slot"))? = element_origins;
-                iteration.owner = self.step_owner();
-                self.set_slot_owner(*slot, iteration.source_owner)?;
                 body
             }
             NodeKind::Fold {
@@ -7406,8 +7163,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let current = iteration
                     .state
                     .accumulator()
-                    .cloned()
                     .ok_or_else(|| invariant("fold-accumulator-missing"))?;
+                let current = self.copy_value(current)?;
                 if let Some(trail) = self.trail.as_mut() {
                     trail.element_paths.remove(accumulator);
                     trail.element_paths.remove(binder);
@@ -7425,9 +7182,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .and_then(|frame| frame.get_mut(*accumulator))
                     .ok_or_else(|| invariant("fold-accumulator-origin-slot"))? =
                     ReferenceOrigins::default();
-                iteration.owner = self.step_owner();
-                self.set_slot_owner(*accumulator, iteration.owner)?;
-                self.set_slot_owner(*binder, iteration.source_owner)?;
                 step
             }
             _ => return Err(invariant("iteration-node-invalid")),
@@ -7487,7 +7241,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-107-AC-23")]
     fn observation_task(&mut self) -> bool {
         self.consequent_observer()
-            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>(), 1))
+            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>()))
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -7540,7 +7294,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(observation) = self.consequent_observer() else {
             return;
         };
-        if !observation.admit(0, 1) {
+        if !observation.active() {
             return;
         }
         let mut pending = Vec::new();
@@ -7551,7 +7305,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         while let Some(node) = pending.pop() {
             if !self
                 .consequent_observer()
-                .is_some_and(|observation| observation.admit(0, 1))
+                .is_some_and(|observation| observation.active())
             {
                 return;
             }
@@ -7562,7 +7316,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             };
             if node
                 .try_for_each_child(&mut |child| {
-                    if !observation.admit(0, 1) {
+                    if !observation.active() {
                         return Err(());
                     }
                     observation.reserve_output(&mut pending).map_err(|_| ())?;
@@ -7644,16 +7398,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         operand: N::Child,
         step: ReadStep<'_>,
         reference: Option<&ObjectReference>,
-    ) {
+    ) -> Result<(), Stop> {
         if self.trail.is_none() {
-            return;
+            return Ok(());
         }
-        let path = self.read_path(node, operand, step, reference);
+        let path = self.read_path(node, operand, step, reference)?;
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         if let Some(trail) = self.trail.as_mut() {
             if let Some(location) = node.location() {
-                trail.read(location, path);
+                trail.read(location, path, bounds, storage)?;
             }
         }
+        Ok(())
     }
 
     /// The runtime value path (FSpec FR-207) of the selection at `node`: its
@@ -7666,22 +7422,27 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         operand: N::Child,
         step: ReadStep<'_>,
         reference: Option<&ObjectReference>,
-    ) -> Option<RuntimeValuePath> {
-        let trail = self.trail.as_ref()?;
+    ) -> Result<Option<RuntimeValuePath>, Stop> {
+        let Some(trail) = self.trail.as_ref() else {
+            return Ok(None);
+        };
         if self.frames.len() != 1 || !self.imported.is_empty() {
-            return None;
+            return Ok(None);
         }
         let operand = node.at(operand);
-        let mut path = if matches!(step, ReadStep::Attribute(_)) && Self::navigated(operand) {
+        let path = if matches!(step, ReadStep::Attribute(_)) && Self::navigated(operand) {
             // FR-107 "Read paths": a selection on a navigation's result is
             // located at the referenced object's declared identity.
-            RuntimeValuePath {
+            reference.map(|reference| RuntimeValuePath {
                 observation: trail.observation.clone(),
-                subject: ValuePathSubject::Object(reference?.clone()),
+                subject: ValuePathSubject::Object(reference.clone()),
                 steps: Vec::new(),
-            }
+            })
         } else {
             self.located(operand)?
+        };
+        let Some(mut path) = path else {
+            return Ok(None);
         };
         let under_pre = self.reads.is_some_and(|reads| {
             node.location().and_then(|location| reads.get(location))
@@ -7709,14 +7470,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         && matches!(&path.subject, ValuePathSubject::Object(object)
                             if Some(object) == reference);
                     if !declared {
-                        path.steps
-                            .push(ValuePathStep::Reference(reference?.clone()));
+                        let Some(reference) = reference else {
+                            return Ok(None);
+                        };
+                        path.steps.push(ValuePathStep::Reference(reference.clone()));
                     }
                     path.steps.push(ValuePathStep::Member(name.to_owned()));
                 }
             }
         }
-        Some(path)
+        Ok(Some(path))
     }
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
@@ -7753,13 +7516,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
     #[implements("FR-356-AC-11")]
-    fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
+    fn located(&self, mut node: N) -> Result<Option<RuntimeValuePath>, Stop> {
         #[cfg(feature = "test-support")]
         if super::chain_oracle::is_recursive() {
             super::chain_oracle::note("located");
             return self.located_recursive(node);
         }
-        let trail = self.trail.as_ref()?;
+        let Some(trail) = self.trail.as_ref() else {
+            return Ok(None);
+        };
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         // Each `value(..)` layer above the located node appends one
         // `OptionValue` step once the inner path is known.
         let mut option_layers = 0_usize;
@@ -7768,34 +7534,41 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             super::chain_oracle::note("located");
             match node.kind() {
                 NodeKind::Local(slot) => {
-                    break trail.element_paths.get(slot).cloned().or_else(|| {
-                        let subject = trail.bindings.get(*slot)?.clone()?;
-                        Some(RuntimeValuePath {
-                            observation: trail.observation.clone(),
-                            subject,
-                            steps: Vec::new(),
-                        })
-                    })?;
+                    if let Some(path) = trail.element_paths.get(slot) {
+                        break copy_path(path, bounds, storage)?;
+                    }
+                    let Some(Some(subject)) = trail.bindings.get(*slot) else {
+                        return Ok(None);
+                    };
+                    break RuntimeValuePath {
+                        observation: trail.observation.clone(),
+                        subject: subject.clone(),
+                        steps: Vec::new(),
+                    };
                 }
                 NodeKind::Attribute { .. } | NodeKind::Field { .. } => {
-                    break node
+                    let Some(path) = node
                         .location()
                         .and_then(|location| trail.selection_path(location))
-                        .cloned()?;
+                    else {
+                        return Ok(None);
+                    };
+                    break copy_path(path, bounds, storage)?;
                 }
                 NodeKind::Value(operand) => {
                     option_layers += 1;
                     node = node.at(*operand);
                 }
                 NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => node = node.at(*operand),
-                _ => return None,
+                _ => return Ok(None),
             }
         };
-        path.steps.extend(core::iter::repeat_n(
-            ValuePathStep::OptionValue,
-            option_layers,
-        ));
-        Some(path)
+        path.steps
+            .try_reserve_exact(option_layers)
+            .map_err(|_| allocation_stop::<ValuePathStep>(option_layers))?;
+        path.steps
+            .extend(core::iter::repeat_with(|| ValuePathStep::OptionValue).take(option_layers));
+        Ok(Some(path))
     }
 
     /// FR-107 "Read paths": the quantifier element at `position` of
@@ -7807,12 +7580,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         domain: &ValueArc<CollectionValue>,
         slot: Slot,
         position: usize,
-    ) {
+    ) -> Result<(), Stop> {
         if self.trail.is_none() || self.frames.len() != 1 || !self.imported.is_empty() {
-            return;
+            return Ok(());
         }
         let Some(trail) = self.trail.as_ref() else {
-            return;
+            return Ok(());
         };
         let path = if Self::navigated(source) {
             // An element of a navigation's result is located at its own
@@ -7833,8 +7606,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // A collection read from an owner with no location has none.
             None
         } else {
-            self.provenance_of(domain, source)
-                .and_then(|provenance| provenance.position(position).map(|at| provenance.path(at)))
+            match self.provenance_of(domain, source) {
+                Some(provenance) => match provenance.position(position) {
+                    Some(at) => Some(provenance.path(at, self.ctx.bounds(), self.ctx.builder())?),
+                    None => None,
+                },
+                None => None,
+            }
         };
         if let Some(trail) = self.trail.as_mut() {
             match path {
@@ -7846,6 +7624,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
             }
         }
+        Ok(())
     }
 
     /// FR-265: field `index` of a record with a stored location is stored
@@ -7853,51 +7632,71 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// selection). A tuple position has no field spelling and is not
     /// located.
     #[implements("FR-107-AC-23")]
-    fn note_field(&mut self, composite: &ValueArc<CompositeValue>, index: usize, value: &Value) {
+    fn note_field(
+        &mut self,
+        composite: &ValueArc<CompositeValue>,
+        index: usize,
+        value: &Value,
+    ) -> Result<(), Stop> {
         if !locatable(value) || !self.on_claim_level() {
-            return;
+            return Ok(());
         }
         let Some(trail) = self.trail.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(record) = trail.provenance(&Value::Composite(ValueArc::clone(composite))) else {
-            return;
+            return Ok(());
         };
         let Some(CompositeShape::Record(fields)) = self
             .world
             .types()
-            .composite(composite.declaration().clone())
+            .composite(
+                composite.declaration(),
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            )?
             .map(|declaration| declaration.shape())
         else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = fields
             .get(index)
-            .and_then(|field| record.field(field.name()))
+            .map(|field| record.field(field.name(), self.ctx.bounds(), self.ctx.builder()))
+            .transpose()?
+            .flatten()
         else {
-            return;
+            return Ok(());
         };
         trail.record(value, provenance);
+        Ok(())
     }
 
     /// FR-265: the payload of a present optional value with a stored
     /// location is stored at that location's option-value selection
     /// (FSpec FR-207).
     #[implements("FR-107-AC-23")]
-    fn note_unwrapped(&mut self, option: &ValueArc<OptionValue>, payload: &Value) {
+    fn note_unwrapped(
+        &mut self,
+        option: &ValueArc<OptionValue>,
+        payload: &Value,
+    ) -> Result<(), Stop> {
         if !locatable(payload) || !self.on_claim_level() {
-            return;
+            return Ok(());
         }
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let Some(trail) = self.trail.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = trail
             .provenance(&Value::Option(ValueArc::clone(option)))
-            .and_then(Provenance::option_value)
+            .map(|provenance| provenance.option_value(bounds, storage))
+            .transpose()?
+            .flatten()
         else {
-            return;
+            return Ok(());
         };
         trail.record(payload, provenance);
+        Ok(())
     }
 
     /// FR-265: a conversion of a collection with a recorded location keeps
@@ -7909,40 +7708,49 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         source: &ValueArc<CollectionValue>,
         produced: &[Value],
         value: &Value,
-    ) {
+    ) -> Result<(), Stop> {
         let Value::Collection(collection) = value else {
-            return;
+            return Ok(());
         };
         if !self.on_claim_level() {
-            return;
+            return Ok(());
         }
+        let ctx = &*self.ctx;
         let Some(trail) = self.trail.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(source))) else {
-            return;
+            return Ok(());
         };
         // Each kept element's position in the source, in source order.
         let mut cursor = 0usize;
-        let mut sources = Vec::with_capacity(produced.len());
+        let mut sources = Vec::new();
+        sources
+            .try_reserve_exact(produced.len())
+            .map_err(|_| allocation_stop::<usize>(produced.len()))?;
         for element in produced {
-            let Some(offset) = source.elements()[cursor..]
-                .iter()
-                .position(|candidate| compare_keys(candidate, element) == Some(Ordering::Equal))
-            else {
-                return;
+            let mut found = None;
+            for (offset, candidate) in source.elements()[cursor..].iter().enumerate() {
+                if key_order(ctx, candidate, element)? == Some(Ordering::Equal) {
+                    found = Some(offset);
+                    break;
+                }
+            }
+            let Some(offset) = found else {
+                return Ok(());
             };
             sources.push(cursor + offset);
             cursor += offset + 1;
         }
         let kind = collection.collection_type().kind();
-        let Some(positions) = formed_sources(kind, &sources, produced, collection.elements())
+        let Some(positions) = formed_sources(ctx, kind, &sources, produced, collection.elements())?
         else {
-            return;
+            return Ok(());
         };
-        if let Some(selected) = provenance.select(&positions) {
+        if let Some(selected) = provenance.select(&positions, ctx.bounds(), ctx.builder())? {
             trail.record(value, selected);
         }
+        Ok(())
     }
 
     /// FR-265 (FSpec FR-207 "Computed collections"): a `map` or `filter`
@@ -7957,21 +7765,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         sources: &[usize],
         results: &[Value],
         value: &Value,
-    ) {
+    ) -> Result<(), Stop> {
         let Value::Collection(collection) = value else {
-            return;
+            return Ok(());
         };
         let Some(provenance) = self.provenance_of(source_value, source) else {
-            return;
+            return Ok(());
         };
         let kind = collection.collection_type().kind();
-        let Some(positions) = formed_sources(kind, sources, results, collection.elements()) else {
-            return;
+        let Some(positions) =
+            formed_sources(self.ctx, kind, sources, results, collection.elements())?
+        else {
+            return Ok(());
         };
-        if let (Some(selected), Some(trail)) = (provenance.select(&positions), self.trail.as_mut())
-        {
+        let selected = provenance.select(&positions, self.ctx.bounds(), self.ctx.builder())?;
+        if let (Some(selected), Some(trail)) = (selected, self.trail.as_mut()) {
             trail.record(value, selected);
         }
+        Ok(())
     }
 
     /// FR-265 (ADR-031 SW-1, SW-9): `iteration`, a `forall` or `exists`,
@@ -7995,8 +7806,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .source
             .elements()
             .get(position)
-            .cloned()
             .ok_or_else(|| invariant("query-stop-position-invalid"))?;
+        let element = self.copy_value(element)?;
         let quantifier = self
             .world
             .graph()
@@ -8017,7 +7828,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             quantifier,
             index,
             element,
-            value_path: provenance.path(index),
+            value_path: provenance.path(index, self.ctx.bounds(), self.ctx.builder())?,
         };
         if let Some(trail) = self.trail.as_mut() {
             if let Some(location) = iteration.node.location() {
@@ -8039,15 +7850,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             && state.accumulator.is_none()
             && !collections::is_exact_sum(spec.value_type())
         {
-            let zero = sum_zero(spec.value_type())?;
-            if !sum_admits(spec.value_type(), &zero) {
-                return Err(Stop::Undefined(Undefined::SumOutOfDomain).into());
+            let zero = sum_zero(spec.value_type(), self.ctx)?;
+            if !sum_admits(spec.value_type(), &zero, self.ctx)? {
+                return Err(undefined(Undefined::SumOutOfDomain).into());
             }
             state.accumulator = Some(zero);
         }
         let source = ValueArc::clone(&state.source);
         let keep = self.on_claim_level();
-        let finished = state.finish(&spec, keep, self.meter).map_err(lift)?;
+        let finished = state.finish(&spec, keep, self.ctx).map_err(lift)?;
         if let (
             Some((sources, results)),
             NodeKind::Query {
@@ -8061,7 +7872,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 &sources,
                 &results,
                 &finished.value,
-            );
+            )?;
         }
         self.push_value(finished.value, false)?;
         Ok(())
@@ -8075,18 +7886,18 @@ mod invariants;
 mod recursive_chains;
 mod text_conversion;
 
-/// Convert an admitted text value using the same bounded, metered adapter as
-/// checked expression evaluation.
+/// Convert an admitted text value using the same bounded adapter as checked
+/// expression evaluation.
 ///
 /// Backends that execute checked `ConvertText` nodes use this adapter for the
-/// canonical parser, domain checks, accounting charges, and loss result.
+/// canonical parser, domain checks, and loss result.
 pub fn convert_text_value(
     types: &TypeEnvironment,
     target: &ValueType,
     source: &Value,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
-    text_conversion::convert(types, &UnitScope::new(types.units()), target, source, meter)
+    text_conversion::convert(types, &UnitScope::new(types.units()), target, source, ctx)
 }
 
 mod clock_size;
@@ -8100,7 +7911,7 @@ mod world;
 
 /// The machine over checked bodies, the one source every test drives.
 #[cfg(test)]
-type CheckedMachine<'a, 'm> = Machine<'a, 'm, CheckedNode<'a>>;
+type CheckedMachine<'a, 'm, 'b> = Machine<'a, 'm, 'b, CheckedNode<'a>>;
 
 #[cfg(test)]
 mod union_case;
@@ -8118,32 +7929,49 @@ mod clock_reference_tests {
     #[trace("FR-230-AC-71", "TC-3084")]
     #[test]
     fn a_clock_reference_has_no_size() {
-        assert!(size_of(clock_reference()).is_err());
+        let (bounds, storage) = crate::test_support::context();
+        assert!(size_of(clock_reference(), &bounds, &storage).is_err());
     }
 
-    /// The actual authenticated Machine constructor retains physical
-    /// failure without charging its scalar or live-occurrence meters.
+    /// The authenticated Machine constructor mints the clock-place reference
+    /// of an admitted population member.
     #[trace("FR-1040-AC-13")]
     #[test]
-    fn ordinary_machine_clock_preserves_real_allocation_and_usage() {
+    fn ordinary_machine_clock_reference_names_its_authenticated_place() {
         use super::*;
+        use crate::context::StorageSettings;
+        use filament_eval::StorageLimits;
+        use filament_exact::{Bounds, Cancel};
         use fsl_semantics::model::object_environment::ReferenceOccurrence;
 
         let checked = crate::test_native_clock::checked();
         let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
+        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+        let mut model_ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 24,
+                builder_bytes: 1 << 24,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let system = crate::simulation::model::ModelSystem::new(
             crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+            &mut model_ctx,
         )
         .expect("the actual complete snapshot admits");
         let initial = system
             .generated_initial()
-            .next()
+            .pull(&model_ctx)
             .transpose()
             .expect("the original initial domain constructs")
             .expect("one initial state");
         let observation = system
-            .observe(initial.state())
+            .observe(initial.state(), &model_ctx)
             .expect("the original observation");
         let objects = observation.environment();
         let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
@@ -8175,63 +8003,37 @@ mod clock_reference_tests {
             }
             nodes.extend(node.children());
         };
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut machine = Machine::new(
             graph.scope(),
             graph,
             Some(package.clock_declaration_table()),
             objects,
-            &mut meter,
+            &mut ctx,
             graph.dispatch_tables(),
-        );
-        let before = machine.meter.admitted_charges().to_vec();
-        let live = (machine.live_occurrences, machine.peak_live_occurrences);
-        let failed = machine.clock_place_reference_using(
-            node,
-            &owner,
-            &origins,
-            &place,
-            Vec::new(),
-            (
-                &mut crate::test_native_clock::FailNativeAllocation,
-                &|| invariant("ordinary-no-quota-reservation-never-denies"),
-                &native_allocation_halt,
-            ),
-        );
-        let requested =
-            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
-        let Err(Halt::Family(FamilyResult::Refused(cause))) = failed else {
-            panic!("the original native failure must reach the Machine's family exit");
-        };
-        assert_eq!(
-            cause.catalog_code(),
-            fsl_foundation::diagnostic::ALLOCATION_FAILED
-        );
-        assert_eq!(
-            cause
-                .catalog_fields()
-                .expect("original allocation metadata")
-                .get("requested"),
-            Some(&requested.to_string())
-        );
-        assert_eq!(machine.meter.admitted_charges(), before);
-        assert_eq!(
-            (machine.live_occurrences, machine.peak_live_occurrences),
-            live
         );
         let retry = match machine.clock_place_reference(node, &owner, &origins, &place, Vec::new())
         {
             Ok(value) => value,
-            Err(_) => panic!("disarmed retry uses the same authenticated place"),
+            Err(_) => panic!("the authenticated place yields a reference"),
         };
         let candidates = system
-            .clock_reference_identities()
+            .clock_reference_identities(&model_ctx)
             .expect("actual model domain");
         assert!(candidates
             .iter()
             .any(|candidate| candidate.object().as_str() == retry.text()
                 && candidate.universe() == retry.universe()));
-        assert_eq!(machine.meter.admitted_charges(), before);
     }
 }
 

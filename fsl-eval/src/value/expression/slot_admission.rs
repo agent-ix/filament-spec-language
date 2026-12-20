@@ -19,11 +19,13 @@
 use std::collections::BTreeMap;
 
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
-use filament_exact::{FieldValue, ObjectReference, Presence, Value, ValueType};
+use filament_exact::{
+    Bounds, FieldValue, ObjectReference, Presence, Stop, StorageBudget, Value, ValueType,
+};
 use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::{
-    CompositeShape, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
+    CompositeShape, EnvironmentError, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::supplied_stop::{SuppliedPhase, SuppliedRun};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -34,7 +36,7 @@ use fsl_semantics::model::observation::OutOfRange;
 /// for it has an admitted slot ([`admits_slot`]), and the caller declared no
 /// attribute the package does not. A defect is caller input and refuses
 /// `invalid_runtime_input`/`wrong-value-kind` naming the object and the
-/// attribute; nothing is charged to the meter.
+/// attribute; no dispatch is taken.
 ///
 /// `run` is the call's supplied-value run (FR-277): the walk polls its
 /// original cancellation before each object, stopping as a supplied-value
@@ -48,6 +50,8 @@ pub(super) fn admit_objects(
     types: &TypeEnvironment,
     run: &mut SuppliedRun,
     position: usize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), CallFailure> {
     for (reference, held) in objects.objects().iter() {
         run.check_cancelled(SuppliedPhase::Admission, position)?;
@@ -63,9 +67,20 @@ pub(super) fn admit_objects(
             };
             let witnesses: Vec<&OutOfRange> =
                 objects.witnesses(types, reference, &identity).collect();
-            if !admits_slot(types, field, slot, &witnesses, objects.holds_out_of_range())
-                .map_err(entry_fault)?
-            {
+            let admitted = admits_slot(
+                types,
+                field,
+                slot,
+                &witnesses,
+                objects.holds_out_of_range(),
+                bounds,
+                storage,
+            )
+            .map_err(|failure| match failure {
+                EnvironmentError::Failure(failure) => entry_fault(&failure),
+                EnvironmentError::Stopped(stop) => super::bare::call_stop(position, stop),
+            })?;
+            if !admitted {
                 return Err(refused(reference, Some(field.name())));
             }
         }
@@ -119,17 +134,15 @@ fn refused(reference: &ObjectReference, field: Option<&str>) -> CallFailure {
     )))
 }
 
-fn entry_fault(failure: EnvironmentFailure) -> CallFailure {
-    CallFailure::Fault(InternalFault::new("S6a", fault_identifier(&failure)))
+fn entry_fault(failure: &EnvironmentFailure) -> CallFailure {
+    CallFailure::Fault(InternalFault::new("S6a", fault_identifier(failure)))
 }
 
 /// The FR-090 invariant a failed admission of a stored value reports: the
-/// package's own declarations admit a value with no limit or refusal, so
-/// only storage can fail.
+/// package's own declarations admit a value with no limit or refusal; a
+/// stop is no failure here and propagates unchanged.
 pub(super) fn fault_identifier(failure: &EnvironmentFailure) -> &'static str {
     match failure {
-        EnvironmentFailure::Allocation(_) => "object-field-admission-allocation-denied",
-        EnvironmentFailure::Capacity(_) => "object-field-admission-capacity-overflow",
         EnvironmentFailure::Limit(_) | EnvironmentFailure::Refused(_) => {
             "object-field-admission-contract-broken"
         }
@@ -146,11 +159,22 @@ pub(super) fn admits_slot(
     slot: &FieldValue,
     witnesses: &[&OutOfRange],
     widened: bool,
-) -> Result<bool, EnvironmentFailure> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, EnvironmentError> {
     match slot {
         FieldValue::Present(value) => {
             let root = presence_steps(field.presence());
-            admits(types, field.value_type(), value, root, witnesses, widened)
+            admits(
+                types,
+                field.value_type(),
+                value,
+                root,
+                witnesses,
+                widened,
+                bounds,
+                storage,
+            )
         }
         FieldValue::Absent | FieldValue::Null => {
             Ok(field.presence() == Presence::Optional && witnesses.is_empty())
@@ -190,6 +214,10 @@ fn presence_steps(presence: Presence) -> Vec<PathStep> {
 /// to `Integer` in the type the value carries. Such a carried type is
 /// admitted for its declared one; each integer is still checked at its
 /// declared range.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the walk takes the slot, its witnesses and the caller's bounds and storage"
+)]
 fn admits(
     types: &TypeEnvironment,
     declared: &ValueType,
@@ -197,10 +225,18 @@ fn admits(
     root: Vec<PathStep>,
     witnesses: &[&OutOfRange],
     widened: bool,
-) -> Result<bool, EnvironmentFailure> {
-    let carries = |actual: &ValueType, declared: &ValueType| {
-        types.same_type(actual, declared)
-            || (widened && types.same_type(actual, &widen_integer_ranges(declared)))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, EnvironmentError> {
+    let carries = |actual: &ValueType, declared: &ValueType| -> Result<bool, Stop> {
+        if types.same_type(actual, declared, bounds)? {
+            return Ok(true);
+        }
+        if !widened {
+            return Ok(false);
+        }
+        let declared = widen_integer_ranges(declared, bounds, storage)?;
+        types.same_type(actual, &declared, bounds)
     };
     let targets: Vec<Vec<PathStep>> = witnesses
         .iter()
@@ -229,7 +265,7 @@ fn admits(
     while let Some((declared, value, path)) = pending.pop() {
         match (declared, value) {
             (ValueType::Int(range), Value::Integer(held)) => {
-                if range.contains(held) {
+                if crate::value::interval_contains(range, held, bounds)? {
                     continue;
                 }
                 let Some(path) = &path else {
@@ -237,7 +273,7 @@ fn admits(
                 };
                 let mut witnessed = false;
                 for ((witness, target), named) in witnesses.iter().zip(&targets).zip(&mut named) {
-                    if target == path && witness.observed == *held {
+                    if target == path && *witness.observed == *held {
                         *named = true;
                         witnessed = true;
                     }
@@ -247,7 +283,7 @@ fn admits(
                 }
             }
             (ValueType::Option(payload), Value::Option(option)) => {
-                if !carries(option.payload_type(), payload) {
+                if !carries(option.payload_type(), payload)? {
                     return Ok(false);
                 }
                 if let Some(present) = option.payload() {
@@ -258,7 +294,7 @@ fn admits(
                 let actual = held.collection_type();
                 if actual.kind() != collection.kind()
                     || actual.bound() != collection.bound()
-                    || !carries(actual.element(), collection.element())
+                    || !carries(actual.element(), collection.element())?
                 {
                     return Ok(false);
                 }
@@ -271,11 +307,11 @@ fn admits(
                 }
             }
             (ValueType::Composite(key), Value::Composite(record)) => {
-                let own = record.declaration().clone();
-                if !types.composite_conforms(own.clone(), key.clone()) {
+                let own = record.declaration();
+                if !types.composite_conforms(own, key, bounds, storage)? {
                     return Ok(false);
                 }
-                let Some(declaration) = types.composite(own) else {
+                let Some(declaration) = types.composite(own, bounds, storage)? else {
                     return Ok(false);
                 };
                 match declaration.shape() {
@@ -321,11 +357,11 @@ fn admits(
                 // Membership checks the member and each payload position's
                 // declared type; a record in the payload is then admitted
                 // member by member like any other.
-                if !types.admits(declared, value)? {
+                if !types.admits(declared, value, bounds, storage)? {
                     return Ok(false);
                 }
                 let Some((_, member)) =
-                    types.union_member(union.declaration().clone(), union.variant().clone())
+                    types.union_member(union.declaration(), union.variant(), bounds)?
                 else {
                     return Ok(false);
                 };
@@ -334,7 +370,7 @@ fn admits(
                 }
             }
             _ => {
-                if !types.admits(declared, value)? {
+                if !types.admits(declared, value, bounds, storage)? {
                     return Ok(false);
                 }
             }
@@ -346,7 +382,11 @@ fn admits(
 /// `value_type` with every `Int[lo, hi]` it is, or holds as the payload of an
 /// option or the element of a collection or map at any depth, widened to
 /// `Integer`: the type FR-106 check 6.5's widened environment gives it.
-fn widen_integer_ranges(value_type: &ValueType) -> ValueType {
+fn widen_integer_ranges(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueType, Stop> {
     // The option, collection and map layers above the innermost type,
     // outermost first; they are rebuilt around the widened type inside out.
     let mut layers: Vec<Layer<'_>> = Vec::new();
@@ -354,29 +394,37 @@ fn widen_integer_ranges(value_type: &ValueType) -> ValueType {
     let mut widened = loop {
         let (layer, inner) = match value_type {
             ValueType::Int(_) => break ValueType::Integer,
-            ValueType::Option(payload) => (Layer::Option, &**payload),
+            ValueType::Option(payload) => (Layer::Option, payload.payload()),
             ValueType::Collection(collection) => {
                 (Layer::Collection(collection), collection.element())
             }
             ValueType::Map(map) => (Layer::Map(map), map.values()),
-            other => break other.clone(),
+            other => break other.checked_copy(bounds, storage)?,
         };
         layers.push(layer);
         value_type = inner;
     };
     while let Some(layer) = layers.pop() {
         widened = match layer {
-            Layer::Option => ValueType::option(widened),
+            Layer::Option => ValueType::option(widened, bounds, storage)?,
             Layer::Collection(collection) => ValueType::collection(
                 filament_exact::CollectionType::new(collection.kind(), widened, collection.bound()),
-            ),
-            Layer::Map(map) => ValueType::Map(std::sync::Arc::new(
-                filament_exact::MapType::new(map.key().clone(), widened, map.bound())
-                    .expect("a built map key is a leaf"),
-            )),
+                bounds,
+                storage,
+            )?,
+            Layer::Map(map) => ValueType::map(
+                filament_exact::MapType::new(
+                    map.key().checked_copy(bounds, storage)?,
+                    widened,
+                    map.bound(),
+                )
+                .expect("a built map key is a leaf"),
+                bounds,
+                storage,
+            )?,
         };
     }
-    widened
+    Ok(widened)
 }
 
 /// One option, collection or map layer [`widen_integer_ranges`] rebuilds.
@@ -390,11 +438,10 @@ enum Layer<'t> {
 mod tests {
     use super::*;
     use crate::test_ids;
-    use filament_exact::{Identifier, ObjectId, UnionMember, UnionValue};
+    use filament_exact::UnionMember;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, ObjectTypeDeclaration, UnionMemberDeclaration,
     };
-    use filament_semantic_value::object_closure::ObjectClosure;
     use ix_trace_rs::trace;
 
     fn record_key() -> filament_exact::NodeKey {
@@ -414,10 +461,10 @@ mod tests {
     }
 
     fn reference() -> ObjectReference {
-        ObjectReference::new(
+        crate::value::expression::native_allocation_tests::fixture_reference(
             test_ids::universe_id(b"u"),
             object_type(),
-            ObjectId::new("e").expect("a fixture key"),
+            "e",
         )
     }
 
@@ -428,7 +475,7 @@ mod tests {
     /// `P { b: member }`, the sealed union `U { M(P) }`, and the model object
     /// type `E { u: U, m: map }`.
     fn types(member: ValueType, map: ValueType) -> TypeEnvironment {
-        let mut types = TypeEnvironment::new(
+        let mut types = crate::value::expression::native_allocation_tests::type_environment(
             [
                 CompositeDeclaration::new(
                     record_key(),
@@ -439,7 +486,7 @@ mod tests {
                     union_handle(),
                     "U",
                     CompositeShape::Union(vec![UnionMemberDeclaration::resolved(
-                        Identifier::new("M").expect("a fixture member name"),
+                        crate::value::expression::native_allocation_tests::fixture_identifier("M"),
                         vec![ValueType::Composite(record_key())],
                     )]),
                 ),
@@ -454,32 +501,49 @@ mod tests {
             )],
         )
         .expect("the fixture declarations admit");
+        let (bounds, storage) = crate::test_support::context();
         types
-            .seal_union_verified(union_handle(), union_settled(), vec![member_m()])
+            .seal_union_verified(
+                union_handle(),
+                union_settled(),
+                vec![member_m()],
+                &bounds,
+                &storage,
+            )
             .expect("the fixture union seals");
         types
     }
 
     fn member_m() -> UnionMember {
-        UnionMember::from_admitted(union_settled(), "M").expect("a fixture member key")
+        crate::test_support::union_member(union_settled(), "M")
     }
 
     fn map_type() -> ValueType {
-        ValueType::Map(std::sync::Arc::new(
+        let (bounds, storage) = crate::test_support::context();
+        ValueType::map(
             filament_exact::MapType::new(ValueType::String, ValueType::Integer, None)
                 .expect("a leaf key"),
-        ))
+            &bounds,
+            &storage,
+        )
+        .expect("admits")
     }
 
     /// An environment built under `caller` whose `E.u` holds `M(P { b })`
     /// and whose `E.m` holds `m`.
     fn environment(caller: &TypeEnvironment, b: Value, m: Value) -> ObjectEnvironment {
+        let (bounds, storage) = crate::test_support::context();
         let record = caller
-            .record(record_key(), vec![("b", FieldValue::Present(b))])
+            .record(
+                record_key(),
+                vec![("b", FieldValue::Present(b))],
+                &bounds,
+                &storage,
+            )
             .expect("the caller's record admits");
-        let union = UnionValue::from_admitted(member_m(), vec![record]);
+        let union = crate::test_support::union(member_m(), vec![record]);
         ObjectEnvironment::new(
-            ObjectClosure::new(
+            crate::value::expression::native_allocation_tests::fixture_closure(
                 caller,
                 [(
                     reference(),
@@ -519,13 +583,14 @@ mod tests {
     fn a_record_inside_a_union_payload_is_admitted_against_the_package_record() {
         let package = types(ValueType::Boolean, ValueType::Integer);
         let declared = environment(&package, Value::Boolean(true), int(1));
-        assert!(admit_objects(&declared, &package, &mut run(), 0).is_ok());
+        let (bounds, storage) = crate::test_support::context();
+        let admit = |objects: &ObjectEnvironment| {
+            admit_objects(objects, &package, &mut run(), 0, &bounds, &storage)
+        };
+        assert!(admit(&declared).is_ok());
         let caller = types(ValueType::Integer, ValueType::Integer);
         let foreign = environment(&caller, int(7), int(1));
-        assert_eq!(
-            refused_field(admit_objects(&foreign, &package, &mut run(), 0)).as_deref(),
-            Some("u")
-        );
+        assert_eq!(refused_field(admit(&foreign)).as_deref(), Some("u"));
     }
 
     /// QSL-1565 (FR-049-AC-2/AC-3): the kernel has no map value, so a present
@@ -534,11 +599,20 @@ mod tests {
     #[trace("TC-136", "FR-049-AC-2", "FR-049-AC-3")]
     #[test]
     fn a_present_value_at_a_map_typed_attribute_refuses_at_entry() {
+        let (bounds, storage) = crate::test_support::context();
         let package = types(ValueType::Boolean, map_type());
         let caller = types(ValueType::Boolean, ValueType::Integer);
         let objects = environment(&caller, Value::Boolean(true), int(1));
         assert_eq!(
-            refused_field(admit_objects(&objects, &package, &mut run(), 0)).as_deref(),
+            refused_field(admit_objects(
+                &objects,
+                &package,
+                &mut run(),
+                0,
+                &bounds,
+                &storage
+            ))
+            .as_deref(),
             Some("m")
         );
     }
@@ -548,67 +622,85 @@ mod tests {
     }
 
     fn run() -> SuppliedRun {
+        let (bounds, storage) = crate::test_support::context();
         SuppliedRun::new(
             filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-            filament_exact::Cancel::new(),
+            bounds,
+            storage,
         )
         .expect("a run has a path arena")
     }
 
     /// The recursive body [`widen_integer_ranges`] replaces, kept as its
     /// oracle.
-    fn widen_recursive(value_type: &ValueType) -> ValueType {
+    fn widen_recursive(
+        value_type: &ValueType,
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> ValueType {
+        let widen = |inner: &ValueType| widen_recursive(inner, (bounds, storage));
         match value_type {
             ValueType::Int(_) => ValueType::Integer,
-            ValueType::Option(payload) => ValueType::option(widen_recursive(payload)),
-            ValueType::Collection(collection) => {
-                ValueType::collection(filament_exact::CollectionType::new(
-                    collection.kind(),
-                    widen_recursive(collection.element()),
-                    collection.bound(),
-                ))
+            ValueType::Option(payload) => {
+                ValueType::option(widen(payload.payload()), bounds, storage).expect("admits")
             }
-            ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
+            ValueType::Collection(collection) => ValueType::collection(
+                filament_exact::CollectionType::new(
+                    collection.kind(),
+                    widen(collection.element()),
+                    collection.bound(),
+                ),
+                bounds,
+                storage,
+            )
+            .expect("admits"),
+            ValueType::Map(map) => ValueType::map(
                 filament_exact::MapType::new(
-                    map.key().clone(),
-                    widen_recursive(map.values()),
+                    map.key().checked_copy(bounds, storage).expect("copies"),
+                    widen(map.values()),
                     map.bound(),
                 )
                 .expect("a built map key is a leaf"),
-            )),
-            other => other.clone(),
+                bounds,
+                storage,
+            )
+            .expect("admits"),
+            other => other.checked_copy(bounds, storage).expect("copies"),
         }
     }
 
     /// Wrap `inner` in the layer `choice` names: an option, a sequence, a
     /// bounded set or a map from strings.
-    fn layer(choice: u64, inner: ValueType) -> ValueType {
+    fn layer(
+        choice: u64,
+        inner: ValueType,
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> ValueType {
+        let sequence = |kind, inner, bound| {
+            ValueType::collection(
+                filament_exact::CollectionType::new(kind, inner, bound),
+                bounds,
+                storage,
+            )
+        };
         match choice % 4 {
-            0 => ValueType::option(inner),
-            1 => ValueType::collection(filament_exact::CollectionType::new(
-                filament_exact::CollectionKind::Sequence,
-                inner,
-                None,
-            )),
-            2 => ValueType::collection(filament_exact::CollectionType::new(
+            0 => ValueType::option(inner, bounds, storage),
+            1 => sequence(filament_exact::CollectionKind::Sequence, inner, None),
+            2 => sequence(
                 filament_exact::CollectionKind::Set,
                 inner,
                 Some(filament_exact::CardinalityBound::new(0, 3).expect("a bound")),
-            )),
-            _ => ValueType::Map(std::sync::Arc::new(
+            ),
+            _ => ValueType::map(
                 filament_exact::MapType::new(ValueType::String, inner, None).expect("a leaf key"),
-            )),
+                bounds,
+                storage,
+            ),
         }
+        .expect("admits")
     }
 
     fn ranged() -> ValueType {
-        ValueType::Int(
-            filament_exact::IntegerInterval::new(
-                filament_exact::Integer::from(-2_i64),
-                filament_exact::Integer::from(9_i64),
-            )
-            .expect("a non-empty interval"),
-        )
+        ValueType::Int(crate::value::expression::native_allocation_tests::fixture_interval(-2, 9))
     }
 
     /// The layer loop widens every random stack of option, collection and
@@ -624,6 +716,8 @@ mod tests {
             state ^= state << 17;
             state
         };
+        let (bounds, storage) = crate::test_support::context();
+        let route = (&bounds, &storage);
         for _ in 0..2000 {
             let depth = next() % 41;
             let mut value_type = match next() % 3 {
@@ -632,11 +726,11 @@ mod tests {
                 _ => ValueType::Boolean,
             };
             for _ in 0..depth {
-                value_type = layer(next(), value_type);
+                value_type = layer(next(), value_type, route);
             }
             assert_eq!(
-                widen_integer_ranges(&value_type),
-                widen_recursive(&value_type)
+                widen_integer_ranges(&value_type, &bounds, &storage).expect("widens"),
+                widen_recursive(&value_type, route)
             );
         }
     }
@@ -649,13 +743,19 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
+                // Two 100,000-layer stacks and the widened copy are held at once,
+                // well past the shared one-mebibyte fixture owner.
+                let (bounds, _) = crate::test_support::context();
+                let storage = StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 28);
+                let route = (&bounds, &storage);
                 let mut value_type = ranged();
                 let mut expected = ValueType::Integer;
                 for at in 0..100_000 {
-                    value_type = layer(at, value_type);
-                    expected = layer(at, expected);
+                    value_type = layer(at, value_type, route);
+                    expected = layer(at, expected, route);
                 }
-                assert!(widen_integer_ranges(&value_type) == expected);
+                let widened = widen_integer_ranges(&value_type, &bounds, &storage).expect("widens");
+                assert!(widened == expected);
             })
             .expect("spawns")
             .join()

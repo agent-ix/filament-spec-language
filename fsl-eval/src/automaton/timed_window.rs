@@ -7,13 +7,14 @@ use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId};
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::temporal::{
     AtomReading, InsufficientDataEvaluation, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
 };
 
-pub use fsl_eval_kernel::automaton::timed_window::{Stamp, WindowFault, WindowRefusal};
 use fsl_eval_kernel::automaton::timed_window::WindowValue;
+pub use fsl_eval_kernel::automaton::timed_window::{Stamp, WindowFault, WindowRefusal};
 /// A window read that stopped with an undefined atom.
 pub type Undefined = fsl_eval_kernel::automaton::timed_window::Undefined<UndefinedCause>;
 /// FSL-instantiated source-free window automaton.
@@ -49,6 +50,7 @@ pub fn bounded_window_verdict(
     node: &CheckedTemporalClauseNode,
     stamps: &[Rational],
     atoms: &mut dyn FnMut(FormulaNodeId, usize) -> AtomReading,
+    ctx: &EvalContext<'_>,
 ) -> Result<TemporalOutcome, WindowRefusal> {
     if !matches!(
         node.clause().timed_form(),
@@ -56,7 +58,7 @@ pub fn bounded_window_verdict(
     ) {
         return Err(WindowRefusal::UnsupportedForm);
     }
-    bounded_formula_verdict(node.clause().formula(), stamps, atoms)
+    bounded_formula_verdict(node.clause().formula(), stamps, atoms, ctx)
 }
 
 /// Read FR-254's timed statistical event over one sampled trace.
@@ -65,10 +67,11 @@ pub fn bounded_formula_verdict(
     formula: &CheckedFormula,
     stamps: &[Rational],
     atoms: &mut dyn FnMut(FormulaNodeId, usize) -> AtomReading,
+    ctx: &EvalContext<'_>,
 ) -> Result<TemporalOutcome, WindowRefusal> {
     use fsl_eval_kernel::automaton::WindowAtomReading;
 
-    let mut window = WindowClaim::new(formula, 1, None, u64::MAX)?;
+    let mut window = WindowClaim::new(formula, 1, None, u64::MAX, ctx.bounds(), ctx.builder())?;
     let mut q = None;
     let mut undefined = None;
     let mut insufficient = None;
@@ -95,12 +98,20 @@ pub fn bounded_formula_verdict(
             })
         };
         let read = match q {
-            None => window.initial(&mut read),
-            Some(from) => window.step(from, Stamp::At(stamp), false, &mut read),
+            None => window.initial(&mut read, ctx.bounds(), ctx.builder()),
+            Some(from) => window.step(
+                from,
+                Stamp::At(stamp),
+                false,
+                &mut read,
+                ctx.bounds(),
+                ctx.builder(),
+            ),
         };
         q = Some(match read {
             Read::State(next) => next,
             Read::Fault(fault) => return Err(WindowRefusal::Broken(fault)),
+            Read::Stopped(stop) => return Err(WindowRefusal::Stopped(stop)),
             Read::Atom(_) | Read::AutomatonStates => {
                 return Err(WindowRefusal::Broken(WindowFault::UnboundedReadStopped))
             }

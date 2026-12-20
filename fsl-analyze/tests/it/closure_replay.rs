@@ -343,6 +343,7 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
         &fixture.clauses[0],
         &letters,
         UNLIMITED,
+        &filament_exact::Cancel::new(),
     ) else {
         panic!("the native entry refuses the closure lasso");
     };

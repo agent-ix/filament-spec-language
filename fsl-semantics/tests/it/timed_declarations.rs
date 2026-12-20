@@ -5,6 +5,7 @@
 
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyCause, CheckCause, TemporalCause, TimedConstruct};
 use fsl_semantics::value::HeaderLayer;
 use ix_trace_rs::trace;
@@ -366,7 +367,7 @@ fn tick_source_resolves_its_operation_and_exact_period() {
         )
         .expect("the operation and positive period check");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { operation, period } if operation == &config_version_identity("attemptUpdate") && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { operation, period } if operation == &config_version_identity("attemptUpdate") && *period == crate::kernel::rational(1_i64.into(), 2_i64.into()).expect("half"))
     );
     assert!(checked.time_sources()[0].tick_operation_anchor.is_some());
     assert!(checked.time_sources()[0].tick_operation_span.is_some());
@@ -401,7 +402,7 @@ fn the_published_time_source_returns_what_it_was_built_from_and_no_span() {
         published.source(),
         filament_checked::model::temporal::TimeSourceKind::Tick { operation, period }
             if operation == &config_version_identity("attemptUpdate")
-                && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half")
+                && *period == crate::kernel::rational(1_i64.into(), 2_i64.into()).expect("half")
     ));
     assert!(published.tick_operation_key().is_some());
     assert_eq!(
@@ -485,7 +486,7 @@ fn tick_period_converts_exactly_to_the_model_unit() {
         )
         .expect("S3 converts the period exactly");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::new(3_i64.into(), 1000_i64.into()).expect("three milliseconds"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == crate::kernel::rational(3_i64.into(), 1000_i64.into()).expect("three milliseconds"))
     );
 }
 
@@ -508,7 +509,7 @@ fn a_ten_to_fortieth_tick_period_is_checked_exactly() {
         )
         .expect("a 10^40 period is representable");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::from_integer(filament_exact::Integer::power_of_ten(40)))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == crate::kernel::whole(filament_exact::Integer::power_of_ten(40, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")))
     );
 }
 
@@ -581,7 +582,7 @@ fn tick_sources_check_and_refuse_at_their_spans() {
     };
     assert_eq!(
         *period,
-        filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half")
+        crate::kernel::rational(1_i64.into(), 2_i64.into()).expect("half")
     );
     for (line, code, tag, at) in [
         (
@@ -682,10 +683,7 @@ fn overriding_document() -> Vec<u8> {
 fn tick_over(
     document: &[u8],
     operation: &str,
-) -> Result<
-    Vec<fsl_semantics::source::ModelTimeSource>,
-    Vec<fsl_semantics::check::SemanticCheckRefusal>,
-> {
+) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let body = format!("dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config tick {operation} period 1 ms unit ms;\n");
     admit_and_assemble_with_profiles(
         document,
@@ -698,7 +696,6 @@ fn tick_over(
         filament_semantic_value::checking::CheckingLimits::default(),
         &crate::reward_evaluator::ZeroRewardEvaluator,
     )
-    .map(|checked| checked.time_sources().to_vec())
 }
 
 #[trace("TC-685", "FR-230-AC-38")]
@@ -946,7 +943,7 @@ fn a_unit_without_the_timed_facet_refuses_every_timed_construct() {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let refusals = fsl_semantics::check::PackageDeclarations::assemble(
+    let refusals = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -1127,7 +1124,7 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
     let [delay] = model.delays() else {
         panic!("one delay, got {:?}", model.delays());
     };
-    let thousand = |n: i64| filament_exact::Rational::new(n.into(), 1_i64.into()).expect("integer");
+    let thousand = |n: i64| crate::kernel::rational(n.into(), 1_i64.into()).expect("integer");
     assert_eq!(
         delay.distribution(),
         &filament_checked::model::probabilistic::DelayDistribution::UniformRange {
@@ -1235,7 +1232,7 @@ fn malformed_delay(declarations: &str) -> (fsl_semantics::check::DelayFault, Str
 }
 
 fn milliseconds(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(numerator.into(), denominator.into()).expect("a rational")
+    crate::kernel::rational(numerator.into(), denominator.into()).expect("a rational")
 }
 
 /// QSL-1110 (SR-17238 FND-001): a `delay` on a `time tick` model refuses
@@ -1329,10 +1326,10 @@ fn boundary_and_recorded_delay_distributions_read_back_exactly() {
         let [delay] = model.delays() else {
             panic!("one delay, got {:?}", model.delays());
         };
-        model
+        let distribution = model
             .delay(delay.operation().key())
-            .expect("the delay is recorded under its operation")
-            .clone()
+            .expect("the delay is recorded under its operation");
+        copy_distribution(distribution)
     };
     assert_eq!(
         recorded("uniform[2 ms, 2 ms]"),
@@ -1615,7 +1612,10 @@ fn guard_and_reset(
     let [reset] = resets.resets() else {
         panic!("one reset");
     };
-    (bound.bound().clone(), reset.value().clone())
+    (
+        crate::rat_copy(bound.bound()),
+        crate::rat_copy(reset.value()),
+    )
 }
 
 /// The period of `body`'s one tick source.
@@ -1623,13 +1623,15 @@ fn tick_period(packages: &[(&str, &str, Vec<u8>)], body: &str) -> filament_exact
     let (_, checked) = check_selected(packages, body);
     let graph = checked.unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
     match &graph.time_sources()[0].source {
-        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => period.clone(),
+        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => {
+            crate::rat_copy(period)
+        }
         other => panic!("a tick source: {other:?}"),
     }
 }
 
 fn whole(value: i64) -> filament_exact::Rational {
-    filament_exact::Rational::from_integer(value.into())
+    crate::kernel::whole(value.into())
 }
 
 const GUARDED: &str = "time R dense unit R::ms;\n\
@@ -1726,4 +1728,25 @@ fn an_equivalence_of_unequal_roots_carries_its_root_ratio() {
         time_refusal(&packages(&body), &body),
         (Code::IllTyped, "type-mismatch", "3 s".to_owned())
     );
+}
+
+fn copy_distribution(
+    distribution: &filament_checked::model::probabilistic::DelayDistribution,
+) -> filament_checked::model::probabilistic::DelayDistribution {
+    use filament_checked::model::probabilistic::DelayDistribution;
+    match distribution {
+        DelayDistribution::Uniform => DelayDistribution::Uniform,
+        DelayDistribution::UniformRange { lower, upper } => DelayDistribution::UniformRange {
+            lower: crate::rat_copy(lower),
+            upper: crate::rat_copy(upper),
+        },
+        DelayDistribution::Exponential { rate } => DelayDistribution::Exponential {
+            rate: crate::rat_copy(rate),
+        },
+        DelayDistribution::Discrete(rows) => DelayDistribution::Discrete(
+            rows.iter()
+                .map(|(value, weight)| (crate::rat_copy(value), crate::rat_copy(weight)))
+                .collect(),
+        ),
+    }
 }

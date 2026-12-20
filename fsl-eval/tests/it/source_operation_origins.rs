@@ -1,35 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original invocation origins reach imported operation-contract Clock reads.
 
+use crate::support::route;
+use crate::RouteCopy as _;
 use std::collections::BTreeMap;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Identifier, LimitKind, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Identifier, Outcome, Value};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    admit_frame_invocation, DocumentRef, FrameFacts, ObservationLimits, OperationFacts, Provisions,
+    admit_frame_invocation, DocumentRef, FrameFacts, Observation, ObservationLimits,
+    OperationContractObservations, OperationFacts, Provisions,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::ring_queue::{self, node, CLOCKS};
-
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 100_000,
-    decimal_digits: 100_000,
-    scale_expansion: 100_000,
-    text_input_bytes: 100_000,
-    text_scalars: 100_000,
-    normalized_scalars: 100_000,
-    unit_edges: 100_000,
-    value_occurrences: 100_000,
-    work_units: 100_000,
-    result_units: 100_000,
-    projection_bytes: 100_000,
-};
 
 fn identity(name: &str) -> DocumentRef {
     DocumentRef {
@@ -68,8 +57,12 @@ fn checked() -> ring_queue::Checked {
     // This fixture consumes imported operation contracts, unlike the
     // refinement helper: keep the real intake parser edge that checks them.
     let bytes = serde_json::to_vec(&document).expect("native model bytes");
-    let packages =
-        package_input([bytes.as_slice()]).expect("native Clock operation package intake");
+    let packages = package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("native Clock operation package intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -99,6 +92,8 @@ fn checked() -> ring_queue::Checked {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("actual native selected model")
     .with_parsed_operation_clauses(|text| {
@@ -116,6 +111,8 @@ fn checked() -> ring_queue::Checked {
         built,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("actual native operation unit assembles")
     .with_unwritten_timed_members()
@@ -134,21 +131,38 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     let checked = checked();
     let package = CheckedPackage::link(checked.graph);
     let graph = package.checked();
-    let named = |name: &str| Identifier::new(name).expect("fixture identifier");
+    let named = |name: &str| {
+        Identifier::construct(
+            name.to_owned(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("fixture identifier")
+    };
     let selection = package
         .checker_record()
         .resolve_operation(&named("C"), &named("Call"), &named("keep"))
         .expect("actual operation");
     let (context, frame) = package
         .checker_record()
-        .operation_frame(&selection)
+        .operation_frame(
+            &selection,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the frame forms within the route bounds")
         .expect("actual declared empty frame");
     let facts = FrameFacts {
         context,
         frame: frame.frame().clone(),
         operation: OperationFacts {
             declaring: frame.operation().declaring().clone(),
-            declaration: frame.operation().declaration().clone(),
+            declaration: crate::kernel::built(
+                frame
+                    .operation()
+                    .declaration()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
         },
     };
     let snapshot = |label: &str, observation: &str| {
@@ -187,6 +201,8 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         },
         &identity("call"),
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("original model invocation and snapshots admit");
     let observations = admitted.operation_contract_observations();
@@ -247,7 +263,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
                 &package,
                 clause,
                 observations,
-                &mut Meter::new(LIMITS),
+                &mut route::root(&route::bounds()),
             )
             .expect("native operation body evaluation")
         };
@@ -280,21 +296,24 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     };
     let clauses = graph.operation_clauses();
     assert_eq!(clauses.len(), 2);
+    let borrowed_copy = || OperationContractObservations {
+        pre: &observations.pre,
+        post: &observations.post,
+        self_reference: observations.self_reference.clone(),
+        self_population: observations.self_population.clone(),
+        parameters: observations.parameters.route_copy(),
+        result: observations.result.as_ref().map(|value| value.route_copy()),
+        value_origins: observations.value_origins.clone(),
+    };
     for clause in clauses {
-        let borrowed = fsl_semantics::model::observation::OperationContractObservations {
-            pre: &observations.pre,
-            post: &observations.post,
-            self_reference: observations.self_reference.clone(),
-            self_population: observations.self_population.clone(),
-            parameters: observations.parameters.clone(),
-            result: observations.result.clone(),
-            value_origins: observations.value_origins.clone(),
-        };
+        let borrowed = borrowed_copy();
         assert!(std::ptr::eq(borrowed.pre, &observations.pre));
         assert!(std::ptr::eq(borrowed.post, &observations.post));
         let evaluator_clause = clause;
-        let mut owned_meter = Meter::new(LIMITS);
-        let mut borrowed_meter = Meter::new(LIMITS);
+        let owned_meter_bounds = route::bounds();
+        let mut owned_meter = route::root(&owned_meter_bounds);
+        let borrowed_meter_bounds = route::bounds();
+        let mut borrowed_meter = route::root(&borrowed_meter_bounds);
         let owned_result = fsl_eval::value::evaluate_operation_contract(
             &package,
             evaluator_clause,
@@ -320,37 +339,27 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
             clause.kind()
         );
         assert_eq!(owned_result.location, borrowed_result.location);
-        assert_eq!(
-            owned_meter.admission_count(),
-            borrowed_meter.admission_count()
-        );
-        for kind in [
-            LimitKind::IntegerBits,
-            LimitKind::DecimalDigits,
-            LimitKind::ScaleExpansion,
-            LimitKind::TextInputBytes,
-            LimitKind::TextScalars,
-            LimitKind::NormalizedScalars,
-            LimitKind::UnitEdges,
-            LimitKind::ValueOccurrences,
-            LimitKind::WorkUnits,
-            LimitKind::ResultUnits,
-            LimitKind::LiveOccurrences,
-        ] {
-            assert_eq!(owned_meter.consumed(kind), borrowed_meter.consumed(kind));
-        }
         assert!(
             completed_true(&evaluate(clause, observations)),
             "original self/peer/result P reaches actual Clock contract"
         );
-        let mut missing = observations.clone();
+        let evaluate_borrowed = |observations: &OperationContractObservations<&Observation>| {
+            fsl_eval::value::evaluate_operation_contract(
+                &package,
+                clause,
+                observations,
+                &mut route::root(&route::bounds()),
+            )
+            .expect("native operation body evaluation")
+        };
+        let mut missing = borrowed_copy();
         match clause.kind() {
             OperationClauseKind::Requires => missing.self_population = None,
             OperationClauseKind::Ensures => missing.value_origins.result = Default::default(),
         }
-        missing_origin(evaluate(clause, &missing));
-        let mut missing = observations.clone();
+        missing_origin(evaluate_borrowed(&missing));
+        let mut missing = borrowed_copy();
         missing.value_origins.parameters.clear();
-        missing_origin(evaluate(clause, &missing));
+        missing_origin(evaluate_borrowed(&missing));
     }
 }

@@ -7,14 +7,13 @@ use alloc::{sync::Arc, vec::Vec};
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
-/// Caller-owned observation allowances. Both are required; zero admits nothing.
+/// The caller-owned observation allowance, an output-size limit. It is
+/// required; zero admits nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[implements("FR-107-AC-23")]
 pub struct ConsequentObservationLimits {
     /// Cumulative logical bytes retained by recording and output conversion.
     pub retained_bytes: u64,
-    /// Recorder actions and skipped-subtree node/edge visits.
-    pub work_units: u64,
 }
 
 /// The native state of one authored implication consequent.

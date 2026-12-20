@@ -20,9 +20,8 @@ use super::DigitalTail;
 use super::{canonical_json, ExactProbabilityGraphError, ProbabilityProductKey};
 use super::{GeneralLongRunControl, ModelKeyScope};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::model::ModelKeyError;
 
 use fsl_replay_base::probability_certificate::region_key::types;
 pub use types::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
@@ -120,18 +119,18 @@ fn validate_geometry(
     corner: Option<&Corner>,
     window: bool,
 ) -> Result<(), ExactProbabilityGraphError> {
-    let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
+    let invalid = || ExactProbabilityGraphError::InvalidDigitalKey;
     if claims.len() > 1
         || clocks
             .iter()
             .any(|(cap, place)| !place_is_valid(*place, *cap))
     {
-        return Err(invalid);
+        return Err(invalid());
     }
     for claim in claims {
-        let cap = claim_clock_cap(*claim).ok_or(invalid)?;
+        let cap = claim_clock_cap(*claim).ok_or_else(invalid)?;
         if claim_clock_place(*claim).is_some_and(|place| !place_is_valid(place, cap)) {
-            return Err(invalid);
+            return Err(invalid());
         }
     }
     let places = || {
@@ -147,11 +146,11 @@ fn validate_geometry(
     let open_count = places().filter_map(class).count();
     let maximum = places().filter_map(class).max().unwrap_or(0);
     if !window
-        && (usize::try_from(maximum).map_err(|_| invalid)? > open_count
+        && (usize::try_from(maximum).map_err(|_| invalid())? > open_count
             || (1..=maximum)
                 .any(|expected| !places().filter_map(class).any(|class| class == expected)))
     {
-        return Err(invalid);
+        return Err(invalid());
     }
     if let Some(corner) = corner {
         if corner.ticks_per_unit == 0
@@ -160,7 +159,7 @@ fn validate_geometry(
                 .any(|claim| matches!(claim, ClaimClock::Elapsed { .. }))
             || corner.coordinates.len() != clocks.len() + claims.len()
         {
-            return Err(invalid);
+            return Err(invalid());
         }
         for (coordinate, cap) in corner.coordinates.iter().zip(
             clocks
@@ -170,9 +169,9 @@ fn validate_geometry(
         ) {
             let limit = cap
                 .and_then(|cap| cap.checked_mul(corner.ticks_per_unit))
-                .ok_or(invalid)?;
+                .ok_or_else(invalid)?;
             if *coordinate > limit {
-                return Err(invalid);
+                return Err(invalid());
             }
         }
     }
@@ -423,8 +422,7 @@ pub trait NativeRegionKey {
     fn encode_with_budget(
         &self,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 
     /// Emit typed General control and existing canonical pending octets directly,
@@ -438,8 +436,7 @@ pub trait NativeRegionKey {
         control: &GeneralLongRunControl,
         pending: Option<&[u8]>,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 
     /// Emit the same General key from original canonical model/clock bytes and
@@ -462,8 +459,7 @@ pub trait NativeRegionKey {
         binding: Option<&filament_exact::ObjectReference>,
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 
     /// Encode an ordinary region key from original canonical model and clock
@@ -483,8 +479,7 @@ pub trait NativeRegionKey {
         binding: Option<&filament_exact::ObjectReference>,
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 }
 
@@ -551,15 +546,14 @@ impl NativeRegionKey for RegionKey {
     fn encode_with_budget(
         &self,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         encode_in_scope(
             self,
             None,
             None,
             None,
-            &ModelKeyScope::new(identity, budget, cancel),
+            &ModelKeyScope::new(identity, ctx.bounds(), ctx.builder()),
         )
     }
 
@@ -575,13 +569,12 @@ impl NativeRegionKey for RegionKey {
         control: &GeneralLongRunControl,
         pending: Option<&[u8]>,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         if self.monitor.is_some() || self.pending.is_some() {
             return Err(bad_region());
         }
-        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
         let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
         encode_in_scope(
             self,
@@ -613,8 +606,7 @@ impl NativeRegionKey for RegionKey {
         binding: Option<&filament_exact::ObjectReference>,
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         if self.monitor.is_some() || self.pending.is_some() {
             return Err(bad_region());
@@ -627,7 +619,7 @@ impl NativeRegionKey for RegionKey {
             clock_identities,
             binding,
             unit,
-            &ModelKeyScope::new(identity, budget, cancel),
+            &ModelKeyScope::new(identity, ctx.bounds(), ctx.builder()),
         )
     }
 
@@ -649,8 +641,7 @@ impl NativeRegionKey for RegionKey {
         binding: Option<&filament_exact::ObjectReference>,
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         encode_canonical_in_scope(
             self,
@@ -660,7 +651,7 @@ impl NativeRegionKey for RegionKey {
             clock_identities,
             binding,
             unit,
-            &ModelKeyScope::new(identity, budget, cancel),
+            &ModelKeyScope::new(identity, ctx.bounds(), ctx.builder()),
         )
     }
 }
@@ -1018,21 +1009,30 @@ mod tests {
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
         ProbabilityDocumentError, ProbabilityKeyAdmission,
     };
-    use filament_exact::{CancelCause, Meter, ObjectId, ObjectReference};
+    use filament_exact::{Cancel, CancelCause, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
     use serde_json::json;
 
     fn funded<T>(
         storage_bound: u64,
-        accounting: filament_exact::ScalarLimits,
+        visits: u64,
         cancel: &Cancel,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+        let limits = crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: 1024,
+            edges: 1024,
+            scalar_bits: 1 << 20,
+            state_edge_visits: visits,
+        };
+        let bounds = ProbabilityBounds::new(&limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
         let result = {
             let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+                ProbabilityKeyAdmission::new(&meter, &mut storage, storage_bound, cancel);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, storage)
@@ -1091,7 +1091,7 @@ mod tests {
         let control = GeneralLongRunControl::Ready { held: false };
         let cancel = Cancel::new();
         let identity = IdentityLimits::default();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let (expected, _) = funded(u64::MAX, accounting, &cancel, |budget| {
             original.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
@@ -1163,7 +1163,7 @@ mod tests {
         let key = with_clock(ClockPlace::Integer(1), 3);
         let expected = key.encode().unwrap();
         let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let identity = IdentityLimits::default();
         let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
             key.encode_with_budget(identity, budget, &cancel)
@@ -1202,7 +1202,7 @@ mod tests {
         let expected = legacy.encode().unwrap();
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let (key, _) = funded(u64::MAX, accounting, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
@@ -1261,7 +1261,7 @@ mod tests {
         let control = GeneralLongRunControl::Ready { held: false };
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let (storage, _) = funded(0, accounting, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
@@ -1272,12 +1272,10 @@ mod tests {
                 ..
             })
         ));
-        let mut no_work = accounting;
-        no_work.work_units = 0;
-        let (work, _) = funded(u64::MAX, no_work, &cancel, |budget| {
+        let (work, _) = funded(u64::MAX, 0, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
-        assert!(matches!(work, Err(ProbabilityDocumentError::Accounting(_))));
+        assert!(matches!(work, Err(ProbabilityDocumentError::Stopped(_))));
         let mut small = identity;
         small.input_bytes = 1;
         let (bytes, _) = funded(u64::MAX, accounting, &cancel, |budget| {

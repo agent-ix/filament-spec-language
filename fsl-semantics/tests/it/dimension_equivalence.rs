@@ -4,6 +4,7 @@
 //! `filament.dimension-equivalence-node/v1` keys and the classes they derive.
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyError, DimensionEquivalence, EquivalenceClasses, EquivalenceFault,
     EquivalenceRetained, PackageDeclarations, TopologyFault, TopologyRetained,
@@ -195,10 +196,37 @@ fn refused_over_quantities(body: &str) -> (AssemblyCause, String, String) {
 fn retained(cause: &AssemblyCause) -> Vec<String> {
     match cause {
         AssemblyCause::DimensionEquivalence { retained, .. } => {
-            retained.iter().map(ToString::to_string).collect()
+            retained.iter().map(retained_text).collect()
         }
         other => panic!("an equivalence refusal, not {other:?}"),
     }
+}
+
+/// One retained item as its diagnostic text: a declaration as `first ~ second`,
+/// a dimension or unit as its name, a value as `numerator/denominator`.
+fn retained_text(retained: &EquivalenceRetained) -> String {
+    match retained {
+        EquivalenceRetained::Declaration {
+            dimensions: [first, second],
+            ..
+        } => format!("{first} ~ {second}"),
+        EquivalenceRetained::Dimension { name, .. } | EquivalenceRetained::Unit { name } => {
+            name.clone()
+        }
+        EquivalenceRetained::Value(value) => rational_text(value),
+    }
+}
+
+/// `value` as `numerator/denominator`.
+fn rational_text(value: &filament_exact::Rational) -> String {
+    let exec = TestExec::roomy();
+    let text = |part: &filament_exact::Integer| {
+        part.to_decimal_text(exec.bounds(), exec.storage())
+            .expect("within the fixture limits")
+            .as_str()
+            .to_owned()
+    };
+    format!("{}/{}", text(value.numerator()), text(value.denominator()))
 }
 
 /// FR-091-AC-60 (TC-483), FSpec FR-142-AC-22: pairs of two base dimensions
@@ -479,7 +507,9 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
                 retained,
             } if retained == &[
                 TopologyRetained::Unit { name: "z".to_owned(), key: None },
-                TopologyRetained::Scale(filament_exact::Rational::from_integer(filament_exact::Integer::zero())),
+                TopologyRetained::Scale(crate::kernel::boxed(crate::kernel::whole(
+                    filament_exact::Integer::zero(),
+                ))),
             ]
         )),
         "{errors:?}"
@@ -499,12 +529,17 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
     assert_eq!(admitted(&reordered).len(), 3);
 }
 
-fn exact(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(numerator),
-        filament_exact::Integer::from(denominator),
+fn exact(numerator: i64, denominator: i64) -> filament_exact::StorageBox<filament_exact::Rational> {
+    let exec = TestExec::roomy();
+    let value = filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(numerator),
+        &filament_exact::Integer::from(denominator),
+        exec.bounds(),
+        exec.storage(),
     )
-    .expect("a rational")
+    .expect("a rational");
+    filament_exact::StorageBox::admitted(value, exec.bounds(), exec.storage())
+        .expect("within the fixture limits")
 }
 
 /// FR-091-AC-62 (TC-483): `F::Mass` has no unit, so naming `F::kg`
@@ -553,12 +588,20 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [equivalence] = equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = EquivalenceClasses::new(&equivalences);
+    let classes =
+        crate::kernel::built(EquivalenceClasses::new(&equivalences, &crate::kernel::bounds(), &crate::kernel::storage()));
     let [least, greater] = equivalence.dimensions.clone();
     assert!(least < greater);
-    let one = filament_exact::Rational::from_integer(filament_exact::Integer::one());
-    assert_eq!(classes.class(least.clone()), (least.clone(), one.clone()));
-    assert_eq!(classes.class(greater), (least, one.clone()));
+    let unit_scale = || crate::kernel::boxed(crate::kernel::whole(filament_exact::Integer::one()));
+    let class = |dimension| {
+        crate::kernel::built(classes.class(
+            dimension,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        ))
+    };
+    assert_eq!(class(least.clone()), (least.clone(), unit_scale()));
+    assert_eq!(class(greater), (least, unit_scale()));
     assert!(admitted("dimension Other;").is_empty());
 
     let (_, assembled) = assemble(
@@ -569,10 +612,19 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [q12] = package.dimension_equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = EquivalenceClasses::new(&package.dimension_equivalences);
+    let classes =
+        crate::kernel::built(EquivalenceClasses::new(&package.dimension_equivalences, &crate::kernel::bounds(), &crate::kernel::storage()));
     let [least, greater] = q12.dimensions.clone();
-    assert_eq!(classes.class(least.clone()), (least.clone(), one));
-    assert_eq!(classes.class(greater).0, least);
+    let class = |dimension| {
+        crate::kernel::built(classes.class(
+            dimension,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        ))
+    };
+    let one = crate::kernel::boxed(crate::kernel::whole(filament_exact::Integer::one()));
+    assert_eq!(class(least.clone()), (least.clone(), one));
+    assert_eq!(class(greater).0, least);
 }
 
 /// FSpec FR-142-AC-16, AC-18 and FR-091-AC-55: a package dimension takes its
@@ -659,12 +711,15 @@ fn a_package_dimension_node_is_model_owned_with_no_declaration() {
     assert_eq!(owner.node(), "ix://acme/rpc/dimension/Time");
     // FSpec-FR-322-AC-81: the path of a model-owned dimension.
     assert_eq!(
-        time.key().path(),
-        vec![
-            filament_exact::PathSegment::Text("scalar_type".to_owned()),
-            filament_exact::PathSegment::Text("dimension".to_owned()),
-            filament_exact::PathSegment::Text("ix://acme/rpc/dimension/Time".to_owned()),
-        ]
+        time.key()
+            .view()
+            .path()
+            .map(|segment| match segment {
+                filament_exact::PathSegmentView::Text(text) => text,
+                filament_exact::PathSegmentView::Node(node) => panic!("a text segment: {}", node.package()),
+            })
+            .collect::<Vec<_>>(),
+        ["scalar_type", "dimension", "ix://acme/rpc/dimension/Time"]
     );
     // Every other dimension node is the unit's own: declared, source-owned.
     assert!(dimensions.len() > 1, "the unit's own dimensions");
@@ -789,9 +844,9 @@ fn package_units_and_dimensions_resolve_in_source_unit_graphs() {
             .unwrap_or_else(|| panic!("unit {name} has a retained declaration span"))
     };
     let tick = assembled.units.unit(unit_key("tick")).expect("tick");
-    assert_eq!(tick.canonical().scale().to_string(), "1/2");
+    assert_eq!(crate::kernel::rational_text(tick.canonical().scale()), "1/2");
     let tock = assembled.units.unit(unit_key("tock")).expect("tock");
-    assert_eq!(tock.canonical().scale().to_string(), "3/2");
+    assert_eq!(crate::kernel::rational_text(tock.canonical().scale()), "3/2");
 
     let (_, assembled) = assemble_selected_as(
         ("agent-ix", "example"),
@@ -1152,7 +1207,7 @@ fn a_source_unit_over_an_affine_package_unit_carries_its_offset_into_step_five()
         "invalid_package/invalid-value"
     );
     assert!(
-        retained(&cause).contains(&exact(5, 1).to_string()),
+        retained(&cause).contains(&rational_text(&exact(5, 1))),
         "{cause:?}"
     );
     assert!(at.starts_with("dimension Dur ~"), "{at}");
@@ -1269,13 +1324,12 @@ fn a_refused_unit_graph_still_resolves_package_typed_units_for_equivalences() {
 #[trace("TC-2179", "FR-480-AC-19")]
 #[test]
 fn an_empty_unit_list_breaks_the_assemblers_invariant() {
-    let refusal = PackageDeclarations::assemble_units(
+    let refusal = crate::kernel::assemble_units(
         "example".to_owned(),
         Vec::new(),
         Vec::<fsl_semantics::model::intake::SelectedModel>::new(),
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
     )
     .expect_err("an empty unit list is refused");
     let [error] = refusal.errors() else {
