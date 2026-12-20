@@ -32,13 +32,14 @@ fn replay_composite_parity_with_input(
 ) -> CompositeParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
+    let fixture = FixtureContext::new();
     crate::composite::replay_composite_parity(
         wire,
         &packages,
         claim,
         evidence,
         limits,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
         &mut owner,
     )
     .expect("composite parity test request settles")
@@ -52,13 +53,14 @@ fn settle_verified_shadow_with_input(
 ) -> VerifiedShadowReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
+    let fixture = FixtureContext::new();
     crate::composite::settle_verified_shadow(
         wire,
         &packages,
         claim,
         evidence,
         limits,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
         &mut owner,
     )
     .expect("verified shadow test request settles")
@@ -91,8 +93,8 @@ fn unit() -> Unit {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{UNIT}");
     let identity = SourceIdentity::new(AUTHORITY, IDENTITY);
     let limits = SpineLimits::default();
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let compiled = recompile_request::<fsl_package::UseEmissionBudget>(CompileRequest::new(
         CompileUnit {
             source: identity.clone(),
@@ -123,7 +125,7 @@ fn unit() -> Unit {
 }
 
 fn int(value: i64) -> WitnessValue {
-    WitnessValue::ExactInteger(Integer::from(value))
+    WitnessValue::ExactInteger(fixture_integer_value(i128::from(value)))
 }
 
 fn present(name: &str, value: WitnessValue) -> WitnessField {
@@ -134,12 +136,13 @@ fn present(name: &str, value: WitnessValue) -> WitnessField {
 }
 
 fn range(lower: i64, upper: i64) -> FiniteBound {
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let exec = fixture.exec();
     FiniteBound::integer_range(
-        Integer::from(lower),
-        Integer::from(upper),
-        &bounds,
+        fixture_integer_value(i128::from(lower)),
+        fixture_integer_value(i128::from(upper)),
+        bounds,
         exec.storage().budget(),
     )
     .unwrap()
@@ -215,10 +218,11 @@ impl Unit {
             })
             .expect("the function applies an equality")
             .key();
-        let bounds = fsl_replay_spine::route::test_bounds();
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let fixture = FixtureContext::new();
+        let bounds = fixture.bounds();
+        let exec = fixture.exec();
         graph
-            .occurrences(&bounds, exec.storage().budget())
+            .occurrences(bounds, exec.storage().budget())
             .unwrap()
             .filter(|(node, _, location)| {
                 *node == key
@@ -309,12 +313,13 @@ impl Unit {
         );
         wire.declared_domains = domains;
         let decoded = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
-        let wire = fsl_replay_certificate_check::request::decoder::to_wire(
+        let mut wire = fsl_replay_certificate_check::request::decoder::to_wire(
             &decoded,
             &fsl_replay_base::test_support::fixture_bounds(),
             &fsl_replay_base::test_support::fixture_storage(),
         )
-            .expect("decoded request round-trips to its wire form");
+            .expect("decoded request is admitted under fixture limits")
+            .expect("the test route has an external replay target");
         let limits = request_limits(
             decoded.stage_limits(),
             decoded.value_limits(),
@@ -322,10 +327,11 @@ impl Unit {
         )
         .unwrap();
         let packages = crate::replay_packages::package_input_for_wire(&wire);
-        let bounds = fsl_replay_spine::route::test_bounds();
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let fixture = FixtureContext::new();
+        let bounds = fixture.bounds();
+        let exec = fixture.exec();
         let compiled = recompile::<fsl_package::UseEmissionBudget>(&decoded, &packages, &limits, &exec).unwrap();
-        let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let mut ctx = fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
         let site = locate(
             &compiled,
             crate::execute::function_target(&decoded, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
@@ -460,10 +466,13 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
             agreement.claim(),
             Some(ScalarClaim::CompositeEquality(_))
         ));
-        assert_eq!(
+        assert!(matches!(
             agreement.outcome(),
-            Some(&ScalarOutcome::Equality(outcome(false, 4)))
-        );
+            Some(ScalarOutcome::Equality(EqualityOutcome {
+                equal: false,
+                pair_count: Some(4),
+            }))
+        ));
         let terminal = report.into_terminal_value();
         assert_eq!(terminal.category(), Category::Inconclusive);
         assert!(matches!(
@@ -801,7 +810,8 @@ fn tc_907_a_covering_harness_proves() {
             bound(unit.parameter("g", 0), &[1], FiniteBound::cardinality(3)),
             bound(unit.parameter("g", 0), &[1, 0], range(0, 9)),
         ]
-        .to_vec(),
+        .into_iter()
+        .collect(),
     );
     let wire = unit.wire("g", &claim, vec![]);
     proved(&settle_verified_shadow_with_input(
@@ -928,6 +938,11 @@ fn text_leaf_is_tested(
     exhausted: VerifiedShadow,
     tested: &impl Fn(VerifiedShadowReport, &str),
 ) {
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let record = unit
         .compiled
         .checked
@@ -945,10 +960,15 @@ fn text_leaf_is_tested(
     assert_eq!(fields[0].name(), "x");
     assert_eq!(
         fields[0].value_type(),
-        &filament_exact::ValueType::Int(filament_exact::IntegerInterval::spanning(
-            Integer::from(0_i64),
-            Integer::from(9_i64)
-        ))
+        &filament_exact::ValueType::Int(
+            filament_exact::IntegerInterval::construct(
+                fixture_integer_value(0_i128),
+                fixture_integer_value(9_i128),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture interval is admissible"),
+        )
     );
     assert_eq!(fields[1].name(), "label");
     assert_eq!(
@@ -963,6 +983,7 @@ fn text_leaf_is_tested(
             &[(parameter.clone(), fields[0].value_type())],
             unit.compiled.checked.package(),
             10,
+            &ctx,
         )
         .unwrap();
         let drawn = [bound(parameter.clone(), &[], range(0, 9))];
@@ -971,6 +992,7 @@ fn text_leaf_is_tested(
             &[(parameter.clone(), fields[1].value_type())],
             unit.compiled.checked.package(),
             10,
+            &ctx,
         )
         .unwrap();
         assert!(!text.covered(&text.harness(&[]).unwrap()));
@@ -983,7 +1005,15 @@ fn text_leaf_is_tested(
     let bounds: Vec<_> = (0..2)
         .map(|index| bound(unit.parameter("t", index), &[0], range(0, 9)))
         .collect();
-    let claim = unit.claim("t", EqualityOperator::Equal, bounds.clone());
+    let copied_bounds = bounds
+        .iter()
+        .map(|bound| {
+            bound
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture copy is admissible")
+        })
+        .collect();
+    let claim = unit.claim("t", EqualityOperator::Equal, copied_bounds);
     let mut wire = request(
         unit.source.as_bytes(),
         &unit.composed,
@@ -996,6 +1026,7 @@ fn text_leaf_is_tested(
         &claim.node,
         &claim.occurrence,
         claim.operator,
+        &mut ctx,
     )
     .expect("the Text equality is in the checked function");
     let parameters: Vec<_> = site
@@ -1010,11 +1041,23 @@ fn text_leaf_is_tested(
         })
         .collect();
     let positions =
-        super::super::composite_domain::derive(&parameters, unit.compiled.checked.package(), 10)
-            .unwrap();
+        super::super::composite_domain::derive(
+            &parameters,
+            unit.compiled.checked.package(),
+            10,
+            &ctx,
+        )
+        .unwrap();
     assert!(!positions.covered(&positions.harness(&bounds).unwrap()));
     for (parameter, _) in &parameters {
-        let mut with_length = bounds.clone();
+        let mut with_length: Vec<_> = bounds
+            .iter()
+            .map(|bound| {
+                bound
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible")
+            })
+            .collect();
         with_length.push(bound(parameter.clone(), &[1], FiniteBound::cardinality(4)));
         let key = DomainKey::Node {
             node: parameter.clone(),
@@ -1025,7 +1068,7 @@ fn text_leaf_is_tested(
                 ParityBoundRefusal::HarnessKind { key: found, expected: None, .. } if found == &key)));
     }
     wire.obligation_identity =
-        parity_obligation(&parity_preimage(&unit.compiled, &site, &claim).unwrap()).unwrap();
+        parity_obligation(&parity_preimage(&unit.compiled, &site, &claim, &ctx).unwrap()).unwrap();
     let report = settle_verified_shadow_with_input(wire, claim, exhausted, ReplayLimits::default());
     assert_eq!(report.claim().harness_bounds, bounds);
     assert_eq!(
@@ -1192,6 +1235,7 @@ fn tc_907_a_defective_bound_refuses_before_any_row() {
 #[test]
 fn tc_907_a_refinement_disagreement_overrides_every_row() {
     let unit = unit();
+    let fixture = FixtureContext::new();
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());
     let disagreed = |claim: CompositeParityClaim, mut evidence: FalsifiedParity| {
         evidence.refinement = Refinement::Disagreed;
@@ -1207,18 +1251,45 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
     let mut cases: Vec<(CompositeParityClaim, FalsifiedParity)> = vec![
         (
             claim(),
-            falsified(left.clone(), right.clone(), outcome(true, 4)),
+            falsified(
+                left.checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible"),
+                right
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible"),
+                outcome(true, 4),
+            ),
         ),
         (
             claim(),
-            falsified(left.clone(), right.clone(), outcome(false, 4)),
+            falsified(
+                left.checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible"),
+                right
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible"),
+                outcome(false, 4),
+            ),
         ),
         (
             claim(),
-            falsified(unit.q(12, &[2]), right.clone(), outcome(false, 4)),
+            falsified(
+                unit.q(12, &[2]),
+                right
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible"),
+                outcome(false, 4),
+            ),
         ),
     ];
-    let mut faulted = falsified(left.clone(), right.clone(), outcome(false, 4));
+    let mut faulted = falsified(
+        left.checked_copy(fixture.bounds(), fixture.storage())
+            .expect("fixture copy is admissible"),
+        right
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("fixture copy is admissible"),
+        outcome(false, 4),
+    );
     faulted.native = NativeParityObservation::ExecutionFault(NativeCause::new("died".to_owned()));
     cases.push((claim(), faulted));
     let mut limited = claim();
@@ -1243,6 +1314,11 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
     use filament_exact::{CollectionKind, CollectionType, IntegerInterval, ValueType};
 
     let unit = unit();
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     for kind in [
         CollectionKind::Sequence,
         CollectionKind::Set,
@@ -1252,7 +1328,15 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
         let unbounded = ValueType::collection(
             CollectionType::new(
                 kind,
-                ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap()),
+                ValueType::Int(
+                    IntegerInterval::construct(
+                        fixture_integer_value(0_i128),
+                        fixture_integer_value(9_i128),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .unwrap(),
+                ),
                 None,
             ),
             &fsl_replay_base::test_support::fixture_bounds(),
@@ -1261,7 +1345,7 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
         .unwrap();
         let parameter = fsl_replay_base::test_support::fixture_node(5);
         let package = unit.compiled.checked.package();
-        let positions = || derive(&[(parameter.clone(), &unbounded)], package, 1_000).unwrap();
+        let positions = || derive(&[(parameter.clone(), &unbounded)], package, 1_000, &ctx).unwrap();
         let harness = vec![
             bound(parameter.clone(), &[], FiniteBound::cardinality(5)),
             bound(parameter.clone(), &[0], range(0, 9)),
@@ -1275,13 +1359,12 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
         // A declared cardinality 5 is the claim's own domain, and the harness
         // reaches it; a harness of 4 does not.
         let mut declared_positions = positions();
-        declared_positions
-            .declare(&[declared(
-                parameter.clone(),
-                &[],
-                FiniteBound::cardinality(5),
-            )])
-            .unwrap();
+        let requested = [declared(
+            parameter.clone(),
+            &[],
+            FiniteBound::cardinality(5),
+        )];
+        declared_positions.declare(&requested).unwrap();
         let drawn = declared_positions.harness(&harness).unwrap();
         assert!(declared_positions.covered(&drawn));
         let short = vec![
@@ -1300,14 +1383,16 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
 }
 
 /// The request, recompilation and site of `claim` at `function`.
-fn prepared(
+fn prepared<'f>(
     unit: &Unit,
     function: &str,
     claim: &CompositeParityClaim,
+    fixture: &'f FixtureContext,
 ) -> (
     ReplayRequest,
     Recompiled,
     crate::execute::composite_site::Site,
+    fsl_eval::context::EvalContext<'f>,
 ) {
     let wire = unit.wire(function, claim, vec![]);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
@@ -1318,16 +1403,22 @@ fn prepared(
     )
     .unwrap();
     let packages = crate::replay_packages::package_input_for_request(&request);
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &limits).unwrap();
+    let exec = fixture.exec();
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &limits, &exec).unwrap();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let site = locate(
         &compiled,
         crate::execute::function_target(&request, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
         &claim.node,
         &claim.occurrence,
         claim.operator,
+        &mut ctx,
     )
     .unwrap();
-    (request, compiled, site)
+    (request, compiled, site, ctx)
 }
 
 /// FR-358 step 6 (FR-358-AC-3): a tampered obligation identity refuses with the
@@ -1336,6 +1427,7 @@ fn prepared(
 #[test]
 fn tc_907_a_tampered_obligation_identity_refuses() {
     let unit = unit();
+    let fixture = FixtureContext::new();
     let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
     let mut wire = unit.wire("f", &claim, vec![]);
     wire.obligation_identity = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
@@ -1344,9 +1436,25 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
         matches!(refusal, ReplayRefusal::ScalarIdentity(cause)
             if matches!(&**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { claimed, .. } if *claimed == tampered))
     };
+    let claim_for_report = CompositeParityClaim {
+        node: claim.node.clone(),
+        occurrence: claim.occurrence.clone(),
+        operator: claim.operator,
+        obligation_kind: claim.obligation_kind.clone(),
+        harness_bounds: claim
+            .harness_bounds
+            .iter()
+            .map(|bound| {
+                bound
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible")
+            })
+            .collect(),
+        limits: claim.limits,
+    };
     let report = replay_composite_parity_with_input(
         wire.clone(),
-        claim.clone(),
+        claim_for_report,
         falsified(unit.q(1, &[2]), unit.q(1, &[3]), outcome(false, 4)),
         ReplayLimits::default(),
     );
@@ -1376,12 +1484,13 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
 fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     let unit = unit();
     let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
-    let (request, compiled, mut site) = prepared(&unit, "f", &claim);
+    let fixture = FixtureContext::new();
+    let (request, compiled, mut site, ctx) = prepared(&unit, "f", &claim, &fixture);
     let mut zero_wire = unit.wire("f", &claim, vec![]);
     zero_wire.obligation_identity = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
     let zero = fsl_replay_certificate_check::request::decoder::decode(zero_wire, ReplayLimits::default()).unwrap();
     assert!(matches!(
-        identity_tie(&zero, &compiled, &site, &claim),
+        identity_tie(&zero, &compiled, &site, &claim, &ctx),
         Err(ReplayRefusal::ScalarIdentity(cause))
             if matches!(*cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { .. })
     ));
@@ -1390,7 +1499,7 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
         super::test_origin("expression", 1_u64 << 60),
     );
     assert!(matches!(
-        identity_tie(&zero, &compiled, &site, &claim),
+        identity_tie(&zero, &compiled, &site, &claim, &ctx),
         Err(ReplayRefusal::ScalarIdentity(cause))
             if matches!(*cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Encoding(
                 fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError::IntegerBeyondEncoder { magnitude }
@@ -1406,7 +1515,8 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
 fn tc_907_an_operand_that_is_not_the_nodes_child_refuses() {
     let unit = unit();
     let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
-    let (_, compiled, mut site) = prepared(&unit, "f", &claim);
+    let fixture = FixtureContext::new();
+    let (_, compiled, mut site, ctx) = prepared(&unit, "f", &claim, &fixture);
     let other = unit.parameter("h", 0);
     let crate::execute::composite_site::Operand::Parameter { node, .. } = &mut site.operands[0]
     else {
@@ -1414,7 +1524,7 @@ fn tc_907_an_operand_that_is_not_the_nodes_child_refuses() {
     };
     *node = other;
     assert!(matches!(
-        parity_preimage(&compiled, &site, &claim),
+        parity_preimage(&compiled, &site, &claim, &ctx),
         Err(ReplayRefusal::ScalarIdentity(cause))
             if matches!(*cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::OperandChild { position: 0, .. })
     ));
@@ -1453,7 +1563,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
     for (wire, claim) in [(first_wire.clone(), at(0)), (second_wire.clone(), at(1))] {
         let report = replay_composite_parity_with_input(
             wire.clone(),
-            claim.clone(),
+            claim,
             evidence(),
             ReplayLimits::default(),
         );
@@ -1517,6 +1627,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     use crate::scalar::{CompositeEvidence, CompositeIdentity};
 
     let unit = unit();
+    let fixture = FixtureContext::new();
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());
     let agreeing = outcome(false, 4);
     let base = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), agreeing);
@@ -1562,26 +1673,63 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     ];
     for (row, edit) in &scenarios {
         let mut claim = claim();
+        let claim_for_report = CompositeParityClaim {
+            node: claim.node.clone(),
+            occurrence: claim.occurrence.clone(),
+            operator: claim.operator,
+            obligation_kind: claim.obligation_kind.clone(),
+            harness_bounds: claim
+                .harness_bounds
+                .iter()
+                .map(|bound| {
+                    bound
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture copy is admissible")
+                })
+                .collect(),
+            limits: claim.limits,
+        };
         let mut evidence = base();
         let mut wire = unit.wire("f", &claim, vec![]);
         edit(&mut wire, &mut claim, &mut evidence);
         let obligation = wire.obligation_identity.clone();
         let report = replay_composite_parity_with_input(
             wire,
-            claim.clone(),
-            evidence.clone(),
+            claim_for_report,
+            evidence
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture copy is admissible"),
             ReplayLimits::default(),
         );
         let full = |evidence: &FalsifiedParity| {
             CompositeIdentity::new(
                 obligation.clone(),
                 &claim,
-                CompositeEvidence::Falsified(Box::new(evidence.clone())),
+                CompositeEvidence::Falsified(Box::new(
+                    evidence
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture copy is admissible"),
+                )),
+                fixture.bounds(),
+                fixture.storage(),
             )
+            .expect("fixture identity is admissible")
         };
         assert_eq!(*report.claim(), full(&evidence), "{row}");
-        let mut changed = vec![evidence.clone(); 4];
-        changed[0].shadow.pair_count += 1;
+        let mut changed: Vec<_> = (0..4)
+            .map(|_| {
+                evidence
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible")
+            })
+            .collect();
+        changed[0].shadow.pair_count = Some(
+            changed[0]
+                .shadow
+                .pair_count
+                .unwrap_or_default()
+                .saturating_add(1),
+        );
         changed[1].native = NativeParityObservation::Refused(Code::InvalidRuntimeInput);
         changed[2].refinement = Refinement::NotExhausted;
         changed[3].operands[1] = unit.q(1, &[4]);
@@ -1600,6 +1748,22 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     ];
     for (row, refinement, success_checks, refuse) in rows {
         let claim = claim();
+        let claim_for_report = CompositeParityClaim {
+            node: claim.node.clone(),
+            occurrence: claim.occurrence.clone(),
+            operator: claim.operator,
+            obligation_kind: claim.obligation_kind.clone(),
+            harness_bounds: claim
+                .harness_bounds
+                .iter()
+                .map(|bound| {
+                    bound
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture copy is admissible")
+                })
+                .collect(),
+            limits: claim.limits,
+        };
         let mut wire = unit.wire("f", &claim, vec![]);
         if refuse {
             wire.obligation_identity =
@@ -1609,7 +1773,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
         let evidence = verified(success_checks, refinement);
         let report = settle_verified_shadow_with_input(
             wire,
-            claim.clone(),
+            claim_for_report,
             evidence,
             ReplayLimits::default(),
         );
@@ -1618,7 +1782,10 @@ fn tc_907_every_outcome_carries_the_full_claim() {
                 obligation.clone(),
                 &claim,
                 CompositeEvidence::Verified(evidence),
+                fixture.bounds(),
+                fixture.storage(),
             )
+            .expect("fixture identity is admissible")
         };
         assert_eq!(*report.claim(), full(evidence), "{row}");
         assert_ne!(
@@ -1689,10 +1856,11 @@ fn tc_907_a_raised_replay_input_bound_admits_what_the_default_refuses() {
 fn tc_907_an_integer_literal_operand_is_inline_unless_the_checker_narrows_it() {
     use crate::execute::parity_identity::Domain;
     let unit = unit();
+    let fixture = FixtureContext::new();
 
     let claim = unit.claim("k", EqualityOperator::Equal, vec![]);
-    let (_, compiled, site) = prepared(&unit, "k", &claim);
-    let preimage = parity_preimage(&compiled, &site, &claim).unwrap();
+    let (_, compiled, site, ctx) = prepared(&unit, "k", &claim, &fixture);
+    let preimage = parity_preimage(&compiled, &site, &claim, &ctx).unwrap();
     assert_eq!(
         preimage.arguments[1].identity,
         OperandIdentity::InlineLiteral
@@ -1702,12 +1870,18 @@ fn tc_907_an_integer_literal_operand_is_inline_unless_the_checker_narrows_it() {
     };
     assert_eq!(
         *range,
-        filament_exact::IntegerInterval::spanning(Integer::from(3_i64), Integer::from(3_i64))
+        filament_exact::IntegerInterval::construct(
+            fixture_integer_value(3_i128),
+            fixture_integer_value(3_i128),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture interval is admissible")
     );
 
     let claim = unit.claim("m", EqualityOperator::Equal, vec![]);
-    let (_, compiled, site) = prepared(&unit, "m", &claim);
-    let preimage = parity_preimage(&compiled, &site, &claim).unwrap();
+    let (_, compiled, site, ctx) = prepared(&unit, "m", &claim, &fixture);
+    let preimage = parity_preimage(&compiled, &site, &claim, &ctx).unwrap();
     let OperandIdentity::GraphChild(ref narrow) = preimage.arguments[1].identity else {
         panic!("a narrowed literal is a graph child");
     };
