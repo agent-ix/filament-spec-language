@@ -136,11 +136,11 @@ impl BarePackage<'_> {
     ) -> BareSelectionFailure {
         match error {
             TypeError::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
-            TypeError::Stopped(stop) => BareSelectionFailure::NativeJoin(
+            TypeError::Stopped(stop) => BareSelectionFailure::NativeJoin(Box::new(
                 fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
                     "prepared-state-clause-type",
                 )(stop)),
-            ),
+            )),
             TypeError::Unsupported => {
                 let Some(native) = types.native_preparation else {
                     return fault("prepared-state-clause-retains-the-native-owner");

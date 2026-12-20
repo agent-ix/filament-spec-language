@@ -1433,7 +1433,7 @@ pub enum IdentityFileRefusal {
     Native(Box<filament_contract_model::ExactTypeProjectionError>),
     /// IR refused the source-object rows against the admitted graph.
     #[error("the identity file has invalid source-object rows: {0}")]
-    SourceObject(#[from] filament_contract_model::SelectedSourceObjectError),
+    SourceObject(#[from] Box<filament_contract_model::SelectedSourceObjectError>),
     /// IR refused the source-operation rows against the admitted graph.
     #[error("the identity file has invalid source-operation rows: {0}")]
     SourceOperation(#[from] filament_contract_model::SelectedOperationMemberError),
@@ -2509,7 +2509,10 @@ impl ReadIdentityRows {
     pub fn selected_source_objects<'a>(
         &self,
         package: &'a CheckedPackageV2,
-    ) -> Result<SelectedSourceObjects<'a>, filament_contract_model::SelectedSourceObjectError> {
+    ) -> Result<
+        SelectedSourceObjects<'a>,
+        Box<filament_contract_model::SelectedSourceObjectError>,
+    > {
         SelectedSourceObjects::from_stage_rows(
             package,
             self.source_objects.iter().cloned(),
@@ -2519,6 +2522,7 @@ impl ReadIdentityRows {
                 unions: &self.source_unions,
             },
         )
+        .map_err(Box::new)
     }
 
     /// Validate source-operation rows against this package under `work_limit`.

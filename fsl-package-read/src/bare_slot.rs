@@ -163,7 +163,7 @@ pub enum BareSelectionFailure {
     Equality(EqualityWitnessRefusal),
     /// A caller-owned native work charge was denied while constructing the
     /// package's owning type environment.
-    NativeJoin(fsl_package_base::NativeJoinFailure),
+    NativeJoin(Box<fsl_package_base::NativeJoinFailure>),
     /// The descriptor names no slot (FR-390 "Selection and supply admission",
     /// rules 1 and 2).
     Slot(SlotSelectionFailure),
@@ -191,7 +191,7 @@ pub enum BareSourceOperationFailure {
     /// Identity, anchor, or clause projection refusal.
     Selection(BareSelectionFailure),
     /// Caller-owned native work budget exhaustion.
-    NativeJoin(fsl_package_base::NativeJoinFailure),
+    NativeJoin(Box<fsl_package_base::NativeJoinFailure>),
 }
 
 impl From<BareSelectionFailure> for BareSourceOperationFailure {
@@ -208,7 +208,7 @@ impl From<SlotSelectionFailure> for BareSourceOperationFailure {
 
 impl From<crate::native_row::NativeRowError> for BareSourceOperationFailure {
     fn from(failure: crate::native_row::NativeRowError) -> Self {
-        Self::NativeJoin(fsl_package_base::NativeJoinFailure::Rows(failure))
+        Self::NativeJoin(Box::new(fsl_package_base::NativeJoinFailure::Rows(failure)))
     }
 }
 
@@ -238,9 +238,9 @@ impl BareSelectionFailure {
     /// package-level phase `form`; the stop is carried, never a finding.
     pub(crate) fn stopped(form: &'static str) -> impl Fn(filament_exact::Stop) -> Self {
         move |stop| {
-            Self::NativeJoin(fsl_package_base::NativeJoinFailure::Rows(
+            Self::NativeJoin(Box::new(fsl_package_base::NativeJoinFailure::Rows(
                 crate::row_ledger::stopped(form)(stop),
-            ))
+            )))
         }
     }
 
@@ -749,9 +749,9 @@ impl<'p> BarePackage<'p> {
         native: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ReaderProtocolProjection, BareSourceOperationFailure> {
         let stopped = |failure| {
-            BareSourceOperationFailure::NativeJoin(
+            BareSourceOperationFailure::NativeJoin(Box::new(
                 fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(native),
-            )
+            ))
         };
         let mut ledger = crate::native_row::NativeLedger::of(&*native)
             .map_err(crate::row_ledger::stopped("source-operation-clause"))

@@ -68,7 +68,7 @@ pub(crate) fn admitted_equality_from(
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<LeasedEqualityDecision, filament_contract_model::AdmittedEqualityReadError> {
+) -> Result<LeasedEqualityDecision, Box<filament_contract_model::AdmittedEqualityReadError>> {
     package.admitted_equality(
         application,
         occurrence,
@@ -77,6 +77,7 @@ pub(crate) fn admitted_equality_from(
         emission.selected_source_unit_rows(),
         budget,
     )
+    .map_err(Box::new)
 }
 
 /// The producer's equality witness of this emission for the package

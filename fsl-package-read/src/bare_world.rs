@@ -319,11 +319,11 @@ fn admit_world_types(
         },
     )
     .map_err(|failure: EnvironmentError| match failure {
-        EnvironmentError::Stopped(stop) => BareSelectionFailure::NativeJoin(
+        EnvironmentError::Stopped(stop) => BareSelectionFailure::NativeJoin(Box::new(
             fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
                 "bare-world-type-environment",
             )(stop)),
-        ),
+        )),
         EnvironmentError::Failure(_) => fault("bare-composites-are-a-closed-environment"),
     })
 }

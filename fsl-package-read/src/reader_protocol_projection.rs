@@ -1649,7 +1649,7 @@ fn admit_equality_decisions_impl(
                                 | filament_contract_model::AdmittedEqualityReadErrorCode::Stopped
                         ) || error.stop.is_some() =>
                     {
-                        return Err(fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
+                        return Err(fsl_package_base::NativeJoinFailure::Equality(error))
                     }
                     Err(_) => Err(EqualityWitnessRefusal::Unknown),
                 }
