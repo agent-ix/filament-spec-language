@@ -548,7 +548,7 @@ fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
 /// abstract system.
 #[implements("FSpec-FR-485-AC-5")]
 #[implements("FR-940-AC-28")]
-fn contract_target_new<'s, 'a>(
+pub fn contract_target_new<'s, 'a>(
     claim: ContractClaim,
     package: Option<&'s CheckedPackage>,
     concrete: &'s ModelSystem<'a>,
@@ -605,7 +605,7 @@ fn contract_target_new<'s, 'a>(
 #[implements("FSpec-FR-485-AC-20")]
 #[implements("FSpec-FR-485-AC-21")]
 #[implements("FR-940-AC-28")]
-fn contract_target_document(
+pub fn contract_target_document(
     target: &ContractTargetData<'_, '_>,
     counterexample: &ContractCounterexample,
     ctx: &EvalContext<'_>,
@@ -1160,6 +1160,33 @@ fn contract_target_same(
             contract_target_key(target, left, ctx)? == contract_target_key(target, right, ctx)?
         }
         _ => false,
+    })
+}
+
+/// The producer's verdict at `case`: every application of the claim's
+/// operations is evaluated, none is recorded, and the first violation found
+/// is the case's (FSpec FR-485).
+///
+/// # Errors
+///
+/// A stop of the route, carried as [`ContractCheckError::Expansion`], and a
+/// broken evaluator invariant as [`ContractCheckError::Fault`].
+#[implements("FSpec-FR-485-AC-2")]
+pub fn evaluate_contract_case(
+    target: &ContractTargetData<'_, '_>,
+    case: &ContractCase,
+    ctx: &mut EvalContext<'_>,
+) -> Result<CaseVerdict, ContractCheckError> {
+    let Evaluated {
+        violations,
+        checks,
+        undecided,
+    } = contract_target_violations(target, case, None, ctx)?;
+    Ok(match violations.into_iter().next() {
+        Some(violation) => CaseVerdict::Violated(Box::new(violation)),
+        None if undecided => CaseVerdict::Undecided,
+        None if checks == 0 => CaseVerdict::Inapplicable,
+        None => CaseVerdict::Holds,
     })
 }
 

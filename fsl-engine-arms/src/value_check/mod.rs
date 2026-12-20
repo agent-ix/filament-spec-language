@@ -24,10 +24,12 @@ pub mod manifest;
 use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
-use filament_exact::{Cancel, Value};
-use filament_exact::{Integer, IntegerInterval};
+use filament_exact::{
+    evaluate_integer_arithmetic, Bounds, Integer, IntegerArithmetic, Outcome, StorageBudget,
+    UnionMember, UnionValue, Value,
+};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::budget::BudgetStop;
+use fsl_eval::context::EvalContext;
 use fsl_replay_base::outcome::label::Stop;
 use fsl_replay_base::proof_result::claim_forms::ClaimForm;
 use fsl_replay_base::proof_result::ValueCheckUnsupported;
@@ -72,7 +74,7 @@ pub trait ValueTargetService {
     fn evaluate_with_case_budget(
         &self,
         assignment: &[Value],
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         function_case_limit: u64,
     ) -> Result<(ValueCheckVerdict, u64), InternalFault>;
 
@@ -84,7 +86,7 @@ pub trait ValueTargetService {
         &self,
         assignment: &[Value],
         expected: &Violation,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         function_case_limit: u64,
     ) -> Result<(Option<Self::Evidence>, u64, bool), InternalFault>;
 }
@@ -115,7 +117,7 @@ pub(crate) enum Step {
     /// A scalar-operation occurrence was not reached in this assignment.
     NotReached,
     /// The evaluation was stopped.
-    Stop(BudgetStop),
+    Stop(Stop),
     /// A called function body is outside the checked package closure.
     CallNotEvaluable,
     /// The remaining item case budget could not admit another function body.
@@ -161,7 +163,7 @@ fn reproduce<T: ValueTargetService>(
     target: &T,
     assignment: &[Value],
     violation: &fsl_replay_base::value_check::vocabulary::Violation,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     budget: u64,
     used: u64,
 ) -> Result<(ValueOutcome<T::Evidence>, u64), ValueRefusal> {
@@ -170,7 +172,7 @@ fn reproduce<T: ValueTargetService>(
         return Ok((ValueOutcome::MaxCases(budget), 0));
     }
     target
-        .replay_with_case_budget(assignment, violation, cancel, remaining)
+        .replay_with_case_budget(assignment, violation, ctx, remaining)
         .map(|(reproduced, body_cases, exhausted)| {
             if exhausted {
                 (ValueOutcome::MaxCases(budget), body_cases)
@@ -188,7 +190,7 @@ fn reproduce<T: ValueTargetService>(
 pub fn confirm_reported<T: ValueTargetService>(
     target: &T,
     reported: &[Value],
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     budget: u64,
 ) -> Result<(ValueOutcome<T::Evidence>, u64), ValueRefusal> {
     // A candidate that is no assignment of the target (wrong arity, type or
@@ -198,29 +200,17 @@ pub fn confirm_reported<T: ValueTargetService>(
         return Ok((ValueOutcome::ReplayParity, 0));
     }
     let (verdict, body_cases) = target
-        .evaluate_with_case_budget(reported, cancel, budget.saturating_sub(1))
+        .evaluate_with_case_budget(reported, ctx, budget.saturating_sub(1))
         .map_err(ValueRefusal::Fault)?;
     match judge(verdict) {
         Step::Violated(violation) => {
-            reproduce(target, reported, &violation, cancel, budget, 1 + body_cases)
+            reproduce(target, reported, &violation, ctx, budget, 1 + body_cases)
                 .map(|(outcome, replay_cases)| (outcome, body_cases + replay_cases))
         }
         Step::Continue | Step::NotReached | Step::Unlocated => {
             Ok((ValueOutcome::ReplayParity, body_cases))
         }
-        Step::Stop(BudgetStop::Limit(limit)) => {
-            Ok((ValueOutcome::Stopped(Stop::Limit(limit)), body_cases))
-        }
-        Step::Stop(BudgetStop::Accounting(incomplete)) => {
-            Ok((ValueOutcome::Stopped(Stop::Meter(incomplete)), body_cases))
-        }
-        Step::Stop(BudgetStop::Cancelled(source)) => {
-            Ok((ValueOutcome::Stopped(Stop::Cancelled(source)), body_cases))
-        }
-        Step::Stop(BudgetStop::NotHeld(_)) => Err(ValueRefusal::Fault(InternalFault::new(
-            "FR-255",
-            "a-value-check-charges-a-held-budget-row",
-        ))),
+        Step::Stop(stop) => Ok((ValueOutcome::Stopped(stop), body_cases)),
         Step::CaseLimit => Ok((ValueOutcome::MaxCases(budget), body_cases)),
         Step::CallNotEvaluable => Err(ValueRefusal::Unsupported(
             target.form(),
@@ -233,127 +223,217 @@ pub fn confirm_reported<T: ValueTargetService>(
     }
 }
 
-/// One parameter's position in the enumeration: the values it has left and
-/// the one it holds. Values are produced one at a time, so a domain of any
-/// size costs a position, never its extent.
-struct Digit {
-    first: Value,
-    values: Box<dyn Iterator<Item = Value>>,
-    current: Value,
+/// One parameter's position in the enumeration. Values are produced one at a
+/// time, so a domain of any size costs a position, never its extent.
+enum Digit {
+    /// The held integer of an interval domain.
+    Integer(Integer),
+    /// The index of the held value of a `Boolean` or listed domain.
+    At(usize),
+    /// The held union case and its payload positions. The checked union
+    /// remains ordered by its declaration; the last payload position advances
+    /// fastest.
+    Union { case: usize, payload: Vec<Digit> },
 }
 
-/// The integer values of `interval`, in ascending order.
-#[implements("FSpec-FR-484-AC-1")]
-fn integers(interval: &IntegerInterval) -> impl Iterator<Item = Integer> {
-    let upper = interval.upper().clone();
-    let mut next = Some(interval.lower().clone());
-    std::iter::from_fn(move || {
-        let current = next.take()?;
-        if current > upper {
-            return None;
-        }
-        next = Some(current.add(&Integer::one()));
-        Some(current)
-    })
+/// A position that does not belong to the domain it is read against.
+fn misplaced() -> InternalFault {
+    InternalFault::new("FSpec-FR-484", "a-domain-position-belongs-to-its-domain")
 }
 
-/// The iterator over `domain`'s values, in order.
-#[implements("FSpec-FR-484-AC-1")]
-fn values(domain: &ParameterDomain) -> Box<dyn Iterator<Item = Value>> {
-    match domain {
-        ParameterDomain::Integers(Some(interval)) => {
-            Box::new(integers(interval).map(Value::Integer))
-        }
-        ParameterDomain::Boolean => {
-            Box::new([Value::Boolean(false), Value::Boolean(true)].into_iter())
-        }
-        ParameterDomain::Values(values) => Box::new(values.clone().into_iter()),
-        ParameterDomain::Union(cases) => Box::new(UnionValues::new(cases.clone())),
-        ParameterDomain::Integers(None)
-        | ParameterDomain::Unbounded
-        | ParameterDomain::Unsupported(_) => Box::new(std::iter::empty()),
+/// Why a position could not be formed or read.
+enum Halt {
+    /// A kernel bound or the caller's cancellation stopped the copy.
+    Stop(filament_exact::Stop),
+    /// A broken invariant.
+    Fault(InternalFault),
+}
+
+impl From<filament_exact::Stop> for Halt {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+fn completed<T>(outcome: Outcome<T>) -> Result<T, Halt> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(Halt::Stop(stop)),
     }
 }
 
 impl Digit {
     /// The first position of `domain`; `None` when it holds no value.
-    fn first(domain: &ParameterDomain) -> Option<Self> {
-        let mut values = values(domain);
-        let current = values.next()?;
-        Some(Self {
-            first: current.clone(),
-            values,
-            current,
-        })
+    #[implements("FSpec-FR-484-AC-1")]
+    fn first(
+        domain: &ParameterDomain,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Halt> {
+        match domain {
+            ParameterDomain::Integers(Some(interval)) => Ok(Some(Self::Integer(
+                interval.lower().checked_copy(bounds, storage)?,
+            ))),
+            ParameterDomain::Boolean => Ok(Some(Self::At(0))),
+            ParameterDomain::Values(values) => Ok((!values.is_empty()).then_some(Self::At(0))),
+            ParameterDomain::Union(cases) => Self::union_from(cases, 0, bounds, storage),
+            ParameterDomain::Integers(None)
+            | ParameterDomain::Unbounded
+            | ParameterDomain::Unsupported(_) => Ok(None),
+        }
     }
 
-    /// Move to the next value; `false` after the last, when the digit is
-    /// back at its first value.
-    fn advance(&mut self, domain: &ParameterDomain) -> bool {
-        if let Some(next) = self.values.next() {
-            self.current = next;
+    /// The first positions of `domains`; `None` when one of them holds no
+    /// value.
+    fn firsts<'d>(
+        domains: impl ExactSizeIterator<Item = &'d ParameterDomain>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<Self>>, Halt> {
+        let mut digits = Vec::with_capacity(domains.len());
+        for domain in domains {
+            let Some(digit) = Self::first(domain, bounds, storage)? else {
+                return Ok(None);
+            };
+            digits.push(digit);
+        }
+        Ok(Some(digits))
+    }
+
+    /// The first case at or after `case` whose payload domains all hold a
+    /// value.
+    fn union_from(
+        cases: &[(UnionMember, Vec<ParameterDomain>)],
+        mut case: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Halt> {
+        while let Some((_, domains)) = cases.get(case) {
+            if let Some(payload) = Self::firsts(domains.iter(), bounds, storage)? {
+                return Ok(Some(Self::Union { case, payload }));
+            }
+            case += 1;
+        }
+        Ok(None)
+    }
+
+    /// Move to the next value of `domain`; `false` after the last, when the
+    /// digit is back at its first value.
+    #[implements("FSpec-FR-484-AC-1")]
+    fn advance(
+        &mut self,
+        domain: &ParameterDomain,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Halt> {
+        match (self, domain) {
+            (Self::Integer(current), ParameterDomain::Integers(Some(interval))) => {
+                if *current < *interval.upper() {
+                    *current = completed(evaluate_integer_arithmetic(
+                        IntegerArithmetic::Add(&*current, &Integer::one()),
+                        None,
+                        bounds,
+                        storage,
+                    ))?;
+                    return Ok(true);
+                }
+                *current = interval.lower().checked_copy(bounds, storage)?;
+                Ok(false)
+            }
+            (Self::At(at), ParameterDomain::Boolean) => Ok(Self::step(at, 2)),
+            (Self::At(at), ParameterDomain::Values(values)) => Ok(Self::step(at, values.len())),
+            (this @ Self::Union { .. }, ParameterDomain::Union(cases)) => {
+                let Self::Union { case, payload } = this else {
+                    return Err(Halt::Fault(misplaced()));
+                };
+                let domains = &cases.get(*case).ok_or_else(|| Halt::Fault(misplaced()))?.1;
+                for (digit, domain) in payload.iter_mut().zip(domains).rev() {
+                    if digit.advance(domain, bounds, storage)? {
+                        return Ok(true);
+                    }
+                }
+                if let Some(next) = Self::union_from(cases, *case + 1, bounds, storage)? {
+                    *this = next;
+                    return Ok(true);
+                }
+                *this = Self::union_from(cases, 0, bounds, storage)?
+                    .ok_or_else(|| Halt::Fault(misplaced()))?;
+                Ok(false)
+            }
+            _ => Err(Halt::Fault(misplaced())),
+        }
+    }
+
+    /// Step a listed position of `len` values, wrapping to the first.
+    fn step(at: &mut usize, len: usize) -> bool {
+        if *at + 1 < len {
+            *at += 1;
             return true;
         }
-        self.values = values(domain);
-        self.values.next();
-        self.current = self.first.clone();
+        *at = 0;
         false
     }
-}
 
-/// A lazy product of a union's member payload domains. The checked union
-/// remains ordered by its declaration; each member's last payload position
-/// advances fastest.
-struct UnionValues {
-    cases: Vec<(filament_exact::UnionMember, Vec<ParameterDomain>)>,
-    case: usize,
-    digits: Option<Vec<Digit>>,
-}
-
-impl UnionValues {
-    fn new(cases: Vec<(filament_exact::UnionMember, Vec<ParameterDomain>)>) -> Self {
-        let mut values = Self {
-            cases,
-            case: 0,
-            digits: None,
-        };
-        values.start_case();
-        values
-    }
-
-    fn start_case(&mut self) {
-        while let Some((_, domains)) = self.cases.get(self.case) {
-            let Some(digits) = domains.iter().map(Digit::first).collect() else {
-                self.case += 1;
-                continue;
-            };
-            self.digits = Some(digits);
-            return;
-        }
-        self.digits = None;
-    }
-}
-
-impl Iterator for UnionValues {
-    type Item = Value;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let (member, domains) = self.cases.get(self.case)?;
-        let digits = self.digits.as_mut()?;
-        let payload = digits.iter().map(|digit| digit.current.clone()).collect();
-        let value = filament_exact::UnionValue::from_admitted(member.clone(), payload);
-        let mut advanced = false;
-        for at in (0..digits.len()).rev() {
-            if digits[at].advance(&domains[at]) {
-                advanced = true;
-                break;
+    /// The value this position holds in `domain`, copied under the caller's
+    /// bounds.
+    fn value(
+        &self,
+        domain: &ParameterDomain,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Value, Halt> {
+        match (self, domain) {
+            (Self::Integer(current), ParameterDomain::Integers(Some(_))) => {
+                Ok(Value::Integer(current.checked_copy(bounds, storage)?))
             }
+            (Self::At(at), ParameterDomain::Boolean) => Ok(Value::Boolean(*at == 1)),
+            (Self::At(at), ParameterDomain::Values(values)) => Ok(values
+                .get(*at)
+                .ok_or_else(|| Halt::Fault(misplaced()))?
+                .checked_copy(bounds, storage)?),
+            (Self::Union { case, payload }, ParameterDomain::Union(cases)) => {
+                let (member, domains) = cases.get(*case).ok_or_else(|| Halt::Fault(misplaced()))?;
+                let values = Self::values(payload, domains.iter(), bounds, storage)?;
+                completed(UnionValue::construct_admitted(
+                    member.clone(),
+                    values,
+                    bounds,
+                    storage,
+                ))
+            }
+            _ => Err(Halt::Fault(misplaced())),
         }
-        if !advanced {
-            self.case += 1;
-            self.start_case();
+    }
+
+    /// The values `digits` hold in `domains`, in order.
+    fn values<'d>(
+        digits: &[Self],
+        domains: impl Iterator<Item = &'d ParameterDomain>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Value>, Halt> {
+        let mut values = Vec::with_capacity(digits.len());
+        for (digit, domain) in digits.iter().zip(domains) {
+            values.push(digit.value(domain, bounds, storage)?);
         }
-        Some(value)
+        Ok(values)
+    }
+}
+
+/// Settle on `halt`: a kernel stop is carried as the outcome's stop record,
+/// never read as a verdict.
+fn halted<E>(halt: Halt, ctx: &EvalContext<'_>) -> Result<ValueOutcome<E>, ValueRefusal> {
+    match halt {
+        Halt::Stop(stop) => ctx
+            .portable_stop(stop, None)
+            .map(|record| ValueOutcome::Stopped(Stop::Stopped(record)))
+            .map_err(|_| {
+                ValueRefusal::Fault(InternalFault::new(
+                    "FR-255",
+                    "a-domain-copy-stops-only-on-a-bound-or-cancellation",
+                ))
+            }),
+        Halt::Fault(fault) => Err(ValueRefusal::Fault(fault)),
     }
 }
 
@@ -366,9 +446,9 @@ impl Iterator for UnionValues {
 pub fn check_value<T: ValueTargetService>(
     request: &ValueRequest<T>,
     budget: NonZeroU64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
-    check_target(&request.target, request.reported.as_deref(), budget, cancel)
+    check_target(&request.target, request.reported.as_deref(), budget, ctx)
 }
 
 /// Run the real native finite-value checker over an already admitted borrowed target.
@@ -381,9 +461,9 @@ pub fn check_value<T: ValueTargetService>(
 pub fn check_value_target<T: ValueTargetService>(
     target: &T,
     budget: NonZeroU64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
-    check_target(target, None, budget, cancel)
+    check_target(target, None, budget, ctx)
 }
 
 #[implements("FSpec-FR-483-AC-3")]
@@ -391,7 +471,7 @@ fn check_target<T: ValueTargetService>(
     target: &T,
     reported: Option<&[Value]>,
     budget: NonZeroU64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     let form = target.form();
     let budget = budget.get();
@@ -411,17 +491,17 @@ fn check_target<T: ValueTargetService>(
             ValueCheckUnsupported::ParameterDomain,
         ));
     }
-    let Some(mut digits) = domains
-        .iter()
-        .map(|domain| Digit::first(domain))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(ValueOutcome::Vacuous);
+    let bounds = ctx.bounds();
+    let storage = ctx.builder().clone();
+    let mut digits = match Digit::firsts(domains.iter().copied(), bounds, &storage) {
+        Ok(Some(digits)) => digits,
+        Ok(None) => return Ok(ValueOutcome::Vacuous),
+        Err(halt) => return halted(halt, ctx),
     };
     let mut cases = 0_u64;
     let mut checked_cases = 0_u64;
     if let Some(reported) = reported {
-        let (outcome, _) = confirm_reported(target, reported, cancel, budget)?;
+        let (outcome, _) = confirm_reported(target, reported, ctx, budget)?;
         return Ok(outcome);
     }
     loop {
@@ -429,34 +509,22 @@ fn check_target<T: ValueTargetService>(
             return Ok(ValueOutcome::MaxCases(budget));
         }
         cases += 1;
-        let assignment: Vec<Value> = digits.iter().map(|d| d.current.clone()).collect();
+        let assignment = match Digit::values(&digits, domains.iter().copied(), bounds, &storage) {
+            Ok(assignment) => assignment,
+            Err(halt) => return halted(halt, ctx),
+        };
         let (verdict, body_cases) = target
-            .evaluate_with_case_budget(&assignment, cancel, budget - cases)
+            .evaluate_with_case_budget(&assignment, ctx, budget - cases)
             .map_err(ValueRefusal::Fault)?;
         cases += body_cases;
         match judge(verdict) {
             Step::Continue => checked_cases += 1,
             Step::NotReached => {}
             Step::Violated(violation) => {
-                let (outcome, _) =
-                    reproduce(target, &assignment, &violation, cancel, budget, cases)?;
+                let (outcome, _) = reproduce(target, &assignment, &violation, ctx, budget, cases)?;
                 return Ok(outcome);
             }
-            Step::Stop(BudgetStop::Limit(limit)) => {
-                return Ok(ValueOutcome::Stopped(Stop::Limit(limit)))
-            }
-            Step::Stop(BudgetStop::Accounting(incomplete)) => {
-                return Ok(ValueOutcome::Stopped(Stop::Meter(incomplete)))
-            }
-            Step::Stop(BudgetStop::Cancelled(source)) => {
-                return Ok(ValueOutcome::Stopped(Stop::Cancelled(source)))
-            }
-            Step::Stop(BudgetStop::NotHeld(_)) => {
-                return Err(ValueRefusal::Fault(InternalFault::new(
-                    "FR-255",
-                    "a-value-check-charges-a-held-budget-row",
-                )))
-            }
+            Step::Stop(stop) => return Ok(ValueOutcome::Stopped(stop)),
             Step::CaseLimit => return Ok(ValueOutcome::MaxCases(budget)),
             Step::CallNotEvaluable => {
                 return Err(ValueRefusal::Unsupported(
@@ -476,19 +544,23 @@ fn check_target<T: ValueTargetService>(
             }
         }
         // Advance the odometer, the last parameter fastest.
-        let mut at = digits.len();
-        loop {
-            if at == 0 {
-                return Ok(match form {
-                    ClaimForm::Clause => ValueOutcome::Proved { cases },
-                    ClaimForm::ScalarOperation if checked_cases == 0 => ValueOutcome::Vacuous,
-                    ClaimForm::ScalarOperation => ValueOutcome::Proved { cases },
-                });
+        let mut advanced = false;
+        for (digit, domain) in digits.iter_mut().zip(&domains).rev() {
+            match digit.advance(domain, bounds, &storage) {
+                Ok(true) => {
+                    advanced = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(halt) => return halted(halt, ctx),
             }
-            at -= 1;
-            if digits[at].advance(domains[at]) {
-                break;
-            }
+        }
+        if !advanced {
+            return Ok(match form {
+                ClaimForm::Clause => ValueOutcome::Proved { cases },
+                ClaimForm::ScalarOperation if checked_cases == 0 => ValueOutcome::Vacuous,
+                ClaimForm::ScalarOperation => ValueOutcome::Proved { cases },
+            });
         }
     }
 }
@@ -542,7 +614,7 @@ mod tests {
             judge(ValueCheckVerdict::Violated(violation.clone())),
             Step::Violated(violation)
         );
-        let stop = BudgetStop::Cancelled(CancelCause::Deadline);
+        let stop = Stop::Cancelled(CancelCause::Deadline);
         assert_eq!(
             judge(ValueCheckVerdict::Stopped(stop.clone())),
             Step::Stop(stop)
