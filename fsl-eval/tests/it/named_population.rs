@@ -247,6 +247,8 @@ impl Unit {
                 input,
             },
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     }
 
@@ -299,7 +301,7 @@ impl Unit {
     fn evaluate(&self, name: &str, observations: &AdmittedObservations) -> FamilyOutcome<Value> {
         self.package
             .evaluate_clause(
-                &QualifiedName::unqualified(name).expect("a name"),
+                &QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a name"),
                 observations,
                 &mut route::root(&route::bounds()),
             )
@@ -467,11 +469,11 @@ fn footprint(
     } = graph
         .scope()
         .operations()
-        .resolve(graph.scope().types(), identity.clone(), operation)
+        .resolve(graph.scope().types(), identity.clone(), operation, &route::bounds(), &route::builder(route::STORAGE_BYTES))
     else {
         panic!("{object_type} declares {operation}");
     };
-    derive_footprint(graph, &model, identity, declaring, operation, &[])
+    derive_footprint(graph, &model, identity, declaring, operation, &[], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("a footprint derives")
 }
 
@@ -614,6 +616,8 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
             snapshot,
             ObservationLimits::default(),
             &named_populations(clause),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .map(|_| ())
     };
@@ -1031,6 +1035,8 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         &snapshot,
         ObservationLimits::default(),
         &[],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the complete watcher snapshot admits");
     let over = Value::Reference(

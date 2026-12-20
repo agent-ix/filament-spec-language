@@ -44,7 +44,7 @@ fn callable(input: &PackageModelInput<'_>) -> (fsl_package::ValueFunction, Occur
         .value_function("Target")
         .expect("the admitted package retains the authored callable");
     let key = input
-        .prepare_node_key(declaring, &function.node)
+        .prepare_node_key(declaring, &function.node, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the original invocation funds the actual declaration key");
     let declaration = OccurrenceKey::new(
         key,
@@ -64,7 +64,7 @@ fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
     with_input(&world, u64::MAX, &cancel, |owner, ledger| {
         let (function, occurrence) = callable(&owner);
         with_input(&world, u64::MAX, &cancel, |other, other_ledger| {
-            let foreign = other.value_world_for(other.package()).unwrap();
+            let foreign = other.value_world_for(other.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
             assert!(!foreign.belongs_to(owner.package()));
             let original_paid = ledger_state(&ledger);
             let other_paid = ledger_state(&other_ledger);
@@ -104,13 +104,13 @@ impl Boundary {
         let declaring = input.package();
         match self {
             Self::World => {
-                let world = input.value_world_for(declaring)?;
+                let world = input.value_world_for(declaring, &route::bounds(), &route::builder(route::STORAGE_BYTES))?;
                 assert!(world.belongs_to(declaring));
                 assert!(Arc::ptr_eq(&world, input.refinement_world_owner()));
             }
             Self::Signature => {
                 let parameters = input
-                    .value_parameters_for(declaring, function, declaration)?
+                    .value_parameters_for(declaring, function, declaration, &route::bounds(), &route::builder(route::STORAGE_BYTES))?
                     .expect("the real selected callable has a complete signature");
                 assert_eq!(parameters.len(), 1);
                 assert_eq!(parameters[0].name, "x");
@@ -120,7 +120,7 @@ impl Boundary {
                 ));
             }
             Self::Key => {
-                let key = input.prepare_node_key(declaring, &function.node)?;
+                let key = input.prepare_node_key(declaring, &function.node, &route::bounds(), &route::builder(route::STORAGE_BYTES))?;
                 assert_eq!(&key, declaration.node());
             }
         }

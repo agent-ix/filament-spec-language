@@ -59,7 +59,7 @@ fn declarations_over(
 ) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -85,6 +85,8 @@ fn declarations_over(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the fixture package");
     PackageDeclarations::assemble(
@@ -93,6 +95,8 @@ fn declarations_over(
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds")
 }
@@ -151,6 +155,8 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
                 ),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the linked ledgers form a closed object environment");
         ObjectEnvironment::new(closure)
@@ -212,7 +218,7 @@ fn linked_ledger_clause(
         "hyper Linked using inf over behaviours (v: M::ConfigVersion) forall trace a of M forall trace b of M {{ always holds((let r = v.parent in present(r) and deref(value(r)).versionNumber = 1) @ {trace}) }}\n"
     );
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -238,6 +244,8 @@ fn linked_ledger_clause(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model selection admits");
     let declarations = PackageDeclarations::assemble(
@@ -246,6 +254,8 @@ fn linked_ledger_clause(
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds");
     let checked = check_hyper_clauses(&declarations);
@@ -297,6 +307,8 @@ fn record(package: &CheckedPackage, name: &str, fields: Vec<(&str, Value)>) -> V
                 .into_iter()
                 .map(|(field, value)| (field, FieldValue::Present(value)))
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap_or_else(|refusal| panic!("{name} constructs: {refusal:?}"))
 }
@@ -330,7 +342,7 @@ fn run(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Outco
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function).expect("an identifier"),
+            &QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,
@@ -367,7 +379,7 @@ fn integer(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> i
 /// Whether two values are one value: the same declarations and every field
 /// equal, by the kernel's canonical key order, not by their printed form.
 fn same_value(left: &Value, right: &Value) -> bool {
-    filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
+    filament_exact::compare_keys(left, right, &route::bounds(), &route::builder(route::STORAGE_BYTES)) == Some(std::cmp::Ordering::Equal)
 }
 
 fn declaration_of(value: &Value) -> NodeKey {
@@ -384,7 +396,7 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
     };
     let types = package.checked().scope().types();
     let declaration = types
-        .composite(composite.declaration().clone())
+        .composite(&composite.declaration().clone())
         .expect("the record is declared");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -596,7 +608,8 @@ fn lines(package: &CheckedPackage, members: Vec<Value>) -> Value {
         filament_exact::form(
             &collection(kind, (0, 8)),
             members.clone(),
-            &mut route::root(&route::bounds()),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     };
     let formed = |kind| match form(kind) {
@@ -760,7 +773,7 @@ fn equality_reaches_a_child_inside_another_value_by_the_same_rule() {
     let types = package.checked().scope().types();
     let priced = |money: Value| {
         types
-            .tuple(declaration_named(&package, "Priced"), vec![money, int(5)])
+            .tuple(declaration_named(&package, "Priced"), vec![money, int(5)], &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("a tuple of a Money and an Integer")
     };
     assert!(!boolean(
@@ -941,6 +954,8 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                     ("amount_minor", FieldValue::Present(int(100))),
                     ("currency", FieldValue::Present(int(978))),
                 ],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
         let taxed = types
@@ -951,6 +966,8 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                     ("currency", FieldValue::Present(int(978))),
                     ("tax_minor", FieldValue::Present(int(20))),
                 ],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
         let money_copy = money.clone();
@@ -960,7 +977,7 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                 panic!("a record");
             };
             let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
-                .composite(lines.declaration().clone())
+                .composite(&lines.declaration().clone())
                 .unwrap()
                 .shape()
             else {
@@ -1076,7 +1093,7 @@ fn admit_invocation(
     result: Option<serde_json::Value>,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let model = json!({
         "identity": fixture::PACKAGE,
     });
@@ -1155,13 +1172,15 @@ fn admit_invocation(
             input: ClauseSelectionInput::Invocation { invocation },
         },
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
 }
 
 fn holds(package: &CheckedPackage, clause: &str, observations: &AdmittedObservations) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified(clause).unwrap(),
+            &QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
             observations,
             &mut route::root(&route::bounds()),
         )

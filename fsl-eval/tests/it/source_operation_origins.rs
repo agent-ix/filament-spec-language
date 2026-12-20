@@ -56,7 +56,7 @@ fn checked() -> ring_queue::Checked {
     // refinement helper: keep the real intake parser edge that checks them.
     let bytes = serde_json::to_vec(&document).expect("native model bytes");
     let packages =
-        package_input([bytes.as_slice()]).expect("native Clock operation package intake");
+        package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("native Clock operation package intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -86,6 +86,8 @@ fn checked() -> ring_queue::Checked {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("actual native selected model")
     .with_parsed_operation_clauses(|text| {
@@ -103,6 +105,8 @@ fn checked() -> ring_queue::Checked {
         built,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("actual native operation unit assembles")
     .with_unwritten_timed_members()
@@ -128,7 +132,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         .expect("actual operation");
     let (context, frame) = package
         .checker_record()
-        .operation_frame(&selection)
+        .operation_frame(&selection, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("actual declared empty frame");
     let facts = FrameFacts {
         context,
@@ -174,6 +178,8 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         },
         &identity("call"),
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("original model invocation and snapshots admit");
     let observations = admitted.operation_contract_observations();

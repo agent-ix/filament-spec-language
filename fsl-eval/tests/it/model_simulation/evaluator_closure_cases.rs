@@ -23,9 +23,9 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
     );
     for value in [0, 1] {
         let snapshot = world.start(&format!("value-{value}"), &[Obj("c1", value, 0, None)]);
-        let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
+        let system = system(&world, vec![snapshot], &["c1"]);
         let initial = system
-            .try_initial()
+            .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs");
         let [initial] = initial.as_slice() else {
             panic!("one admitted initial state");
@@ -38,6 +38,8 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
                     authority: "test".to_owned(),
                     identity: format!("current-{value}"),
                 },
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .expect("the actual checked model admits the current observation");
         let reference = world.reference("c1");
@@ -112,7 +114,7 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let clause = world
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified("OneNow").unwrap(),
+                &QualifiedName::unqualified("OneNow", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                 &observations,
                 &mut clause_meter,
             )
@@ -192,7 +194,8 @@ fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
     let expected = filament_exact::evaluate_integer_arithmetic(
         filament_exact::IntegerArithmetic::Add(&two, &three),
         None,
-        &mut kernel_meter,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let ValueOutcome::Completed(expected) = expected else {
         panic!("the direct kernel add completes");

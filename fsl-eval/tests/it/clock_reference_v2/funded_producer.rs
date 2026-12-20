@@ -42,10 +42,10 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
     .expect("original checked model");
     let seed = snapshot(&expected_place("c1", "x"), &expected_place("c2", "x"), true);
     let (state, _) = model
-        .admit_initial(&seed, &identity(), ObservationLimits::default())
+        .admit_initial(&seed, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("actual v2 initial state");
     let observation = model
-        .observation(&state, identity())
+        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("original actual observation");
     let owner = owner(&observation.environment, "c1");
     let Value::ClockReference(reference) = capture(&package, &checked.packages, &seed, 0, "c1")

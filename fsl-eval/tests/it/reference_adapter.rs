@@ -357,7 +357,7 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
     let mut called = route::root(&called_bounds);
     let by_call = package
         .call(
-            &QualifiedName::unqualified("keep").unwrap(),
+            &QualifiedName::unqualified("keep", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
             vec![int(5)],
             &objects,
             &mut called,
@@ -681,9 +681,9 @@ fn call_supplied_polls_the_callers_handle_and_the_contexts_at_the_first_call() {
 
     let package = package(vec![two_arguments()]);
     let objects = ObjectEnvironment::default();
-    let name = QualifiedName::unqualified("g").unwrap();
+    let name = QualifiedName::unqualified("g", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let run_over = |handle: Cancel, context_handle: Option<Cancel>| {
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), handle).unwrap();
+        let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES)).unwrap();
         let bounds = bounds_over(context_handle);
         let mut ctx = route::root(&bounds);
         package.call_supplied(&name, vec![int(3), int(4)], &objects, &mut ctx, &mut run)

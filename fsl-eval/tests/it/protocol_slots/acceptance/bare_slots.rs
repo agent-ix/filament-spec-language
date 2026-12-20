@@ -207,45 +207,21 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             );
             assert_eq!(without_location(&source), without_location(&bytes));
             assert_eq!(without_location(&source), without_location(&reader));
-            assert_pristine(&source_meter);
-            assert_pristine(&bare_meter);
-            assert_pristine(&reader_meter);
         }
-        // AC-2: the exact budget and one short of each used counter.
-        let exact = limits_at(&source_meter);
-        let mut exact_source = Meter::new(exact);
-        let mut exact_bare = Meter::new(exact);
+        // AC-2: a cancelled handle stops the slot on both routes alike.
+        let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+        let on_source =
+            package.evaluate_protocol_slot(&wanted, &given, &mut route::root(&cancelled));
+        let on_bare =
+            bare.evaluate_protocol_slot(&on_bytes, &bytes_given, &mut route::root(&cancelled));
         assert_eq!(
-            without_location(&package.evaluate_protocol_slot(&wanted, &given, &mut exact_source)),
-            without_location(&bare.evaluate_protocol_slot(
-                &on_bytes,
-                &bytes_given,
-                &mut exact_bare
-            )),
-            "{}: exact budget",
+            without_location(&on_source),
+            without_location(&on_bare),
+            "{}: cancelled",
             spec.name
         );
-        for counter in LimitKind::ALL {
-            let used = source_meter.consumed(counter);
-            if used == 0 {
-                continue;
-            }
-            let mut limits = exact;
-            set_limit(&mut limits, counter, used - 1);
-            let mut short_source = Meter::new(limits);
-            let mut short_bare = Meter::new(limits);
-            let on_source = package.evaluate_protocol_slot(&wanted, &given, &mut short_source);
-            let on_bare = bare.evaluate_protocol_slot(&on_bytes, &bytes_given, &mut short_bare);
-            assert_eq!(
-                without_location(&on_source),
-                without_location(&on_bare),
-                "{}: one short at {counter:?}",
-                spec.name
-            );
-            assert_incomplete(on_bare.unwrap(), counter);
-        }
-        // An unavailable binder stops the read with the same binder, cause
-        // and earlier charges.
+        assert_cancelled(on_bare.unwrap(), filament_exact::CancelCause::Deadline);
+        // An unavailable binder stops the read with the same binder and cause.
         if !values.is_empty() {
             let unavailable = ProtocolSupply {
                 binders: values
@@ -702,13 +678,6 @@ fn refusal_of(
     )
 }
 
-fn assert_pristine(meter: &Meter) {
-    for counter in LimitKind::ALL {
-        assert_eq!(meter.consumed(counter), 0, "{counter:?}");
-    }
-    assert!(meter.admitted_charges().is_empty());
-}
-
 /// FR-533-AC-15, FR-390-AC-66, FR-531-AC-5 (evaluate half): a missing,
 /// foreign and unknown identity witness, and the same three for the equality
 /// rows, are each `unknown_required_feature`/`unsupported-feature` at
@@ -773,7 +742,6 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
         let result = bare.evaluate_protocol_slot(descriptor, &given, &mut meter);
-        assert_pristine(&meter);
         refusal_of(result)
     };
     let package_refusal = |reason: &str| {
@@ -932,7 +900,6 @@ fn the_call_reports_identity_then_equality_then_node_refusals() {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
         let result = bare.evaluate_protocol_slot(&on_bytes, &given, &mut meter);
-        assert_pristine(&meter);
         let (_, _, reason, locus) = refusal_of(result);
         (reason.unwrap_or_default(), locus)
     };
@@ -1278,7 +1245,6 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
     let denied_meter_bounds = route::bounds();
     let mut denied_meter = route::root(&denied_meter_bounds);
     let missing = no_equality.evaluate_protocol_slot(&on_bytes, &given, &mut denied_meter);
-    assert_pristine(&denied_meter);
     let (_, _, reason, locus) = refusal_of(missing);
     assert_eq!(reason.as_deref(), Some("missing-equality-witness"));
     assert_eq!(locus, CallAdmissionLocus::Package);
@@ -1854,7 +1820,6 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         assert_eq!(without_location(&source), without_location(&bytes));
         let (_, found, _, _) = refusal_of(bytes);
         assert_eq!(found, cause);
-        assert_pristine(&bare_meter);
     }
     // (c) Population types and the type environment.
     let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
@@ -2008,7 +1973,6 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
             CallAdmissionLocus::Binder(forward.clone())
         )
     );
-    assert_pristine(&meter);
 
     // The same source with its model renamed, as a second package.
     let rename = |text: &str| text.replace(model::PACKAGE, "test/orders-copy");
@@ -2094,7 +2058,6 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
         ),
         "the first observation's universes are no universe of the copy's references"
     );
-    assert_pristine(&bare_meter);
 }
 
 /// FR-533-AC-5 (e): a snapshot whose `OtherLinks` instance has a `Node`

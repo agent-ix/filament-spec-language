@@ -32,10 +32,10 @@ fn read_literal_body(
     cancel: &Cancel,
 ) -> Result<(), fsl_package_read::CallableReadFailure> {
     let (function, declaration) = callable(input);
-    let world = input.value_world_for(input.package()).unwrap();
+    let world = input.value_world_for(input.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     assert_eq!(
         input
-            .value_parameters_for(input.package(), &function, &declaration)
+            .value_parameters_for(input.package(), &function, &declaration, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap()
             .unwrap()
             .len(),

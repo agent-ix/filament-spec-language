@@ -94,7 +94,7 @@ fn successful_large_source_unit_keeps_the_exact_original_cumulative_work_boundar
             let mut original = V2ReadLimits::fixture().native_join_budget();
             prior_work(&mut original);
             let model = bare
-                .source_model_inputs_with_native_budget(Some(&mut original), &cancel, None)
+                .source_model_inputs_with_native_budget(Some(&mut original), None)
                 .expect("the actual admitted source unit constructs");
             assert_constructed(&model);
             let required = original.consumed().work;
@@ -121,7 +121,7 @@ fn successful_large_source_unit_keeps_the_exact_original_cumulative_work_boundar
                 .expect("the original caller funds its retained canonical graph")
             };
             let model = bare
-                .source_model_inputs_with_native_budget(Some(&mut retained), &cancel, Some(&keys))
+                .source_model_inputs_with_native_budget(Some(&mut retained), Some(&keys))
                 .expect("source construction borrows the retained graph");
             assert_constructed(&model);
             assert_eq!(
@@ -180,7 +180,7 @@ fn successful_large_source_unit_observes_cancellation_during_construction() {
             let mut original = V2ReadLimits::fixture().native_join_budget();
             prior_work(&mut original);
             let model = bare
-                .source_model_inputs_with_native_budget(Some(&mut original), &counting, None)
+                .source_model_inputs_with_native_budget(Some(&mut original), &counting)
                 .expect("the real complete construction supplies its observing checkpoints");
             assert_constructed(&model);
             let checkpoints = polls.load(Ordering::SeqCst);
@@ -204,7 +204,7 @@ fn successful_large_source_unit_observes_cancellation_during_construction() {
             let mut original = V2ReadLimits::fixture().native_join_budget();
             prior_work(&mut original);
             let result =
-                bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel, None);
+                bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel);
             let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
                 cause, ..
             }) = original_stop(result.expect_err("observing cancellation stops construction"))

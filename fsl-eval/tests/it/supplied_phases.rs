@@ -139,7 +139,7 @@ fn call(
 ) {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let mut run = SuppliedRun::new(limits, cancel).expect("the run");
+    let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
     let result = package.call_supplied(
         &name(function),
         arguments,
@@ -523,7 +523,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     let call = |limits: SuppliedLimits, coefficient: i64| {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let mut run = SuppliedRun::new(limits, Cancel::new()).expect("the run");
+        let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
         let result = package.call_supplied(
             &name("money"),
             vec![Value::Decimal(Decimal::new(Integer::from(coefficient), 2))],
@@ -591,7 +591,7 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let call = |limits: SuppliedLimits| {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let mut run = SuppliedRun::new(limits, Cancel::new()).expect("the run");
+        let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
         package.call_supplied(
             &name("digits"),
             vec![argument.clone()],
@@ -739,7 +739,7 @@ fn seq_with_permit(
 ) -> (Result<filament_eval::Evaluation, CallFailure>, Meter) {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
         .expect("the run")
         .with_reservation_permit(permit);
     let result = package.call_supplied(

@@ -27,6 +27,8 @@ fn source_node_fixture() -> CheckedPackage {
         &unit.selections().models,
         &fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap();
     let mut declarations = PackageDeclarations::assemble(

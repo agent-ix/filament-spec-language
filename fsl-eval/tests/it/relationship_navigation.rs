@@ -13,6 +13,7 @@
 //! value. One test per TC-1034 row; each asserts the typed outcome, the
 //! charged points in order, and the work and result units.
 
+use crate::support::route;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
@@ -158,6 +159,8 @@ fn orders_package(shape: Shape) -> CheckedPackage {
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -175,6 +178,8 @@ fn orders_package(shape: Shape) -> CheckedPackage {
         built,
         selected,
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model assembles");
     CheckedPackage::link(
@@ -246,6 +251,8 @@ impl Orders {
             key(population),
             covered.iter().map(|name| self.id(name)),
             complete,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a nonempty population row")
     }
@@ -339,12 +346,16 @@ impl Orders {
             extents,
             &mut Rows(rows.into_iter()),
             limit,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the extents admit");
         let closure = ObjectClosure::new(
             types,
             held.iter().cloned().map(|object| (object, vec![])),
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a closure of fieldless objects");
         ObjectEnvironment::new(closure).with_extents(extents)
@@ -880,7 +891,7 @@ fn navigating_twice_gives_equal_results_and_leaves_the_observation_unchanged() {
             held.targets(&composition(), &s1)
                 .cloned()
                 .collect::<Vec<_>>(),
-            held.manifest(types).expect("a manifest").rows().count(),
+            held.manifest(types, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a manifest").rows().count(),
         )
     };
     assert_eq!(extents(&objects), extents(&before));

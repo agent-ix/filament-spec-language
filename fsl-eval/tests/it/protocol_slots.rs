@@ -61,20 +61,6 @@ fn unit() -> String {
     }\n")
 }
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 fn package() -> CheckedPackage {
     package_from_source(&unit())
 }
@@ -998,10 +984,6 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         ProtocolSlotEvaluation::Unavailable { binder, cause, .. }
             if binder == opened && cause == unavailable_cause
     ));
-    assert!(
-        !unavailable_meter.admitted_charges().is_empty(),
-        "the arithmetic prefix was charged before the unavailable read"
-    );
     let activation_meter_bounds = route::bounds();
     let mut activation_meter = route::root(&activation_meter_bounds);
     let missing = package.evaluate_protocol_slot(
@@ -1135,7 +1117,6 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
                 )),
                 ..
             },
-            _
         )
     ));
 }
@@ -1225,7 +1206,6 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                 )),
                 ..
             },
-            _
         )
     ));
 
@@ -1255,7 +1235,6 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                 )),
                 ..
             },
-            _
         )
     ));
 
@@ -1299,7 +1278,6 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                 )),
                 ..
             },
-            _
         )
     ));
 
@@ -1336,18 +1314,16 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                 )),
                 ..
             },
-            _
         )
     ));
 }
 
 #[trace("TC-1073", "FR-390-AC-9", "FR-390-AC-10", "FR-049-AC-6")]
-// Exercises the `work_units` counter only: exact, one-short and zero budgets,
-// fresh-meter retry and shared-meter accumulation. Per-counter accounting
-// coverage and the deep-stack cases are not asserted here.
+// A cancelled handle stops the call; a fresh context retries it and one shared
+// context completes two calls. The deep-stack cases are not asserted here.
 #[trace("FR-049-AC-8", "NFR-009-AC-4")]
 #[test]
-fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
+fn protocol_slot_calls_share_a_context_and_stop_when_cancelled() {
     let package = package();
     let keys = package
         .checked()
@@ -1387,102 +1363,61 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
                 )),
                 ..
             },
-            _
         )
     ));
-    let used = measured.consumed(filament_exact::LimitKind::WorkUnits);
-    assert!(used > 0, "the arithmetic expression consumed work");
-
-    let mut exact_limits = UNLIMITED;
-    exact_limits.work_units = used;
-    let mut exact = Meter::new(exact_limits);
-    let exact_result = package
-        .evaluate_protocol_slot(&slot, &supply, &mut exact)
-        .expect("exact measured usage completes");
-    assert!(matches!(
-        exact_result,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    let stopped = package
+        .evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled))
+        .expect("a cancelled evaluator returns its typed outcome");
+    assert!(
+        matches!(
+            stopped,
+            ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+                    filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Deadline
+                    }
                 )),
                 ..
-            },
-            _
-        )
-    ));
-    assert_eq!(exact.consumed(filament_exact::LimitKind::WorkUnits), used);
-
-    let mut short_limits = UNLIMITED;
-    short_limits.work_units = used - 1;
-    let mut short = Meter::new(short_limits);
-    let stopped = package
-        .evaluate_protocol_slot(&slot, &supply, &mut short)
-        .expect("an exhausted evaluator returns its typed outcome");
-    assert!(matches!(
-        stopped,
-        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(ref record)),
-            ..
-        }, _) if record.limit_kind == filament_exact::LimitKind::WorkUnits
-    ));
-    assert_eq!(
-        short.consumed(filament_exact::LimitKind::WorkUnits),
-        used - 1,
-        "the denied next charge does not advance the meter"
+            })
+        ),
+        "{stopped:?}"
     );
-
-    let mut zero_limits = UNLIMITED;
-    zero_limits.work_units = 0;
-    let mut zero = Meter::new(zero_limits);
-    let stopped = package
-        .evaluate_protocol_slot(&slot, &supply, &mut zero)
-        .expect("zero budget is a typed incomplete outcome");
-    assert!(matches!(
-        stopped,
-        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(ref record)),
-            ..
-        }, _) if record.limit_kind == filament_exact::LimitKind::WorkUnits
-    ));
-    assert_eq!(zero.consumed(filament_exact::LimitKind::WorkUnits), 0);
 
     let retry_bounds = route::bounds();
     let mut retry = route::root(&retry_bounds);
     let retried = package
         .evaluate_protocol_slot(&slot, &supply, &mut retry)
-        .expect("a fresh sufficient meter completes the same immutable call");
+        .expect("a fresh live context completes the same immutable call");
     assert!(matches!(
         retried,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                Value::Boolean(true)
+            )),
+            ..
+        })
     ));
-    assert_eq!(
-        retry.consumed(filament_exact::LimitKind::WorkUnits),
-        used,
-        "fresh-meter retry reproduces the measured usage"
-    );
 
     let shared_bounds = route::bounds();
     let mut shared = route::root(&shared_bounds);
-    package
-        .evaluate_protocol_slot(&slot, &supply, &mut shared)
-        .expect("first shared-metre call completes");
-    package
-        .evaluate_protocol_slot(&slot, &supply, &mut shared)
-        .expect("second shared-metre call completes");
-    assert_eq!(
-        shared.consumed(filament_exact::LimitKind::WorkUnits),
-        used * 2,
-        "the caller's one meter accumulates both calls"
-    );
+    for call in ["first", "second"] {
+        let result = package
+            .evaluate_protocol_slot(&slot, &supply, &mut shared)
+            .unwrap_or_else(|failure| panic!("{call} shared-context call: {failure:?}"));
+        assert!(
+            matches!(
+                result,
+                ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+                    outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                        Value::Boolean(true)
+                    )),
+                    ..
+                })
+            ),
+            "{call} shared-context call completes"
+        );
+    }
 }
 
 /// The `check` control's `condition` slot of `package`'s protocol `P`, with
@@ -1553,7 +1488,6 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
         CallAdmissionFailure::Refused(record)
             if record.locus == CallAdmissionLocus::Node(foreign_slot.node.clone())
     ));
-    assert_eq!(meter, Meter::new(UNLIMITED), "refused before any charge");
 
     // The `condition` slot reads no binder; the supply is for `activation.guard`.
     let wrong_supply = ProtocolSupply {
@@ -1574,7 +1508,6 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
             if record.record.catalog == CatalogCode::new("invalid_runtime_input", "unknown-member")
                 && record.locus == CallAdmissionLocus::Binder(opened)
     ));
-    assert_eq!(meter, Meter::new(UNLIMITED), "refused before any charge");
     // `ProtocolSlot` is a public selector: this test constructs the valid
     // selection from its public fields, then confirms package admission is
     // the boundary that validates it.
@@ -1731,49 +1664,4 @@ fn an_undefined_capture_is_precondition_false_and_a_true_precondition_completes(
     else {
         panic!("a true precondition completes the capture");
     };
-}
-
-/// A dispatched call's receiver and every charge of its body belong to the
-/// binder the receiver is, in both the precondition and the body frame
-/// (FR-520-AC-11).
-#[trace("TC-1072", "FR-520-AC-11", "TC-1315")]
-#[test]
-fn a_dispatched_call_charges_its_body_to_the_binder_of_its_receiver() {
-    let evaluated = evaluate_gate(true);
-    let ProtocolSlotEvaluation::Evaluated(_, charges) = &evaluated else {
-        panic!("the view binder was supplied: {evaluated:?}");
-    };
-    let package = gated_package(true);
-    let keys = package
-        .checked()
-        .protocol_node_keys("Refunds")
-        .expect("the protocol's emitted identity map");
-    let view = keys
-        .binders()
-        .iter()
-        .find(|binder| binder.name() == "view")
-        .expect("the protocol binds view")
-        .node()
-        .clone();
-    let counters = [
-        filament_exact::LimitKind::IntegerBits,
-        filament_exact::LimitKind::DecimalDigits,
-        filament_exact::LimitKind::ScaleExpansion,
-        filament_exact::LimitKind::TextInputBytes,
-        filament_exact::LimitKind::TextScalars,
-        filament_exact::LimitKind::NormalizedScalars,
-        filament_exact::LimitKind::UnitEdges,
-        filament_exact::LimitKind::ValueOccurrences,
-        filament_exact::LimitKind::WorkUnits,
-        filament_exact::LimitKind::ResultUnits,
-    ];
-    let of = |amounts: &fsl_eval::value::ChargeAmounts| counters.map(|kind| amounts.amount(kind));
-    assert_eq!(
-        of(charges.unattributed()),
-        [0; 10],
-        "every charge of the dispatch is made over the receiver"
-    );
-    let entry = of(charges.binder(&view).expect("the receiver binder was read"));
-    assert_eq!(entry, of(&charges.total()));
-    assert!(entry.iter().any(|amount| *amount > 0), "{entry:?}");
 }

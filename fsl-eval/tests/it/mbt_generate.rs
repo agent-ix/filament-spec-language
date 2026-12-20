@@ -20,14 +20,14 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let generated_partitions;
     {
-        let system = system(&world, vec![initial], &["c1", "c2"], UNLIMITED);
+        let system = system(&world, vec![initial], &["c1", "c2"]);
         let sampler = sampler();
 
         let generated =
-            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5)
+            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5, &mut route::root(&route::bounds()))
                 .expect("the finite model produces a trace");
         let repeated =
-            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5)
+            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5, &mut route::root(&route::bounds()))
                 .expect("the same request produces a trace");
 
         assert_model_trace_matches(&system, &generated, &repeated);
@@ -83,7 +83,7 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             &system,
             &generated.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            |actual, recorded| system.findings_equal(actual, recorded),
+            |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         )
         .is_ok());
     }
@@ -113,7 +113,6 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             &world,
             vec![initial],
             universe(&["c1", "c2"]),
-            UNLIMITED,
             1_000_000,
         ))
         .err();

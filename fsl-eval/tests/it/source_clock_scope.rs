@@ -155,10 +155,10 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     )
     .expect("model");
     let (state, _) = model
-        .admit_initial(&snapshots, &identity(), ObservationLimits::default())
+        .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap_or_else(|failure| panic!("the source-owned raw clock data admits: {failure:?}"));
     let observation = model
-        .observation(&state, identity())
+        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the admitted state observes");
     let owner = observation
         .environment
@@ -173,7 +173,7 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     let value = completed(
         package
             .call(
-                &QualifiedName::unqualified("stored").expect("function"),
+                &QualifiedName::unqualified("stored", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function"),
                 vec![Value::Reference(owner)],
                 &observation.environment,
                 &mut route::root(&route::bounds()),
@@ -205,6 +205,8 @@ fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_valu
             &snapshot(&place_of_c(&package, "o1")),
             &identity(),
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the correct identity admits");
     for (what, forged) in [
@@ -222,6 +224,8 @@ fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_valu
                 &snapshot(&forged),
                 &identity(),
                 ObservationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .expect_err(what);
         let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = failure else {

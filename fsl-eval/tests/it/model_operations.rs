@@ -34,7 +34,7 @@ pre NoteSame using v on R::Order::note { secondApprover = secondApprover }\n";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("fixture package is read");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -62,6 +62,8 @@ fn package() -> CheckedPackage {
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("TC-2054 package is admitted");
     let declarations = PackageDeclarations::assemble(
@@ -70,6 +72,8 @@ fn package() -> CheckedPackage {
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("declarations assemble");
     let checked = declarations
@@ -102,7 +106,7 @@ fn admit_invocation(
     parameters: JsonValue,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("fixture package is read");
     let model = json!({"identity": fixture::PACKAGE});
     let snapshot = |name: &str, observation: &str| {
@@ -183,13 +187,15 @@ fn admit_invocation(
             input: ClauseSelectionInput::Invocation { invocation },
         },
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
 }
 
 fn holds_note_by(package: &CheckedPackage, observations: &AdmittedObservations) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified("NoteBy").expect("clause name"),
+            &QualifiedName::unqualified("NoteBy", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("clause name"),
             observations,
             &mut route::root(&route::bounds()),
         )

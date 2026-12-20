@@ -63,7 +63,7 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
     let observations = unit
         .current("Below", &snapshot, "a")
         .expect("the snapshot admits");
-    let clause = QualifiedName::unqualified("Below").expect("a declared name");
+    let clause = QualifiedName::unqualified("Below", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a declared name");
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
     let evaluation = unit

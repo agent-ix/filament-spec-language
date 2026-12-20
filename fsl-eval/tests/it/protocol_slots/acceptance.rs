@@ -93,6 +93,8 @@ fn fixture_named(
         &unit.selections().models,
         &fsl_model_intake::package_input([bytes], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap();
     let view = models[0].view.clone();

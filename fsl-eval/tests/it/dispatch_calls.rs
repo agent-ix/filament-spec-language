@@ -186,6 +186,8 @@ fn objects(receiver_type: EffectiveId, identity: &str) -> ObjectEnvironment {
             &types,
             [(receiver_reference(receiver_type, identity), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )
@@ -940,7 +942,7 @@ fn checked_package_call_refuses_a_non_callable_by_name_function_found_by_lookup(
     let mut meter = route::root(&meter_bounds);
     let refusal = package
         .call(
-            &QualifiedName::unqualified("internal_guard").unwrap(),
+            &QualifiedName::unqualified("internal_guard", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
             Vec::new(),
             &objects,
             &mut meter,
@@ -1270,7 +1272,7 @@ fn ab_bridge_declarations(
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -1912,7 +1914,7 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -2040,7 +2042,7 @@ fn bridge_bundle() -> DomainPackage {
 }
 
 fn bridge_view(domain_package: &DomainPackage) -> EffectiveView {
-    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED, &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -2179,7 +2181,7 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -2207,6 +2209,8 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
                 (receiver_reference(b_type, "b1"), vec![]),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -2270,7 +2274,7 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
     );
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &DispatchRoot {
             key: DeclarationKey::fixture("ix://test/orders/A/size"),
             closure: GeneralizationClosure::Closed,
@@ -2282,7 +2286,7 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
-    let conforms = declarations.types.conforms(b_type.clone(), a_type.clone());
+    let conforms = declarations.types.conforms(&b_type.clone(), &a_type.clone());
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2368,7 +2372,7 @@ fn bridge_links_an_object_type_specializing_a_process() {
     );
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &DispatchRoot {
             key: operation,
             closure: GeneralizationClosure::Closed,
@@ -2466,7 +2470,7 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
     );
     let mut declarations_a = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &DispatchRoot {
             key: DeclarationKey::fixture("ix://test/orders/A/size"),
             closure: GeneralizationClosure::Closed,
@@ -2519,6 +2523,8 @@ invariant I using v on A at current { true }
         fsl_forms::build_unit(&parsed).expect("the invariant forms build"),
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the original assembler creates the invariant")
     .state_clauses
@@ -2563,6 +2569,8 @@ invariant I using v on A at current { true }
                 (receiver_reference(c_type.clone(), "c1"), vec![]),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -2610,7 +2618,7 @@ invariant I using v on A at current { true }
             admit_fixture_observation(clause_name, receiver_reference(receiver_type, identity));
         package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause_name).unwrap(),
+                &QualifiedName::unqualified(clause_name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                 &observations,
                 &mut route::root(bounds),
             )
@@ -2730,7 +2738,7 @@ fn bridge_exposes_dispatch_through_an_inherited_static_type_that_never_redefines
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -2827,7 +2835,7 @@ fn not_a_query_refusal(domain_package: &DomainPackage) -> DispatchBridgeRefusal 
     };
     checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -3031,7 +3039,7 @@ fn checked_dispatch_operation_checks_root_key_first_not_record_order() {
     };
     let refusal = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -3165,6 +3173,8 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     let package = CheckedPackage::link(
@@ -3237,11 +3247,13 @@ fn run_money_call(
                     )
                 })
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
     let receiver = receiver_reference(runtime_type, "r1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&bridge.types, [(receiver.clone(), vec![])], &[]).unwrap(),
+        ObjectClosure::new(&bridge.types, [(receiver.clone(), vec![])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     );
     Ok(bridge
         .package

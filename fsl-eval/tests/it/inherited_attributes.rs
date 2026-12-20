@@ -198,6 +198,8 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
                 ),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -207,6 +209,8 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
             &types,
             [(root.clone(), root_attributes)],
             std::slice::from_ref(&removed),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the incomplete current population may retain this dangling reference"),
     );
@@ -261,6 +265,8 @@ fn deref_reads_an_inherited_field_through_the_subtype() {
             &types,
             [(b1.clone(), vec![("x", int(7)), ("y", int(8))])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -294,6 +300,8 @@ fn deref_through_a_redefined_field_reads_the_redefiner() {
                 (b1.clone(), vec![("x", int(2))]),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -320,7 +328,7 @@ fn deref_reads_the_most_derived_redefinition() {
     ]);
     let c1 = reference("M::C", "c1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&types, [(c1.clone(), vec![("x", int(9))])], &[]).unwrap(),
+        ObjectClosure::new(&types, [(c1.clone(), vec![("x", int(9))])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     );
     assert_eq!(
         read(&package, &objects, "M::C", "x", &c1),
@@ -341,7 +349,7 @@ fn deref_through_a_renamed_redefinition_reads_the_new_name() {
     ]);
     let b1 = reference("M::B", "b1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&types, [(b1.clone(), vec![("y", int(4))])], &[]).unwrap(),
+        ObjectClosure::new(&types, [(b1.clone(), vec![("y", int(4))])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     );
     assert_eq!(
         read(&package, &objects, "M::B", "y", &b1),

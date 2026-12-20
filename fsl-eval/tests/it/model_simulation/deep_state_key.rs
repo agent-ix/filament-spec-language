@@ -149,6 +149,7 @@ fn state_key_bytes(through_public_api: bool) -> Vec<u8> {
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default()
                         .with_input_bytes(1 << 30),
+                    &route::root(&route::bounds()),
                 )
                 .expect("the key encodes")
                 .0
@@ -184,13 +185,13 @@ fn with_deep_state<R>(
         authority: "test".to_owned(),
         identity: "deep".to_owned(),
     };
-    let mut request = request(&world, vec![reference], universe(&["c1"]), UNLIMITED, 1_000);
+    let mut request = request(&world, vec![reference], universe(&["c1"]), 1_000);
     request.limits.observation = ObservationLimits::default()
         .with_document_bytes(1 << 30)
         .with_values_per_document(10_000_000);
-    let system = ModelSystem::new(request).expect("the system admits the deep snapshot");
+    let system = ModelSystem::new(request, &mut route::root(&route::bounds())).expect("the system admits the deep snapshot");
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1);
     run(&system, &initial[0], &world)
@@ -205,7 +206,6 @@ fn encode_state(
         state,
         filament_semantic_value::identity_limits::IdentityLimits::default().with_input_bytes(bound),
         &mut RawKeyBudget::unlimited(),
-        &Cancel::new(),
     )
 }
 

@@ -7,6 +7,7 @@
 //! alongside random parameters and workloads. Population names remain in
 //! their admitted source-object identity rows.
 
+use crate::support::route;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
@@ -70,11 +71,12 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
         selected,
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the package assembles");
     let _pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     declarations
         .check(
@@ -92,7 +94,7 @@ fn checked(body: &str) -> CheckedPackage {
 }
 
 fn packages() -> ModelPackageInput {
-    fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("an empty package input")
+    fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an empty package input")
 }
 
 /// Runs `check` over `package`'s bytes read back with no source package given.
@@ -124,7 +126,7 @@ fn through_doctored_rows<T>(
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
     let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
-    let text = String::from_utf8(rows.to_bytes(admitted).expect("the rows write"))
+    let text = String::from_utf8(rows.to_bytes(admitted, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the rows write"))
         .expect("the rows are text");
     let mut reread_budget = V2ReadLimits::fixture().native_join_budget();
     let rows =
@@ -519,7 +521,7 @@ fn the_package_route_rebuilds_the_multiplicity_of_a_collection_parameter() {
     assert_ne!(expected[0][0].1, expected[0][1].1);
     through_the_route("source-object-probabilistic", &package, |bare| {
         let model = bare
-            .source_model()
+            .source_model(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the rows describe the source model");
         assert_eq!(parameters(&model.packages), expected);
     });
@@ -573,7 +575,7 @@ fn the_package_route_rebuilds_every_collection_kind_of_a_parameter() {
         assert_eq!(expected[0][0].1.upper.is_none(), unbounded, "{spelling}");
         through_the_route("source-object-probabilistic", &package, |bare| {
             let model = bare
-                .source_model()
+                .source_model(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the rows describe the source model");
             assert_eq!(parameters(&model.packages), expected, "{spelling}");
         });
@@ -662,7 +664,7 @@ fn a_rebuilt_parameter_type_equals_s3s_with_its_bounds() {
         assert_eq!(expected.len(), 1, "{spelling}");
         through_the_route("source-object-probabilistic", &package, |bare| {
             let model = bare
-                .source_model()
+                .source_model(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the rows describe the source model");
             assert!(model.unread.is_empty(), "{spelling}: {:?}", model.unread);
             assert_eq!(parameter_records(&model.packages), expected, "{spelling}");
@@ -684,7 +686,7 @@ fn a_parameter_type_the_route_does_not_rebuild_is_never_widened() {
         let package = with_parameter_type(spelling, None);
         through_the_route("source-object-probabilistic", &package, |bare| {
             let model = bare
-                .source_model()
+                .source_model(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the rows describe the source model");
             assert_eq!(model.unread.len(), 1, "{spelling}");
             assert_eq!(parameter_records(&model.packages), Vec::new(), "{spelling}");
@@ -716,7 +718,7 @@ fn the_rebuilt_source_package_declares_each_direct_field_in_source_order() {
     };
     let package = checked(FIELDS);
     let model = through_the_route("source-object-probabilistic", &package, |bare| {
-        bare.source_model()
+        bare.source_model(&route::bounds(), &route::builder(route::STORAGE_BYTES))
     })
     .unwrap_or_else(|fault| panic!("the rows rebuild: {fault}"));
     let [source] = model.packages.as_slice() else {

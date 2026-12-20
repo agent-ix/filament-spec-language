@@ -210,6 +210,8 @@ fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -227,6 +229,8 @@ fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
         built,
         selected,
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model assembles");
     CheckedPackage::link(
@@ -311,6 +315,8 @@ impl Orders {
             key(population),
             covered.iter().map(|name| self.id(name)),
             complete,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a nonempty population row")
     }
@@ -394,9 +400,11 @@ impl Orders {
             extents,
             &mut Rows(rows.into_iter()),
             limit,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the extents admit");
-        let closure = ObjectClosure::new(types, held, &[]).expect("a closure of the held objects");
+        let closure = ObjectClosure::new(types, held, &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a closure of the held objects");
         ObjectEnvironment::new(closure).with_extents(extents)
     }
 
@@ -470,7 +478,7 @@ impl Orders {
         let report = self
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                 &observations,
                 &mut ctx,
             )
@@ -523,7 +531,7 @@ impl Orders {
         let report = self
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                 &observations,
                 &mut ctx,
             )
@@ -1052,7 +1060,7 @@ fn row_18_each_clause_reads_its_own_observations_extent() {
         let report = orders
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                 &observations,
                 &mut meter,
             )

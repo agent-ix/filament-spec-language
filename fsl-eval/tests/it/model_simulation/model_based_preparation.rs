@@ -64,7 +64,6 @@ fn request<'a>(
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -133,7 +132,6 @@ fn with_input<T>(
         &world.packages,
         ModelNormalizationLimits::default(),
         cancel,
-        &mut original,
     )
     .expect("the original invocation constructs its model input");
     let original = Arc::new(Mutex::new(original));
@@ -155,12 +153,12 @@ struct CountAdmission(Cell<u64>);
 impl RootAdmission for CountAdmission {
     fn parameter(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.parameter(ty, value)
+        NativeAdmission.parameter(ty, value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
     }
 
     fn value(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.value(ty, value)
+        NativeAdmission.value(ty, value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
     }
 }
 
@@ -170,7 +168,7 @@ fn assert_unprepared(input: &PackageModelInput<'_>, request: &ModelBasedTestRequ
         ModelBasedTestInput::Package(input),
         request,
         &admission,
-        &Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .map_err(expect_model_request_refusal)
     .expect_err("a failed or stale preparation cannot authorize a test case");
@@ -194,7 +192,7 @@ fn stopped_consumer(
         ModelBasedTestInput::Package(input),
         request,
         &admission,
-        &Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect_err("an original stopped lookup cannot complete an authority-miss decision");
     assert_eq!(admission.0.get(), 0, "the stopped lookup admits no root");
@@ -237,7 +235,7 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     let cold = with_input(&world, u64::MAX, &Cancel::new(), |input, _| {
         let limit = classification_limit(
             input
-                .prepare_model_based_target(&low)
+                .prepare_model_based_target(&low, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect_err("zero positions cannot classify the actual subject root"),
         );
         assert_unprepared(&input, &low);
@@ -245,11 +243,11 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
     });
     with_input(&world, u64::MAX, &Cancel::new(), |input, _| {
         input
-            .prepare_model_based_target(&high)
+            .prepare_model_based_target(&high, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the high bound prepares the actual claim");
         let warm = classification_limit(
             input
-                .prepare_model_based_target(&low)
+                .prepare_model_based_target(&low, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect_err("the high success cannot replace low-bound classification"),
         );
         assert_eq!(
@@ -260,7 +258,7 @@ fn a_generous_temporal_preparation_cannot_authorize_an_insufficient_position_bou
         assert_eq!(warm.actual(), 1);
         assert_unprepared(&input, &low);
         input
-            .prepare_model_based_target(&high)
+            .prepare_model_based_target(&high, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("a failed different tuple does not corrupt a valid high-bound target");
     });
 }
@@ -273,11 +271,11 @@ fn a_cache_hit_spends_the_original_ledger_and_retains_its_first_unpaid_charge() 
     let request = request(&world, &initial, 10_000);
     let first_success_work = with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
         input
-            .prepare_model_based_target(&request)
+            .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the initial target prepares");
         let before = ledger.lock().unwrap().consumed();
         input
-            .prepare_model_based_target(&request)
+            .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the exact cache hit is funded");
         let after = ledger.lock().unwrap().consumed();
         assert!(
@@ -293,13 +291,13 @@ fn a_cache_hit_spends_the_original_ledger_and_retains_its_first_unpaid_charge() 
         &Cancel::new(),
         |input, ledger| {
             input
-                .prepare_model_based_target(&request)
+                .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the exact measured original allowance completes the first preparation");
             let paid_before = ledger.lock().unwrap().consumed();
             assert_eq!(paid_before.work, first_success_work);
             let stop = native_stop(
                 input
-                    .prepare_model_based_target(&request)
+                    .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                     .expect_err("the next cache-hit charge is unpaid on the original allowance"),
             );
             let CheckedTraversalBudgetError::Exhausted {
@@ -341,13 +339,13 @@ fn a_prepared_cache_hit_observes_the_original_cancellation_handle() {
     let cancel = Cancel::new();
     with_input(&world, u64::MAX, &cancel, |input, ledger| {
         input
-            .prepare_model_based_target(&request)
+            .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the target prepares before cancellation");
         let paid_before = ledger.lock().unwrap().consumed();
         cancel.cancel(CancelCause::Deadline);
         let stop = native_stop(
             input
-                .prepare_model_based_target(&request)
+                .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect_err("an exact cache hit must still observe the retained cancellation"),
         );
         let CheckedTraversalBudgetError::Cancelled { cause, paid, locus } = stop else {
@@ -374,13 +372,13 @@ fn a_direct_sole_entry_hit_uses_its_original_ledger_and_cancel_before_admission(
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let request = request(&world, &initial, 10_000);
     let prepared_work = with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
-        input.prepare_model_based_target(&request).unwrap();
+        input.prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
         let before = ledger.lock().unwrap().consumed();
         let record = run_model_based_test(
             ModelBasedTestInput::Package(&input),
             &request,
             &NativeAdmission,
-            &Cancel::new(),
+            &mut route::root(&route::bounds()),
         )
         .expect("a genuine direct hit runs from the prepared original owner");
         assert_eq!(record.result, ModelBasedTestEvidence::Tested);
@@ -392,7 +390,7 @@ fn a_direct_sole_entry_hit_uses_its_original_ledger_and_cancel_before_admission(
         let original_cancel = Cancel::new();
         let work = if cancelled { u64::MAX } else { prepared_work };
         with_input(&world, work, &original_cancel, |input, ledger| {
-            input.prepare_model_based_target(&request).unwrap();
+            input.prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
             let paid_before = ledger.lock().unwrap().consumed();
             if cancelled {
                 original_cancel.cancel(CancelCause::Deadline);
@@ -446,14 +444,14 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
     let request = request(&world, &initial, 10_000);
     with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
         input
-            .prepare_model_based_target(&request)
+            .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the target prepares on its original owner");
         let input = input.with_reference_budget(Arc::clone(&ledger), IdentityLimits::default());
         let record = run_model_based_test(
             ModelBasedTestInput::Package(&input),
             &request,
             &NativeAdmission,
-            &Cancel::new(),
+            &mut route::root(&route::bounds()),
         )
         .expect("reattaching the exact original handle and policy preserves authorization");
         assert_eq!(record.result, ModelBasedTestEvidence::Tested);
@@ -463,7 +461,7 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
     for change_identity_policy in [false, true] {
         with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
             input
-                .prepare_model_based_target(&request)
+                .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the original binding prepares");
             let original_paid = ledger.lock().unwrap().consumed();
             let replacement = if change_identity_policy {
@@ -479,7 +477,7 @@ fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind
             };
             let input = input.with_reference_budget(Arc::clone(&replacement), policy);
             let failure = input
-                .prepare_model_based_target(&request)
+                .prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect_err("a different ledger or identity policy cannot inherit preparation");
             let ModelBasedTestError::RequestRefused(refusal) = failure else {
                 panic!("rebinding is the specified package-binding refusal: {failure:?}");

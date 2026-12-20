@@ -197,6 +197,8 @@ pub(crate) fn declarations_over(
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("main's dispatch bridge links the declared query");
     let offset = declarations.functions.len();

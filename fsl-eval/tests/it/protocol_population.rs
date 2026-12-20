@@ -449,12 +449,10 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         )
         .expect("the selected model declares node-1");
     let observation = model
-        .observe(
-            model
+        .observe(model
                 .initial_states(&route::root(&route::bounds()))
                 .expect("the fixture native initial domain constructs")[0]
-                .state(),
-        )
+                .state(), &route::root(&route::bounds()))
         .expect("initial state is observable");
     let protocol = package
         .checked()

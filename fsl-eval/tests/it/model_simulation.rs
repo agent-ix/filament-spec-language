@@ -2,6 +2,7 @@
 //! FR-120 (TC-471, TC-472, TC-473): `ModelSystem`, the transition system of a
 //! checked package's state family, over the `test/counters` fixture.
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -73,7 +74,7 @@ fn assert_model_trace_matches(
     expected: &fsl_eval::simulation::model::ModelTrace,
 ) {
     assert!(system
-        .traces_equal(actual, expected)
+        .traces_equal(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the original model request funds trace findings comparison"));
     assert_eq!(actual.effects, expected.effects);
     assert_eq!(actual.attempted, expected.attempted);
@@ -91,7 +92,7 @@ fn assert_exploration_matches(
         assert_eq!(actual.state, expected.state);
         assert_eq!(actual.depth, expected.depth);
         assert!(system
-            .findings_equal(&actual.findings, &expected.findings)
+            .findings_equal(&actual.findings, &expected.findings, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the original model request funds findings comparison"));
     }
 }
@@ -278,7 +279,7 @@ fn build_world_document_checked(
     enum_mode: bool,
     mode: CheckMode,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{header}\
          model M = \"{PACKAGE}\";\nfunction Noop using v(): Boolean pure {{ true }}\n{clauses}\n",
@@ -297,6 +298,8 @@ fn build_world_document_checked(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -314,6 +317,8 @@ fn build_world_document_checked(
         built,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles");
     let graph = declarations.check(
@@ -429,6 +434,8 @@ impl World {
             &self.packages,
             ModelNormalizationLimits::default(),
             &counter(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("universe derives")
         .expect("Counter is declared");
@@ -497,10 +504,10 @@ fn int_field(state: &ModelState, object: &str, name: &str) -> String {
 /// The `(value, successor)` pairs of expanding the only initial state.
 fn successors_of(system: &ModelSystem<'_>, index: usize) -> Vec<(String, ModelStateView)> {
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let expansion = system
-        .successors(&initial[index])
+        .successors(&initial[index], &mut route::root(&route::bounds()))
         .expect("the state expands");
     expansion
         .successors
@@ -643,7 +650,7 @@ fn increment_contracts_select_successors() {
     ];
     let system = self::system(&world, docs.to_vec(), &["c1", "c2"]);
     let by_value: BTreeMap<String, usize> = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .iter()
         .enumerate()
@@ -702,7 +709,7 @@ fn arguments_come_from_the_parameter_domain_and_preconditions_conjoin() {
             (
                 int_field(
                     system
-                        .try_initial()
+                        .try_initial(&mut route::root(&route::bounds()))
                         .expect("the fixture native initial domain constructs")[index]
                         .state(),
                     "c1",
@@ -791,10 +798,10 @@ fn the_state_key_is_the_simulation_state_envelope() {
     );
     let model = world.model();
     let (state, _) = model
-        .admit_initial(&world.snapshots, &s0, ObservationLimits::default())
+        .admit_initial(&world.snapshots, &s0, ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("s0 admits");
     let observation = model
-        .observation(&state, s0.clone())
+        .observation(&state, s0.clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the observation builds");
     let reference = world.reference("c1");
     assert!(
@@ -803,7 +810,7 @@ fn the_state_key_is_the_simulation_state_envelope() {
     );
 
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let bytes = |index: usize| -> String {
         let key = system.key(&initial[index]);
@@ -866,22 +873,22 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
         .collect();
     let system = system(&world, initial, &["c1", "c2"]);
     let layout = system
-        .packed_layout()
+        .packed_layout(&route::root(&route::bounds()))
         .expect("bounded fields and finite object universes have a layout");
     let states = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let packed: Vec<_> = states
         .iter()
         .map(|state| {
             system
-                .pack_state(state)
+                .pack_state(state, &route::root(&route::bounds()))
                 .expect("the state is in the layout")
         })
         .collect();
     let canonical: Vec<_> = states
         .iter()
-        .map(|state| system.state_key(state, Default::default()).expect("key").0)
+        .map(|state| system.state_key(state, Default::default(), &route::root(&route::bounds())).expect("key").0)
         .collect();
 
     for ((state, packed_state), key) in states.iter().zip(&packed).zip(&canonical) {
@@ -924,13 +931,13 @@ fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
     let initial = world.start("unbounded", &[Obj("c1", 1, 0, None)]);
     let system = self::system(&world, vec![initial], &["c1"]);
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert!(system.packed_layout().is_none());
+    assert!(system.packed_layout(&route::root(&route::bounds())).is_none());
 
     let retained = system
-        .packed_state(&state)
+        .packed_state(&state, &route::root(&route::bounds()))
         .expect("canonical bytes cover model states without a finite layout");
     let restored = system
         .restore_packed_state(&retained)
@@ -938,11 +945,11 @@ fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
         .expect("the retained canonical bytes restore");
     assert_eq!(
         system
-            .state_key(&restored, Default::default())
+            .state_key(&restored, Default::default(), &route::root(&route::bounds()))
             .expect("restored key")
             .0,
         system
-            .state_key(&state, Default::default())
+            .state_key(&state, Default::default(), &route::root(&route::bounds()))
             .expect("source key")
             .0,
     );
@@ -976,15 +983,15 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
         world.start("inside-layout", &objects),
     ];
     let system = self::system(&world, initial, &["c1", "c2"]);
-    assert!(system.packed_layout().is_some());
+    assert!(system.packed_layout(&route::root(&route::bounds())).is_some());
 
     let states = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(states.len(), 3);
     let keys: Vec<_> = states
         .iter()
-        .map(|state| system.state_key(state, Default::default()).expect("key").0)
+        .map(|state| system.state_key(state, Default::default(), &route::root(&route::bounds())).expect("key").0)
         .collect();
     let outside: Vec<_> = states
         .iter()
@@ -1012,12 +1019,12 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
 
     for state in &states {
         assert_eq!(
-            system.pack_state(state).is_none(),
+            system.pack_state(state, &route::root(&route::bounds())).is_none(),
             !state.state().extents.is_empty(),
             "only states with extents need the canonical-byte fallback"
         );
         let retained = system
-            .packed_state(state)
+            .packed_state(state, &route::root(&route::bounds()))
             .expect("fallback retains every encodable model state");
         let restored = system
             .restore_packed_state(&retained)
@@ -1025,10 +1032,10 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
             .expect("canonical bytes restore the state with extents");
         assert_eq!(
             system
-                .state_key(&restored, Default::default())
+                .state_key(&restored, Default::default(), &route::root(&route::bounds()))
                 .expect("key")
                 .0,
-            system.state_key(state, Default::default()).expect("key").0,
+            system.state_key(state, Default::default(), &route::root(&route::bounds())).expect("key").0,
         );
     }
 
@@ -1125,7 +1132,7 @@ fn the_initial_state_is_anchored_to_its_initialization() {
     let findings = system
         .successors(
             &system
-                .try_initial()
+                .try_initial(&mut route::root(&route::bounds()))
                 .expect("the fixture native initial domain constructs")[0],
         )
         .expect("expands")
@@ -1205,7 +1212,7 @@ fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
         vec![s0],
         universe(&["c1", "c2"]),
         2,
-    ))
+    ), &mut route::root(&route::bounds()))
     .expect("admits");
     let exploration = explore(&bounded);
     assert!(
@@ -1380,10 +1387,10 @@ fn an_unbounded_population_requires_a_bound() {
         vec![s0.clone()],
         Vec::new(),
         1000,
-    ))
+    ), &mut route::root(&route::bounds()))
     .expect("a system with no universe admits");
     let Err(NotSimulated::RequiresBound(bound)) =
-        explore_model(&unbounded, 10_000, ExplorationLimits::default(), || false)
+        explore_model(&unbounded, 10_000, ExplorationLimits::default(), || false, &mut route::root(&route::bounds()))
     else {
         panic!("a population with no universe is unbounded")
     };
@@ -1398,7 +1405,7 @@ fn an_unbounded_population_requires_a_bound() {
     );
     let sampler = sampler();
     assert!(matches!(
-        sample_model(&unbounded, 10_000, &sampler, 424_242, 0, 4),
+        sample_model(&unbounded, 10_000, &sampler, 424_242, 0, 4, &mut route::root(&route::bounds())),
         Err(ModelSampleError::NotSimulated(NotSimulated::RequiresBound(
             _
         )))
@@ -1409,7 +1416,7 @@ fn an_unbounded_population_requires_a_bound() {
 /// `key` names: its structural population node.
 fn root_key(key: &DeclarationKey) -> filament_semantic_value::bound::DomainKey {
     filament_semantic_value::bound::DomainKey::Node {
-        node: fsl_semantics::model::key::population_node_key(key)
+        node: fsl_semantics::model::key::population_node_key(key, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("a population key is well formed"),
         path: Vec::new(),
     }
@@ -1443,7 +1450,7 @@ fn a_universe_population_the_snapshot_omits_is_incomplete() {
         vec![omitted],
         universe(&["c1"]),
         10,
-    ))
+    ), &mut route::root(&route::bounds()))
     .err();
     let Some(AdmissionFailure::Incomplete(record)) = failure else {
         panic!("expected Incomplete, got {failure:?}")
@@ -1517,7 +1524,7 @@ fn a_huge_candidate_product_stops_at_the_candidate_bound() {
     all[0].keys.extend(keys);
     let system = ModelSystem::new(request(&world, vec![s0], all, 10), &mut route::root(&route::bounds())).expect("admits");
     let exploration =
-        explore_model(&system, 10_000, ExplorationLimits::default(), || false).expect("bounded");
+        explore_model(&system, 10_000, ExplorationLimits::default(), || false, &mut route::root(&route::bounds())).expect("bounded");
     assert!(
         matches!(&exploration.outcome, Outcome::Stopped { cause, .. } if *cause == exhausted()),
         "{:?}",
@@ -1547,15 +1554,16 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let sampler = sampler();
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let (_, initial_key) = system
         .state_key(
             &initial[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("the state key encodes");
-    let sampled = sample_model(&system, 10_000, &sampler, 424_242, 0, 4).expect("samples");
+    let sampled = sample_model(&system, 10_000, &sampler, 424_242, 0, 4, &mut route::root(&route::bounds())).expect("samples");
     assert_eq!(sampled.trace.initial, initial_key);
     assert_eq!(sampled.trace.steps.len(), 2);
     assert_eq!(
@@ -1586,7 +1594,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
         &system,
         &sampled.trace,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        |actual, recorded| system.findings_equal(actual, recorded),
+        |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
     )
     .is_ok());
 
@@ -1597,14 +1605,14 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
             &system,
             &missing,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            |actual, recorded| system.findings_equal(actual, recorded),
+            |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         ),
         Err(ReplayWithError::Replay(ReplayError::FindingMismatch {
             step: 2
         }))
     ));
 
-    let again = sample_model(&system, 10_000, &sampler, 424_242, 0, 4).expect("samples again");
+    let again = sample_model(&system, 10_000, &sampler, 424_242, 0, 4, &mut route::root(&route::bounds())).expect("samples again");
     assert_model_trace_matches(&system, &sampled, &again);
     assert_exploration_matches(&system, &explore(&system), &explore(&system));
 
@@ -1634,7 +1642,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
         &funded,
         &stopped.trace,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        |actual, recorded| funded.findings_equal(actual, recorded),
+        |actual, recorded| funded.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
     );
     assert!(matches!(
         replayed,
@@ -1659,9 +1667,9 @@ fn effect_of(
     pick: impl Fn(&ModelStateView) -> bool,
 ) -> StepEffect {
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
-    let expansion = system.successors(&initial[index]).expect("expands");
+    let expansion = system.successors(&initial[index], &mut route::root(&route::bounds())).expect("expands");
     let receiver_text = receiver.object().as_str();
     expansion
         .successors
@@ -1698,7 +1706,7 @@ fn a_query_result_is_step_effect_data() {
     for index in 0..2 {
         let value = int_field(
             system
-                .try_initial()
+                .try_initial(&mut route::root(&route::bounds()))
                 .expect("the fixture native initial domain constructs")[index]
                 .state(),
             "c1",
@@ -1715,7 +1723,7 @@ fn a_query_result_is_step_effect_data() {
         );
     }
     assert!(system
-        .domains()
+        .domains(&route::root(&route::bounds()))
         .iter()
         .any(|(_, value_type)| matches!(value_type, filament_exact::ValueType::Boolean)));
 }
@@ -1735,7 +1743,7 @@ fn increment_spawn_and_remove_effects_are_typed_data() {
     let c2 = world.reference("c2");
     let index_of = |count: usize| {
         system
-            .try_initial()
+            .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs")
             .iter()
             .position(|state| state.state().populations[&counters()].len() == count)
@@ -1781,7 +1789,7 @@ fn expansion_leaves_its_inputs_unchanged() {
         filament_canonical::to_vec(
             &system.key(
                 &system
-                    .try_initial()
+                    .try_initial(&mut route::root(&route::bounds()))
                     .expect("the fixture native initial domain constructs")[0],
             ),
             filament_canonical::Limits::new(1 << 20),
@@ -1795,7 +1803,7 @@ fn expansion_leaves_its_inputs_unchanged() {
     assert_eq!(
         int_field(
             system
-                .try_initial()
+                .try_initial(&mut route::root(&route::bounds()))
                 .expect("the fixture native initial domain constructs")[0]
                 .state(),
             "c1",
@@ -1814,16 +1822,17 @@ fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
     let start = world.start("start", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
     let system = self::system(&world, vec![start], &["c1", "c2"]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let parent = &initial[0];
     let parent_key = system
         .state_key(
             parent,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("parent encodes");
-    let expansion = system.successors(parent).expect("both receivers expand");
+    let expansion = system.successors(parent, &mut route::root(&route::bounds())).expect("both receivers expand");
     // The declaration frame grants Counter.value across this population,
     // so each receiver leaves the other object's value free to range.
     assert!(expansion.findings.is_empty(), "{:?}", expansion.findings);
@@ -1862,7 +1871,8 @@ fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
             system
                 .state_key(
                     child,
-                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &route::root(&route::bounds()),
                 )
                 .expect("child encodes"),
             parent_key
@@ -1874,7 +1884,8 @@ fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
         system
             .state_key(
                 parent,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &route::root(&route::bounds()),
             )
             .expect("parent memo remains valid"),
         parent_key
@@ -1989,7 +2000,7 @@ impl OrdersWorld {
                 },
                 emit: fsl_package::EmitLimits::fixture(),
             },
-        })
+        }, &mut route::root(&route::bounds()))
         .expect("the dispatch model admits")
     }
 }
@@ -2027,13 +2038,14 @@ fn an_undecided_contract_is_an_undecided_successor() {
         let world = OrdersWorld::over(&format!("{undecided}{workload}"), wobble);
         let system = world.system();
         let state = system
-            .try_initial()
+            .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs")
             .remove(0);
         let (bytes, _) = system
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &route::root(&route::bounds()),
             )
             .expect("a key");
         // The fixture's contract has no value (ADR-018 UE-6): the successor
@@ -2086,7 +2098,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
         assert_eq!(
             strip(
                 system
-                    .actions(&state)
+                    .actions(&state, &mut route::root(&route::bounds()))
                     .expect("expands")
                     .expect_err("undecided")
             ),
@@ -2100,7 +2112,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
             .workload("Steady")
             .expect("declared");
         let Ok(Err(Unsteppable::UndecidedSuccessor(undecided))) =
-            system.weighted_steps(&state, workload)
+            system.weighted_steps(&state, workload, &mut route::root(&route::bounds()))
         else {
             panic!("UndecidedSuccessor (wobble = {wobble})");
         };
@@ -2131,7 +2143,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
     );
     let system = world.system();
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let workload = world
@@ -2140,7 +2152,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
         .probabilistic_model()
         .workload("Steady")
         .expect("declared");
-    let Ok(Err(Unsteppable::NotMarkov(not_markov))) = system.weighted_steps(&state, workload)
+    let Ok(Err(Unsteppable::NotMarkov(not_markov))) = system.weighted_steps(&state, workload, &mut route::root(&route::bounds()))
     else {
         panic!("NotMarkov without the undecided precondition");
     };
@@ -2157,10 +2169,10 @@ fn an_undecided_precondition_is_a_contract_finding() {
         let world = OrdersWorld::new(body);
         let system = world.system();
         let state = system
-            .try_initial()
+            .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs")
             .remove(0);
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut route::root(&route::bounds())).expect("expands");
         let key_bytes = filament_canonical::to_vec(
             &system.key(&state),
             filament_canonical::Limits::new(1 << 20),
@@ -2241,10 +2253,10 @@ fn precondition_clauses_stop_at_the_first_non_true_clause_in_name_order() {
         let world = OrdersWorld::new(&format!("{first}\n{second}"));
         let system = world.system();
         let state = system
-            .try_initial()
+            .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs")
             .remove(0);
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut route::root(&route::bounds())).expect("expands");
         assert!(expansion.successors.is_empty(), "nothing is enabled");
         expansion
             .findings
@@ -2332,7 +2344,7 @@ fn an_ungranted_unbounded_field_is_neither_probed_nor_a_root() {
     let system = self::system(&world, vec![s0], &["c1"]);
     assert_eq!(successors_of(&system, 0).len(), 3);
     assert!(system
-        .domains()
+        .domains(&route::root(&route::bounds()))
         .iter()
         .all(|(_, value_type)| !matches!(value_type, filament_exact::ValueType::Integer)));
     assert_eq!(stats(&explore(&system)).0, 3);
@@ -2408,12 +2420,13 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     );
     let enum_system = self::system(&enums, vec![first, second], &["c1", "c2"]);
     let states = enum_system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let first = enum_system
         .state_key(
             &states[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("enum key");
     assert_eq!(bounded(&enum_system, &states[0]), first.0);
@@ -2479,7 +2492,8 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         enum_system
             .state_key(
                 &states[0],
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &route::root(&route::bounds()),
             )
             .unwrap()
             .0,
@@ -2491,6 +2505,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         .state_key(
             &states[1],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("permuted enum key");
     assert_eq!(
@@ -2539,18 +2554,20 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     );
     let extent_system = self::system(&extents, vec![linked, unlinked], &["c1", "c2"]);
     let states = extent_system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let linked = extent_system
         .state_key(
             &states[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("extent key");
     let unlinked = extent_system
         .state_key(
             &states[1],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("unlinked key");
     assert_eq!(bounded(&extent_system, &states[0]), linked.0);
@@ -2586,13 +2603,14 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let initial = world.start("large-identity", &[Obj(&large, 0, 0, None)]);
     let system = self::system(&world, vec![initial], &[&large]);
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let legacy = system
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("legacy identity fits its independent default cap")
         .0;
@@ -2614,7 +2632,8 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &route::root(&route::bounds()),
             )
             .unwrap()
             .0,
@@ -2627,7 +2646,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let initial = world.start("small-origin", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![initial], &["c1", &large]);
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let key_at = |bytes: u64| {
@@ -2648,7 +2667,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         }
     }
     let ordinary = system
-        .actions(&state)
+        .actions(&state, &mut route::root(&route::bounds()))
         .expect("ordinary expansion")
         .expect("decided");
     assert!(
@@ -2688,7 +2707,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         .expect("decided");
     assert_eq!(qualified.len(), ordinary.len());
     assert_eq!(
-        system.actions(&state).unwrap().unwrap().len(),
+        system.actions(&state, &mut route::root(&route::bounds())).unwrap().unwrap().len(),
         ordinary.len(),
         "denial must not install persistent key policy"
     );
@@ -2714,14 +2733,14 @@ fn states_that_differ_only_in_extents_have_different_keys() {
     );
     let system = self::system(&world, vec![linked], &["c1", "c2"]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let origin = &initial[0];
     assert_eq!(origin.state().extents.len(), 1);
     assert_eq!(origin.state().extents[0].instances.len(), 1);
 
     // Step 1: delete c1 (extent loses its pair). Step 2: spawn c1 again.
-    let after_remove = system.successors(origin).expect("expands");
+    let after_remove = system.successors(origin, &mut route::root(&route::bounds())).expect("expands");
     let deleted = after_remove
         .successors
         .iter()
@@ -2729,7 +2748,7 @@ fn states_that_differ_only_in_extents_have_different_keys() {
         .map(|(_, state)| state.clone())
         .expect("a state with one object");
     let recreated = system
-        .successors(&deleted)
+        .successors(&deleted, &mut route::root(&route::bounds()))
         .expect("expands")
         .successors
         .into_iter()
@@ -2758,12 +2777,14 @@ fn states_that_differ_only_in_extents_have_different_keys() {
         .state_key(
             origin,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("encodes");
     let (_, recreated_key) = system
         .state_key(
             &recreated,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("encodes");
     assert!(origin_key != recreated_key, "two states, two keys");
@@ -2795,19 +2816,21 @@ fn a_repeated_extent_pair_is_a_different_state() {
     );
     let system = self::system(&world, vec![once, twice], &["c1", "c2"]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 2, "both snapshots are admitted");
     let (_, first) = system
         .state_key(
             &initial[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("encodes");
     let (_, second) = system
         .state_key(
             &initial[1],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("encodes");
     assert!(first != second, "one pair and a repeated pair are two keys");
@@ -2937,7 +2960,7 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
     assert_eq!(from_one_stats.0, 2, "the two IEEE states are reachable");
     assert_eq!(from_one_stats.1, 2, "one candidate leaves each state");
 
-    let sampled = sample_model(&from_one, 10_000, &sampler(), 424_242, 0, 2)
+    let sampled = sample_model(&from_one, 10_000, &sampler(), 424_242, 0, 2, &mut route::root(&route::bounds()))
         .expect("the two-step float simulation completes");
     assert_eq!(sampled.trace.steps.len(), 2);
     assert!(sampled.trace.findings.is_empty(), "the run has no flag");
@@ -2978,7 +3001,7 @@ fn float_model_state_keys_distinguish_signed_zero() {
     let minus_zero = float_start(&mut world, "minus-zero", "8000000000000000");
     let system = system(&world, vec![plus_zero, minus_zero], &["c1"]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 2, "both signed-zero snapshots are admitted");
     let plus = initial
@@ -2993,12 +3016,14 @@ fn float_model_state_keys_distinguish_signed_zero() {
         .state_key(
             plus,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("plus-zero key encodes");
     let (_, minus_key) = system
         .state_key(
             minus,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("minus-zero key encodes");
     assert_ne!(
@@ -3006,14 +3031,14 @@ fn float_model_state_keys_distinguish_signed_zero() {
         "states differing only by signed zero have distinct keys"
     );
     assert!(
-        system.packed_layout().is_none(),
+        system.packed_layout(&route::root(&route::bounds())).is_none(),
         "float fields use the byte fallback"
     );
     let plus_payload = system
-        .packed_state(plus)
+        .packed_state(plus, &route::root(&route::bounds()))
         .expect("the exact canonical key is a retained fallback");
     let minus_payload = system
-        .packed_state(minus)
+        .packed_state(minus, &route::root(&route::bounds()))
         .expect("the exact canonical key is a retained fallback");
     assert_ne!(plus_payload, minus_payload);
     for (source, payload) in [(plus, plus_payload), (minus, minus_payload)] {
@@ -3023,11 +3048,11 @@ fn float_model_state_keys_distinguish_signed_zero() {
             .expect("canonical fallback restores");
         assert_eq!(
             system
-                .state_key(&restored, Default::default())
+                .state_key(&restored, Default::default(), &route::root(&route::bounds()))
                 .expect("restored key")
                 .0,
             system
-                .state_key(source, Default::default())
+                .state_key(source, Default::default(), &route::root(&route::bounds()))
                 .expect("source key")
                 .0,
         );
@@ -3065,7 +3090,7 @@ fn float_snapshot_admission_preserves_ieee_values_and_collections() {
     );
     let system = system(&world, vec![snapshot], &["c1"]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1);
     let state = initial[0].state();
@@ -3144,11 +3169,11 @@ fn checked_float_field_graph_evaluates_exact_and_rounded_sums() {
     );
     let system = system(&world, vec![snapshot], &["c1"]);
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let findings = system
-        .successors(&state)
+        .successors(&state, &mut route::root(&route::bounds()))
         .expect("evaluates checked clauses")
         .findings;
     assert!(findings.iter().any(|finding| matches!(
@@ -3188,11 +3213,11 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
     );
     let nan_system = system(&nan_world, vec![nan], &["c1"]);
     let nan_state = nan_system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let nan_findings = nan_system
-        .successors(&nan_state)
+        .successors(&nan_state, &mut route::root(&route::bounds()))
         .expect("evaluates checked NaN comparison")
         .findings;
     assert!(
@@ -3261,12 +3286,12 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
     );
     let zero_system = system(&zero_world, vec![plus_zero, minus_zero], &["c1"]);
     let initial = zero_system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 2);
     for state in &initial {
         let findings = zero_system
-            .successors(state)
+            .successors(state, &mut route::root(&route::bounds()))
             .expect("evaluates checked signed-zero comparison")
             .findings;
         for clause in ["Equal", "LessEqual", "LevelsSelf"] {
@@ -3315,12 +3340,14 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
         .state_key(
             &initial[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("plus-zero state key encodes");
     let (_, minus_key) = zero_system
         .state_key(
             &initial[1],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &route::root(&route::bounds()),
         )
         .expect("minus-zero state key encodes");
     assert_ne!(
@@ -3452,7 +3479,7 @@ fn float_snapshot_decoder_refuses_malformed_bits_and_wrong_slots() {
     for (name, field, value, cause, member) in cases {
         let snapshot = float_snapshot(&mut world, name, json!({field: value}));
         let failure = model
-            .admit_initial(&world.snapshots, &snapshot, ObservationLimits::default())
+            .admit_initial(&world.snapshots, &snapshot, ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect_err("the malformed Float snapshot refuses");
         let AdmissionFailure::Refused(record) = failure else {
             panic!("case {name} refuses with a diagnostic record");
@@ -3511,7 +3538,7 @@ fn float_snapshot_decoder_refuses_malformed_bits_and_wrong_slots() {
         ]}}),
     );
     let failure = model
-        .admit_initial(&world.snapshots, &duplicate, ObservationLimits::default())
+        .admit_initial(&world.snapshots, &duplicate, ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect_err("duplicate Float set members refuse");
     let AdmissionFailure::Refused(record) = failure else {
         panic!("duplicate Float set members refuse");
@@ -3540,6 +3567,8 @@ fn float_snapshot_decoder_refuses_malformed_bits_and_wrong_slots() {
             &world.snapshots,
             &duplicate_nan,
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect_err("duplicate Float NaN members refuse");
     let AdmissionFailure::Refused(record) = failure else {
@@ -3574,7 +3603,7 @@ fn a_large_unique_float_set_is_admitted() {
     );
     let system = system(&world, vec![snapshot], &["c1"]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "the large unique set is admitted");
     let Some(Value::Collection(levels)) = initial[0].state().populations[&counters()]["c1"]
@@ -3597,10 +3626,10 @@ fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
     let world = OrdersWorld::new("pre Low using v on M::A::ready { self.ready() }");
     let system = world.system();
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let findings = system.successors(&state).expect("expands").findings;
+    let findings = system.successors(&state, &mut route::root(&route::bounds())).expect("expands").findings;
     let [ModelFinding::ContractUndetermined {
         transition,
         candidate,

@@ -68,7 +68,7 @@ impl World {
         let [facts] = self.package.checker_record().refinement_facts() else {
             panic!("one refinement");
         };
-        fsl_semantics::source::admit_universes(self.refinement(), facts, universes)
+        fsl_semantics::source::admit_universes(self.refinement(), facts, universes, &route::bounds(), &route::builder(route::STORAGE_BYTES))
     }
 
     fn refinement(&self) -> &CheckedRefinement {
@@ -84,6 +84,8 @@ impl World {
             &self.packages,
             ModelNormalizationLimits::default(),
             &key(RING, object_type),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the universe derives")
         .expect("the type is declared");
@@ -154,6 +156,8 @@ impl World {
                 authority: "test".to_owned(),
                 identity: "state".to_owned(),
             },
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the state observes")
         .environment
@@ -462,13 +466,13 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     for (size, upper) in [(0_u64, 0_i64), (1, 2), (2, 4), (3, 6)] {
         let expected = IntegerInterval::new(0_i64.into(), upper.into()).expect("an interval");
         assert_eq!(
-            fsl_semantics::source::admitted_population_type(used, size),
+            fsl_semantics::source::admitted_population_type(used, size, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
             Some(ValueType::Int(expected))
         );
     }
     let bound = IntegerInterval::new(0_i64.into(), 4_i64.into()).expect("an interval");
     assert_eq!(
-        fsl_semantics::source::admitted_population_type(used, 2),
+        fsl_semantics::source::admitted_population_type(used, 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         Some(ValueType::Int(bound.clone()))
     );
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
@@ -490,7 +494,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         &ValueType::Int(IntegerInterval::new(2_i64.into(), 4_i64.into()).expect("the target"))
     );
     assert_eq!(
-        fsl_semantics::source::admitted_population_type(narrow_use, 2),
+        fsl_semantics::source::admitted_population_type(narrow_use, 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         Some(ValueType::Int(bound))
     );
     let refusals = narrow

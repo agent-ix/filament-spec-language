@@ -87,7 +87,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
         let actual_log = fsl_semantics::model::object_environment::ReadLog::default();
         let request = ExecuteRequest {
             selection: ExecuteSelection::Function {
-                name: QualifiedName::unqualified("F").expect("function name"),
+                name: QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
                 arguments: vec![Value::Population(scenario.binding.population_id())],
                 environment: population_environment(&scenario).with_read_log(actual_log.clone()),
             },
@@ -96,10 +96,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
         let cancel = filament_exact::Cancel::new();
         let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
         let mut meter = route::root(&meter_bounds);
-        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-            filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-            cancel.clone(),
-        )
+        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
         .expect("supplied run initializes");
         let actual = fsl_eval::execution::execute(
             &package,
@@ -130,7 +127,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
         let expected_log = fsl_semantics::model::object_environment::ReadLog::default();
         let expected = package
             .call(
-                &QualifiedName::unqualified("F").expect("function name"),
+                &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
                 vec![Value::Population(scenario.binding.population_id())],
                 &population_environment(&scenario).with_read_log(expected_log.clone()),
                 &mut route::root(&route::bounds()),
@@ -156,7 +153,7 @@ fn descending_population_scenario() -> Scenario {
     let view = view_of(&domain_package);
     let universe = view
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -169,7 +166,7 @@ fn descending_population_scenario() -> Scenario {
         ],
     };
     let binding = admitted_binding(&view, &document);
-    let model = AdmittedModel::new(&domain_package, &view).unwrap();
+    let model = AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     Scenario {
         universe,
         a,
@@ -186,7 +183,7 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
     let package = package_with_function(&scenario);
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified("F").expect("function name"),
+            name: QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
             arguments: vec![Value::Population(scenario.binding.population_id())],
             environment: ObjectEnvironment::default(),
         },
@@ -196,10 +193,7 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        filament_exact::Cancel::new(),
-    )
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
     .expect("supplied run initializes");
     match fsl_eval::execution::execute(
         &package,
@@ -269,7 +263,7 @@ fn fixture_f1() -> DomainPackage {
 }
 
 fn view_of(domain_package: &DomainPackage) -> EffectiveView {
-    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED, &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -350,6 +344,8 @@ fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> Popu
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -399,12 +395,12 @@ fn scenario() -> Scenario {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
     let binding = admitted_binding(&view, &p1("test/orders"));
-    let model = AdmittedModel::new(&domain_package, &view).unwrap();
+    let model = AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     Scenario {
         universe,
         a,
@@ -435,7 +431,7 @@ fn subtype_incomplete_scenario() -> Scenario {
     let view = view_of(&domain_package);
     let universe = view
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -444,7 +440,7 @@ fn subtype_incomplete_scenario() -> Scenario {
         members: vec![member("b1", "model.B")],
     };
     let binding = admitted_binding(&view, &document);
-    let model = AdmittedModel::new(&domain_package, &view).unwrap();
+    let model = AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     Scenario {
         universe,
         a,
@@ -474,7 +470,7 @@ fn l07_scenario() -> Scenario {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -505,11 +501,13 @@ fn l07_scenario() -> Scenario {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted invocation, got {other:?}"),
     };
-    let model = AdmittedModel::new(&domain_package, &view).unwrap();
+    let model = AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     Scenario {
         universe,
         a,
@@ -702,6 +700,8 @@ fn objects(scenario: &Scenario) -> ObjectEnvironment {
                 ),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )
@@ -847,10 +847,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             },
             backend: ExecutionBackendChoice::Interpreter,
         };
-        let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-            filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-            filament_exact::Cancel::new(),
-        )
+        let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
         .expect("supplied run initializes");
         let through_execute = fsl_eval::execution::execute(
             &package,
@@ -917,10 +914,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         }
     });
     *token.lock().expect("cancellation token lock") = Some(cancel.clone());
-    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        filament_exact::Cancel::new(),
-    )
+    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
     .expect("supplied run initializes");
     let cancelled = fsl_eval::execution::execute(
         &package,
@@ -956,10 +950,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        filament_exact::Cancel::new(),
-    )
+    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
     .expect("supplied run initializes");
     let result = fsl_eval::execution::execute(
         &package,
@@ -1335,6 +1326,8 @@ fn tc_227_checked_evaluate_uses_reflexive_coverage_without_query_walk() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted empty population, got {other:?}"),
@@ -1342,12 +1335,12 @@ fn tc_227_checked_evaluate_uses_reflexive_coverage_without_query_walk() {
     let scenario = Scenario {
         universe: view
             .object_universe()
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the universe has an identity"),
         a: type_id(&view, "model.A"),
         b: type_id(&view, "model.B"),
         binding,
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let package = package(&scenario);
     let parameters = [("p", ValueType::Population(Some(3)))];
@@ -1721,6 +1714,8 @@ fn explicit_object_references_use_identity_and_refuse_foreign_universes() {
             &types(&scenario),
             [(left.clone(), vec![]), (right.clone(), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -1746,7 +1741,7 @@ fn explicit_object_references_use_identity_and_refuse_foreign_universes() {
 
     let foreign = object_reference(&foreign_universe_id(), &scenario.a, "a1");
     let foreign_world = ObjectEnvironment::new(
-        ObjectClosure::new(&types(&scenario), [(foreign.clone(), vec![])], &[]).unwrap(),
+        ObjectClosure::new(&types(&scenario), [(foreign.clone(), vec![])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     )
     .with_population(scenario.binding.clone())
     .unwrap();
@@ -1791,7 +1786,7 @@ fn a_surviving_object_compares_equal_across_pre_and_post() {
     );
     let reference = object_reference(&scenario.universe, &scenario.a, "a1");
     let world = ObjectEnvironment::new(
-        ObjectClosure::new(&types(&scenario), [(reference.clone(), vec![])], &[]).unwrap(),
+        ObjectClosure::new(&types(&scenario), [(reference.clone(), vec![])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     )
     .with_population(scenario.binding.clone())
     .unwrap();
@@ -1928,7 +1923,7 @@ fn attribute_world_of(
         ],
     )
     .unwrap();
-    let objects = ObjectEnvironment::new(ObjectClosure::new(&types, world, &[]).unwrap())
+    let objects = ObjectEnvironment::new(ObjectClosure::new(&types, world, &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap())
         .with_population(scenario.binding.clone())
         .unwrap();
     let graph = {
@@ -2280,7 +2275,7 @@ fn population_refused_as_option_payload() {
     let package = package(&scenario);
     let parameters = [("p", ValueType::Population(Some(3)))];
     let expression = Expression::convert(
-        crate::support::type_form::type_form(&ValueType::option(ValueType::Population(Some(3)))),
+        crate::support::type_form::type_form(&ValueType::option(ValueType::Population(Some(3)), &route::bounds(), &route::builder(route::STORAGE_BYTES))),
         Expression::boolean(true),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
@@ -2300,7 +2295,7 @@ fn population_refused_as_collection_element() {
             CollectionKind::Set,
             ValueType::Population(Some(3)),
             Some(CardinalityBound::new(0, 3).unwrap()),
-        ))),
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))),
         Expression::boolean(true),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
@@ -2510,6 +2505,8 @@ fn lookup_expression_foreign_universe_is_foreign_universe_after_one_work_unit() 
             &types(&scenario),
             [(foreign_reference.clone(), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )
@@ -2589,6 +2586,8 @@ fn lookup_expression_absent_identity_in_a_foreign_universe_is_refused_not_absent
             &types(&scenario),
             [(foreign_reference.clone(), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )
@@ -2648,7 +2647,7 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
         CollectionKind::Set,
         target,
         Some(CardinalityBound::new(1, 1).unwrap()),
-    ));
+    ), &route::bounds(), &route::builder(route::STORAGE_BYTES));
 
     let present_reference = object_reference(&scenario.universe, &scenario.b, "b1");
     let checked = package
@@ -2766,7 +2765,7 @@ fn l07_pre_lookup_reads_the_invocation_pre_population_and_a2_keeps_its_pre_type(
     ];
     let r2 = object_reference(&scenario.universe, &scenario.a, "a2");
     let object_world = ObjectEnvironment::new(
-        ObjectClosure::new(&types(&scenario), [(r2.clone(), vec![])], &[]).unwrap(),
+        ObjectClosure::new(&types(&scenario), [(r2.clone(), vec![])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     )
     .with_population(scenario.binding.clone())
     .unwrap();
@@ -3514,7 +3513,7 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -3535,6 +3534,8 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut meter1,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted B1 binding, got {other:?}"),
@@ -3547,6 +3548,8 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut meter2,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted B2 binding, got {other:?}"),
@@ -3563,7 +3566,7 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
         a: a.clone(),
         b,
         binding: b1_binding.clone(),
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let environment = ObjectEnvironment::default()
         .with_population(b1_binding)
@@ -3718,7 +3721,7 @@ fn tc_295_population_type_pairing_checks_the_resolved_maximum() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -3731,6 +3734,8 @@ fn tc_295_population_type_pairing_checks_the_resolved_maximum() {
         GeneralizationClosure::Closed,
         Some(5),
         &mut meter,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -3741,7 +3746,7 @@ fn tc_295_population_type_pairing_checks_the_resolved_maximum() {
         a: a.clone(),
         b,
         binding: binding.clone(),
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let environment = ObjectEnvironment::default()
         .with_population(binding)
@@ -3800,7 +3805,7 @@ fn tc_295_population_maximum_mismatch_refuses_even_when_unconsumed() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -3813,6 +3818,8 @@ fn tc_295_population_maximum_mismatch_refuses_even_when_unconsumed() {
         GeneralizationClosure::Closed,
         Some(5),
         &mut meter,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -3823,7 +3830,7 @@ fn tc_295_population_maximum_mismatch_refuses_even_when_unconsumed() {
         a,
         b,
         binding: binding.clone(),
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let environment = ObjectEnvironment::default()
         .with_population(binding)
@@ -3876,6 +3883,8 @@ fn tc_294_lookup_refuses_an_unresolved_population_id() {
             &types(&scenario),
             [(present_reference.clone(), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -3917,7 +3926,7 @@ fn tc_391_call_refuses_an_unresolved_population_id_at_admission() {
     let mut meter = route::root(&meter_bounds);
 
     let result = package.call(
-        &QualifiedName::unqualified("F").unwrap(),
+        &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         vec![Value::Population(unresolved_id)],
         &ObjectEnvironment::default(),
         &mut meter,
@@ -3943,7 +3952,7 @@ fn tc_391_call_refuses_a_population_maximum_mismatch_at_admission() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -3955,6 +3964,8 @@ fn tc_391_call_refuses_a_population_maximum_mismatch_at_admission() {
         GeneralizationClosure::Closed,
         Some(2),
         &mut admission,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -3965,7 +3976,7 @@ fn tc_391_call_refuses_a_population_maximum_mismatch_at_admission() {
         a,
         b,
         binding: binding.clone(),
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let objects = ObjectEnvironment::default()
         .with_population(binding)
@@ -3975,7 +3986,7 @@ fn tc_391_call_refuses_a_population_maximum_mismatch_at_admission() {
     let mut meter = route::root(&meter_bounds);
 
     let result = package.call(
-        &QualifiedName::unqualified("F").unwrap(),
+        &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         vec![Value::Population(id)],
         &objects,
         &mut meter,
@@ -4015,6 +4026,8 @@ fn model_query_refusal_reaches_the_caller_with_its_own_code() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut admission,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -4022,12 +4035,12 @@ fn model_query_refusal_reaches_the_caller_with_its_own_code() {
     let scenario = Scenario {
         universe: view_of(&domain_package)
             .object_universe()
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the universe has an identity"),
         a: type_id(&view, "model.A"),
         b: type_id(&view, "model.B"),
         binding,
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let package = package(&scenario);
 
@@ -4036,7 +4049,8 @@ fn model_query_refusal_reaches_the_caller_with_its_own_code() {
     let direct = match fsl_semantics::model::population::all_instances(
         &scenario.binding,
         &DeclarationKey::fixture("model.A"),
-        &mut direct_meter,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         fsl_semantics::model::population::AllInstancesOutcome::Refused(refusal) => {
             refusal.catalog_code()
@@ -4088,6 +4102,8 @@ fn both_family_outcome_arms_reach_a_caller_through_the_s6a_seam() {
             GeneralizationClosure::Closed,
             Some(1),
             &mut admission,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("expected an admitted binding, got {other:?}"),
@@ -4097,19 +4113,19 @@ fn both_family_outcome_arms_reach_a_caller_through_the_s6a_seam() {
         let scenario = Scenario {
             universe: view_of(&domain_package)
                 .object_universe()
-                .identity()
+                .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the universe has an identity"),
             a: type_id(&view, "model.A"),
             b: type_id(&view, "model.B"),
             binding,
-            model: AdmittedModel::new(&domain_package, &view).unwrap(),
+            model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         };
         let package = package_with_size_function(&scenario, 1);
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
         package
             .call(
-                &QualifiedName::unqualified("F").unwrap(),
+                &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                 vec![population_argument(&scenario)],
                 &population_environment(&scenario),
                 &mut meter,
@@ -4149,6 +4165,8 @@ fn unbounded_binding(view: &EffectiveView, document: &PopulationDocument) -> Pop
         GeneralizationClosure::Closed,
         None,
         &mut admission,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -4316,7 +4334,7 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("G").unwrap(),
+            &QualifiedName::unqualified("G", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
             vec![
                 population_argument(&scenario),
                 Value::Reference(object_reference(&scenario.universe, &scenario.a, "c9")),
@@ -4383,6 +4401,8 @@ fn a_foreign_universe_lookup_builds_a_record_with_both_universes() {
             &types(&scenario),
             [(foreign_reference.clone(), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )
@@ -4544,6 +4564,8 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
             GeneralizationClosure::Closed,
             Some(1),
             &mut admission,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("member admission must reach the bridge: {other:?}"),
@@ -4551,12 +4573,12 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
         let scenario = Scenario {
             universe: view
                 .object_universe()
-                .identity()
+                .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the universe has an identity"),
             a: type_id(&view, "model.A"),
             b: type_id(&view, "model.B"),
             binding,
-            model: AdmittedModel::new(&domain, &view).unwrap(),
+            model: AdmittedModel::new(&domain, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         };
         let query = all_instances(ValueType::Reference(scenario.a.clone()));
         let graph = {
@@ -4610,7 +4632,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
             let mut input_meter = route::root(&input_meter_bounds);
             let input = if call {
                 package.call(
-                    &QualifiedName::unqualified("F").unwrap(),
+                    &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                     vec![Value::Boolean(true)],
                     &objects,
                     &mut input_meter,
@@ -4635,7 +4657,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
                 let mut cancelled = route::root(&cancelled_bounds);
                 let result = if call {
                     package.call(
-                        &QualifiedName::unqualified("F").unwrap(),
+                        &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                         vec![population_argument(&scenario)],
                         &objects,
                         &mut cancelled,
@@ -4667,7 +4689,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
             let arguments = vec![population_argument(&scenario)];
             let result = if call {
                 package.call(
-                    &QualifiedName::unqualified("F").unwrap(),
+                    &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
                     arguments,
                     &objects,
                     &mut meter,
@@ -4740,7 +4762,7 @@ fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() 
     for object in ["a1", "missing"] {
         for correct in [false, true] {
             let result_type = if correct {
-                ValueType::option(ValueType::Reference(scenario.a.clone()))
+                ValueType::option(ValueType::Reference(scenario.a.clone()), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             } else {
                 ValueType::Reference(scenario.a.clone())
             };
@@ -4807,7 +4829,7 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let (a, b) = (type_id(&view, "model.A"), type_id(&view, "model.B"));
     let admit = |key: DeclarationKey, maximum: Option<u64>| {
@@ -4819,6 +4841,8 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
             GeneralizationClosure::Closed,
             maximum,
             &mut meter,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("expected an admitted binding, got {other:?}"),
@@ -4833,7 +4857,7 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
         a,
         b,
         binding: five.clone(),
-        model: AdmittedModel::new(&domain_package, &view).unwrap(),
+        model: AdmittedModel::new(&domain_package, &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     };
     let environment = ObjectEnvironment::default()
         .with_population(five.clone())

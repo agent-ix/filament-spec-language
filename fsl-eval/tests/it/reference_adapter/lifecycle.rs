@@ -627,6 +627,8 @@ fn loss_package() -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler admits the floating type");
     declarations.ieee_profile = Some(
@@ -652,7 +654,7 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let package = loss_package();
-    let name = QualifiedName::unqualified("f").expect("function name");
+    let name = QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");
     let cancel = Cancel::new();
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
@@ -666,7 +668,7 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         prepare: PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
         .expect("supplied run initializes");
     let actual = fsl_eval::execution::execute(
         &package,
@@ -678,11 +680,11 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         &cancel,
     )
     .map(|executed| executed.evaluation)?;
-    let mut reference_run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
+    let mut reference_run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
         .expect("reference supplied run initializes");
     let expected = package
         .call_supplied(
-            &QualifiedName::unqualified("f").expect("function name"),
+            &QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut route::root(&route::bounds()),
@@ -708,10 +710,10 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let package = loss_package();
-    let name = QualifiedName::unqualified("f").unwrap();
+    let name = QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
-    let run = || SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).unwrap();
+    let run = || SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES)).unwrap();
 
     let reference = package
         .call_supplied(
@@ -1101,7 +1103,7 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         ),
     );
     let package = package(vec![count]);
-    let name = QualifiedName::unqualified("count").expect("the function name is valid");
+    let name = QualifiedName::unqualified("count", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the function name is valid");
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
@@ -1135,10 +1137,7 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        cancel.clone(),
-    )
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
     .expect("the supplied run initializes");
     let executed = fsl_eval::execution::execute(
         &package,
