@@ -5,7 +5,7 @@ use super::*;
 use crate::{BareSupply, ReadEqualityRows, ReadIdentityRows};
 use filament_checked::model::probabilistic::{Bound, ProbForm};
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::CancelCause;
+use filament_exact::{CancelCause, Integer};
 use fsl_package_base::{wire_id::WireGraph, V2ReadLimits};
 use ix_trace_rs::trace;
 
