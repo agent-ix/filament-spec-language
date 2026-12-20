@@ -575,17 +575,13 @@ fn explore_under(
     .expect("the request is bounded")
 }
 
-/// Bounds that admit no scalar value at all.
+/// Bounds that admit the model's own values and no clause over the wide
+/// literal of [`SMALL_WIDE`] and [`CAN_INC_WIDE`], so a clause evaluation
+/// stops where setup does not.
 fn starved() -> filament_exact::Bounds {
     route::bounds_of(filament_exact::ValueLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 0,
+        integer_bits: 9,
+        ..route::LIMITS
     })
 }
 
@@ -1130,6 +1126,8 @@ fn population_text() -> String {
 
 const SMALL: &str = "invariant Small using v on M::Counter at current { self.value < 2 }";
 const CAN_INC: &str = "pre CanInc using v on M::Counter::increment { self.value < 2 }";
+const SMALL_WIDE: &str = "invariant Small using v on M::Counter at current { self.value < 1000 }";
+const CAN_INC_WIDE: &str = "pre CanInc using v on M::Counter::increment { self.value < 1000 }";
 const INC: &str = "post Inc using v on M::Counter::increment { self.value - pre(self.value) = 1 }";
 
 fn clauses(parts: &[&str]) -> String {
@@ -1228,13 +1226,13 @@ fn exhausted() -> CatalogCode {
     CatalogCode::new("resource_exhausted", "insufficient-next-charge")
 }
 
-/// FR-120-AC-6 (TC-472): bounds that admit no scalar leave the invariant
+/// FR-120-AC-6 (TC-472): bounds that admit no clause value leave the invariant
 /// undetermined, or stops the run when a precondition cannot be decided; a
 /// small candidate bound stops the run.
 #[trace("TC-472", "FR-120-AC-6")]
 #[test]
 fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
-    let mut world = world(vec![increment()], SMALL);
+    let mut world = world(vec![increment()], SMALL_WIDE);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let exploration = explore_under(&system, &starved());
@@ -1259,7 +1257,7 @@ fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
         assert_eq!(evaluation.incomplete_code(), Some(exhausted()));
     }
 
-    let mut world = self::world(vec![increment()], CAN_INC);
+    let mut world = self::world(vec![increment()], CAN_INC_WIDE);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let exploration = explore_under(&system, &starved());
@@ -1751,7 +1749,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     assert_model_trace_matches(&system, &sampled, &again);
     assert_exploration_matches(&system, &explore(&system), &explore(&system));
 
-    let mut world = self::world(vec![increment()], CAN_INC);
+    let mut world = self::world(vec![increment()], CAN_INC_WIDE);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let starved_system = self::system(&world, vec![s0.clone()], &["c1", "c2"]);
     let stopped = {
@@ -2226,14 +2224,13 @@ fn an_undecided_contract_is_an_undecided_successor() {
                 &mut route::root_with_storage(&bounds, 0),
             )
             .expect_err("key admission");
+        // The expansion and its keys share the caller's builder owner, so an
+        // empty owner stops the expansion before the first key.
         assert!(
             matches!(
-                denied,
-                fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                    fsl_eval::simulation::model::ModelKeyError::Stopped(
-                        filament_exact::Stop::Physical(_)
-                    )
-                )
+                &denied,
+                fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop)
+                    if matches!(stop.kernel.as_deref(), Some(filament_exact::Stop::Physical(_)))
             ),
             "{denied:?}"
         );
@@ -2851,11 +2848,12 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut route::root_with_storage(&bounds, limit),
         )
-        .expect_err("post-state key admission");
+        .expect_err("post-state growth admission");
     assert!(
         matches!(
-            denied,
-            ModelKeyExpansionError::Key(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+            &denied,
+            ModelKeyExpansionError::Expansion(stop)
+                if matches!(stop.kernel.as_deref(), Some(filament_exact::Stop::Physical(_)))
         ),
         "{denied:?}"
     );

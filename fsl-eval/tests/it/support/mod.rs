@@ -18,6 +18,21 @@ pub(crate) mod kernel {
     pub(crate) use super::kernel_model::*;
 }
 
+/// Whether every byte charged to `storage` is released. The kernel drains
+/// node drops on one process-wide queue, so a drop made here may finish on
+/// another test's thread.
+#[allow(dead_code)]
+pub(crate) fn released(storage: &filament_exact::StorageBudget) -> bool {
+    let started = std::time::Instant::now();
+    while storage.live() != 0 {
+        if started.elapsed() > std::time::Duration::from_secs(10) {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
 /// `family` with an evaluated outcome rendered by
 /// [`kernel::outcome_text`]; the other arms hold no kernel value.
 #[allow(dead_code)]

@@ -561,11 +561,13 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cance
         identity(&package, "first"),
         identity(&package, "second"),
     );
-    let chain = |bounds: &filament_exact::Bounds| {
+    let chain = |cancel_after_begin: Option<CancelCause>| {
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
         let mut registry = Registry::new(Closure::new(&package));
         let a = register_request(&mut registry, first.clone(), second.clone(), vec![int(3)]);
         let b = register_request(&mut registry, second.clone(), f_key.clone(), vec![int(3)]);
-        let mut meter = route::root(bounds);
+        let mut meter = route::root(&bounds);
         let mut session = registry
             .begin_call(
                 first.clone(),
@@ -575,6 +577,9 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cance
                 meter.exec_mut(),
             )
             .unwrap();
+        if let Some(cause) = cancel_after_begin {
+            cancel.cancel(cause);
+        }
         let mut steps = 0;
         let result = loop {
             steps += 1;
@@ -589,7 +594,7 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cance
             (a.load(Ordering::SeqCst), b.load(Ordering::SeqCst)),
         )
     };
-    let (done, steps, resumed) = chain(&route::bounds());
+    let (done, steps, resumed) = chain(None);
     assert!(matches!(
         completed(&done.unwrap()),
         Some(Value::Boolean(true))
@@ -597,7 +602,7 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cance
     assert!(steps > 3);
     assert_eq!(resumed, (2, 2), "each caller resumed once per handoff");
 
-    let (stopped, _, resumed_stopped) = chain(&route::cancelled(CancelCause::Requested));
+    let (stopped, _, resumed_stopped) = chain(Some(CancelCause::Requested));
     let stopped = stopped.expect("a stop is an evaluation");
     assert!(
         matches!(

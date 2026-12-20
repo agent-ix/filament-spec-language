@@ -310,6 +310,7 @@ fn run_expression(
     expression: &filament_checked::model::expression::ExpressionRecord,
     bounds: &filament_exact::Bounds,
     stepped: bool,
+    cancel_after_begin: Option<(&Cancel, CancelCause)>,
 ) -> Result<Evaluation, CallFailure> {
     let objects = ObjectEnvironment::default();
     let mut registry = Registry::new(Closure::new(package));
@@ -323,6 +324,9 @@ fn run_expression(
             ctx.exec_mut(),
         )
         .expect("admitted expression");
+    if let Some((cancel, cause)) = cancel_after_begin {
+        cancel.cancel(cause);
+    }
     if stepped {
         loop {
             match session.step() {
@@ -336,8 +340,8 @@ fn run_expression(
 }
 
 /// FR-262-AC-5: `add(one(1), one(2))` completes alike whether it is run or
-/// stepped, a handle cancelled before the run stops it with a located result,
-/// and a rejected root input invokes no body.
+/// stepped, a handle cancelled after Begin and before the run stops it with a
+/// located result, and a rejected root input invokes no body.
 #[trace("FR-262-AC-5")]
 #[test]
 pub(crate) fn argument_applications_complete_alike_stepped_and_stop_located_when_cancelled() {
@@ -351,9 +355,9 @@ pub(crate) fn argument_applications_complete_alike_stepped_and_stop_located_when
     let (package, expression) = with_expression(one_and_add(), &source);
 
     let bounds = route::bounds();
-    let done = run_expression(&package, &expression, &bounds, false).unwrap();
+    let done = run_expression(&package, &expression, &bounds, false, None).unwrap();
     assert_eq!(completed_int(&done), Some(3));
-    let stepped = run_expression(&package, &expression, &bounds, true).unwrap();
+    let stepped = run_expression(&package, &expression, &bounds, true, None).unwrap();
     assert_eq!(
         format!("{stepped:?}"),
         format!("{done:?}"),
@@ -362,9 +366,16 @@ pub(crate) fn argument_applications_complete_alike_stepped_and_stop_located_when
     // The `Debug` above names only the kind of a completed value.
     assert_eq!(completed_int(&stepped), completed_int(&done));
 
-    let cancelled = route::cancelled(CancelCause::Deadline);
-    let stopped = run_expression(&package, &expression, &cancelled, false)
-        .expect("a cancelled run is an evaluation");
+    let cancel = Cancel::new();
+    let cancelled = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let stopped = run_expression(
+        &package,
+        &expression,
+        &cancelled,
+        false,
+        Some((&cancel, CancelCause::Deadline)),
+    )
+    .expect("a cancelled run is an evaluation");
     assert!(
         matches!(
             stopped.outcome,
@@ -930,8 +941,8 @@ impl Body for YieldingBody {
 }
 
 /// FR-262-AC-10, third clause: when the caller cancels between two steps and
-/// the next transition makes no charge, that transition runs and the session
-/// terminates at the first charge after it.
+/// the next transition has no poll point, that transition runs and the session
+/// observes the cancellation at the next poll point.
 #[trace("FR-262-AC-10")]
 #[test]
 pub(crate) fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_charge_ends_the_session(
@@ -956,21 +967,15 @@ pub(crate) fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_cha
             meter.exec_mut(),
         )
         .unwrap();
-    // Enter the host (its call charge), then its first transition (a yield).
-    let Progress::Runnable(session) = session.step() else {
-        panic!("entering the host is not terminal");
-    };
-    let Progress::Runnable(session) = session.step() else {
-        panic!("the yield is not terminal");
-    };
     cancel.cancel(CancelCause::Deadline);
-    // The next transition saves the child request and charges nothing: it runs.
+    // Entering the host is not a dispatch and has no poll point: it runs. A
+    // later child request is admitted under the handle, so it has one.
     let Progress::Runnable(session) = session.step() else {
-        panic!("a chargeless transition runs after the cancellation");
+        panic!("a transition with no poll point runs after the cancellation");
     };
-    // The child's call polls the handle first after the cancellation.
+    // The host's first dispatch polls the handle.
     let Progress::Terminal(Ok(denied)) = session.step() else {
-        panic!("expected the stopped result at the child's call");
+        panic!("expected the stopped result at the host's first dispatch");
     };
     assert!(
         matches!(
@@ -1108,8 +1113,9 @@ fn an_admitted_root_without_a_call_site_is_a_fault_before_work() {
 
 /// FR-276-AC-6: the `count` function from FR-262-AC-1 is called with `3`
 /// through both lifecycle entry points after the same caller-owned handle is
-/// cancelled. The direct call returns the located stopped result; `execute`
-/// returns the cancellation and no value.
+/// cancelled. A call cancelled before admission, and `execute`, return the
+/// cancellation and no value; `call_supplied` under a live run observes the
+/// same context handle as the located stopped result.
 #[trace("TC-757", "FR-276-AC-6")]
 #[test]
 fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge() {
@@ -1152,8 +1158,20 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
 
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
     let mut meter = route::root(&meter_bounds);
+    assert_eq!(
+        package
+            .call(&name, vec![int(3)], &objects, &mut meter)
+            .expect_err("a call cancelled before admission has no value"),
+        CallFailure::Cancelled(CancelCause::Requested)
+    );
+    let mut live_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the supplied run initializes");
     let called = package
-        .call(&name, vec![int(3)], &objects, &mut meter)
+        .call_supplied(&name, vec![int(3)], &objects, &mut meter, &mut live_run)
         .expect("a stopped call is returned as an evaluation");
     assert!(
         matches!(

@@ -384,6 +384,17 @@ impl Orders {
         objects: &ObjectEnvironment,
         bounds: &filament_exact::Bounds,
     ) -> Evaluation {
+        self.try_navigate(role, receiver, objects, bounds)
+            .expect("the evaluation does not fault")
+    }
+
+    fn try_navigate(
+        &self,
+        role: &str,
+        receiver: &ObjectReference,
+        objects: &ObjectEnvironment,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<Evaluation, filament_eval::CallFailure> {
         let checked = self
             .package
             .checker_record()
@@ -399,14 +410,12 @@ impl Orders {
             )
             .unwrap_or_else(|refusal| panic!("r.{role} checks: {refusal:?}"));
         let mut ctx = route::root(bounds);
-        self.package
-            .evaluate(
-                &checked,
-                vec![Value::Reference(receiver.clone())],
-                objects,
-                &mut ctx,
-            )
-            .expect("the evaluation does not fault")
+        self.package.evaluate(
+            &checked,
+            vec![Value::Reference(receiver.clone())],
+            objects,
+            &mut ctx,
+        )
     }
 
     fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> Shown {
@@ -533,15 +542,16 @@ fn a_multi_valued_end_returns_the_set_and_stops_when_cancelled() {
     assert_eq!(completed(evaluation), expected);
 
     let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
-    let evaluation = orders.navigate("parts", &s1, &objects, &cancelled);
-    let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = evaluation.outcome else {
-        panic!("a cancelled handle stops the navigation");
-    };
-    assert_eq!(
-        stop,
-        filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Deadline
-        }
+    // Cancelled before admission: the call's cancellation, and no navigation.
+    let result = orders.try_navigate("parts", &s1, &objects, &cancelled);
+    assert!(
+        matches!(
+            result,
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ),
+        "a cancelled handle stops the navigation: {result:?}"
     );
 }
 
