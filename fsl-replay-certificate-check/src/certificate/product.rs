@@ -711,9 +711,6 @@ fn check(
         exec,
     )
     .map_err(|_| ProductClosureRefusal::Input("letters"))?;
-    // The product holds the route's context for its own evaluations; its
-    // trait calls and the checker's polls use the probe over the same bounds.
-    let mut probe = crate::model_check::replay::product_probe(exec);
     let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
     let evaluator_copy = evaluator_clause.fairness_preserving_copy_group();
@@ -747,10 +744,9 @@ fn check(
         }),
         limits: *limits,
         exec,
-        probe: &probe,
     })?;
-    if product.start().is_err() {
-        return Err(product_stop(&product, request, limits, &probe)?);
+    if product.start(exec).is_err() {
+        return Err(product_stop(&product, request, limits, exec)?);
     }
     let mut members = IdentitySet::default();
     for key in closure.iter().cloned() {
@@ -758,8 +754,8 @@ fn check(
     }
     let mut pending = VecDeque::new();
     let mut seen = IdentityMap::default();
-    for state in product.initial(&mut probe) {
-        let state = canonical(&product, state, group.as_ref(), request, limits, &mut probe)?;
+    for state in product.initial(exec) {
+        let state = canonical(&product, state, group.as_ref(), request, limits, exec)?;
         let key = product_state_key(&product.key(&state), limits.identity)?;
         if !members.contains(&key) {
             return Ok(rejected(CertificateRule::InitialMissing, key));
@@ -777,7 +773,7 @@ fn check(
     let mut undefined = None;
     let mut violating = None;
     while let Some((key, state)) = pending.pop_front() {
-        if let Err(record) = probe.poll() {
+        if let Err(record) = exec.poll() {
             return Ok(TemporalCertificateCheck::Stopped(
                 crate::certificate::exact_ops::stopped_cause(record),
             ));
@@ -798,9 +794,9 @@ fn check(
         if matches!(state.property, Property::Rejected) {
             violating.get_or_insert_with(|| key.clone());
         }
-        let expansion = match product.successors(&state, &mut probe) {
+        let expansion = match product.successors(&state, exec) {
             Ok(expansion) => expansion,
-            Err(_) => return Err(product_stop(&product, request, limits, &probe)?),
+            Err(_) => return Err(product_stop(&product, request, limits, exec)?),
         };
         if expansion
             .findings
@@ -820,7 +816,7 @@ fn check(
                         .map_err(|_| ProductClosureRefusal::Input("max-transitions"))?,
                 ));
             }
-            let next = canonical(&product, next, group.as_ref(), request, limits, &mut probe)?;
+            let next = canonical(&product, next, group.as_ref(), request, limits, exec)?;
             let target_key = product_state_key(&product.key(&next), limits.identity)?;
             if !members.contains(&target_key) {
                 return Ok(rejected(CertificateRule::SuccessorMissing, target_key));
@@ -849,7 +845,6 @@ fn check(
         &edges,
         &product.automaton(),
     )?;
-    // The product lends the route's context back.
     drop(product);
     if let Some(components) = &certificate.components {
         let result = check_partition(&checked, components, &constraints, exec)
@@ -874,24 +869,24 @@ fn stopped(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
 
 #[implements("FR-255-AC-1")]
 fn canonical(
-    product: &Product<'_, '_, '_>,
+    product: &Product<'_, '_>,
     state: HyperState,
     group: Option<&SymmetryGroup>,
     request: &HyperOriginals<'_, '_>,
     limits: &ModelCheckLimits,
-    probe: &mut EvalContext<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<HyperState, ProductClosureRefusal> {
-    match group.and_then(|group| product.canonical(&state, group, probe)) {
+    match group.and_then(|group| product.canonical(&state, group, exec)) {
         Some(Ok((state, _))) => Ok(state),
-        Some(Err(_)) => Err(product_stop(product, request, limits, probe)?),
+        Some(Err(_)) => Err(product_stop(product, request, limits, exec)?),
         None => Ok(state),
     }
 }
 
-enum Product<'r, 's, 'b> {
-    Universal(HyperProduct<'r, 's, 'b>),
-    Witness(WitnessProduct<'r, 's, 'b>),
-    Projected(ProjectedProduct<'r, 's, 'b>),
+enum Product<'r, 's> {
+    Universal(HyperProduct<'r, 's>),
+    Witness(WitnessProduct<'r, 's>),
+    Projected(ProjectedProduct<'r, 's>),
 }
 
 struct ProductBuild<'r, 's, 'b, 'p> {
@@ -903,14 +898,12 @@ struct ProductBuild<'r, 's, 'b, 'p> {
     matcher: &'r CheckedStepMatch<'r>,
     copy_swap: Option<CopySwapInputs<'r>>,
     limits: ModelCheckLimits,
-    exec: &'r mut EvalContext<'b>,
-    /// The probe over the route's bounds, read while the product holds the
-    /// route's context.
-    probe: &'p EvalContext<'p>,
+    /// The route's context, whose cancellation the translation keeps.
+    exec: &'p EvalContext<'b>,
 }
 
-impl<'r, 's, 'b> Product<'r, 's, 'b> {
-    fn build(inputs: ProductBuild<'r, 's, 'b, '_>) -> Result<Self, ProductClosureRefusal> {
+impl<'r, 's> Product<'r, 's> {
+    fn build(inputs: ProductBuild<'r, 's, '_, '_>) -> Result<Self, ProductClosureRefusal> {
         let ProductBuild {
             clause,
             evaluator_clause,
@@ -921,11 +914,10 @@ impl<'r, 's, 'b> Product<'r, 's, 'b> {
             copy_swap,
             limits,
             exec,
-            probe,
         } = inputs;
         let result = match clause.form() {
-            Some(HyperForm::Universal | HyperForm::SingleExistential) => {
-                HyperProduct::new(HyperInputs {
+            Some(HyperForm::Universal | HyperForm::SingleExistential) => HyperProduct::new(
+                HyperInputs {
                     systems,
                     instance,
                     body: evaluator_clause.formula(),
@@ -938,44 +930,49 @@ impl<'r, 's, 'b> Product<'r, 's, 'b> {
                     letters,
                     matcher: has_universal_match(evaluator_clause).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
-                    ctx: exec,
                     copy_swap,
                     key_generators: Vec::new(),
                     constraint: None,
-                })
-                .map(Self::Universal)
-            }
-            Some(HyperForm::ForallExistsSafety) => WitnessProduct::new(WitnessInputs {
-                systems,
-                instance,
-                body: evaluator_clause.formula(),
-                profile: evaluator_clause.profile(),
-                universal: evaluator_clause
-                    .quantifiers()
-                    .iter()
-                    .filter(|quantifier| {
-                        quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
-                    })
-                    .count(),
-                letters,
-                universal_match: has_universal_match(evaluator_clause).then_some(matcher),
-                existential_match: has_existential_match(evaluator_clause).then_some(matcher),
-                max_automaton_states: limits.max_automaton_states,
-                max_witness_set: limits.max_witness_set,
-                ctx: exec,
-            })
+                },
+                exec,
+            )
+            .map(Self::Universal),
+            Some(HyperForm::ForallExistsSafety) => WitnessProduct::new(
+                WitnessInputs {
+                    systems,
+                    instance,
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
+                    universal: evaluator_clause
+                        .quantifiers()
+                        .iter()
+                        .filter(|quantifier| {
+                            quantifier.kind()
+                                == filament_checked::model::hyper::QuantifierKind::Forall
+                        })
+                        .count(),
+                    letters,
+                    universal_match: has_universal_match(evaluator_clause).then_some(matcher),
+                    existential_match: has_existential_match(evaluator_clause).then_some(matcher),
+                    max_automaton_states: limits.max_automaton_states,
+                    max_witness_set: limits.max_witness_set,
+                },
+                exec,
+            )
             .map(Self::Witness),
-            Some(HyperForm::ProjectionAligned) => ProjectedProduct::new(ProjectedInputs {
-                systems,
-                instance,
-                body: evaluator_clause.formula(),
-                profile: evaluator_clause.profile(),
-                align_skip: evaluator_clause.align_skip(),
-                letters,
-                matcher: has_universal_match(evaluator_clause).then_some(matcher),
-                max_automaton_states: limits.max_automaton_states,
-                ctx: exec,
-            })
+            Some(HyperForm::ProjectionAligned) => ProjectedProduct::new(
+                ProjectedInputs {
+                    systems,
+                    instance,
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
+                    align_skip: evaluator_clause.align_skip(),
+                    letters,
+                    matcher: has_universal_match(evaluator_clause).then_some(matcher),
+                    max_automaton_states: limits.max_automaton_states,
+                },
+                exec,
+            )
             .map(Self::Projected),
             _ => return Err(ProductClosureRefusal::Input("form")),
         };
@@ -987,7 +984,7 @@ impl<'r, 's, 'b> Product<'r, 's, 'b> {
                     required: None,
                 })
             }
-            fsl_eval::automaton::AutomatonError::Cancelled(_) => match probe.poll() {
+            fsl_eval::automaton::AutomatonError::Cancelled(_) => match exec.poll() {
                 Err(record) => ProductClosureRefusal::Stopped(
                     crate::certificate::exact_ops::stopped_cause(record),
                 ),
@@ -997,11 +994,11 @@ impl<'r, 's, 'b> Product<'r, 's, 'b> {
         })
     }
 
-    fn start(&mut self) -> Result<(), ProductClosureRefusal> {
+    fn start(&mut self, exec: &mut EvalContext<'_>) -> Result<(), ProductClosureRefusal> {
         let result = match self {
-            Self::Universal(product) => product.start(),
-            Self::Witness(product) => product.start(),
-            Self::Projected(product) => product.start(),
+            Self::Universal(product) => product.start(exec),
+            Self::Witness(product) => product.start(exec),
+            Self::Projected(product) => product.start(exec),
         };
         result.map_err(|stop| {
             if stop.allocation_requested.is_some() {
@@ -1032,7 +1029,7 @@ impl<'r, 's, 'b> Product<'r, 's, 'b> {
 #[implements("FR-090-AC-27")]
 #[implements("FR-255-AC-1")]
 fn product_stop(
-    product: &Product<'_, '_, '_>,
+    product: &Product<'_, '_>,
     request: &HyperOriginals<'_, '_>,
     limits: &ModelCheckLimits,
     probe: &EvalContext<'_>,
@@ -1175,13 +1172,13 @@ fn kernel_refusal(route: &EvalContext<'_>, stop: filament_exact::Stop) -> Produc
     }
 }
 
-impl Product<'_, '_, '_> {
+impl Product<'_, '_> {
     /// Every initial state of the product, in declaration order.
-    fn initial(&self, probe: &mut EvalContext<'_>) -> Vec<HyperState> {
+    fn initial(&self, exec: &mut EvalContext<'_>) -> Vec<HyperState> {
         match self {
-            Self::Universal(product) => product.initial(probe),
-            Self::Witness(product) => product.initial(probe),
-            Self::Projected(product) => product.initial(probe),
+            Self::Universal(product) => product.initial(exec),
+            Self::Witness(product) => product.initial(exec),
+            Self::Projected(product) => product.initial(exec),
         }
     }
 
@@ -1197,7 +1194,7 @@ impl Product<'_, '_, '_> {
         &self,
         state: &HyperState,
         group: &SymmetryGroup,
-        probe: &mut EvalContext<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Option<
         Result<
             (HyperState, fsl_eval::simulation::Permutation),
@@ -1205,7 +1202,7 @@ impl Product<'_, '_, '_> {
         >,
     > {
         match self {
-            Self::Universal(product) => product.canonical(state, group, probe),
+            Self::Universal(product) => product.canonical(state, group, exec),
             Self::Witness(_) | Self::Projected(_) => None,
         }
     }
@@ -1213,15 +1210,15 @@ impl Product<'_, '_, '_> {
     fn successors(
         &self,
         state: &HyperState,
-        probe: &mut EvalContext<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<
         fsl_eval::simulation::Expansion<HyperTransition, HyperState, HyperFinding>,
         fsl_eval::simulation::ExpansionStop,
     > {
         match self {
-            Self::Universal(product) => product.successors(state, probe),
-            Self::Witness(product) => product.successors(state, probe),
-            Self::Projected(product) => product.successors(state, probe),
+            Self::Universal(product) => product.successors(state, exec),
+            Self::Witness(product) => product.successors(state, exec),
+            Self::Projected(product) => product.successors(state, exec),
         }
     }
 }
