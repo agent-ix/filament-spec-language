@@ -108,8 +108,12 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
             timed.is_urgent(state.discrete(), &mut crate::ctx()).expect("legacy urgency")
         );
         assert_eq!(
-            bounds,
-            timed.invariants(state.discrete(), &mut crate::ctx()).expect("legacy bounds")
+            crate::parts_view(std::slice::from_ref(&bounds)),
+            crate::parts_view(std::slice::from_ref(
+                &timed
+                    .invariants(state.discrete(), &mut crate::ctx())
+                    .expect("legacy bounds")
+            ))
         );
         assert_eq!(
             timed

@@ -459,7 +459,7 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     let stamps: Vec<Rational> = behaviour
         .positions()
         .iter()
-        .map(|position| position.stamp().clone())
+        .map(|position| crate::num::copy(position.stamp()))
         .collect();
     assert_eq!(stamps, [exact(0, 1), exact(0, 1), exact(5, 2)]);
     assert_eq!(behaviour.last().state().clocks().values(), [exact(5, 2)]);
@@ -636,8 +636,8 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
             choice: 0,
         },
         8,
-        &exact(3, 1),
-        100,
+        (&exact(3, 1), 100),
+        &mut crate::ctx(),
     )
     .expect("timed sample within horizon");
     assert!(timed_sample.steps.iter().all(|step| step.delay.is_some()));
@@ -729,8 +729,8 @@ fn timed_sample_stops_at_its_transition_budget() {
                 choice: 0,
             },
             8,
-            &exact(100, 1),
-            1,
+            (&exact(100, 1), 1),
+            &mut crate::ctx(),
         ),
         Err(fsl_eval::simulation::model::TimedSampleStop::MaxSampleSteps)
     ));
@@ -797,7 +797,7 @@ fn timed_sampling_refuses_a_free_delay_race() {
     assert_eq!(scheduler_choice.free_delays.len(), 1);
     let timeout = &scheduler_choice.free_delays[0];
     assert!(timeout.transition.operation().contains("Call/timeout"));
-    assert!(timeout.distribution.is_none());
+    assert!(timeout.delay_law.is_none());
     assert_eq!(timeout.intervals.len(), 1);
     assert_eq!(timeout.intervals[0].lower(), (&exact(3, 1), true));
     assert_eq!(timeout.intervals[0].upper(), Some((&exact(3, 1), true)));
@@ -814,8 +814,8 @@ fn timed_sampling_refuses_a_free_delay_race() {
                 choice: 0,
             },
             8,
-            &exact(4, 1),
-            100,
+            (&exact(4, 1), 100),
+            &mut crate::ctx(),
         ),
         Err(fsl_eval::simulation::model::TimedSampleStop::Race(
             fsl_eval::simulation::model::TimedRaceStop::NotStochastic { identity, .. }
@@ -1467,7 +1467,8 @@ fn clock_reference_enumeration_on_the_source_route() {
                 &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("the admitted supply joins")
-            .with_call_model(&world.packages, ModelNormalizationLimits::default(), crate::shared_bounds(), &crate::builder());
+            .with_call_model(&world.packages, ModelNormalizationLimits::default(), crate::shared_bounds(), &crate::builder())
+            .expect("admitted");
         let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             &bare,
             &world.packages,
@@ -1519,14 +1520,22 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
 fn bare_clock_reference_simulation_reconstructs_the_selected_call_representation() {
     let world = transported_clock_world();
     with_bare(&world, |bare| {
-        let admission = bare.admit_protocol_observation(
-            &bare.model_selections()[0],
-            &world.packages,
-            ModelNormalizationLimits::default(),
-            &world.snapshots,
-            &world.initial,
-            ObservationLimits::default(),
-        );
+        let admission = bare
+            .admit_protocol_observation(
+                &bare.model_selections()[0],
+                fsl_package_read::ModelDocuments {
+                    packages: &world.packages,
+                    limits: ModelNormalizationLimits::default(),
+                },
+                fsl_package_read::SnapshotProvision {
+                    snapshots: &world.snapshots,
+                    selected: &world.initial,
+                    limits: ObservationLimits::default(),
+                },
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("the route bounds admit the observation");
         let filament_semantic_value::admission::ObservationAdmission::Refused(record) = admission
         else {
             panic!("direct Bare admission without its Call representation refuses");
@@ -1706,8 +1715,8 @@ fn assert_transported_clock_values(state: &fsl_semantics::model::state::ModelSta
         let sequence = fields
             .iter()
             .find(|(key, _)| key.node == ident("Call/refs"))
-            .map(|(_, value)| match value {
-                crate::boxed(filament_exact::Value::Collection(collection)) => {
+            .map(|(_, value)| match &**value {
+                filament_exact::Value::Collection(collection) => {
                     collection.elements().iter().map(text).collect::<Vec<_>>()
                 }
                 other => panic!("a sequence of clock references, got {other:?}"),
@@ -2148,7 +2157,7 @@ fn a_tick_source_stamps_positions_by_tick_count() {
     let stamps: Vec<Rational> = behaviour
         .positions()
         .iter()
-        .map(|position| position.stamp().clone())
+        .map(|position| crate::num::copy(position.stamp()))
         .collect();
     assert_eq!(
         stamps,
@@ -2782,8 +2791,9 @@ fn a_record_holding_state_steps() {
             .values()
             .iter()
             .all(|value| value == &exact(2, 1)));
-        let (crate::boxed(filament_exact::Value::Composite(before)), crate::boxed(filament_exact::Value::Composite(after))) =
-            (t_of(&later), t_of(post))
+        let (t_before, t_after) = (t_of(&later), t_of(post));
+        let (filament_exact::Value::Composite(before), filament_exact::Value::Composite(after)) =
+            (&*t_before, &*t_after)
         else {
             panic!("t is a record");
         };
@@ -2946,7 +2956,9 @@ fn peer_guarded_work(declaration: &str, guard: &str, holds: bool) {
                         (
                             receiver.clone(),
                             key(constraint.place()),
-                            constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
+                            constraint
+                                .holds(state.clocks(), crate::shared_bounds(), &crate::builder())
+                                .expect("admitted"),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -3250,13 +3262,15 @@ fn a_quantified_guard_reads_the_clocks_of_the_held_slots() {
                 .expect("the state expands")
                 .iter()
                 .filter(|step| step.operation().contains("Call/work\""))
-                .flat_map(|step| step.parts().to_vec())
+                .flat_map(|step| step.parts().iter())
                 .map(|part| {
                     part.iter()
                         .map(|constraint| {
                             (
                                 timed.places()[constraint.place()].slots().to_vec(),
-                                constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
+                                constraint
+                                .holds(state.clocks(), crate::shared_bounds(), &crate::builder())
+                                .expect("admitted"),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -3326,13 +3340,15 @@ fn an_unbounded_quantified_guard_reads_each_held_slot() {
                 .expect("the state expands")
                 .iter()
                 .filter(|step| step.operation().contains("Call/work\""))
-                .flat_map(|step| step.parts().to_vec())
+                .flat_map(|step| step.parts().iter())
                 .map(|part| {
                     part.iter()
                         .map(|constraint| {
                             (
                                 timed.places()[constraint.place()].slots().to_vec(),
-                                constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
+                                constraint
+                                .holds(state.clocks(), crate::shared_bounds(), &crate::builder())
+                                .expect("admitted"),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -3437,7 +3453,7 @@ fn a_forall_reset_writes_the_selected_slots() {
                 timed.live(place, post.discrete(), &crate::ctx()).expect("admitted")
                     && timed.model().clock(place.clock()).expect("a clock").name() == "ts.[slot].x"
             })
-            .map(|(place, value)| (place.slots().to_vec(), value.clone()))
+            .map(|(place, value)| (place.slots().to_vec(), crate::num::copy(value)))
             .collect();
         let expected: Vec<(Vec<usize>, Rational)> = ns
             .iter()
@@ -3538,7 +3554,7 @@ fn slot_clocks(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<(String, 
         .filter_map(|(place, value)| {
             let name = timed.model().clock(place.clock())?.name();
             name.starts_with("ts.")
-                .then(|| (name.to_owned(), place.slots()[0], value.clone()))
+                .then(|| (name.to_owned(), place.slots()[0], crate::num::copy(value)))
         })
         .collect()
 }
@@ -3802,13 +3818,15 @@ fn a_quantified_guard_reads_a_collection_below_a_record_field() {
             .expect("the state expands")
             .iter()
             .filter(|step| step.operation().contains("Call/work\""))
-            .flat_map(|step| step.parts().to_vec())
+            .flat_map(|step| step.parts().iter())
             .map(|part| {
                 part.iter()
                     .map(|constraint| {
                         (
                             timed.places()[constraint.place()].slots().to_vec(),
-                            constraint.holds(state.clocks(), crate::shared_bounds(), &crate::builder()),
+                            constraint
+                                .holds(state.clocks(), crate::shared_bounds(), &crate::builder())
+                                .expect("admitted"),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -4965,13 +4983,14 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
             if !step.operation().contains("Call/work\"") {
                 continue;
             }
-            let Some(crate::boxed(filament_exact::Value::Collection(collection))) = next
+            let Some(filament_exact::Value::Collection(collection)) = next
                 .discrete()
                 .state()
                 .populations
                 .values()
                 .find_map(|objects| objects.get("c"))
                 .and_then(|object| object.fields.get(&key))
+                .map(|value| &**value)
             else {
                 panic!("g holds a collection");
             };
@@ -4985,9 +5004,9 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
                         clock.name().starts_with("g.") && clock.name().ends_with(".x")
                     })
                 })
-                .map(|(place, value)| (place.slots()[0], value.clone()))
+                .map(|(place, value)| (place.slots()[0], crate::num::copy(value)))
                 .collect();
-            slots.sort();
+            slots.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| crate::num::order(&a.1, &b.1)));
             found.push(
                 slots
                     .into_iter()
@@ -5101,7 +5120,7 @@ fn clocks_under(
                     clock.name().starts_with(prefix) && clock.name().ends_with(".x")
                 })
         })
-        .map(|(place, value)| (place.slots().to_vec(), value.clone()))
+        .map(|(place, value)| (place.slots().to_vec(), crate::num::copy(value)))
         .collect()
 }
 
@@ -5542,7 +5561,7 @@ fn a_granted_record_keeps_its_clocks_unless_reset() {
                                 .expect("a clock")
                                 .name()
                                 .to_owned(),
-                            value.clone(),
+                            crate::num::copy(value),
                         )
                     })
                     .collect();
@@ -5666,7 +5685,12 @@ fn clock_case(world: &World, case: &str) -> filament_exact::Value {
     use filament_semantic_value::declaration::CompositeShape;
     let types = world.package.checked().scope().types();
     let declaration = types
-        .composite(clock_composite(world, "ClockChoice"))
+        .composite(
+            &clock_composite(world, "ClockChoice"),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted")
         .expect("union");
     let CompositeShape::Union(members) = declaration.shape() else {
         panic!("union shape");
@@ -5720,11 +5744,11 @@ fn clock_fixture_state(
     use filament_exact::FieldValue;
     let types = world.package.checked().scope().types();
     let idle = clock_case(world, "Idle");
-    let choice = idle.clone();
+    let choice = crate::value_copy(&idle);
     let wrap = types
         .record(
             clock_composite(world, "Wrapper"),
-            vec![("choice", FieldValue::Present(idle.clone()))],
+            vec![("choice", FieldValue::Present(crate::value_copy(&idle)))],
             crate::shared_bounds(),
             &crate::builder(),
         )
@@ -5757,7 +5781,10 @@ fn clock_state(
                 Arc::<str>::from("c"),
                 Arc::new(StateObject {
                     type_identity: clock_fixture_key("Call"),
-                    fields,
+                    fields: fields
+                        .into_iter()
+                        .map(|(key, value)| (key, crate::boxed(value)))
+                        .collect(),
                 }),
             )])),
         )]),
@@ -5861,13 +5888,13 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         let wrap = types
             .record(
                 clock_composite(&world, "Wrapper"),
-                vec![("choice", FieldValue::Present(idle_case.clone()))],
+                vec![("choice", FieldValue::Present(crate::value_copy(&idle_case)))],
                 crate::shared_bounds(),
                 &crate::builder(),
             )
             .expect("wrapper data");
         let slot = types
-            .tuple(clock_composite(&world, "Slot"), vec![idle_case.clone()], crate::shared_bounds(), &crate::builder())
+            .tuple(clock_composite(&world, "Slot"), vec![crate::value_copy(&idle_case)], crate::shared_bounds(), &crate::builder())
             .expect("tuple data excludes Clock");
         let nested = types
             .tuple(
@@ -6115,7 +6142,12 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
         )
         .expect("Timer");
     let holder_type = types
-        .composite(clock_composite(&world, "Holder"))
+        .composite(
+            &clock_composite(&world, "Holder"),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted")
         .expect("Holder");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = holder_type.shape()
     else {
@@ -6126,7 +6158,7 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
     };
     let timers = filament_exact::form_collection(
         collection.as_ref(),
-        vec![timer.clone(), timer],
+        vec![crate::value_copy(&timer), timer],
         crate::shared_bounds(),
         &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
     )
@@ -6152,7 +6184,7 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
     let wrapper = types
         .record(
             clock_composite(&world, "Wrapper"),
-            vec![("choice", FieldValue::Present(idle.clone()))],
+            vec![("choice", FieldValue::Present(crate::value_copy(&idle)))],
             crate::shared_bounds(),
             &crate::builder(),
         )
@@ -6170,9 +6202,9 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
             &held,
             &timed,
             vec![
-                ("choice", idle.clone()),
-                ("wrap", wrapper.clone()),
-                ("slot", slot.clone()),
+                ("choice", crate::value_copy(&idle)),
+                ("wrap", crate::value_copy(&wrapper)),
+                ("slot", crate::value_copy(&slot)),
             ],
         );
         assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"), 8);
@@ -6292,9 +6324,9 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
         .iter()
         .zip(two.clocks().values())
         .filter(|(place, _)| timed.live(place, two.discrete(), &crate::ctx()).expect("admitted") && !place.slots().is_empty())
-        .map(|(place, value)| (place.slots()[0], value.clone()))
+        .map(|(place, value)| (place.slots()[0], crate::num::copy(value)))
         .collect();
-    slots.sort();
+    slots.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| crate::num::order(&a.1, &b.1)));
     let zero = crate::support::kernel::rational(Integer::from(0_i64), Integer::from(1_i64)).expect("0");
     assert_eq!(slots, [(0, five), (1, zero)]);
 }
@@ -6666,7 +6698,9 @@ fn a_timed_guard_replays_native_candidates_in_declaration_order() {
                 step.operation().contains("Call/work\"") && step.arguments() == encoded
             })
             .expect("both tuples pass the discrete precondition");
-        let receiver = ModelSystem::transition_receiver(invocation, crate::shared_bounds(), &crate::builder()).expect("Call receiver");
+        let receiver = ModelSystem::transition_receiver(invocation, crate::shared_bounds(), &crate::builder())
+            .expect("admitted")
+            .expect("Call receiver");
         let arguments = [Value::Boolean(a), Value::Boolean(b)];
         for ms in [1, 2] {
             let state = timed
@@ -6674,7 +6708,7 @@ fn a_timed_guard_replays_native_candidates_in_declaration_order() {
                 .expect("decided")
                 .expect("delay");
             let replay = timed
-                .steps_for_candidate(&state, invocation, &receiver, &arguments, post)
+                .steps_for_candidate(&state, invocation, &receiver, &arguments, post, &mut crate::ctx())
                 .expect("candidate replay");
             let expanded = timed.steps(&state, &mut crate::ctx()).expect("full expansion");
             let matching: Vec<_> = expanded
@@ -7293,7 +7327,7 @@ fn a_presence_selection_reset_leaves_an_absent_element_absent() {
                         .clock(place.clock())
                         .is_some_and(|clock| clock.name().starts_with("q"))
             })
-            .map(|(place, value)| (place.slots()[0], value.clone()))
+            .map(|(place, value)| (place.slots()[0], crate::num::copy(value)))
             .collect()
     };
     for start in [&[false, true][..], &[false, false][..]] {
@@ -7654,9 +7688,9 @@ fn present_reads_the_bit_in_invariants_bounds_and_urgency() {
             .invariants(state.discrete(), &mut crate::ctx())
             .expect("decided")
             .iter()
-            .map(|bound| (name(bound.place()), bound.bound().clone()))
+            .map(|bound| (name(bound.place()), crate::num::copy(bound.bound())))
             .collect();
-        bounds.sort();
+        bounds.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| crate::num::order(&a.1, &b.1)));
         bounds
     };
     assert_eq!(
@@ -8214,6 +8248,7 @@ fn a_clock_count_field_is_keyed_by_its_place_among_the_own_fields() {
     let held = system(&world);
     let roots: Vec<(Vec<u32>, String)> = held
         .rooted_domains(&crate::ctx())
+        .expect("admitted")
         .into_iter()
         .filter(|(_, path, _)| path.first() == Some(&0))
         .map(|(_, path, value_type)| (path, format!("{value_type:?}")))
@@ -8461,9 +8496,9 @@ fn clock_reference_routes_range_over_the_declared_identities() {
     let mut rendered: Vec<Option<String>> = completed
         .iter()
         .map(
-            |state| match state.populations[population]["c"].fields.get(&field) {
+            |state| match state.populations[population]["c"].fields.get(&field).map(|value| &**value) {
                 None => None,
-                Some(crate::boxed(filament_exact::Value::Reference(reference))) => {
+                Some(filament_exact::Value::Reference(reference)) => {
                     Some(reference.object().as_str().to_owned())
                 }
                 Some(other) => panic!("a reference or absence, got {other:?}"),
@@ -8756,6 +8791,7 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
         .reachable(
             std::num::NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &crate::ctx,
         )
         .expect("the bounded protocol explores");
     let reads = reachable.states[0]
@@ -8845,10 +8881,12 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         position_limit: 10_000,
     };
     let refused = run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+        )),
         &request,
         &NativeAdmission,
-        &filament_exact::Cancel::new(),
+        &mut crate::ctx(),
     )
     .expect_err("a Clock-reference parameter has no domain to generate from");
     let fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refused) = refused else {

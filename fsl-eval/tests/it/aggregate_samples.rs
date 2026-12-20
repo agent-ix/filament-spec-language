@@ -370,7 +370,8 @@ fn a_duration_window_reads_the_checked_terms_bounds_in_order() {
                 let samples = (0..4).map(|_| AggregateSample::Counted).collect::<Vec<_>>();
                 let stamps = [0_i64, 100, 200, 400]
                     .map(|stamp| crate::support::kernel::whole(Integer::from(stamp)))
-                    .to_vec();
+                    .into_iter()
+                    .collect::<Vec<_>>();
                 let atom =
                     AggregateAtom::of_checked(checked, ratio(expected, 1), crate::shared_bounds(), &crate::builder()).expect("well formed");
                 truth(

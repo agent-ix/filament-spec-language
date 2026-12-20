@@ -198,3 +198,13 @@ pub(crate) fn value_copy(value: &filament_exact::Value) -> filament_exact::Value
         .checked_copy(shared_bounds(), &builder())
         .expect("an admitted value copy")
 }
+
+/// The comparable reading of a guarded step's constraint parts.
+pub(crate) fn parts_view(
+    parts: &[Vec<fsl_eval_kernel::PlaceConstraint>],
+) -> Vec<Vec<(usize, String, String)>> {
+    parts
+        .iter()
+        .map(|part| part.iter().map(constraint_view).collect())
+        .collect()
+}

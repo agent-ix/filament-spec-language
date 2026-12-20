@@ -53,7 +53,10 @@ fn assert_same_step(system: &ModelSystem<'_>, original: &GuardedStep, copy: &Gua
     assert_eq!(copy.transition(), original.transition());
     assert_eq!(copy.receiver(), original.receiver());
     assert_eq!(copy.operation(), original.operation());
-    assert_eq!(copy.parts(), original.parts());
+    assert_eq!(
+        crate::parts_view(copy.parts()),
+        crate::parts_view(original.parts())
+    );
     assert_eq!(copy.resets(), original.resets());
     assert_eq!(copy.carries(), original.carries());
     assert_eq!(copy.guards(), original.guards());

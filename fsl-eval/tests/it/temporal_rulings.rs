@@ -1398,9 +1398,11 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             });
         }
     }
-    let forged = emission
-        .clone()
-        .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes"));
+    let forged = std::sync::Arc::new(
+        std::sync::Arc::try_unwrap(emission)
+            .unwrap_or_else(|_| panic!("the emission has one holder"))
+            .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes")),
+    );
     let no_domains =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("empty model closure");
     let read = read_evaluation_emission(

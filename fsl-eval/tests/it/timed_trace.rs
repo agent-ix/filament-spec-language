@@ -1740,7 +1740,13 @@ fn an_open_upper_interval_takes_one_clock_with_its_lower_bound() {
         let claim = TimedClaim::new(&timed(body).clause, 1 << 20, crate::shared_bounds(), &crate::builder())
             .unwrap_or_else(|why| panic!("{body}: {why}"));
         assert_eq!(claim.clock_count(), 1, "{body}");
-        assert_eq!(claim.constants(crate::shared_bounds(), &crate::builder()), vec![ms(2)], "{body}");
+        assert_eq!(
+            claim
+                .constants(crate::shared_bounds(), &crate::builder())
+                .expect("admitted constants"),
+            vec![ms(2)],
+            "{body}"
+        );
         assert_eq!(
             claim
                 .all_constants(crate::shared_bounds(), &crate::builder())
