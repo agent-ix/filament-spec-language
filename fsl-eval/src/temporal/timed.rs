@@ -244,11 +244,10 @@ impl TimedTrace {
                 }),
                 None => None,
             },
-            locked: self
-                .locked
-                .as_ref()
-                .map(|(stamp, reached)| Ok((one(stamp)?, *reached)))
-                .transpose()?,
+            locked: match &self.locked {
+                Some((stamp, reached)) => Some((one(stamp)?, *reached)),
+                None => None,
+            },
         })
     }
 

@@ -1471,7 +1471,7 @@ impl ObservedLetters<'_> {
         if self.clause.clause().trigger().is_some() {
             bindings.push(copy_value(&*ctx, sample)?);
         }
-        bindings.extend(captures);
+        bindings.extend(copy_values(&*ctx, &captures)?);
         let mut refused = None;
         let reading = observed_aggregate::read(
             self.package,
