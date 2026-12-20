@@ -3455,6 +3455,10 @@ impl Run<'_, '_, '_, '_> {
                 {
                     return Err(stop(COLLECTION_WRITE));
                 }
+                let provenance = {
+                    let ctx = self.walk.ctx();
+                    filament_exact::StorageBox::admitted(provenance, ctx.bounds(), ctx.builder())?
+                };
                 written.push(WrittenSlots {
                     field: write.field().to_owned(),
                     provenance,

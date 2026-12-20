@@ -690,7 +690,7 @@ pub struct WrittenSlots {
     /// The receiver's collection field.
     pub field: String,
     /// One provenance for each slot of the post-state value, in slot order.
-    pub provenance: Vec<crate::value::Provenance>,
+    pub provenance: StorageBox<Vec<crate::value::Provenance>>,
 }
 
 /// How a clause evaluation that decided no Boolean ended (FR-120 "Contract

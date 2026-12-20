@@ -152,7 +152,7 @@ pub(super) fn effect(effect: &StepEffect) -> usize {
         bytes = bytes
             .saturating_add(field.capacity())
             .saturating_add(vector(provenance));
-        for origin in provenance {
+        for origin in provenance.iter() {
             match origin {
                 Provenance::Carried { field, .. } => bytes = bytes.saturating_add(field.capacity()),
                 Provenance::Fresh(clocks) => {
