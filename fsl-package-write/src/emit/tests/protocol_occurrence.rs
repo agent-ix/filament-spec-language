@@ -220,7 +220,8 @@ fn role_slots_carry_their_selected_model_type_through_read_back() {
         "each role slot names its authored model type"
     );
     let ir = lowered.ir.as_ref().expect("IR admits fixture W");
-    let graph = fsl_package_read::internal::read::wire_graph(ir, &bounds, &storage).expect("wire identities decode");
+    let graph = fsl_package_read::internal::read::wire_graph(ir, &bounds, &storage)
+        .expect("wire identities decode");
     for (_, model) in &models {
         assert!(
             ir.resolved_graph()
@@ -748,12 +749,23 @@ fn each_repeat_dimension_admits_exactly_its_domain() {
         let entry = control(occurrence, name);
         occurrence
             .schema
-            .bind(workflow("O1"), &entry.key, &entry.owner, ordinals, &bounds, &storage)
+            .bind(
+                workflow("O1"),
+                &entry.key,
+                &entry.owner,
+                ordinals,
+                &bounds,
+                &storage,
+            )
             .map(|bound| {
                 bound
                     .repeat_ordinals()
                     .iter()
-                    .map(|value| Integer::from(value.to_u64().expect("a small ordinal")))
+                    .map(|value| {
+                        value
+                            .checked_copy(&bounds, &storage)
+                            .expect("the ordinal copies")
+                    })
                     .collect::<Vec<_>>()
             })
     };
@@ -841,7 +853,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
         0,
     );
     assert_eq!(
-        schema.bind(workflow("O1"), &absent, &ControlOwner::Structural, &[], &bounds, &storage),
+        schema.bind(
+            workflow("O1"),
+            &absent,
+            &ControlOwner::Structural,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::UnknownNode { node: absent })
     );
     // The protocol clause is no control entry either.
@@ -850,8 +869,10 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
             workflow("O1"),
             &schema.workflow,
             &ControlOwner::Structural,
-            &[]
-        , &bounds, &storage),
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::UnknownNode {
             node: schema.workflow.clone(),
         })
@@ -861,7 +882,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     let payments = control(&occurrence, "Received").owner.clone();
     assert_ne!(payments, requested.owner);
     assert_eq!(
-        schema.bind(workflow("O1"), &requested.key, &payments, &[], &bounds, &storage),
+        schema.bind(
+            workflow("O1"),
+            &requested.key,
+            &payments,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::WrongRole {
             expected: requested.owner.clone(),
             actual: payments.clone(),
@@ -872,15 +900,24 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
             workflow("O1"),
             &requested.key,
             &ControlOwner::Structural,
-            &[]
-        , &bounds, &storage),
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::WrongRole {
             expected: requested.owner.clone(),
             actual: ControlOwner::Structural,
         })
     );
     assert_eq!(
-        schema.bind(workflow("O1"), &main.key, &requested.owner, &[], &bounds, &storage),
+        schema.bind(
+            workflow("O1"),
+            &main.key,
+            &requested.owner,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::WrongRole {
             expected: ControlOwner::Structural,
             actual: requested.owner.clone(),
@@ -890,7 +927,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     // RepeatCount: missing, surplus, and an ordinal for an entry with none.
     for ordinals in [&[][..], &[int(0), int(0)][..]] {
         assert_eq!(
-            schema.bind(workflow("O1"), &polled.key, &polled.owner, ordinals, &bounds, &storage),
+            schema.bind(
+                workflow("O1"),
+                &polled.key,
+                &polled.owner,
+                ordinals,
+                &bounds,
+                &storage
+            ),
             Err(OccurrenceKeyError::RepeatCount {
                 expected: 1,
                 actual: ordinals.len(),
@@ -898,7 +942,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
         );
     }
     assert_eq!(
-        schema.bind(workflow("O1"), &requested.key, &requested.owner, &one, &bounds, &storage),
+        schema.bind(
+            workflow("O1"),
+            &requested.key,
+            &requested.owner,
+            &one,
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::RepeatCount {
             expected: 0,
             actual: 1,
@@ -906,10 +957,24 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     );
     // The exact counts bind.
     assert!(schema
-        .bind(workflow("O1"), &requested.key, &requested.owner, &[], &bounds, &storage)
+        .bind(
+            workflow("O1"),
+            &requested.key,
+            &requested.owner,
+            &[],
+            &bounds,
+            &storage
+        )
         .is_ok());
     assert!(schema
-        .bind(workflow("O1"), &polled.key, &polled.owner, &one, &bounds, &storage)
+        .bind(
+            workflow("O1"),
+            &polled.key,
+            &polled.owner,
+            &one,
+            &bounds,
+            &storage
+        )
         .is_ok());
 }
 
@@ -941,11 +1006,24 @@ fn another_protocols_same_named_control_is_an_unknown_node() {
     assert_ne!(charge_a.key, charge_b.key);
     assert!(a
         .schema
-        .bind(workflow("O1"), &charge_a.key, &charge_a.owner, &[], &bounds, &storage)
+        .bind(
+            workflow("O1"),
+            &charge_a.key,
+            &charge_a.owner,
+            &[],
+            &bounds,
+            &storage
+        )
         .is_ok());
     assert_eq!(
-        a.schema
-            .bind(workflow("O1"), &charge_b.key, &charge_b.owner, &[], &bounds, &storage),
+        a.schema.bind(
+            workflow("O1"),
+            &charge_b.key,
+            &charge_b.owner,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::UnknownNode {
             node: charge_b.key.clone(),
         })
@@ -953,7 +1031,14 @@ fn another_protocols_same_named_control_is_an_unknown_node() {
     // The key names the protocol it was bound against.
     let key = b
         .schema
-        .bind(workflow("O1"), &charge_b.key, &charge_b.owner, &[], &bounds, &storage)
+        .bind(
+            workflow("O1"),
+            &charge_b.key,
+            &charge_b.owner,
+            &[],
+            &bounds,
+            &storage,
+        )
         .expect("B binds its own control");
     assert_eq!(key.protocol(), &b.schema.workflow);
     assert_ne!(key.protocol(), &a.schema.workflow);

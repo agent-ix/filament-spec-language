@@ -916,7 +916,7 @@ fn body(
                 interval,
                 operand,
             } => (
-                format!("{operator:?}:{interval:?}").into_bytes(),
+                format!("{operator:?}:{}", interval_tag(interval.as_ref(), budget)?).into_bytes(),
                 vec![*operand],
                 false,
                 false,
@@ -927,7 +927,7 @@ fn body(
                 left,
                 right,
             } => (
-                format!("{operator:?}:{interval:?}").into_bytes(),
+                format!("{operator:?}:{}", interval_tag(interval.as_ref(), budget)?).into_bytes(),
                 vec![*left, *right],
                 false,
                 false,
@@ -988,6 +988,34 @@ pub(super) struct Conjunct<'p> {
     pub(super) slots: BTreeMap<CheckedNodeId, HyperNormalSlot>,
     /// Whether it reads universal variables only (`mu_U`).
     pub(super) universal: bool,
+}
+
+/// The identity tag of a formula node's interval. A step interval is plain
+/// counts; a timed interval's exact rational ends are written in lowest terms
+/// under the form's bounds, so two intervals share a tag only when they are
+/// the same interval.
+fn interval_tag(
+    interval: Option<&filament_checked::model::temporal::CheckedInterval>,
+    budget: &Budget<'_>,
+) -> Result<String, BareClauseRefusal> {
+    use filament_checked::model::temporal::CheckedInterval;
+    let spelling = fsl_foundation::diagnostic::Spelling::new(budget.bounds, budget.owner);
+    Ok(match interval {
+        None => "None".to_owned(),
+        Some(CheckedInterval::Steps(steps)) => format!("Some(Steps({steps:?}))"),
+        Some(CheckedInterval::Timed(timed)) => {
+            let upper = match timed.upper() {
+                Some(upper) => format!("Some({})", spelling.rational(upper)?),
+                None => "None".to_owned(),
+            };
+            format!(
+                "Some(Timed(TimedInterval {{ lower: {}, lower_closed: {}, upper: {upper}, upper_closed: {} }}))",
+                spelling.rational(timed.lower())?,
+                timed.lower_closed(),
+                timed.upper_closed()
+            )
+        }
+    })
 }
 
 pub(super) fn new_budget<'a>(
@@ -1225,12 +1253,13 @@ mod tests {
             )
             .unwrap()
         );
-        let argument = |trace, object: &str, operation: &str, parameter: &str| HyperNormalSlot::Argument {
-            trace,
-            object: object.into(),
-            operation: operation.into(),
-            parameter: parameter.into(),
-        };
+        let argument =
+            |trace, object: &str, operation: &str, parameter: &str| HyperNormalSlot::Argument {
+                trace,
+                object: object.into(),
+                operation: operation.into(),
+                parameter: parameter.into(),
+            };
         let left = argument(0, "AB", "C", "DE");
         let swapped = left.normal(Some((0, 1)), &mut budget, &claim).unwrap();
         assert_eq!(swapped.traces, BTreeSet::from([1]));

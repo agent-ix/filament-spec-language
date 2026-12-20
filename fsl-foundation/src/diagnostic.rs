@@ -16,6 +16,7 @@ mod evaluation;
 mod fault;
 mod locus;
 mod stage;
+mod value_spelling;
 mod warning;
 pub use admission_path::AdmissionPath;
 pub use budget::{BudgetDenial, BudgetOwner, DeniedCharge};
