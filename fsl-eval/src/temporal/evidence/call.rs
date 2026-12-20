@@ -1223,7 +1223,7 @@ impl EvidenceLetters<'_> {
     }
 }
 
-impl TemporalLetters for EvidenceLetters<'_> {
+impl<'a> TemporalLetters for EvidenceLetters<'a> {
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -1261,7 +1261,7 @@ impl TemporalLetters for EvidenceLetters<'_> {
             .formula
             .atom_index(atom.index())
             .ok_or_else(|| Self::invariant("letter-read-is-an-atom"))?;
-        let formula: &'a ClauseFormula = self.formula;
+        let formula: &'a crate::temporal::facts::ClauseFormula = self.formula;
         if let Some(aggregate) = formula.aggregate_atom(atom_index) {
             let mut source = EvidenceAggregateSamples {
                 request: self.request,

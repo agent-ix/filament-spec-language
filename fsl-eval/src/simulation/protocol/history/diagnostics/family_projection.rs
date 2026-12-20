@@ -2,32 +2,28 @@
 //! Controlled projection of the original boxed family under the request owner.
 
 use fsl_foundation::expression_location_wire::ExpressionLocationWire;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::{PathProjectionError, RuntimeValuePathWire};
 use ix_trace_rs::implements;
 
-use filament_exact::ValueFundingError;
 use filament_semantic_value::catalog::projection::{
-    catalog_fields_with_funding, incomplete_fields_with_funding, undefined_record_with_funding,
-    ProjectionUnavailable,
+    catalog_fields, incomplete_fields, undefined_record, ProjectionError, ProjectionUnavailable,
 };
-use fsl_foundation::budget::{admit_value_funding_request, DiagnosticStop};
+use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 
 use super::super::admission::ProjectionStop;
-use super::super::producer::Producers;
 use crate::simulation::model::ModelKeyError;
 
 /// This is a projection failure beside the ORIGINAL semantic stop. It is not
 /// a substitute diagnostic cause and cannot be serialized as that cause.
 /// No failure branch clones, boxes, formats or polls the original cause.
 pub(super) enum FamilyProjectionError {
-    /// The original request owner's first recorded projection denial.
+    /// The request owner's retained-byte denial, or the owner's kernel stop.
     Owner(ProjectionStop),
-    /// The native projector's original physical/caller error.
-    Native(ValueFundingError<ModelKeyError>),
-    /// The original funded path/location preparation failure.
-    Path(PathProjectionError<ModelKeyError>),
+    /// The original path/location projection failure.
+    Path(PathProjectionError<ProjectionStop>),
     /// The native cause did not supply its controlled owner hook.
     Unavailable(ProjectionUnavailable),
 }
@@ -36,7 +32,6 @@ impl core::fmt::Debug for FamilyProjectionError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Owner(original) => formatter.debug_tuple("Owner").field(original).finish(),
-            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
             Self::Path(original) => formatter.debug_tuple("Path").field(original).finish(),
             Self::Unavailable(original) => formatter
                 .debug_tuple("Unavailable")
@@ -56,7 +51,7 @@ impl core::fmt::Debug for FamilyProjectionError {
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn project(
     original: DiagnosticEvaluation<ReferenceOrigins>,
-    producers: &mut Producers<'_>,
+    owner: &DiagnosticBudget,
 ) -> Result<
     DiagnosticEvaluation<ReferenceOrigins>,
     (
@@ -64,143 +59,85 @@ pub(super) fn project(
         FamilyProjectionError,
     ),
 > {
+    let bounds = owner.bounds();
+    let storage = owner.workspace();
+    let mut before = |bytes: usize| retain(owner, bytes);
     match original {
         DiagnosticEvaluation::FamilyRefused {
             cause,
             location,
             locus,
-        } => {
-            let projected = producers.with_metadata_admission(|admission| {
-                let fields = catalog_fields_with_funding(&*cause, &mut |request| {
-                    admit_value_funding_request(
-                        request,
-                        admission,
-                        &mut || crate::simulation::protocol::history::admission::unwound(),
-                        &mut || ModelKeyError::SizeOverflow,
-                    )
-                })?;
-                let fields = match fields {
-                    Ok(fields) => fields,
-                    Err(original) => return Ok(Err(original)),
-                };
-                // Original CatalogCoded returns a static, allocation-free
-                // pair. Admit its actual fixed dispatch before calling it.
-                admission.work(1).map_err(|_| {
-                    ValueFundingError::Policy(
-                        crate::simulation::protocol::history::admission::unwound(),
-                    )
-                })?;
-                Ok(Ok((cause.catalog_code(), fields)))
-            });
-            match flatten(projected) {
-                Ok((code, fields)) => Ok(DiagnosticEvaluation::Stopped {
-                    cause: DiagnosticStop::ProjectedFamilyRefused {
-                        code,
-                        fields: fields.map(std::boxed::Box::new),
-                    },
+        } => match unwrap(catalog_fields(&*cause, bounds, storage, &mut before)) {
+            Ok(fields) => Ok(DiagnosticEvaluation::Stopped {
+                cause: DiagnosticStop::ProjectedFamilyRefused {
+                    code: cause.catalog_code(),
+                    fields: fields.map(std::boxed::Box::new),
+                },
+                location,
+                locus,
+            }),
+            Err(original) => Err((
+                DiagnosticEvaluation::FamilyRefused {
+                    cause,
                     location,
                     locus,
-                }),
-                Err(original) => Err((
-                    DiagnosticEvaluation::FamilyRefused {
-                        cause,
-                        location,
-                        locus,
-                    },
-                    original,
-                )),
-            }
-        }
+                },
+                original,
+            )),
+        },
         DiagnosticEvaluation::FamilyUndefined {
             cause,
             location,
             locus,
-        } => {
-            let projected = producers.with_metadata_admission(|admission| {
-                undefined_record_with_funding(&*cause, &mut |request| {
-                    admit_value_funding_request(
-                        request,
-                        admission,
-                        &mut || crate::simulation::protocol::history::admission::unwound(),
-                        &mut || ModelKeyError::SizeOverflow,
-                    )
-                })
-            });
-            match flatten(projected) {
-                Ok(record) => Ok(DiagnosticEvaluation::Stopped {
-                    cause: DiagnosticStop::ProjectedFamilyUndefined(record),
+        } => match unwrap(undefined_record(&*cause, bounds, storage, &mut before)) {
+            Ok(record) => Ok(DiagnosticEvaluation::Stopped {
+                cause: DiagnosticStop::ProjectedFamilyUndefined(record),
+                location,
+                locus,
+            }),
+            Err(original) => Err((
+                DiagnosticEvaluation::FamilyUndefined {
+                    cause,
                     location,
                     locus,
-                }),
-                Err(original) => Err((
-                    DiagnosticEvaluation::FamilyUndefined {
-                        cause,
-                        location,
-                        locus,
-                    },
-                    original,
-                )),
-            }
-        }
+                },
+                original,
+            )),
+        },
         DiagnosticEvaluation::FamilyIncomplete {
             cause,
             location,
             locus,
         } => {
-            let projected = producers.with_metadata_admission(|admission| {
+            let projected = (|| {
                 let Some(path) = cause.value_path() else {
-                    return Ok(Err(ProjectionUnavailable));
+                    return Err(FamilyProjectionError::Unavailable(ProjectionUnavailable));
                 };
                 let Some(semantic_location) = location.as_ref() else {
-                    return Ok(Err(ProjectionUnavailable));
+                    return Err(FamilyProjectionError::Unavailable(ProjectionUnavailable));
                 };
-                let mut before = |request| {
-                    admit_value_funding_request(
-                        request,
-                        admission,
-                        &mut || crate::simulation::protocol::history::admission::unwound(),
-                        &mut || ModelKeyError::SizeOverflow,
-                    )
-                };
-                let fields = incomplete_fields_with_funding(&*cause, &mut before)
-                    .map_err(PathProjectionError::Funding)?;
-                let fields = match fields {
-                    Ok(fields) => fields,
-                    Err(unavailable) => return Ok(Err(unavailable)),
-                };
-                let value_path = RuntimeValuePathWire::project(path, &mut before)?;
+                let fields = unwrap(incomplete_fields(&*cause, bounds, storage, &mut before))?;
+                let wire = WireLimits::new(bounds, storage);
+                let value_path = RuntimeValuePathWire::project(path, &wire, &mut before)
+                    .map_err(FamilyProjectionError::Path)?;
                 let semantic_location =
-                    ExpressionLocationWire::project(semantic_location, &mut before)?;
-                before(filament_exact::ValueFundingRequest::Work { units: 1 }).map_err(
-                    |error| PathProjectionError::Funding(ValueFundingError::Policy(error)),
-                )?;
-                Ok(Ok((
-                    cause.catalog_code(),
-                    fields,
-                    cause.occurrence_index(),
-                    value_path,
-                    semantic_location,
-                )))
-            });
-            let projected = projected
-                .map_err(FamilyProjectionError::Owner)
-                .and_then(|value| value.map_err(FamilyProjectionError::Path))
-                .and_then(|value| value.map_err(FamilyProjectionError::Unavailable));
+                    ExpressionLocationWire::project(semantic_location, &mut before)
+                        .map_err(FamilyProjectionError::Path)?;
+                Ok((fields, value_path, semantic_location))
+            })();
             match projected {
-                Ok((code, fields, occurrence_index, value_path, semantic_location)) => {
-                    Ok(DiagnosticEvaluation::Stopped {
-                        cause: DiagnosticStop::ProjectedFamilyIncomplete {
-                            code,
-                            fields: fields.map(Box::new),
-                            occurrence_index: occurrence_index.map(Box::new),
-                            source: cause,
-                            value_path: Box::new(value_path),
-                            location: Box::new(semantic_location),
-                        },
-                        location,
-                        locus,
-                    })
-                }
+                Ok((fields, value_path, semantic_location)) => Ok(DiagnosticEvaluation::Stopped {
+                    cause: DiagnosticStop::ProjectedFamilyIncomplete {
+                        code: cause.catalog_code(),
+                        fields: fields.map(Box::new),
+                        occurrence_index: cause.occurrence_index().map(Box::new),
+                        source: cause,
+                        value_path: Box::new(value_path),
+                        location: Box::new(semantic_location),
+                    },
+                    location,
+                    locus,
+                }),
                 Err(original) => Err((
                     DiagnosticEvaluation::FamilyIncomplete {
                         cause,
@@ -217,22 +154,31 @@ pub(super) fn project(
     }
 }
 
-/// Unwrap only the original projection owners; no semantic cause is replaced.
+/// Retain one projected allocation in the request owner before it is made.
+#[implements("FR-226-AC-13")]
+fn retain(owner: &DiagnosticBudget, bytes: usize) -> Result<(), ProjectionStop> {
+    let bytes =
+        u64::try_from(bytes).map_err(|_| ProjectionStop::Native(ModelKeyError::SizeOverflow))?;
+    owner.retain(bytes).map_err(ProjectionStop::Owned)
+}
+
+/// Unwrap only the original projection owners; no semantic cause is replaced
+/// and a kernel stop stays the owner's stop.
 #[allow(
     clippy::result_large_err,
     reason = "Keep the original owner records without post-stop boxing"
 )]
 #[implements("FR-226-AC-13")]
-fn flatten<T>(
-    original: Result<
-        Result<Result<T, ProjectionUnavailable>, ValueFundingError<ModelKeyError>>,
-        ProjectionStop,
-    >,
+fn unwrap<T>(
+    original: Result<Result<T, ProjectionUnavailable>, ProjectionError<ProjectionStop>>,
 ) -> Result<T, FamilyProjectionError> {
-    original
-        .map_err(FamilyProjectionError::Owner)?
-        .map_err(FamilyProjectionError::Native)?
-        .map_err(FamilyProjectionError::Unavailable)
+    match original {
+        Ok(projected) => projected.map_err(FamilyProjectionError::Unavailable),
+        Err(ProjectionError::Caller(original)) => Err(FamilyProjectionError::Owner(original)),
+        Err(ProjectionError::Stopped(stop)) => Err(FamilyProjectionError::Owner(
+            ProjectionStop::Owned(BudgetStop::from(stop)),
+        )),
+    }
 }
 
 #[cfg(test)]

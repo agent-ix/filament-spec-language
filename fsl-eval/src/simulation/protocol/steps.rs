@@ -404,7 +404,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         },
                     )?;
                 }
-                Rest::Finish => self.finish(state, ordinal, path, &mut gathered)?,
+                Rest::Finish => self.finish(state, ordinal, path, &mut gathered, ctx)?,
                 Rest::Compensate(index) | Rest::Retry(index) => {
                     self.by_owner_with_identity(
                         instance,
@@ -3079,6 +3079,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         ordinal: u64,
         path: &ThreadPath,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let instance = state
             .instances

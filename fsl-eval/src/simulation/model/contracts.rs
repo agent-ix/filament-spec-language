@@ -80,7 +80,7 @@ pub fn verdict(
 /// The observations of an invariant over one object of the state.
 #[implements("FR-226-AC-13")]
 pub(super) fn invariant_observations(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clause: &ClauseInfo,
     row: usize,
 ) -> AdmittedObservations {
@@ -111,7 +111,7 @@ pub(super) fn invariant_observations(
 /// Every invariant of the package, in ascending name order, for each object
 /// of the state whose most-specific type conforms to the clause's context, in
 /// ascending reference-key order (FR-120 "Invariants").
-pub(super) fn invariants(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
+pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, false, None)
 }
 
@@ -119,14 +119,14 @@ pub(super) fn invariants(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, Expan
 /// "Invariant findings"): a clause evaluation that breaks reports that
 /// invariant undetermined for that object, with the broken evaluation's
 /// cause, and the other clauses and objects are still evaluated.
-pub(super) fn invariants_alone(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
+pub(super) fn invariants_alone(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, true, None)
 }
 
 /// [`invariants_alone`] for one selected invariant, so a named model-based
 /// oracle does not evaluate unrelated clauses.
 pub(super) fn invariant_alone(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     name: &str,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, true, Some(name))
@@ -134,7 +134,7 @@ pub(super) fn invariant_alone(
 
 /// Whether `sub` conforms to `sup`, under the walk's limits.
 fn conforms(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     sub: &EffectiveId,
     sup: &EffectiveId,
 ) -> Result<bool, ExpansionStop> {
@@ -154,7 +154,7 @@ fn reference_order(rows: &[Row]) -> Vec<usize> {
 
 #[implements("FR-120-AC-5", "FR-120-AC-6")]
 fn evaluate_invariants(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     alone: bool,
     selected: Option<&str>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
@@ -191,7 +191,7 @@ fn evaluate_invariants(
 /// provenance is claimed by evaluating a predicate over a generated value.
 #[implements("FR-752-AC-22")]
 pub(super) fn invariant_values(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     selected: Option<&str>,
 ) -> Result<Vec<(ObjectReference, ClauseEvaluationVerdict)>, ExpansionStop> {
     let mut values = Vec::new();
@@ -205,7 +205,7 @@ pub(super) fn invariant_values(
 #[implements("FR-120-AC-5", "FR-120-AC-6", "FR-752-AC-22")]
 #[implements("FR-941-AC-16")]
 fn visit_invariants(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     alone: bool,
     selected: Option<&str>,
     mut visit: impl FnMut(
@@ -387,7 +387,7 @@ impl Conjunction {
 pub(super) fn operation_conjunction<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[OperationClause<'_>],
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     combined: Conjunction,
@@ -527,7 +527,7 @@ pub(super) fn operation_conjunction<
 /// with `runtime_invariant`/`established-invariant-broken`.
 #[implements("FR-941-AC-16")]
 pub(super) fn conjunction(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
     observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations, ExpansionStop>,
 ) -> Result<Conjunction, ExpansionStop> {
@@ -583,7 +583,7 @@ pub(super) fn conjunction(
 
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
 fn conjunction_outcome(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
     outcome: ClauseSetOutcome,
     results: impl IntoIterator<Item = (QualifiedName, ClauseEvaluation)>,
@@ -651,7 +651,7 @@ fn conjunction_outcome(
 /// The stop an undecided clause outcome carries out of the expansion: a native
 /// physical failure or a cancellation is the route's own stop, never a
 /// verdict about the clause.
-fn carried_stop(walk: &Walk<'_, '_>, outcome: &ClauseOutcome) -> Option<ExpansionStop> {
+fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<ExpansionStop> {
     if let Some(stop) = outcome.allocation_stop() {
         return Some(stop);
     }
@@ -664,7 +664,7 @@ fn carried_stop(walk: &Walk<'_, '_>, outcome: &ClauseOutcome) -> Option<Expansio
 }
 
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
-fn contract_stop(walk: &Walk<'_, '_>, original: Stop) -> ExpansionStop {
+fn contract_stop(walk: &Walk<'_, '_, '_>, original: Stop) -> ExpansionStop {
     let expansion = ExpansionStop::from_stop(original.clone());
     if walk.candidate_visitor.is_some() {
         let cause = walk

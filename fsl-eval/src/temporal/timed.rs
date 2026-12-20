@@ -675,7 +675,7 @@ struct ReadAtoms {
 /// copies of a lasso's loop read the letters of the positions they repeat.
 fn read_atoms<L: TemporalLetters>(
     formula: &CheckedFormula,
-    evaluator: &mut Evaluator<'_>,
+    evaluator: &mut Evaluator<'_, '_>,
     letters: &mut L,
     represented: usize,
     loop_start: usize,
@@ -1009,7 +1009,7 @@ fn outcome_of(stop: Stop) -> Result<TemporalOutcome, TemporalRefusal> {
 /// every operand first.
 fn evaluate<L: TemporalLetters>(
     formula: &CheckedFormula,
-    evaluator: &mut Evaluator<'_>,
+    evaluator: &mut Evaluator<'_, '_>,
     letters: &mut L,
     at: usize,
     represented: usize,
@@ -1038,7 +1038,7 @@ fn evaluate<L: TemporalLetters>(
 
 fn solve_formula(
     formula: &CheckedFormula,
-    evaluator: &mut Evaluator<'_>,
+    evaluator: &mut Evaluator<'_, '_>,
     at: usize,
 ) -> Result<Tri, Stop> {
     for (index, node) in formula.nodes().iter().enumerate().rev() {

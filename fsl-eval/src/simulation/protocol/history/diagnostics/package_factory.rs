@@ -69,7 +69,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             package_program,
             self.owner,
             producers,
-            session,
         )
         .map_err(|original| (Box::new(original), None, None))?;
         let points = prepare_package_points(
@@ -77,7 +76,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             (&prepared.slots, &prepared.clauses, &prepared.joins),
             self.owner,
             producers,
-            session,
         )
         .map_err(before)?;
         let mut wire = prepare_wire_points(&points, self.owner, project)

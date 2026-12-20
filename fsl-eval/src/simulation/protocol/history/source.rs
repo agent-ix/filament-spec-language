@@ -172,17 +172,15 @@ impl Source<'_> {
             binder_slots: BTreeMap::new(),
         };
         let native = match points {
-            Some(points) => producers
-                .with_copy_inputs(|admission| {
-                    evaluator.evaluate_protocol_slot_with_points_diagnostic(
-                        body,
-                        frame,
-                        observation,
-                        (*session, *identity),
-                        owner,
-                        (points, admission),
-                    )
-                })?
+            Some(points) => evaluator
+                .evaluate_protocol_slot_with_points_diagnostic(
+                    body,
+                    frame,
+                    observation,
+                    (*session, *identity),
+                    owner,
+                    points,
+                )
                 .map_err(frame_projection_stop)?,
             None => evaluator
                 .evaluate_protocol_slot_diagnostic(

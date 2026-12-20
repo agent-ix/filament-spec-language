@@ -49,10 +49,7 @@ pub(super) enum ProjectionStop {
     Origins(ReferenceOriginProjectionError),
     ObservationPreparation(fsl_semantics::model::observation::ObservationPreparationError),
     Environment(filament_semantic_value::declaration::EnvironmentFailure),
-    ClockIdentity(
-        fsl_semantics::model::clock_reference::identity::IdentityError<core::convert::Infallible>,
-    ),
-    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
+    ClockIdentity(fsl_semantics::model::clock_reference::identity::IdentityError),
     NonCanonicalInteger(filament_exact::NonCanonicalInteger),
     IntegerDecimal(filament_exact::IntegerDecimalError),
     UniverseIdentity(fsl_semantics::model::normalize::UniverseIdentityError),
@@ -84,10 +81,6 @@ impl core::fmt::Debug for ProjectionStop {
                 .finish(),
             Self::ClockIdentity(original) => formatter
                 .debug_tuple("ClockIdentity")
-                .field(original)
-                .finish(),
-            Self::IdentityCopy(original) => formatter
-                .debug_tuple("IdentityCopy")
                 .field(original)
                 .finish(),
             Self::NonCanonicalInteger(original) => formatter

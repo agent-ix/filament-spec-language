@@ -3424,6 +3424,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     pub fn has_non_atomic_access_at(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let mut budget = self.model.budget();
         self.state_accesses(state, &mut budget, ctx)
