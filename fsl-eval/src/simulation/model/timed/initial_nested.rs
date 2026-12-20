@@ -265,7 +265,7 @@ impl TimedSystem<'_, '_> {
                 visit(Some(policy))?;
                 let arity = clock.slots().count();
                 let mut tuples = Vec::new();
-                self.nested_slots(holder, state.state(), Some(policy), |slots| {
+                self.nested_slots(holder, state.state(), policy, |slots| {
                     if slots.len() != arity {
                         return Err(stop(BROKEN));
                     }
@@ -418,8 +418,8 @@ impl TimedSystem<'_, '_> {
                 layer(&holders, total, policy, &mut |digits| {
                     let initial =
                         materialize(state, &holders, digits, policy, ctx, self.places.len())?;
-                    let excess = self.count_live(initial.discrete(), Some(policy), true)?
-                        > self.max_clocks.get();
+                    let excess =
+                        self.count_live(initial.discrete(), policy, true)? > self.max_clocks.get();
                     Ok(emit(initial, excess))
                 })
             };

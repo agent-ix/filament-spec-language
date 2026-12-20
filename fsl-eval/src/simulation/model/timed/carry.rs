@@ -123,23 +123,11 @@ impl TimedSystem<'_, '_> {
         resets: &mut Vec<(usize, Rational)>,
         carries: &mut Vec<(usize, usize)>,
         (before, after): (&Layout, &Layout),
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let TimedTransitionStates { state, post } = states;
-        if policy.is_none() && self.has_nested_banks() {
-            return initial_nested::funded(ctx, |policy| {
-                self.matched(
-                    receiver,
-                    TimedTransitionStates { state, post },
-                    resets,
-                    carries,
-                    (before, after),
-                    Some(policy),
-                    ctx,
-                )
-            });
-        }
+        let policy = Some(funded);
         let written: Vec<&str> = post
             .reached_by()
             .map(|effect| {
@@ -172,7 +160,9 @@ impl TimedSystem<'_, '_> {
             let Some(tuple) = after.slots(place) else {
                 continue;
             };
-            if tuple.is_empty() || (!place.is_nested_bank() && !self.live(place, post)) {
+            if tuple.is_empty()
+                || (!place.is_nested_bank() && !self.live_in_policy(place, post.state(), funded)?)
+            {
                 continue;
             }
             let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
@@ -183,7 +173,7 @@ impl TimedSystem<'_, '_> {
             {
                 continue;
             }
-            let source = match self.source_slots(place, state, post, tuple, policy)? {
+            let source = match self.source_slots(place, state, post, tuple, funded)? {
                 Origin::From(slots) if slots == tuple && before.slots(place) == Some(tuple) => {
                     continue
                 }
@@ -201,7 +191,9 @@ impl TimedSystem<'_, '_> {
                 }
                 // A clock that was live and is fresh now; one that was not
                 // live is zeroed with every newly live clock.
-                None if place.is_nested_bank() || self.live(place, state) => {
+                None if place.is_nested_bank()
+                    || self.live_in_policy(place, state.state(), funded)? =>
+                {
                     reserve(policy, resets, 1)?;
                     resets.push((to, zero(ctx)?));
                 }
@@ -221,8 +213,9 @@ impl TimedSystem<'_, '_> {
         state: &ModelSimState,
         post: &ModelSimState,
         tuple: &[usize],
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
     ) -> Result<Origin, ExpansionStop> {
+        let policy = Some(funded);
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
             return Ok(Origin::Unreadable);
         };
@@ -267,9 +260,12 @@ impl TimedSystem<'_, '_> {
         for step in steps {
             match step {
                 ClockPlaceStep::Field(name) => {
-                    if let Some(component) = typing.component(post_value, name) {
-                        post_value = component;
-                        pre_value = pre_value.and_then(|value| typing.component(value, name));
+                    if let Some(next) = component(&typing, post_value, name, funded)? {
+                        post_value = next;
+                        pre_value = match pre_value {
+                            Some(value) => component(&typing, value, name, funded)?,
+                            None => None,
+                        };
                     } else {
                         // The stripped selected clock member is held beside
                         // each record. Its shape follows the outer element

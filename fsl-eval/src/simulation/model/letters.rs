@@ -661,6 +661,8 @@ impl<'a> ModelSystem<'a> {
                     &self.populations,
                     &self.universes,
                     &self.initial_base,
+                    bounds,
+                    storage,
                 )
                 .map_err(binding_refusal)?
             }
@@ -679,6 +681,8 @@ impl<'a> ModelSystem<'a> {
                             universes: &self.universes,
                             initial: &self.initial_base,
                         },
+                        bounds,
+                        storage,
                     )
                     .map_err(binding_refusal)?
             }

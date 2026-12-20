@@ -433,7 +433,9 @@ impl TimedSystem<'_, '_> {
                 };
                 match data {
                     PredicateReading::True => {
-                        let layout = self.layout(state.discrete(), None)?;
+                        let layout = super::initial_nested::funded(ctx, |policy| {
+                            self.layout(state.discrete(), policy)
+                        })?;
                         placed.push(self.placed(
                             state.discrete(),
                             object,

@@ -28,6 +28,21 @@ pub(super) fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), 
     Ok(())
 }
 
+/// The present record field or authored tuple position `name` of `value`,
+/// its declaration read under the policy's route bounds and storage.
+#[implements("FR-204-AC-45")]
+pub(super) fn component<'v>(
+    typing: &super::super::encode::Typing<'_>,
+    value: &'v filament_exact::Value,
+    name: &str,
+    policy: &dyn KeyPolicy,
+) -> Result<Option<&'v filament_exact::Value>, ExpansionStop> {
+    policy.poll()?;
+    typing
+        .component(value, name, policy.bounds(), policy.storage())
+        .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))
+}
+
 #[implements("FR-204-AC-45")]
 pub(super) fn text_copy(
     value: &str,
