@@ -40,6 +40,7 @@ use fsl_replay_base::{
 use fsl_replay_certificate_check::execute::recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter,
 };
+use fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls;
 use fsl_replay_certificate_check::model_check::replay::ModelTraceReplayResult;
 use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_certificate_check::{
@@ -117,6 +118,9 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     run_source(
         (
             wire,
@@ -126,7 +130,7 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
-            cancel,
+            &mut ctx,
         ),
         replay::replay_model_trace,
     )
@@ -144,6 +148,9 @@ pub fn replay_model_trace_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     run_source(
         (
             wire,
@@ -153,7 +160,7 @@ pub fn replay_model_trace_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
-            cancel,
+            &mut ctx,
         ),
         replay::replay_model_trace_with_temporal_selections,
     )
@@ -168,6 +175,9 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     run_source(
         (
             wire,
@@ -180,7 +190,7 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
-            cancel,
+            &mut ctx,
         ),
         replay::replay_model_subject,
     )
@@ -227,6 +237,9 @@ pub fn replay_protocol_trace_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let ProtocolReplayEvidence {
         packages,
         subject,
@@ -242,7 +255,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
-            cancel,
+            &mut ctx,
         ),
         replay::replay_protocol_trace_with_temporal_selections,
     )
@@ -259,6 +272,9 @@ pub fn replay_protocol_trace_from_model_subject<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let ProtocolReplayEvidence {
         packages,
         subject,
@@ -274,7 +290,7 @@ pub fn replay_protocol_trace_from_model_subject<
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
-            cancel,
+            &mut ctx,
         ),
         replay::replay_protocol_trace_from_model_subject,
     )
@@ -292,6 +308,9 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let ProtocolReplayEvidence {
         packages,
         subject,
@@ -311,20 +330,25 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
-            cancel,
+            &mut ctx,
         ),
         replay::replay_protocol_model_subject_with_temporal_selections,
     )
 }
 
-/// Replay a graph witness without additional temporal selections.
+/// Replay a graph witness without additional temporal selections,
+/// under the caller's original cancellation handle.
 pub fn replay_model_graph(
     wire: ReplayRequestWire,
     evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let GraphSourceReplayEvidence {
         packages,
         subject,
@@ -343,13 +367,14 @@ pub fn replay_model_graph(
             reference_budget,
             identity,
             replay_limits,
-            &Cancel::new(),
+            &mut ctx,
         ),
         graph_replay::replay_model_graph,
     )
 }
 
-/// Replay a graph witness with the selected clocks.
+/// Replay a graph witness with the selected clocks, under the caller's
+/// original cancellation handle.
 pub fn replay_model_graph_with_temporal_selections(
     wire: ReplayRequestWire,
     evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
@@ -357,7 +382,11 @@ pub fn replay_model_graph_with_temporal_selections(
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let GraphSourceReplayEvidence {
         packages,
         subject,
@@ -376,23 +405,27 @@ pub fn replay_model_graph_with_temporal_selections(
             reference_budget,
             identity,
             replay_limits,
-            &Cancel::new(),
+            &mut ctx,
         ),
         graph_replay::replay_model_graph_with_temporal_selections,
     )
 }
 
-/// Replay a graph witness under the original cancellation handle.
+/// Replay a graph witness under the route's context, which `controls`
+/// carries with the reference budget, identity and replay limits.
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     expected_over: Option<Option<&filament_exact::ObjectReference>>,
-    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
+    controls: GraphReplayControls<'_, '_>,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let GraphReplayControls {
+        reference_budget,
+        identity,
+        replay_limits,
+        ctx,
+    } = controls;
     let GraphSourceReplayEvidence {
         packages,
         subject,
@@ -411,7 +444,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             reference_budget,
             identity,
             replay_limits,
-            cancel,
+            ctx,
         ),
         graph_replay::replay_model_graph_with_cancel_and_temporal_selections,
     )
@@ -426,8 +459,10 @@ pub fn check_closed_form(
     result: &ClosedFormResult,
     cancel: &Cancel,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     run_source(
-        (request, packages, item, claim, result, cancel),
+        (request, packages, item, claim, result, &ctx),
         check::check_closed_form,
     )
 }
@@ -504,7 +539,7 @@ impl<T: AsRef<Compilation>> SourceRequest<'_, T> {
             limits,
             self.selections,
             &mut NoopParseCallCounter,
-            self.cancel,
+            &fsl_replay_spine::route::route_exec(self.bounds),
         );
         SourceResult {
             compiled,
@@ -519,6 +554,9 @@ impl<'a> ProbabilityPreparation<'a> {
     #[implements("FR-282-AC-20")]
     fn compile(mut self) -> Result<CompiledProbability<'a>, ProbabilitySourceError> {
         let emit = self.emitted.is_some() || self.checked_for_emission.is_some();
+        let bounds = fsl_replay_spine::route::route_bounds(self.limits.scalar, self.cancel);
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let checked = match self.checked_for_emission.take() {
             Some(checked) => checked,
             None => spine::check::<UseEmissionBudget>(
@@ -528,7 +566,8 @@ impl<'a> ProbabilityPreparation<'a> {
                     &self.models,
                     &DependencyInput::default(),
                     self.limits.spine,
-                    self.cancel,
+                    &bounds,
+                    ctx.builder(),
                 ),
             )
             .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?

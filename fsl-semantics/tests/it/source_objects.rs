@@ -65,7 +65,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -120,7 +120,11 @@ fn offset(text: &str, needle: &str, occurrence: usize, skip: usize) -> usize {
 fn finish(
     mut declarations: PackageDeclarations,
 ) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let pending = declarations.link_dispatch(ModelNormalizationLimits::default())?;
+    let pending = declarations.link_dispatch(
+        ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )?;
     declarations
         .check(
             CheckMode::Linked,
@@ -418,9 +422,11 @@ fn assemble_model_text(
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the model admits");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -733,14 +739,51 @@ fn a_supertype_cycle_is_one_definition_cycle_naming_both_edges() {
 
 /// Every checked node type under `node`, with the package identity written
 /// `P`, so that the source and model routes compare equal.
-fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
-    out.push(
-        format!("{:?}", node.value_type())
-            .replace("source/fsl-semantics-integration-tests", "P")
-            .replace("test/orders", "P"),
-    );
+/// A checked type written out: an `Int` with its bounds, a reference with its
+/// object type's name, a collection with its kind, element and bound.
+fn type_text(graph: &SourceCheckedGraph, ty: &filament_exact::ValueType) -> String {
+    use filament_exact::ValueType;
+    match ty {
+        ValueType::Int(interval) => format!(
+            "Int[{}, {}]",
+            crate::kernel::integer_text(interval.lower()),
+            crate::kernel::integer_text(interval.upper())
+        ),
+        ValueType::Reference(id) => {
+            let name = graph
+                .scope()
+                .types()
+                .object_type_ref(id)
+                .expect("a reference names a declared object type")
+                .name();
+            format!(
+                "Reference({})",
+                name.rsplit("::").next().unwrap_or_default()
+            )
+        }
+        ValueType::Collection(collection) => format!(
+            "Collection(kind: {:?}, element: {}, bound: {:?})",
+            collection.kind(),
+            type_text(graph, collection.element()),
+            collection.bound()
+        ),
+        ValueType::Population(maximum) => format!("Population({maximum:?})"),
+        ValueType::Option(payload) => format!("Option({})", type_text(graph, payload)),
+        // These kinds carry nothing, so their `Debug` is the whole type. Any
+        // other kind would print its name only and must be written out here.
+        ValueType::Boolean | ValueType::Integer | ValueType::String => format!("{ty:?}"),
+        other => panic!("a type this test does not write out: {other:?}"),
+    }
+}
+
+fn type_names(
+    graph: &SourceCheckedGraph,
+    node: filament_checked::CheckedNode<'_>,
+    out: &mut Vec<String>,
+) {
+    out.push(type_text(graph, node.value_type()));
     for child in node.children() {
-        type_names(child, out);
+        type_names(graph, child, out);
     }
 }
 
@@ -748,6 +791,7 @@ fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
 fn clause_types(graph: &SourceCheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     type_names(
+        graph,
         graph
             .checked()
             .state_clause(name)
@@ -767,14 +811,23 @@ fn function_types(graph: &SourceCheckedGraph, name: &str) -> Vec<String> {
         .find(|function| function.name() == name)
         .expect("the function")
         .body();
-    type_names(body, &mut out);
+    type_names(graph, body, &mut out);
     out
 }
 
 /// A checked expression's node kinds, package identities written `P`.
 fn shape_of(node: filament_checked::CheckedNode<'_>, out: &mut String) {
+    let kind = match node.kind() {
+        filament_checked::node::NodeKind::Literal(literal) => match &literal.0 {
+            filament_exact::Value::Integer(value) => {
+                format!("Literal({})", crate::kernel::integer_text(value))
+            }
+            other => format!("Literal({})", crate::kernel::value_text(other)),
+        },
+        other => format!("{other:?}"),
+    };
     out.push_str(
-        &format!("{:?};", node.kind())
+        &format!("{kind};")
             .replace("source/fsl-semantics-integration-tests", "P")
             .replace("test/orders", "P"),
     );
@@ -822,12 +875,15 @@ fn tables(graph: &SourceCheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
                 .entries()
                 .iter()
                 .map(|(receiver, candidate)| {
-                    let receiver = format!("{receiver:?}");
-                    let name = receiver
-                        .rsplit("/")
+                    let name = graph
+                        .scope()
+                        .types()
+                        .object_type_ref(receiver)
+                        .expect("a receiver is a declared object type")
+                        .name()
+                        .rsplit("::")
                         .next()
                         .unwrap_or_default()
-                        .trim_end_matches("\" }])")
                         .to_owned();
                     let mut clauses: Vec<_> = candidate
                         .precondition_clauses()
@@ -950,11 +1006,11 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
     let [order, sub] = &bodies[0][..] else {
         panic!("two candidates: {bodies:?}");
     };
-    assert!(order.1.contains("Integer(1)"), "C: {}", order.1);
-    assert!(sub.1.contains("Integer(7)"), "B: {}", sub.1);
+    assert!(order.1.contains("Literal(1)"), "C: {}", order.1);
+    assert!(sub.1.contains("Literal(7)"), "B: {}", sub.1);
     let order_precondition = order.2.as_deref().expect("Order.size has one");
     assert!(
-        order_precondition.contains("Integer(0)"),
+        order_precondition.contains("Literal(0)"),
         "Qs: {order_precondition}"
     );
     assert!(
@@ -968,7 +1024,7 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
         "{sub_precondition}"
     );
     assert!(
-        sub_precondition.find("Integer(1)").unwrap() < sub_precondition.find("Integer(0)").unwrap(),
+        sub_precondition.find("Literal(1)").unwrap() < sub_precondition.find("Literal(0)").unwrap(),
         "Qs2 first: {sub_precondition}"
     );
 
@@ -981,23 +1037,24 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
         function_types(&model, "totalOf")
     );
     let cap = clause_types(&source, "Cap");
-    assert!(
-        cap.contains(&"Int(IntegerInterval { lower: Integer(0), upper: Integer(3) })".to_owned())
-    );
+    assert!(cap.contains(&"Int[0, 3]".to_owned()));
     assert!(cap.iter().any(|t| t.contains("kind: Set")
         && t.contains("bound: Some(CardinalityBound { minimum: 0, maximum: 3 })")
-        && t.contains("ix://P/Order")));
+        && t.contains("Reference(Order)")));
     assert!(cap.contains(&"Population(Some(3))".to_owned()));
     let every = clause_types(&source, "Every");
     assert!(every
         .iter()
-        .any(|t| t.contains("kind: Set") && t.contains("ix://P/Order")));
+        .any(|t| t.contains("kind: Set") && t.contains("Reference(Order)")));
     let total_of = function_types(&source, "totalOf");
     assert_eq!(
-        total_of[0], "Int(IntegerInterval { lower: Integer(0), upper: Integer(9) })",
+        total_of[0], "Int[0, 9]",
         "deref(s).total is the field's Int[0, 9]"
     );
-    assert!(total_of[1].contains("ix://P/Sub"), "s is a Reference<Sub>");
+    assert!(
+        total_of[1].contains("Reference(Sub)"),
+        "s is a Reference<Sub>"
+    );
 }
 
 /// FR-569-AC-5 (S-R'): `Sub` redefines `bump` and also modifies `note`, which
@@ -1666,13 +1723,12 @@ fn assemble_two_units(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    PackageDeclarations::assemble_units(
+    crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         SelectedModels::fixture_entries(models),
         Vec::new(),
         AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
     )
 }
 
@@ -1683,6 +1739,8 @@ fn selected_as_m(package: DomainPackage) -> fsl_semantics::model::intake::Select
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the model admits");
     selected[0].clone()
@@ -1726,7 +1784,7 @@ fn retained_member_type(
                 if field.key.node.ends_with(&format!("/{owner}/{name}")) =>
             {
                 match &field.value_type {
-                    ValueTypeRef::Resolved(value_type) => Some(value_type.as_ref().clone()),
+                    ValueTypeRef::Resolved(value_type) => Some(copy_type(value_type)),
                     other => panic!("{owner}.{name} is not resolved: {other:?}"),
                 }
             }
@@ -1778,7 +1836,7 @@ fn two_units_selecting_different_packages_as_m_each_bind_their_own() {
         let graph = finish(declarations).expect("the units check");
         for (owner, upper) in [("A", 9_i64), ("B", 99_i64)] {
             let expected = filament_exact::ValueType::Int(
-                filament_exact::IntegerInterval::new(
+                crate::kernel::interval(
                     filament_exact::Integer::from(0_i64),
                     filament_exact::Integer::from(upper),
                 )
@@ -1844,7 +1902,7 @@ fn source_field_type(
                 .iter()
                 .find(|field| field.name() == field_name)
         })
-        .map(|field| field.value_type().clone())
+        .map(|field| copy_type(field.value_type()))
         .unwrap_or_else(|| panic!("checked field {object_name}.{field_name}"))
 }
 
@@ -2074,7 +2132,7 @@ object Child extends Base { operation f(p: S): S redefines Base::f; }\n";
 #[test]
 fn source_object_operation_overrides_allow_scalar_widening_and_narrowing() {
     let bounded = filament_exact::ValueType::Int(
-        filament_exact::IntegerInterval::new(
+        crate::kernel::interval(
             filament_exact::Integer::from(0_i64),
             filament_exact::Integer::from(9_i64),
         )
@@ -2242,9 +2300,9 @@ fn a_source_object_type_name_times_the_source_model() {
         .node
         .strip_prefix(&format!("ix://{source_owner}/"))
         .expect("source-owner object type key");
-    let expected_node = filament_exact::NodeKey::new(
+    let expected_node = crate::kernel::node_key(
         source_declaration.package,
-        [filament_exact::PathSegment::Text(type_name.to_owned())].to_vec(),
+        vec![filament_exact::PathSegment::Text(type_name.to_owned())],
         0,
     )
     .expect("source-owner object type node");
@@ -2346,20 +2404,24 @@ fn a_selected_models_dense_time_does_not_time_source_clocks() {
 fn a_population_prints_only_its_identity_form() {
     use filament_exact::ValueType;
     use fsl_semantics::model::domain_package::ValueTypeRef;
-    let bounded = ValueTypeRef::Resolved(Box::new(ValueType::Population(Some(3))));
-    let open = ValueTypeRef::Resolved(Box::new(ValueType::Population(None)));
-    assert_eq!(bounded.to_string(), "resolved:Population[3]");
-    assert_eq!(open.to_string(), "resolved:Population");
-    use fsl_semantics::model::spelling::{fsl_spelling, SourceSpellings};
-    let names = SourceSpellings::default();
+    let bounded = ValueTypeRef::Resolved(boxed(ValueType::Population(Some(3))));
+    let open = ValueTypeRef::Resolved(boxed(ValueType::Population(None)));
     assert_eq!(
-        fsl_spelling(&bounded, &names, None),
+        crate::kernel::built(bounded.identity(&crate::kernel::bounds(), &crate::kernel::storage())),
         "resolved:Population[3]"
     );
-    let nested =
-        ValueTypeRef::Resolved(Box::new(ValueType::option(ValueType::Population(Some(3)))));
     assert_eq!(
-        fsl_spelling(&nested, &names, None),
+        crate::kernel::built(open.identity(&crate::kernel::bounds(), &crate::kernel::storage())),
+        "resolved:Population"
+    );
+    use fsl_semantics::model::spelling::SourceSpellings;
+    let names = SourceSpellings::default();
+    assert_eq!(spelled(&bounded, &names, None), "resolved:Population[3]");
+    let nested = ValueTypeRef::Resolved(boxed(crate::kernel::option_type(ValueType::Population(
+        Some(3),
+    ))));
+    assert_eq!(
+        spelled(&nested, &names, None),
         "Option<resolved:Population[3]>"
     );
 }
@@ -2373,7 +2435,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
     use fsl_semantics::model::domain_package::{
         DomainPackageRecord, NativeValueType, RecordValueTypeRecord, ValueTypeRef,
     };
-    use fsl_semantics::model::spelling::{fsl_spelling, MemberSlot};
+    use fsl_semantics::model::spelling::MemberSlot;
     let text = "type Money = Decimal[0, 100; 2, 2; exact];\n\
         record Point { x: Integer; }\n\
         enum Color { red, blue }\n\
@@ -2479,11 +2541,13 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
             })
             .expect("source field");
         let slot = MemberSlot::Field(field.key.clone());
-        assert_eq!(
-            fsl_spelling(&field.value_type, spellings, Some(&slot)),
-            expected
-        );
-        assert!(field.value_type.to_string().starts_with("resolved:"));
+        assert_eq!(spelled(&field.value_type, spellings, Some(&slot)), expected);
+        assert!(crate::kernel::built(
+            field
+                .value_type
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+        )
+        .starts_with("resolved:"));
         for debug_form in [
             "Composite(",
             "DecimalType",
@@ -2491,7 +2555,12 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
             "Reference(",
             "CollectionType",
         ] {
-            assert!(!field.value_type.to_string().contains(debug_form));
+            assert!(!crate::kernel::built(
+                field
+                    .value_type
+                    .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            )
+            .contains(debug_form));
         }
         let second_models = &second.model_inputs.as_ref().expect("repeat models").0;
         let second_source = second_models
@@ -2511,16 +2580,28 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
             })
             .expect("repeat field");
         assert_eq!(
-            field.value_type.to_string(),
-            second_field.value_type.to_string()
+            crate::kernel::built(
+                field
+                    .value_type
+                    .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            ),
+            crate::kernel::built(
+                second_field
+                    .value_type
+                    .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            )
         );
         if name == "a" {
             assert_eq!(
-                field.value_type.to_string(),
+                crate::kernel::built(
+                    field
+                        .value_type
+                        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+                ),
                 "resolved:Decimal[0, 100; 2, 2; exact]"
             );
             assert_eq!(
-                fsl_spelling(&field.value_type, spellings, None),
+                spelled(&field.value_type, spellings, None),
                 "Decimal[0, 100; 2, 2; exact]"
             );
         }
@@ -2536,7 +2617,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
         })
         .expect("operation");
     assert_eq!(
-        fsl_spelling(
+        spelled(
             &operation.parameters[0].value_type,
             spellings,
             Some(&MemberSlot::Parameter {
@@ -2547,7 +2628,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
         "Money"
     );
     assert_eq!(
-        fsl_spelling(
+        spelled(
             &operation.result.as_ref().expect("result").value_type,
             spellings,
             Some(&MemberSlot::Result(operation.key.clone()))
@@ -2556,7 +2637,11 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
     );
     let point = point.expect("Point member");
     let original_type = point.value_type.clone();
-    let original_identity = point.value_type.to_string();
+    let original_identity = crate::kernel::built(
+        point
+            .value_type
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage()),
+    );
     let fsl_semantics::model::domain_package::ValueTypeRef::Resolved(value) = &point.value_type
     else {
         panic!("resolved Point")
@@ -2566,9 +2651,16 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
     };
     let mut renamed = spellings.clone();
     renamed.name_node(key.clone(), "Spot".to_owned());
-    assert_eq!(fsl_spelling(&point.value_type, &renamed, None), "Spot");
+    assert_eq!(spelled(&point.value_type, &renamed, None), "Spot");
     assert_eq!(point.value_type, original_type);
-    assert_eq!(point.value_type.to_string(), original_identity);
+    assert_eq!(
+        crate::kernel::built(
+            point
+                .value_type
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+        ),
+        original_identity
+    );
     finish(declarations).expect("diagnostic names leave checking unchanged");
     let refused = assemble_model(&format!("{text}\nobject Rush extends Order {{ operation f(p: Decimal[0, 200; 2, 2; exact]): Option<Reference<Order>> redefines Order::f; }}\n"), package()).expect("override assembles");
     let source = refused
@@ -2607,6 +2699,8 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
         &mut fsl_semantics::model::accounting::NormalizationMeter::new(
             ModelNormalizationLimits::UNLIMITED,
         ),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     let ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) = result else {
         panic!("distinct Decimal parameter refuses: {result:?}")
@@ -2633,7 +2727,12 @@ fn source_dense_time_covers_direct_nested_and_collection_clock_members() {
             .unwrap_or_else(|refusals| panic!("{member}: {refusals:?}"));
         assert_eq!(graph.time_sources().len(), 1);
         assert_eq!(graph.time_sources()[0].model, "O");
-        assert!(graph.time_sources()[0].model_node.to_string().contains("O"));
+        assert!(crate::kernel::built(
+            graph.time_sources()[0]
+                .model_node
+                .to_identity_text(&crate::kernel::bounds(), &crate::kernel::storage())
+        )
+        .contains("O"));
     }
 }
 
@@ -2641,7 +2740,7 @@ fn source_dense_time_covers_direct_nested_and_collection_clock_members() {
 #[test]
 fn an_outer_collection_alias_moves_to_multiplicity_but_a_nested_alias_remains() {
     use fsl_semantics::model::domain_package::DomainPackageRecord;
-    use fsl_semantics::model::spelling::{fsl_spelling, MemberSlot};
+    use fsl_semantics::model::spelling::MemberSlot;
     let declarations = assemble("type Money = Decimal[0, 100; 2, 2; exact];\ntype Totals = Sequence<Money>[0, 3];\nobject Order { a: Totals; b: Option<Totals>; }\n").expect("collection aliases assemble");
     let source = declarations
         .model_inputs
@@ -2671,7 +2770,7 @@ fn an_outer_collection_alias_moves_to_multiplicity_but_a_nested_alias_remains() 
             })
             .expect("source field");
         assert_eq!(
-            fsl_spelling(
+            spelled(
                 &field.value_type,
                 spellings,
                 Some(&MemberSlot::Field(field.key.clone()))
@@ -2688,4 +2787,35 @@ fn an_outer_collection_alias_moves_to_multiplicity_but_a_nested_alias_remains() 
         );
     }
     finish(declarations).expect("both alias positions check");
+}
+
+/// The FSL spelling of `value_type` under the roomy limits.
+fn spelled(
+    value_type: &fsl_semantics::model::domain_package::ValueTypeRef,
+    spellings: &fsl_semantics::model::spelling::SourceSpellings,
+    slot: Option<&fsl_semantics::model::spelling::MemberSlot>,
+) -> String {
+    crate::kernel::built(fsl_semantics::model::spelling::fsl_spelling(
+        value_type,
+        spellings,
+        slot,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ))
+}
+
+fn boxed(
+    value: filament_exact::ValueType,
+) -> filament_exact::StorageBox<filament_exact::ValueType> {
+    crate::kernel::built(filament_exact::StorageBox::admitted(
+        value,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ))
+}
+
+fn copy_type(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
+    crate::kernel::built(
+        value_type.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+    )
 }

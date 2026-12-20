@@ -34,19 +34,21 @@ use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::automaton::{
     translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
+use crate::context::EvalContext;
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, IdentityMap, StateKey, TransitionSystem};
+use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::{
+    Expansion, ExpansionStop, IdentityMap, InitialStream, Plain, StateKey, TransitionSystem,
+};
 use crate::temporal::UndefinedCause;
 
 /// How an existential tuple was reached: the existential half of one joint
@@ -209,10 +211,6 @@ pub struct WitnessInputs<'r, 's> {
     pub max_automaton_states: u64,
     /// FR-184's `max_witness_set`.
     pub max_witness_set: u64,
-    /// The budget of each atom or `μ` evaluation.
-    pub meter: ScalarLimits,
-    /// The run's cancellation handle.
-    pub cancel: &'r Cancel,
 }
 
 /// The members a successor's `X'` has collected, by identity.
@@ -257,7 +255,9 @@ type Expanded = Option<Vec<(HyperTransition, Vec<ModelSimState>)>>;
 type Unread = (FormulaNodeId, UndefinedCause, Rc<Partner>);
 
 /// The witness-set product of a hyper clause's subjects as a
-/// [`TransitionSystem`] (ADR-023 HC-2).
+/// [`TransitionSystem`] (ADR-023 HC-2). It holds no context: every atom and
+/// `μ` evaluation and every component expansion runs under the context its
+/// caller passes.
 pub struct WitnessProduct<'r, 's> {
     joint: Joint<'r, 's>,
     universal: usize,
@@ -267,36 +267,43 @@ pub struct WitnessProduct<'r, 's> {
 }
 
 impl<'r, 's> WitnessProduct<'r, 's> {
-    /// Compact reconstruction metadata for an admitted product state.
+    /// Compact reconstruction metadata for an admitted product state, its
+    /// components packed under `ctx`.
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<super::HyperReconstruction, filament_canonical::Error> {
-        super::HyperReconstruction::capture(&self.joint.systems, state)
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::HyperReconstruction, super::HyperReconstructionError> {
+        super::HyperReconstruction::capture(&self.joint.systems, state, ctx)
     }
 
-    /// Restore an admitted product state without evaluating model successors
-    /// or matching seams again.
+    /// Restore an admitted product state under `ctx` without evaluating model
+    /// successors or matching seams again.
     pub fn restore_reconstruction(
         &self,
         reconstruction: &super::HyperReconstruction,
-    ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton())
+        ctx: &EvalContext<'_>,
+    ) -> Result<HyperState, super::HyperReconstructionError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton(), ctx)
     }
 
-    /// Translate the body to its safety automaton and bind the product to its
-    /// inputs. The initial states are read by [`Self::start`].
+    /// Translate the body to its safety automaton under the cancellation of
+    /// `ctx` and bind the product to its inputs. The initial states are read
+    /// by [`Self::start`].
     ///
     /// # Errors
     ///
     /// [`AutomatonError`] when the body has no safety automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: WitnessInputs<'r, 's>) -> Result<Self, AutomatonError> {
+    pub fn new(
+        inputs: WitnessInputs<'r, 's>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, AutomatonError> {
         let automaton = translate_body(
             inputs.body,
             inputs.profile,
             inputs.max_automaton_states,
-            Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+            ctx.bounds().cancel().clone(),
         )?;
         let atoms = automaton.atoms().to_vec();
         let monitor = Monitor::bad_prefix(automaton, inputs.max_automaton_states)?;
@@ -310,8 +317,6 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     existential: inputs.existential_match,
                 },
                 atoms,
-                inputs.meter,
-                inputs.cancel,
             ),
             universal: inputs.universal,
             monitor: RefCell::new(monitor),
@@ -320,20 +325,20 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         })
     }
 
-    /// Read the initial product states: every tuple of initial universal
-    /// states with `X_0`, the existential tuples the safety automaton accepts
-    /// at joint position 0.
+    /// Read the initial product states under `ctx`: every tuple of initial
+    /// universal states with `X_0`, the existential tuples the safety
+    /// automaton accepts at joint position 0.
     ///
     /// # Errors
     ///
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
-    pub fn start(&mut self) -> Result<(), ExpansionStop> {
+    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
         let (universal, existential) = self.joint.systems.split_at(self.universal);
         let universal: Vec<Vec<ModelSimState>> = universal
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
+                system.try_initial(ctx).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -343,7 +348,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         for (component, system) in existential.iter().enumerate() {
             let mut states = Vec::new();
             for (index, state) in system
-                .try_initial()
+                .try_initial(ctx)
                 .map_err(|stop| {
                     self.joint.record(HyperProductHalt::Expansion {
                         component: self.universal + component,
@@ -373,12 +378,12 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 let (indices, states): (Vec<u32>, Vec<ModelSimState>) = tuple.into_iter().unzip();
                 let mut joint = components.clone();
                 joint.extend(states.iter().cloned());
-                let state_keys = self.joint.state_keys(&joint)?;
+                let state_keys = self.joint.state_keys(&joint, ctx)?;
                 let partner = Rc::new(Partner::Initial {
                     indices,
                     state_keys: state_keys[self.universal..].to_vec(),
                 });
-                let letter = match self.joint.reading(&joint)? {
+                let letter = match self.joint.reading(&joint, ctx)? {
                     Reading::Defined(letter) => letter,
                     Reading::Undefined { atom, cause } => {
                         undefined.get_or_insert((atom, cause, partner));
@@ -449,7 +454,6 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
             AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
-            AutomatonError::Work { limit_kind, .. } => HyperProductHalt::Meter(limit_kind),
             _ => HyperProductHalt::Fault(InternalFault::new(
                 "witness-product",
                 "a-reached-automaton-state-expands",
@@ -480,17 +484,18 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         Ok(())
     }
 
-    /// The existential joint steps of `member`, expanded once for all the
-    /// universal steps of a state.
+    /// The existential joint steps of `member`, expanded under `ctx` once for
+    /// all the universal steps of a state.
     fn expand(
         &self,
         member: &WitnessMember,
         findings: &mut Vec<HyperFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expanded, ExpansionStop> {
         let mut options: Vec<Options> = Vec::with_capacity(member.states.len());
         let mut unknown = false;
         for (offset, model) in member.states.iter().enumerate() {
-            let stepping = self.joint.stepping(self.universal + offset, model)?;
+            let stepping = self.joint.stepping(self.universal + offset, model, ctx)?;
             for contract in &stepping.contracts {
                 unknown = true;
                 if let Some(contract) = contract.undefined_contract() {
@@ -511,7 +516,8 @@ impl<'r, 's> WitnessProduct<'r, 's> {
 
     /// `X'` for the universal joint step `step` with post-states `posts`: the
     /// members of `members` carried over every existential joint step on which
-    /// `μ_E` holds, with the findings the evaluation made on the way.
+    /// `μ_E` holds under `ctx`, with the findings the evaluation made on the
+    /// way.
     fn carry(
         &self,
         members: &WitnessSet,
@@ -519,6 +525,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         posts: &[ModelSimState],
         expansions: &mut [Option<Expanded>],
         findings: &mut Vec<HyperFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Collected, Option<Unread>), ExpansionStop> {
         let mut next = Collected::new();
         let mut undefined = None;
@@ -532,7 +539,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     ))));
             };
             if slot.is_none() {
-                let expanded = self.expand(member, findings)?;
+                let expanded = self.expand(member, findings, ctx)?;
                 if expanded.is_none() {
                     findings.push(HyperFinding::MemberContract);
                 }
@@ -547,12 +554,12 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 let joint_step = HyperTransition(taken);
                 let mut joint_posts = posts.to_vec();
                 joint_posts.extend(eposts.iter().cloned());
-                match self.joint.matched_existential(&joint_step)? {
+                match self.joint.matched_existential(&joint_step, ctx)? {
                     Matched::Holds => {}
                     Matched::Fails => continue,
                     Matched::Undefined { conjunct, cause } => {
                         findings.push(HyperFinding::ExistentialMatchUndefined {
-                            posts: self.joint.state_keys(&joint_posts)?,
+                            posts: self.joint.state_keys(&joint_posts, ctx)?,
                             step: joint_step,
                             conjunct,
                             cause,
@@ -565,13 +572,13 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                         continue;
                     }
                 }
-                let state_keys = self.joint.state_keys(&joint_posts)?;
+                let state_keys = self.joint.state_keys(&joint_posts, ctx)?;
                 let partner = Rc::new(Partner::Step {
                     before: member.partner.clone(),
                     step: existential.0.clone(),
                     posts: state_keys[self.universal..].to_vec(),
                 });
-                let letter = match self.joint.reading(&joint_posts)? {
+                let letter = match self.joint.reading(&joint_posts, ctx)? {
                     Reading::Defined(letter) => letter,
                     Reading::Undefined { atom, cause } => {
                         undefined.get_or_insert((atom, cause, partner));
@@ -602,8 +609,8 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &HyperState) -> HyperKey {
@@ -617,8 +624,9 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
     fn successors(
         &self,
         state: &HyperState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
-        self.joint.poll()?;
+        self.joint.poll(ctx)?;
         let members = match &state.property {
             // The first phase ends at this state; nothing follows it.
             Property::Undefined { .. } => {
@@ -643,7 +651,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
         let mut findings = Vec::new();
         let mut options: Vec<Options> = Vec::with_capacity(state.components.len());
         for (component, model) in state.components.iter().enumerate() {
-            let stepping = self.joint.stepping(component, model)?;
+            let stepping = self.joint.stepping(component, model, ctx)?;
             findings.extend(
                 stepping
                     .contracts
@@ -659,12 +667,12 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
         let mut successors = Vec::new();
         let mut expansions: Vec<Option<Expanded>> = vec![None; members.members().len()];
         for (step, posts) in self.joint.joint_steps(&options)? {
-            match self.joint.matched_universal(&step)? {
+            match self.joint.matched_universal(&step, ctx)? {
                 Matched::Holds => {}
                 Matched::Fails => continue,
                 Matched::Undefined { conjunct, cause } => {
                     findings.push(HyperFinding::MatchUndefined {
-                        posts: self.joint.state_keys(&posts)?,
+                        posts: self.joint.state_keys(&posts, ctx)?,
                         step,
                         conjunct,
                         cause,
@@ -677,7 +685,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
                 }
             }
             let (next, undefined) =
-                self.carry(members, &step, &posts, &mut expansions, &mut findings)?;
+                self.carry(members, &step, &posts, &mut expansions, &mut findings, ctx)?;
             let next_state = HyperState::new(
                 posts.clone(),
                 Property::Witnesses(WitnessSet {

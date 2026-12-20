@@ -65,9 +65,10 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
 /// Compiles a full unit over the fixture model with the checked imports named
 /// by its source.
 fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -> Dependency {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -83,15 +84,24 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
         &built.selections().models,
         &models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the model is admitted");
     let imports = dependencies
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let declarations =
-        PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, imports)
-            .expect("the dependency assembles");
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        identity.to_owned(),
+        built,
+        selected,
+        imports,
+        &bounds,
+        &storage,
+    )
+    .expect("the dependency assembles");
     let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
         .expect("the dependency checks");
     let package = Arc::new(
@@ -146,6 +156,7 @@ fn unit(declaration: &str) -> String {
 }
 
 fn compile_with(source: &str, dependencies: &[&Dependency]) -> Result<CheckedPackage, Failure> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -164,16 +175,26 @@ fn compile_with(source: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let no_models = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("an empty model package input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &no_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("an empty model selection is admitted");
-    let assembled = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, imports)
-        .map_err(Failure::Assembly)?;
+    let assembled = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        built,
+        models,
+        imports,
+        &bounds,
+        &storage,
+    )
+    .map_err(Failure::Assembly)?;
     let graph = assembled
         .check(
             CheckMode::Linked,
@@ -336,7 +357,7 @@ fn public_reader_admits_root_with_provided_closure_evidence() {
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let emission = emit_checked(&package).expect("the composition emits");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let closure = crate::provide_closure(&package, crate::EmitLimits::fixture())
         .expect("the producer supplies root admission evidence and dependencies");
 
@@ -511,13 +532,20 @@ fn a_composition_with_no_guarantee_refuses_under_every_rule() {
     ] {
         let declaration = declare(rule, "");
         let refusal = world.refused(&declaration);
-        assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding, "{rule}");
+        assert_eq!(
+            refusal.code(),
+            fsl_foundation::Code::InvalidModelBinding,
+            "{rule}"
+        );
         assert_eq!(refusal.cause(), "malformed-declaration", "{rule}");
         let CompositionRefusal::Malformed { reason, span, .. } = refusal else {
             panic!("{rule}: a malformed declaration: {refusal:?}");
         };
         assert_eq!(reason, MalformedMember::NoGuarantee, "{rule}");
-        assert!(text(&unit(&declaration), span).starts_with("compose "), "{rule}");
+        assert!(
+            text(&unit(&declaration), span).starts_with("compose "),
+            "{rule}"
+        );
     }
 }
 
@@ -670,7 +698,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
         owner != Some("test/producer") && owner != Some("test/consumer")
     }));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     crate::read_import_view(
         &package,
         &emission,
@@ -689,7 +717,7 @@ fn an_admitted_dependency_is_not_emitted_again_for_a_later_closure_read() {
     let world = World::new();
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let mut admitted = crate::read::AdmittedPackages::default();
 
     for dependency in [&world.producer, &world.consumer] {
@@ -763,7 +791,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
         "definition": {"authority": "agent-ix", "identity": PROFILE}
     })));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     crate::read_import_view(
         &package,
         &emission,
@@ -787,6 +815,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
 )]
 #[test]
 fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let world = World::new();
     // FR-491 orders clauses by NodeRef, whose admitted identity is an
     // opaque NodeKey, not the temporal declaration's source name. Obtain
@@ -810,8 +839,12 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
             .identity()
             .clone();
         let emission = emit_checked(&dependency.package).expect("the genuine dependency emits");
-        let graph = WireGraph::read_package_bytes(emission.package().bytes())
-            .expect("the dependency's document graph");
+        let graph = WireGraph::of_package_value(
+            &serde_json::from_slice(emission.package().bytes()).expect("the package is JSON"),
+            &bounds,
+            &storage,
+        )
+        .expect("the dependency's document graph");
         let position = graph
             .keys()
             .iter()
@@ -853,11 +886,11 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     );
     let source = unit(&declaration);
     let package = world.compile(&declaration).expect("the source checks");
-    let emission = emit_checked(&package).expect("the composition emits");
+    let emission = std::sync::Arc::new(emit_checked(&package).expect("the composition emits"));
     assert!(emission.omitted().is_empty());
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the actual model package");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -1213,10 +1246,10 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
          environment Sched by \"scheduler\" fair weak each M::Producer::send; ",
     );
     let package = world.compile(&declaration).expect("the source checks");
-    let emission = emit_checked(&package).expect("the source emits");
+    let emission = std::sync::Arc::new(emit_checked(&package).expect("the source emits"));
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the actual model package");
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -1363,20 +1396,32 @@ fn a_composition_without_its_component_packages_is_not_admitted() {
 #[trace("FR-530-AC-1", "FSpec-FR-491-AC-6")]
 #[test]
 fn an_importers_own_key_is_not_taken_for_a_dependency_node() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, package) =
         package_from_text("function add using v(x: Integer): Integer pure { (x + 1) + 2 }\n");
     let graph = package.checker_record();
     let ids = StructuralIds::default();
     let names = |foreign: &ForeignNodes| -> Vec<Vec<NodeKey>> {
-        candidates_of(&ids, foreign, graph, None, &[], &[])
-            .expect("candidates")
-            .values()
-            .map(|candidate| {
-                let mut names: Vec<NodeKey> = candidate.names.iter().cloned().collect();
-                names.sort();
-                names
-            })
-            .collect()
+        candidates_of(
+            &ids,
+            foreign,
+            graph,
+            None,
+            &[],
+            &[],
+            crate::emit::Admission {
+                bounds: &bounds,
+                storage: &storage,
+            },
+        )
+        .expect("candidates")
+        .values()
+        .map(|candidate| {
+            let mut names: Vec<NodeKey> = candidate.names.iter().cloned().collect();
+            names.sort();
+            names
+        })
+        .collect()
     };
     let own = names(&ForeignNodes::default());
     assert!(
@@ -1400,12 +1445,11 @@ fn an_importers_own_key_is_not_taken_for_a_dependency_node() {
 fn dependency_positions_are_deterministic_and_component_context_aware() {
     use filament_contract_model::CheckedNodePathSegment as Segment;
 
-    let key = NodeKey::new(
+    let key = crate::emit::tests::node_key(
         "shared",
         vec![filament_exact::PathSegment::Text("shared".into())],
         0,
-    )
-    .expect("key");
+    );
     let foreign = ForeignNodes {
         positions: std::collections::HashMap::from([(
             key.clone(),
@@ -1461,6 +1505,7 @@ fn dependency_wire_graph_cache_respects_aggregate_source_byte_budget() {
 #[trace("FR-640-AC-17", "FR-264-AC-7")]
 #[test]
 fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let world = World::new();
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let identity = &world.producer.identity;
@@ -1474,15 +1519,23 @@ fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling()
         .next()
         .expect("a real dependency node")
         .key();
-    let expected = WireGraph::read_package_bytes(linked.package().bytes())
-        .expect("the linked graph")
-        .wire_id(&key)
-        .expect("the node belongs to the dependency");
-    assert!(ForeignNodes::of(&package, crate::EmitLimits::fixture())
-        .expect("the composition's dependency positions")
-        .holds(&key));
+    let expected = WireGraph::of_package_value(
+        &serde_json::from_slice(linked.package().bytes()).expect("the package is JSON"),
+        &bounds,
+        &storage,
+    )
+    .expect("the linked graph")
+    .wire_id(&key)
+    .expect("the node belongs to the dependency");
+    let cancel = filament_exact::Cancel::new();
+    let use_budget = crate::emit::UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel);
+    assert!(
+        ForeignNodes::of(&package, crate::EmitLimits::fixture(), &use_budget)
+            .expect("the composition's dependency positions")
+            .holds(&key)
+    );
     assert!(matches!(
-        ForeignNodes::of(&package, crate::EmitLimits::new(0)),
+        ForeignNodes::of(&package, crate::EmitLimits::new(0), &use_budget),
         Err(EmitRefusal::OutputLimit(_))
     ));
 
@@ -1492,13 +1545,25 @@ fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling()
     for _ in 0..2 {
         assert_eq!(
             foreign
-                .wire_id(&package, identity, crate::EmitLimits::fixture(), &key)
+                .wire_id(
+                    &package,
+                    identity,
+                    crate::EmitLimits::fixture(),
+                    &key,
+                    &use_budget
+                )
                 .expect("the linked node id"),
             expected
         );
         assert!(foreign.graphs.is_empty());
         assert!(matches!(
-            foreign.wire_id(&package, identity, crate::EmitLimits::new(0), &key),
+            foreign.wire_id(
+                &package,
+                identity,
+                crate::EmitLimits::new(0),
+                &key,
+                &use_budget
+            ),
             Err(EmitRefusal::OutputLimit(_))
         ));
     }
@@ -1545,7 +1610,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
         .expect("the emitted nodes");
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models =
-        fsl_model_intake::package_input([model_bytes.as_slice()]).expect("the model package");
+        crate::emit::tests::model_input([model_bytes.as_slice()]).expect("the model package");
     crate::read_import_view(
         &package,
         &emission,
@@ -1599,6 +1664,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
 #[trace("FSpec-FR-322-AC-278")]
 #[test]
 fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::CheckedNodePathSegment as Segment;
 
     let (_, package) =
@@ -1610,8 +1676,15 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
         ceiling(),
     )
     .expect("the package nodes emit");
-    read_index_segments(&ids, &mut nodes, &mut [], &mut NoopEmitProbe)
-        .expect("the emitted graph rewrites to structural ids");
+    read_index_segments(
+        &ids,
+        &mut nodes,
+        &mut [],
+        &mut NoopEmitProbe,
+        &bounds,
+        &storage,
+    )
+    .expect("the emitted graph rewrites to structural ids");
     let node = nodes
         .into_iter()
         .find(|node| {
@@ -1623,13 +1696,11 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
         .expect("an emitted node has an operand in its own identity");
     let key = ids
         .key_reader()
-        .key(&node.node_id)
+        .key(&node.node_id, &bounds, &storage)
         .expect("the node's structural key");
-    let operand = key
-        .path()
-        .into_iter()
+    let operand = filament_exact::RankedNode::segments(&key)
         .find_map(|segment| match segment {
-            filament_exact::PathSegment::Node(operand) => Some(operand),
+            filament_exact::RankedSegment::Child(operand) => Some(operand.clone()),
             _ => None,
         })
         .expect("the node identity's operand");
@@ -1652,6 +1723,8 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
         },
         &mut NoopEmitProbe,
         None,
+        &bounds,
+        &storage,
     )
     .expect_err("the missing local identity operand must not become foreign");
     assert!(matches!(refusal, EmitRefusal::OperandNotInGraph { .. }));
@@ -1664,6 +1737,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
 /// emitter's own typed nodes in graph order.
 #[test]
 fn dependency_positions_read_from_the_bytes_match_the_emitters_own_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let world = World::new();
     let (_, records) = package_from_text(
@@ -1685,11 +1759,15 @@ fn dependency_positions_read_from_the_bytes_match_the_emitters_own_nodes() {
                 .any(|segment| matches!(segment, Segment::Index(_)))),
             "some node id holds an operand index"
         );
-        let emitted = WireGraph::new(typed.iter().map(|node| &node.node_id))
+        let emitted = WireGraph::new(typed.iter().map(|node| &node.node_id), &bounds, &storage)
             .expect("the emitter's document graph");
         let emission = emit_checked(package).expect("the dependency emits");
-        let read = WireGraph::read_package_bytes(emission.package().bytes())
-            .expect("the dependency's bytes hold a graph");
+        let read = WireGraph::of_package_value(
+            &serde_json::from_slice(emission.package().bytes()).expect("the package is JSON"),
+            &bounds,
+            &storage,
+        )
+        .expect("the dependency's bytes hold a graph");
         assert_eq!(read.keys().len(), typed.len());
         for (position, (read, emitted)) in read.keys().iter().zip(emitted.keys()).enumerate() {
             assert_eq!(read, emitted, "position {position}");
@@ -1753,8 +1831,14 @@ fn mixed_closure_refuses_an_active_dependency_before_reading_bytes() {
     let package = emit_checked(&root.package).expect("the root emits");
     let closure = fsl_package_base::ClosureProvision::new(
         BTreeMap::from([
-            (a.identity, emit_checked(&a.package).expect("A emits")),
-            (b.identity, emit_checked(&b.package).expect("B emits")),
+            (
+                a.identity,
+                std::sync::Arc::new(emit_checked(&a.package).expect("A emits")),
+            ),
+            (
+                b.identity,
+                std::sync::Arc::new(emit_checked(&b.package).expect("B emits")),
+            ),
         ]),
         package.evidence().clone(),
     );
@@ -1791,9 +1875,9 @@ fn a_diamond_reads_each_completed_dependency_once() {
          function both using v(x: Integer): Boolean pure { L::positive(x) and R::positive(x) }\n",
         &[&left, &right],
     );
-    let emission = emit_checked(&root.package).expect("the diamond emits");
+    let emission = std::sync::Arc::new(emit_checked(&root.package).expect("the diamond emits"));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = crate::emit::tests::model_input([bytes.as_slice()]).expect("the model package");
     let mut admitted = crate::read::AdmittedPackages::default();
     let before = crate::read::strict_read_count();
     crate::read_import_view(
@@ -1844,7 +1928,10 @@ fn a_raw_link_cannot_pair_a_dependency_with_another_graphs_bytes() {
         BTreeSet::from([id.clone()]),
     );
     let request = crate::EmitRequest::new(ceiling()).linked(&id);
-    assert!(crate::emit(&forged, &request).is_none(), "unbound link was readable");
+    assert!(
+        crate::emit(&forged, &request).is_none(),
+        "unbound link was readable"
+    );
     assert!(matches!(
         provide_closure_emissions(&forged, ceiling(), None),
         Err(ImportViewRefusal::Emission { package, refusal: None }) if package == id
@@ -1872,11 +1959,13 @@ fn projection_reader_refuses_an_active_identity_in_a_finite_tree() {
         BTreeSet::from([a1.identity]),
     );
     let root = dependency("test/root", POSITIVE);
-    let emission = emit_checked(&root.package).expect("complete root emission");
+    let emission =
+        std::sync::Arc::new(emit_checked(&root.package).expect("complete root emission"));
     let imports = BTreeMap::from([(a0.identity, a0.package), (b0.identity, Arc::new(b1))]);
-    let selected = imports.iter().map(|(name, package)| {
-        (name.clone(), direct_selection(Arc::clone(package)))
-    }).collect();
+    let selected = imports
+        .iter()
+        .map(|(name, package)| (name.clone(), direct_selection(Arc::clone(package))))
+        .collect();
     let direct = imports.keys().cloned().collect();
     let package = linked(root_graph(), imports, selected, (), direct);
     let before = crate::read::strict_read_count();
@@ -1889,6 +1978,9 @@ fn projection_reader_refuses_an_active_identity_in_a_finite_tree() {
         BTreeMap::new(),
         SourceWitnessSupplier::new(&emission),
     );
-    assert!(matches!(result, Err(fsl_package_read::ImportViewRefusal::DependencyCycle { .. })));
+    assert!(matches!(
+        result,
+        Err(fsl_package_read::ImportViewRefusal::DependencyCycle { .. })
+    ));
     assert_eq!(crate::read::strict_read_count(), before);
 }

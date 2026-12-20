@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, NodeMap};
 use fsl_foundation::diagnostic::{Code, ALLOCATION_FAILED};
 use fsl_semantics_model::model::key::EffectiveDeclarationPreimage;
@@ -259,6 +259,19 @@ impl LibraryRefusal {
     }
 }
 
+/// Why a library operation failed: a [`LibraryRefusal`], or the kernel [`Stop`]
+/// (cancellation, a limit or storage) it reached. A stop is never a refusal of
+/// the package.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum LibraryFailure {
+    /// The package or its import closure is refused.
+    #[error(transparent)]
+    Refused(#[from] LibraryRefusal),
+    /// The bounded kernel stopped the operation.
+    #[error("stopped: {0:?}")]
+    Stopped(Stop),
+}
+
 /// FR-087-AC-12's classification of a [`LibraryRefusal`]: exactly one of an
 /// ADR-011 I2 graph rule, a per-package admission check, or E3 name
 /// resolution.
@@ -278,22 +291,26 @@ pub enum RefusalClass {
 /// `NodeKey`.
 pub(crate) fn verify_package(
     package: &LibraryPackage,
-) -> Result<BTreeMap<NodeKey, String>, LibraryRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeMap<NodeKey, String>, LibraryFailure> {
     let mut names = std::collections::BTreeSet::new();
     let mut exports = BTreeMap::new();
     for (name, key) in &package.exports {
         let segments: Vec<String> = name.split("::").map(str::to_owned).collect();
-        if !is_qualified_name(&segments) {
+        if !is_qualified_name(&segments, bounds, storage).map_err(LibraryFailure::Stopped)? {
             return Err(LibraryRefusal::InvalidExportName {
                 library: package.library.clone(),
                 export: name.clone(),
-            });
+            }
+            .into());
         }
         if !names.insert(name.as_str()) {
             return Err(LibraryRefusal::AmbiguousDeclaration {
                 library: package.library.clone(),
                 export: name.clone(),
-            });
+            }
+            .into());
         }
         exports.insert(key.clone(), name.clone());
     }
@@ -337,10 +354,14 @@ impl ImportView {
     /// # Errors
     ///
     /// [`LibraryRefusal::InvalidExportName`] or
-    /// [`LibraryRefusal::AmbiguousDeclaration`].
-    pub fn of(package: &LibraryPackage) -> Result<Self, LibraryRefusal> {
+    /// [`LibraryRefusal::AmbiguousDeclaration`], or the kernel stop.
+    pub fn of(
+        package: &LibraryPackage,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, LibraryFailure> {
         Ok(Self {
-            exports: verify_package(package)?,
+            exports: verify_package(package, bounds, storage)?,
             model_correspondence: package.model_correspondence.clone(),
         })
     }
@@ -389,17 +410,20 @@ struct Pending<'a> {
 pub fn resolve_libraries(
     root: &LibraryPackage,
     supplied: &[LibraryPackage],
-) -> Result<LibraryLock, LibraryRefusal> {
-    verify_package(root)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<LibraryLock, LibraryFailure> {
+    verify_package(root, bounds, storage)?;
     // An identity is supplied once.
     let mut by_library: BTreeMap<&LibraryName, &LibraryPackage> = BTreeMap::new();
     for package in supplied {
-        verify_package(package)?;
+        verify_package(package, bounds, storage)?;
         match by_library.get(&package.library) {
             Some(existing) if *existing != package => {
                 return Err(LibraryRefusal::ConflictingDefinition {
                     library: package.library.clone(),
-                });
+                }
+                .into());
             }
             Some(_) => {}
             None => {
@@ -423,8 +447,10 @@ pub fn resolve_libraries(
         path.push(import.library.clone());
         // An import without `as` still selects and verifies its library.
         if let Some(qualifier) = &import.qualifier {
-            if !is_qualified_name(std::slice::from_ref(qualifier)) {
-                return Err(LibraryRefusal::InvalidQualifier { path });
+            if !is_qualified_name(std::slice::from_ref(qualifier), bounds, storage)
+                .map_err(LibraryFailure::Stopped)?
+            {
+                return Err(LibraryRefusal::InvalidQualifier { path }.into());
             }
         }
         if let Some(start) = top
@@ -434,14 +460,15 @@ pub fn resolve_libraries(
         {
             return Err(LibraryRefusal::ImportCycle {
                 cycle: path.split_off(start),
-            });
+            }
+            .into());
         }
         if selected.contains_key(&import.library) {
             continue;
         }
         // An import selects the one supplied package by library identity.
         let Some(&package) = by_library.get(&import.library) else {
-            return Err(LibraryRefusal::MissingImport { path });
+            return Err(LibraryRefusal::MissingImport { path }.into());
         };
         selected.insert(
             import.library.clone(),
@@ -497,8 +524,11 @@ pub enum LibraryMigration {
 pub fn check_migration(
     from: &LibraryPackage,
     to: &LibraryPackage,
-) -> Result<LibraryMigration, LibraryRefusal> {
-    let (from_exports, to_exports) = (verify_package(from)?, verify_package(to)?);
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<LibraryMigration, LibraryFailure> {
+    let from_exports = verify_package(from, bounds, storage)?;
+    let to_exports = verify_package(to, bounds, storage)?;
     if from_exports == to_exports {
         return Ok(LibraryMigration::Unchanged);
     }
@@ -511,15 +541,16 @@ pub fn check_migration(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod import_view_debug_tests {
     use super::ImportView;
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::PathSegment;
+    use fsl_semantics_value::test_context;
     use std::collections::BTreeMap;
 
     /// An import view's debug output writes each nested export identity once
     /// and names an export by position, so it stays linear in the nesting.
     #[test]
     fn import_view_debug_writes_each_node_once() {
-        let inner = NodeKey::new("lib", vec![PathSegment::Text("f".into())], 0).unwrap();
-        let outer = NodeKey::new(
+        let inner = test_context::simple_key("lib", "f");
+        let outer = test_context::node_key(
             "lib",
             vec![
                 PathSegment::Text("g".into()),
@@ -527,7 +558,7 @@ mod import_view_debug_tests {
             ],
             0,
         )
-        .unwrap();
+        .expect("a nested test node key");
         let view = ImportView {
             exports: BTreeMap::from([(inner, "f".to_owned()), (outer, "g".to_owned())]),
             model_correspondence: Vec::new(),
@@ -539,5 +570,49 @@ mod import_view_debug_tests {
             "the inner node is written once, not again inside the outer: {text}"
         );
         assert!(text.contains("\"f\"") && text.contains("\"g\""), "{text}");
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod stop_tests {
+    use super::{
+        check_migration, resolve_libraries, ImportView, LibraryFailure, LibraryName, LibraryPackage,
+    };
+    use filament_exact::{CancelCause, Stop};
+    use fsl_semantics_value::test_context::{context, simple_key};
+    use ix_trace_rs::trace;
+
+    fn package() -> LibraryPackage {
+        LibraryPackage {
+            library: LibraryName::new("L").expect("a library name"),
+            imports: Vec::new(),
+            exports: vec![("f".to_owned(), simple_key("L", "f"))],
+            model_correspondence: Vec::new(),
+        }
+    }
+
+    /// A cancelled invocation stops export validation as a stop, never as a
+    /// refusal of the package.
+    #[trace("FR-087-AC-12")]
+    #[test]
+    fn cancellation_is_a_stop_not_a_refusal() {
+        let (bounds, storage) = context();
+        bounds.cancel().cancel(CancelCause::Requested);
+        let stopped = LibraryFailure::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        });
+        let package = package();
+        assert_eq!(
+            ImportView::of(&package, &bounds, &storage).err(),
+            Some(stopped.clone())
+        );
+        assert_eq!(
+            resolve_libraries(&package, &[], &bounds, &storage).err(),
+            Some(stopped.clone())
+        );
+        assert_eq!(
+            check_migration(&package, &package, &bounds, &storage).err(),
+            Some(stopped)
+        );
     }
 }

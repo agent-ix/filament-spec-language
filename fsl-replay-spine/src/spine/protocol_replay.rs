@@ -30,18 +30,14 @@ impl SettingLimits for RetainedCaller {
 /// Start a retained-byte ledger with the supplied bound or published default.
 #[implements("FR-255-AC-47")]
 #[doc(hidden)]
-pub fn fresh_replay_retained(bound: Option<u64>) -> Budget {
-    Budget::from_settings(
-        &RetainedCaller(bound),
-        crate::limits::spine_limits::default_accounting(),
-        &filament_exact::Cancel::new(),
-    )
+pub fn fresh_replay_retained(bound: Option<u64>, cancel: &filament_exact::Cancel) -> Budget {
+    Budget::from_settings(&RetainedCaller(bound), cancel)
 }
 
 /// The published transition and retained-byte allowances, initially unused.
 #[implements("FR-255-AC-47")]
 #[doc(hidden)]
-pub fn default_replay_transitions() -> ReplayTransitions {
+pub fn default_replay_transitions(cancel: &filament_exact::Cancel) -> ReplayTransitions {
     ReplayTransitions {
         max: std::cell::Cell::new(
             Setting::ModelCheckMaxTransitions
@@ -49,6 +45,6 @@ pub fn default_replay_transitions() -> ReplayTransitions {
                 .unwrap_or(0),
         ),
         consumed: std::cell::Cell::new(0),
-        retained: std::cell::RefCell::new(fresh_replay_retained(None)),
+        retained: std::cell::RefCell::new(fresh_replay_retained(None, cancel)),
     }
 }

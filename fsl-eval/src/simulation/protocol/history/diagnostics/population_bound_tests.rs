@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    BoundViolation, Cancel, CardinalityBound, CollectionKind, Refusal, ScalarLimits, Value,
-};
+use filament_exact::{BoundViolation, Cancel, CardinalityBound, CollectionKind, Refusal, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
@@ -22,7 +20,6 @@ use serde_json::json;
 
 use super::super::preparation_tests::with_bare;
 use super::super::source_tests::{with_source, LIMITS, SESSION};
-use super::super::values::NativeValues;
 use super::{add_package_projection_points, prepare_source_points, Producers};
 use crate::value::{
     evaluate_prepared_package_state_clause_frame_with_points_diagnostic,
@@ -54,6 +51,7 @@ fn observations(source: &CheckedPackage, models: &ModelPackageInput) -> Admitted
     }))
     .expect("serialize current snapshot");
     let snapshots = BTreeMap::from([(snapshot.clone(), bytes)]);
+    let kit = super::super::test_kit::kit();
     let clause = source
         .checked()
         .state_clause(CLAUSE)
@@ -90,12 +88,14 @@ fn observations(source: &CheckedPackage, models: &ModelPackageInput) -> Admitted
             },
         },
         Default::default(),
+        &kit.0,
+        &kit.1,
     )
     .expect("observation admission permits the linked population excess")
 }
 
 fn frame(facts: &AdmittedObservations, slots: usize) -> ProtocolFrame<ReferenceOrigins> {
-    let mut frame = vec![None; slots];
+    let mut frame: Vec<Option<Value>> = (0..slots).map(|_| None).collect();
     frame[0] = Some(Value::Reference(facts.self_object.clone()));
     let mut reference_origins = vec![ReferenceOrigins::default(); slots];
     reference_origins[0] = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
@@ -116,7 +116,7 @@ fn frame(facts: &AdmittedObservations, slots: usize) -> ProtocolFrame<ReferenceO
 #[trace("TC-3311", "FR-940-AC-86", "FR-380-AC-7")]
 #[test]
 fn skipped_population_walk_refuses_before_diagnostic_evaluation() {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -135,63 +135,41 @@ invariant SkipWalk using v on M::ConfigVersion at current {
             .state_clause(CLAUSE)
             .expect("checked clause");
         with_bare(source, &models, |bare, world, _| {
+            let kit = super::super::test_kit::kit();
             let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
-            let mut producers = Producers::new(&owner);
-            let source_points =
-                prepare_source_points(source.checked(), &[], &owner, &mut producers, SESSION)
-                    .unwrap_or_else(|_| panic!("prepare original source points"));
-            let source_result = producers
-                .with_copy_inputs(|copies| {
-                    owner.with_invocation_meter(|meter| {
-                        meter.enable_charge_accounting();
-                        let result = evaluate_state_clause_frame_with_points_diagnostic(
-                            source,
-                            clause,
-                            &facts,
-                            frame(&facts, clause.slots().max(clause.parameters().len())),
-                            (meter, SESSION, IdentityLimits::default()),
-                            &owner,
-                            (&source_points, copies),
-                        );
-                        assert!(
-                            meter.admitted_charges().is_empty(),
-                            "source evaluation charged"
-                        );
-                        result
-                    })
-                })
-                .expect("source copy admission")
-                .expect("source diagnostic invocation");
+            let producers = Producers::new(&owner);
+            let source_points = prepare_source_points(source.checked(), &[], &owner, &producers)
+                .unwrap_or_else(|_| panic!("prepare original source points"));
+            let source_result = evaluate_state_clause_frame_with_points_diagnostic(
+                source,
+                clause,
+                &facts,
+                frame(&facts, clause.slots().max(clause.parameters().len())),
+                (
+                    &mut super::super::admission::diagnostic_context(&owner),
+                    SESSION,
+                    IdentityLimits::default(),
+                ),
+                &owner,
+                &source_points,
+            )
+            .expect("source diagnostic invocation");
 
             let declaration = bare
-                .state_clause_declarations()
+                .state_clause_declarations(&kit.0, &kit.1)
                 .expect("admitted declarations")
                 .into_iter()
                 .find(|row| row.name == CLAUSE)
                 .expect("admitted clause declaration");
-            // Full wire-graph preparation has its own work grant.
-            let preparation = DiagnosticBudget::new(
-                1 << 30,
-                ScalarLimits {
-                    work_units: u64::MAX,
-                    ..LIMITS
-                },
-                &Cancel::new(),
-            );
-            let projected = NativeValues::new(&preparation)
-                .with_copy_inputs(|admission| {
-                    preparation.with_invocation_meter(|meter| {
-                        bare.project_state_clause_with(
-                            &declaration.identity,
-                            &declaration.name,
-                            world,
-                            meter,
-                            admission,
-                        )
-                    })
-                })
-                .expect("package preparation admission")
-                .expect("funded package projection");
+            let projected = bare
+                .project_state_clause_with(
+                    &declaration.identity,
+                    &declaration.name,
+                    world,
+                    &kit.0,
+                    &kit.1,
+                )
+                .expect("package projection");
             let projected = ProjectedClause {
                 declaration,
                 clause: projected,
@@ -202,38 +180,30 @@ invariant SkipWalk using v on M::ConfigVersion at current {
                 &owner,
             )
             .expect("establish package point authority");
-            add_package_projection_points(&mut package_points, projection, &mut producers, SESSION)
+            add_package_projection_points(&mut package_points, projection, &owner)
                 .unwrap_or_else(|_| panic!("prepare original package projection points"));
             let declarations = bare
-                .clock_declaration_table()
+                .clock_declaration_table(&kit.0, &kit.1)
                 .expect("package declarations");
-            let package_result = producers
-                .with_copy_inputs(|copies| {
-                    owner.with_invocation_meter(|meter| {
-                        meter.enable_charge_accounting();
-                        let result =
-                            evaluate_prepared_package_state_clause_frame_with_points_diagnostic(
-                                world,
-                                &declarations,
-                                &projected,
-                                &facts,
-                                frame(
-                                    &facts,
-                                    projection
-                                        .frame_slots()
-                                        .max(projected.clause.parameters().len()),
-                                ),
-                                (meter, SESSION, IdentityLimits::default()),
-                                (&owner, &package_points, copies),
-                            );
-                        assert!(
-                            meter.admitted_charges().is_empty(),
-                            "package evaluation charged"
-                        );
-                        result
-                    })
-                })
-                .expect("package copy admission")
+            let package_result =
+                evaluate_prepared_package_state_clause_frame_with_points_diagnostic(
+                    world,
+                    &declarations,
+                    &projected,
+                    &facts,
+                    frame(
+                        &facts,
+                        projection
+                            .frame_slots()
+                            .max(projected.clause.parameters().len()),
+                    ),
+                    (
+                        &mut super::super::admission::diagnostic_context(&owner),
+                        SESSION,
+                        IdentityLimits::default(),
+                    ),
+                    (&owner, &package_points),
+                )
                 .expect("package diagnostic invocation");
 
             for (route, result) in [("source", source_result), ("package", package_result)] {

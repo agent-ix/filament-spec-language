@@ -2,7 +2,7 @@
 //! FR-390's checked protocol-slot selection and caller-supplied inputs.
 
 use filament_eval::Evaluation;
-use filament_exact::{NodeKey, Value};
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
@@ -11,10 +11,7 @@ use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape,
 use fsl_package_read::evaluation_view::AdmittedProtocolObservation;
 use ix_trace_rs::implements;
 
-pub(crate) mod charges;
 pub(crate) mod resolve;
-
-pub use charges::{BinderCharges, ChargeAmounts, BINDER_ACCOUNTING_VERSION};
 
 /// Caller-constructible selector for one expression member of an emitted
 /// protocol node (FR-390). The fields intentionally stay public; admission
@@ -31,7 +28,7 @@ pub struct ProtocolSlot {
 }
 
 /// One caller-supplied binder value or a source the caller cannot provide.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum SuppliedValue {
     /// The binder's supplied runtime value.
     Value(Value),
@@ -43,7 +40,7 @@ pub enum SuppliedValue {
 pub use fsl_semantics::model::object_environment::ReferenceOccurrence as ProtocolReferenceOccurrence;
 
 /// One binder value with explicit population provenance for every reference.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProtocolSuppliedValue {
     /// The value or unavailable source supplied for the binder.
     pub value: SuppliedValue,
@@ -61,7 +58,7 @@ impl From<SuppliedValue> for ProtocolSuppliedValue {
 }
 
 /// The values supplied for one protocol-slot evaluation (FR-390).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProtocolSupply<'a> {
     /// Binder identities and values. A sequence preserves duplicates so
     /// admission can report them before checking for missing binders.
@@ -116,9 +113,8 @@ pub struct ProtocolSupply<'a> {
 /// ```
 #[derive(Debug)]
 pub enum ProtocolSlotEvaluation {
-    /// The shared S6a evaluator's result and the call's per-binder charge log
-    /// (FR-520-AC-11).
-    Evaluated(Evaluation, BinderCharges),
+    /// The shared S6a evaluator's result.
+    Evaluated(Evaluation),
     /// A supplied binder was unavailable and the expression read it.
     Unavailable {
         /// The binder that was unavailable.
@@ -129,9 +125,6 @@ pub enum ProtocolSlotEvaluation {
         /// for a reader-backed view, whose admitted wire carries no leaf
         /// location yet and which never takes one from the source package.
         location: Option<Location>,
-        /// The call's per-binder charge log up to the unavailable read,
-        /// which registers the unavailable binder (FR-520-AC-11).
-        charges: BinderCharges,
     },
 }
 
@@ -146,12 +139,24 @@ pub(crate) fn foreign_to_observation(
             .all(|held| held.universe() != reference.universe())
 }
 
+/// Why a value's occurrences could not be listed.
+#[derive(Debug)]
+pub(crate) enum OccurrenceWalkFailure {
+    /// A map value or a tuple with an absent position: `PathStep` has no
+    /// coordinate for it.
+    Unsupported,
+    /// Reading a composite declaration stopped.
+    Stopped(Stop),
+}
+
 /// Reference occurrences in one value, preserving their typed field, option
 /// and sequence paths in deterministic depth-first order.
 pub(crate) fn reference_occurrences(
     value: &Value,
     types: &TypeEnvironment,
-) -> Result<Vec<(Vec<PathStep>, filament_exact::ObjectReference)>, ()> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(Vec<PathStep>, filament_exact::ObjectReference)>, OccurrenceWalkFailure> {
     let mut references = Vec::new();
     let mut pending = vec![(value, Vec::new())];
     while let Some((value, path)) = pending.pop() {
@@ -166,8 +171,9 @@ pub(crate) fn reference_occurrences(
             }
             Value::Composite(composite) => {
                 match types
-                    .composite(composite.declaration().clone())
-                    .map(filament_semantic_value::declaration::CompositeDeclaration::shape)
+                    .composite(composite.declaration(), bounds, storage)
+                    .map_err(OccurrenceWalkFailure::Stopped)?
+                    .map(CompositeDeclaration::shape)
                 {
                     Some(CompositeShape::Record(fields)) => {
                         for (field, slot) in fields.iter().zip(composite.slots()).rev() {
@@ -184,7 +190,7 @@ pub(crate) fn reference_occurrences(
                     Some(CompositeShape::Tuple(_)) => {
                         for (position, slot) in composite.slots().iter().enumerate().rev() {
                             let filament_exact::FieldValue::Present(value) = slot else {
-                                return Err(());
+                                return Err(OccurrenceWalkFailure::Unsupported);
                             };
                             let mut nested = path.clone();
                             nested.push(PathStep::Index(position));
@@ -203,7 +209,7 @@ pub(crate) fn reference_occurrences(
             }
             // `PathStep` has no map-value coordinate, so refusing preserves
             // the checked reference occurrence's required typed path.
-            Value::Map(_) => return Err(()),
+            Value::Map(_) => return Err(OccurrenceWalkFailure::Unsupported),
             Value::Union(union) => {
                 pending.extend(
                     union
@@ -240,12 +246,19 @@ pub(crate) fn reference_occurrences(
 pub(crate) fn clock_reference_occurrences(
     value: &Value,
     types: &TypeEnvironment,
-) -> Result<Vec<(Vec<PathStep>, filament_exact::ClockPlaceReference)>, ()> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<(Vec<PathStep>, filament_exact::ClockPlaceReference)>, OccurrenceWalkFailure> {
     let mut references = Vec::new();
     let mut pending = vec![(value, Vec::new())];
     while let Some((value, path)) = pending.pop() {
         match value {
-            Value::ClockReference(reference) => references.push((path, reference.clone())),
+            Value::ClockReference(reference) => references.push((
+                path,
+                reference
+                    .checked_copy(bounds, storage)
+                    .map_err(OccurrenceWalkFailure::Stopped)?,
+            )),
             Value::Option(option) => {
                 if let Some(value) = option.payload() {
                     let mut nested = path;
@@ -255,7 +268,8 @@ pub(crate) fn clock_reference_occurrences(
             }
             Value::Composite(composite) => {
                 match types
-                    .composite(composite.declaration().clone())
+                    .composite(composite.declaration(), bounds, storage)
+                    .map_err(OccurrenceWalkFailure::Stopped)?
                     .map(CompositeDeclaration::shape)
                 {
                     Some(CompositeShape::Record(fields)) => {
@@ -273,7 +287,7 @@ pub(crate) fn clock_reference_occurrences(
                     Some(CompositeShape::Tuple(_)) => {
                         for (position, slot) in composite.slots().iter().enumerate().rev() {
                             let filament_exact::FieldValue::Present(value) = slot else {
-                                return Err(());
+                                return Err(OccurrenceWalkFailure::Unsupported);
                             };
                             let mut nested = path.clone();
                             nested.push(PathStep::Index(position));
@@ -290,7 +304,7 @@ pub(crate) fn clock_reference_occurrences(
                     pending.push((value, nested));
                 }
             }
-            Value::Map(_) => return Err(()),
+            Value::Map(_) => return Err(OccurrenceWalkFailure::Unsupported),
             Value::Union(union) => pending.extend(
                 union
                     .payload()

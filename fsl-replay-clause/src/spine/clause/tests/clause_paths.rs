@@ -50,7 +50,7 @@ fn evaluate(
         .evaluate_clause(
             &QualifiedName::unqualified(clause).unwrap(),
             observations,
-            &mut Meter::new(default_accounting()),
+            &mut Meter::new(default_accounting(work_units)),
         )
         .expect("the clause evaluates")
 }

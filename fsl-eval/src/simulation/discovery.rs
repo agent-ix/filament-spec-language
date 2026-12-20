@@ -13,11 +13,10 @@
 //! two states and an interned transition identity; a trace is built from it
 //! only when the caller asks for that leaf's path ([`Enumeration::path`]).
 //!
-//! Every expansion, stored state and stored edge is charged to the caller's
-//! FR-109 [`Meter`] (`graph.expand`, `graph.result-retain` with the key's
-//! bytes, `graph.edge`), so a run whose store would outgrow the request's
-//! accounting limits stops `incomplete` naming the exhausted counter
-//! ([`EnumerationEnd::Meter`]).
+//! Every stored state and stored edge reserves its bytes from the route's
+//! builder budget before it is kept and holds them until the enumeration is
+//! dropped, so a run whose store would outgrow the route's storage bound stops
+//! `incomplete` naming the bound ([`EnumerationEnd::Refused`]).
 //!
 //! [`sampled_coverage`] re-walks sampled traces against the system that drew
 //! them and counts what they visited. Both count coverage with one meaning:
@@ -28,9 +27,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
-use filament_exact::{length_amount, Charge, ChargePoint, Incomplete, Meter};
+use filament_exact::{length_amount, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
 
+use crate::context::EvalContext;
 use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
 use crate::simulation::key::{canonical_bytes, StateKey, StateKeyMap};
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -77,9 +77,9 @@ pub enum EnumerationEnd {
     /// A reached state's key was longer than `max_state_key_bytes`; it is
     /// kept in the frontier by position (FSpec FR-181-AC-30).
     StateKeyLimit,
-    /// The FR-109 meter refused a charge: the store would exceed the
-    /// request's accounting limits.
-    Meter(Incomplete),
+    /// The kernel refused the store's next reservation, or observed
+    /// cancellation: the store would exceed the route's storage bound.
+    Refused(Stop),
     /// The caller cancelled the walk.
     Cancelled,
     /// The system stopped an expansion with this cause and, when a
@@ -150,7 +150,7 @@ impl<T, F> Enumeration<T, F> {
 
     /// The trace ending at `leaf`: the positions of the states from its
     /// initial state to it and the transitions between them. Built on
-    /// request, so a caller meters each trace before it exists.
+    /// request, so a caller admits each trace before it exists.
     pub fn path(&self, leaf: FrontierPosition) -> (Vec<FrontierPosition>, Vec<&T>) {
         let mut positions = vec![leaf];
         let mut transitions = Vec::new();
@@ -198,22 +198,36 @@ struct Store<T, F> {
     known: HashMap<Rc<StateKey>, usize>,
     transitions: HashMap<Vec<u8>, usize>,
     edges: HashSet<(usize, usize, usize)>,
+    /// The bytes the retained keys and edges reserved, released with the store.
+    held: Option<StorageLease>,
 }
 
 impl<T, F> Store<T, F> {
-    /// Record a newly reached state, charging its retained key.
+    /// Keep `bytes` more of the store's storage, reserved before it grows.
+    fn retain(&mut self, budget: &StorageBudget, bytes: u64) -> Result<(), Stop> {
+        let lease = budget.reserve(bytes)?;
+        match &mut self.held {
+            Some(held) => {
+                if let Err(unmerged) = held.merge(lease) {
+                    drop(unmerged);
+                }
+            }
+            None => self.held = Some(lease),
+        }
+        Ok(())
+    }
+
+    /// Record a newly reached state, reserving its retained key.
     fn discover(
         &mut self,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
         key: StateKey,
         oversized: bool,
         parent: Option<(usize, T)>,
         depth: usize,
-    ) -> Result<usize, Incomplete> {
-        meter.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .results(length_amount(key.as_bytes().len())),
-        )?;
+    ) -> Result<usize, Stop> {
+        ctx.bounds().poll()?;
+        self.retain(ctx.builder(), length_amount(key.as_bytes().len()))?;
         let key = Rc::new(key);
         let position = self.states.len();
         if let Some((parent, _)) = &parent {
@@ -233,18 +247,20 @@ impl<T, F> Store<T, F> {
         Ok(position)
     }
 
-    /// Record the edge `pre --transition--> post`, charging it once.
+    /// Record the edge `pre --transition--> post`, reserving it once.
     fn edge(
         &mut self,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
         pre: usize,
         transition: Vec<u8>,
         post: usize,
-    ) -> Result<(), Incomplete> {
+    ) -> Result<(), Stop> {
         let next = self.transitions.len();
         let interned = *self.transitions.entry(transition).or_insert(next);
         if !self.edges.contains(&(pre, interned, post)) {
-            meter.charge(Charge::new(ChargePoint::GraphEdge))?;
+            let edge = length_amount(std::mem::size_of::<(usize, usize, usize)>());
+            ctx.bounds().poll()?;
+            self.retain(ctx.builder(), edge)?;
             self.edges.insert((pre, interned, post));
         }
         Ok(())
@@ -252,7 +268,7 @@ impl<T, F> Store<T, F> {
 }
 
 /// Enumerate `system` breadth-first in FR-101's canonical order within
-/// `request`'s bounds, keeping the discovery tree and charging `meter`,
+/// `request`'s bounds, keeping the discovery tree under `ctx`'s storage bound,
 /// first refusing an unbounded `domains` request before any
 /// `TransitionSystem` method is called. `poll` is called once per state the
 /// walk attempts to expand; returning `true` cancels the walk before that
@@ -265,10 +281,16 @@ impl<T, F> Store<T, F> {
 pub fn enumerate_request<S: TransitionSystem, R: Root>(
     system: &S,
     request: EnumerationRequest<'_, R>,
-    meter: &mut Meter,
     mut poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Enumeration<S::TransitionId, S::Finding>, NotSimulated> {
-    check_requires_bound(request.domains, request.types, request.position_limit)?;
+    check_requires_bound(
+        request.domains,
+        request.types,
+        request.position_limit,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     let bounds = request.bounds;
     let identity = request.identity;
     let oversized = |key: &StateKey| {
@@ -279,6 +301,7 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
         known: HashMap::new(),
         transitions: HashMap::new(),
         edges: HashSet::new(),
+        held: None,
     };
     let mut queue: VecDeque<(usize, S::State)> = VecDeque::new();
     let mut held: Vec<FrontierPosition> = Vec::new();
@@ -286,16 +309,16 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
     let mut choices = 0usize;
     let mut horizon: Option<(usize, S::State)> = None;
     let mut end = None;
-    for initial in sorted_initial(system, identity)? {
+    for initial in sorted_initial(system, identity, ctx)? {
         if store.states.len() >= bounds.max_states {
             end = Some(EnumerationEnd::MaxStates);
             break;
         }
         let big = oversized(&initial.key);
-        let position = match store.discover(meter, initial.key, big, None, 0) {
+        let position = match store.discover(ctx, initial.key, big, None, 0) {
             Ok(position) => position,
-            Err(incomplete) => {
-                end = Some(EnumerationEnd::Meter(incomplete));
+            Err(stop) => {
+                end = Some(EnumerationEnd::Refused(stop));
                 break;
             }
         };
@@ -321,12 +344,12 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             end = Some(EnumerationEnd::Cancelled);
             break;
         }
-        if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
+        if let Err(stop) = ctx.bounds().poll() {
             frontier.push(position);
-            end = Some(EnumerationEnd::Meter(incomplete));
+            end = Some(EnumerationEnd::Refused(stop));
             break;
         }
-        let successors = match expand(system, &state, identity).map_err(NotSimulated::from)? {
+        let successors = match expand(system, &state, identity, ctx).map_err(NotSimulated::from)? {
             Expanded::Successors {
                 successors,
                 findings,
@@ -341,10 +364,20 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
                     return Err(NotSimulated::native_construction(stop));
                 }
                 // FR-634 "Stopped expansion": the state's invariants are
-                // still read, as a sampled trace's final state's are.
-                if let Some(entry) = store.states.get_mut(position) {
-                    entry.findings = system.findings_at_stop(&state);
-                }
+                // still read, as a sampled trace's final state's are. When that
+                // reading stops too, its stop is the one the walk reports.
+                let stop = match system.findings_at_stop(&state, ctx) {
+                    Ok(findings) => {
+                        if let Some(entry) = store.states.get_mut(position) {
+                            entry.findings = findings;
+                        }
+                        stop
+                    }
+                    Err(later) if later.allocation_requested.is_some() => {
+                        return Err(NotSimulated::native_construction(later));
+                    }
+                    Err(later) => later,
+                };
                 frontier.push(position);
                 end = Some(EnumerationEnd::Stopped(stop.cause, stop.limit));
                 break;
@@ -357,8 +390,8 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             let bytes =
                 canonical_bytes(&successor.transition, identity).map_err(NotSimulated::from)?;
             if let Some(post) = store.known.get(&successor.key).copied() {
-                if let Err(incomplete) = store.edge(meter, position, bytes, post) {
-                    end = Some(EnumerationEnd::Meter(incomplete));
+                if let Err(stop) = store.edge(ctx, position, bytes, post) {
+                    end = Some(EnumerationEnd::Refused(stop));
                     break;
                 }
                 continue;
@@ -369,20 +402,20 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             }
             let big = oversized(&successor.key);
             let discovered = match store.discover(
-                meter,
+                ctx,
                 successor.key,
                 big,
                 Some((position, successor.transition)),
                 depth + 1,
             ) {
                 Ok(discovered) => discovered,
-                Err(incomplete) => {
-                    end = Some(EnumerationEnd::Meter(incomplete));
+                Err(stop) => {
+                    end = Some(EnumerationEnd::Refused(stop));
                     break;
                 }
             };
-            if let Err(incomplete) = store.edge(meter, position, bytes, discovered) {
-                end = Some(EnumerationEnd::Meter(incomplete));
+            if let Err(stop) = store.edge(ctx, position, bytes, discovered) {
+                end = Some(EnumerationEnd::Refused(stop));
                 break;
             }
             if big {
@@ -403,19 +436,34 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
         None | Some(EnumerationEnd::MaxSteps | EnumerationEnd::MaxStates)
     ) {
         for (at, state) in horizon.iter().chain(queue.iter()) {
-            // Only the invariants are evaluated, under the evaluator's own
-            // FR-109 budget: no successor is computed or keyed, and nothing
+            // Only the invariants are evaluated, under the route's own
+            // bounds: no successor is computed or keyed, and nothing
             // here changes how the walk ended. An evaluation that stops, or
             // that the run's cancellation forestalls, reports each invariant
-            // undetermined with that stop as its cause.
-            let findings = if poll() {
-                Some(system.stopped_findings(state, CANCELLED_STOP))
+            // undetermined with that stop as its cause. Naming those findings
+            // can stop in turn; that stop ends the walk, and the states not
+            // yet evaluated keep no findings.
+            let named = if poll() {
+                Some(system.stopped_findings(state, CANCELLED_STOP, ctx))
             } else {
-                system.state_findings(state).map(|evaluated| {
-                    evaluated.unwrap_or_else(|stop| system.stopped_findings(state, stop))
-                })
+                match system.state_findings(state, ctx) {
+                    None => None,
+                    Some(Ok(findings)) => Some(Ok(findings)),
+                    Some(Err(stop)) => Some(system.stopped_findings(state, stop, ctx)),
+                }
             };
-            if let (Some(findings), Some(entry)) = (findings, store.states.get_mut(*at)) {
+            let findings = match named {
+                None => continue,
+                Some(Ok(findings)) => findings,
+                Some(Err(stop)) if stop.allocation_requested.is_some() => {
+                    return Err(NotSimulated::native_construction(stop));
+                }
+                Some(Err(stop)) => {
+                    end = Some(EnumerationEnd::Stopped(stop.cause, stop.limit));
+                    break;
+                }
+            };
+            if let Some(entry) = store.states.get_mut(*at) {
                 entry.findings = findings;
             }
         }
@@ -464,8 +512,9 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
     system: &S,
     traces: &[Trace<S::TransitionId, F>],
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Coverage, NotSimulated> {
-    let initial = sorted_initial(system, identity)?;
+    let initial = sorted_initial(system, identity, ctx)?;
 
     let mut keys: StateKeyMap<usize> = StateKeyMap::default();
     let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
@@ -480,7 +529,7 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
         let mut steps = trace.steps.iter();
         loop {
             let current = state.as_ref().unwrap_or(&start.state);
-            let successors = match expand(system, current, identity)? {
+            let successors = match expand(system, current, identity, ctx)? {
                 Expanded::Successors { successors, .. } => successors,
                 Expanded::Stopped(stop) if stop.allocation_requested.is_some() => {
                     return Err(NotSimulated::native_construction(stop));

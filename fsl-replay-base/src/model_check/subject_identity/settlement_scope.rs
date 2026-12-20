@@ -6,10 +6,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, NodeKey,
-    NodePathIter, Reservation, ReservationDenied, ValueFundingError,
-};
+use filament_exact::{Bounds, Integer, NodeKey, NodePathIter, Stop, StorageBudget};
 use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -17,7 +14,26 @@ use serde_json::Value;
 
 use super::{Bound, DomainKey, SubjectIdentity};
 
-type Error = ValueFundingError<OutputAdmissionFailure>;
+/// Why settlement metadata could not be projected.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ScopeProjectionError {
+    /// The caller's output owner refused the work or the retained bytes.
+    Policy(OutputAdmissionFailure),
+    /// The allocator refused an admitted reservation of `requested` bytes.
+    Allocation {
+        /// The bytes the allocator refused.
+        requested: usize,
+    },
+    /// A size could not be represented.
+    Capacity {
+        /// The bytes that could not be represented.
+        requested: usize,
+    },
+    /// The kernel stopped an integer spelling under the caller's bounds.
+    Stopped(Stop),
+}
+
+type Error = ScopeProjectionError;
 
 impl SubjectIdentity {
     /// Project this identity into concrete settlement metadata.
@@ -30,13 +46,22 @@ impl SubjectIdentity {
     /// # Errors
     /// The original output owner's refusal or the requested allocation failure.
     #[implements("FR-1051-AC-43")]
-    pub fn to_settlement_scope(&self, owner: &mut OutputAdmission) -> Result<Value, Error> {
+    pub fn to_settlement_scope(
+        &self,
+        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Value, Error> {
         project_scope(
             &self.initial,
             &self.universes,
             &self.packages,
             BoundRows::Stored(&self.proof_bounds),
-            owner,
+            Projection {
+                owner,
+                bounds,
+                storage,
+            },
         )
     }
 }
@@ -54,18 +79,24 @@ pub fn project_settlement_scope(
     packages: &BTreeSet<String>,
     proof_bounds: &[&ProofBound],
     owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, Error> {
     project_scope(
         initial,
         universes,
         packages,
         BoundRows::Supplied(proof_bounds),
-        owner,
+        Projection {
+            owner,
+            bounds,
+            storage,
+        },
     )
 }
 
 enum BoundRows<'a> {
-    Stored(&'a BTreeSet<super::BoundKey>),
+    Stored(&'a [super::BoundKey]),
     Supplied(&'a [&'a ProofBound]),
 }
 
@@ -75,9 +106,8 @@ fn project_scope(
     universe_rows: &BTreeMap<DeclarationKey, Vec<String>>,
     package_rows: &BTreeSet<String>,
     bound_rows: BoundRows<'_>,
-    owner: &mut OutputAdmission,
+    mut output: Projection<'_>,
 ) -> Result<Value, Error> {
-    let mut output = Projection { owner };
     let mut root = output.array(5)?;
     root.push(output.text("model-subject/v1")?);
     let mut initial = output.array(initial_rows.len())?;
@@ -148,6 +178,8 @@ enum BoundValue<'a> {
 /// reservation. Structural capacity overflow remains distinct from admission.
 struct Projection<'a> {
     owner: &'a mut OutputAdmission,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl Projection<'_> {
@@ -223,34 +255,10 @@ impl Projection<'_> {
 
     #[implements("FR-1051-AC-43")]
     fn integer(&mut self, integer: &Integer) -> Result<Value, Error> {
-        let mut budget = DecimalBudget {
-            owner: self.owner,
-            failure: None,
-        };
-        integer
-            .try_to_decimal_string_with_budget(usize::MAX, &mut budget)
-            .map(Value::String)
-            .map_err(|error| match error {
-                IntegerDecimalBudgetError::Denied => Error::Policy(
-                    budget
-                        .failure
-                        .expect("the concrete budget retains every denial"),
-                ),
-                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation {
-                    requested,
-                }) => Error::Allocation { requested },
-                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit {
-                    required,
-                    ..
-                }) => Error::Capacity {
-                    requested: required,
-                },
-                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::OutputSizeOverflow) => {
-                    Error::Capacity {
-                        requested: usize::MAX,
-                    }
-                }
-            })
+        let decimal = integer
+            .to_decimal_text(self.bounds, self.storage)
+            .map_err(Error::Stopped)?;
+        self.text(decimal.as_str())
     }
 
     #[implements("FR-1051-AC-43")]
@@ -338,35 +346,6 @@ impl Projection<'_> {
     }
 }
 
-/// A concrete owner adapter retains the native policy failure while the
-/// integer library uses its existing reservation-denied marker.
-struct DecimalBudget<'a> {
-    owner: &'a mut OutputAdmission,
-    failure: Option<OutputAdmissionFailure>,
-}
-
-impl Reservation for DecimalBudget<'_> {
-    #[implements("FR-1051-AC-43")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.owner
-            .admit_output_materialization(bytes)
-            .map_err(|failure| {
-                self.failure = Some(failure);
-                ReservationDenied
-            })
-    }
-}
-
-impl IntegerDecimalBudget for DecimalBudget<'_> {
-    #[implements("FR-1051-AC-43")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.owner.admit_work(units).map_err(|failure| {
-            self.failure = Some(failure);
-            ReservationDenied
-        })
-    }
-}
-
 /// The existing structural node projector supplies every node component.
 /// Objects become tagged-by-position arrays, distinct from text path members.
 struct NodeProjection<'p, 'o> {
@@ -392,6 +371,7 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
     type Error = Error;
     #[implements("FR-1051-AC-43")]
     fn visit(&mut self) -> Result<(), Error> {
+        self.output.bounds.poll().map_err(Error::Stopped)?;
         self.output.owner.admit_work(1).map_err(Error::Policy)
     }
     #[implements("FR-1051-AC-43")]
@@ -444,6 +424,8 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{fixture_bounds, fixture_storage};
+    use super::super::BoundKey;
     use filament_checked::key::DeclarationKey;
     use filament_exact::PathSegment;
     use fsl_foundation::bound::DomainKind;
@@ -458,7 +440,48 @@ mod tests {
     }
 
     fn node(package: &str, path: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(package, vec![PathSegment::Text(path.to_owned())], ordinal).unwrap()
+        crate::test_support::fixture_key(
+            package,
+            vec![PathSegment::Text(path.to_owned())],
+            ordinal,
+        )
+    }
+
+    fn big(text: &str) -> Integer {
+        crate::test_support::fixture_integer(text)
+    }
+
+    fn copy_bound(bound: &Bound) -> Bound {
+        match bound {
+            Bound::Cardinality(maximum) => Bound::Cardinality(*maximum),
+            Bound::Depth(maximum) => Bound::Depth(*maximum),
+            Bound::Variants(members) => Bound::Variants(members.clone()),
+            Bound::IntegerRange(low, high) => Bound::IntegerRange(
+                low.checked_copy(fixture_bounds(), fixture_storage()).unwrap(),
+                high.checked_copy(fixture_bounds(), fixture_storage()).unwrap(),
+            ),
+        }
+    }
+
+    fn copy_key(key: &BoundKey) -> BoundKey {
+        (key.0.clone(), key.1, copy_bound(&key.2))
+    }
+
+    /// An independent copy of `identity`.
+    fn duplicate(identity: &SubjectIdentity) -> SubjectIdentity {
+        SubjectIdentity {
+            initial: identity.initial.clone(),
+            universes: identity.universes.clone(),
+            packages: identity.packages.clone(),
+            proof_bounds: identity.proof_bounds.iter().map(copy_key).collect(),
+        }
+    }
+
+    /// Insert `key` keeping the proof bounds sorted and deduplicated.
+    fn add_bound(identity: &mut SubjectIdentity, key: BoundKey) {
+        identity.proof_bounds.push(key);
+        identity.proof_bounds.sort();
+        identity.proof_bounds.dedup();
     }
 
     fn domain() -> DomainKey {
@@ -469,14 +492,14 @@ mod tests {
     }
 
     fn scope(identity: &SubjectIdentity) -> Value {
-        identity.to_settlement_scope(&mut owner()).unwrap()
+        identity.to_settlement_scope(&mut owner(), fixture_bounds(), fixture_storage()).unwrap()
     }
 
     #[test]
     #[trace("FR-336-AC-6", "FR-1051-AC-43")]
     fn supplied_scope_rows_share_the_stored_identity_encoder_for_every_bound() {
-        let low: Integer = "-184467440737095516160000000001".parse().unwrap();
-        let high: Integer = "184467440737095516160000000001".parse().unwrap();
+        let low = || big("-184467440737095516160000000001");
+        let high = || big("184467440737095516160000000001");
         let bounds = [
             (
                 Some(DomainKind::Population),
@@ -493,9 +516,15 @@ mod tests {
             (
                 Some(DomainKind::Integer),
                 FiniteBound::IntegerRange(
-                    filament_exact::IntegerInterval::new(low.clone(), high.clone()).unwrap(),
+                    filament_exact::IntegerInterval::construct(
+                        low(),
+                        high(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .unwrap(),
                 ),
-                Bound::IntegerRange(low, high),
+                Bound::IntegerRange(low(), high()),
             ),
             (
                 None,
@@ -517,17 +546,19 @@ mod tests {
                     vec!["b".into(), "a".into()],
                 )]),
                 packages: BTreeSet::from(["p".into()]),
-                proof_bounds: BTreeSet::from([(domain(), kind, stored)]),
+                proof_bounds: vec![(domain(), kind, stored)],
             };
             let supplied = [ProofBound::new(domain(), kind, native).unwrap()];
             assert_eq!(
-                identity.to_settlement_scope(&mut output).unwrap(),
+                identity.to_settlement_scope(&mut output, fixture_bounds(), fixture_storage()).unwrap(),
                 project_settlement_scope(
                     &identity.initial,
                     &identity.universes,
                     &identity.packages,
                     &supplied.iter().collect::<Vec<_>>(),
-                    &mut output
+                    &mut output,
+                    fixture_bounds(),
+                    fixture_storage()
                 )
                 .unwrap()
             );
@@ -548,7 +579,9 @@ mod tests {
                 &BTreeMap::new(),
                 &BTreeSet::new(),
                 &[],
-                &mut output
+                &mut output,
+                fixture_bounds(),
+                fixture_storage()
             ),
             Err(Error::Policy(OutputAdmissionFailure::Work {
                 limit: 3,
@@ -564,12 +597,12 @@ mod tests {
         let empty = SubjectIdentity::default();
         let baseline = scope(&empty);
         let mut variants = Vec::new();
-        let mut identity = empty.clone();
+        let mut identity = SubjectIdentity::default();
         identity
             .initial
             .insert(("authority".into(), "identity".into()));
         variants.push(identity);
-        let mut identity = empty.clone();
+        let mut identity = SubjectIdentity::default();
         identity.universes.insert(
             DeclarationKey {
                 package: "p".into(),
@@ -578,19 +611,19 @@ mod tests {
             vec!["a".into(), "b".into()],
         );
         variants.push(identity);
-        let mut identity = empty.clone();
+        let mut identity = SubjectIdentity::default();
         identity.packages.insert("domain-package".into());
         variants.push(identity);
-        let huge: Integer = "184467440737095516160000000000000000001".parse().unwrap();
-        let negative: Integer = "-184467440737095516160000000000000000001".parse().unwrap();
+        let huge = || big("184467440737095516160000000000000000001");
+        let negative = || big("-184467440737095516160000000000000000001");
         for bound in [
             Bound::Cardinality(u64::MAX),
             Bound::Depth(u64::MAX),
             Bound::Variants(vec!["a".into(), "b".into()]),
-            Bound::IntegerRange(negative.clone(), huge.clone()),
+            Bound::IntegerRange(negative(), huge()),
         ] {
-            let mut identity = empty.clone();
-            identity.proof_bounds.insert((domain(), None, bound));
+            let mut identity = SubjectIdentity::default();
+            add_bound(&mut identity, (domain(), None, bound));
             variants.push(identity);
         }
         let projected: Vec<_> = variants.iter().map(scope).collect();
@@ -607,22 +640,22 @@ mod tests {
             .unwrap()
             .to_string()
             .contains("184467440737095516160000000000000000001"));
-        let mut identified = variants.last().unwrap().clone();
+        let mut identified = duplicate(variants.last().unwrap());
         let original = scope(&identified);
         identified.proof_bounds.clear();
-        identified.proof_bounds.insert((
+        add_bound(&mut identified, (
             domain(),
             Some(DomainKind::Integer),
-            Bound::IntegerRange(negative, huge),
+            Bound::IntegerRange(negative(), huge()),
         ));
         assert_ne!(
             scope(&identified),
             original,
             "None and Some domain kinds differ"
         );
-        let mut population = identified.clone();
-        let (_, kind, bound) = population.proof_bounds.pop_first().unwrap();
-        population.proof_bounds.insert((
+        let mut population = duplicate(&identified);
+        let (_, kind, bound) = population.proof_bounds.remove(0);
+        add_bound(&mut population, (
             DomainKey::Population {
                 member_type: node("p", "N", 7),
                 ordinal: 1,
@@ -659,8 +692,7 @@ mod tests {
             },
             vec!["y".into()],
         );
-        first.proof_bounds.extend([
-            (domain(), None, Bound::Cardinality(3)),
+        let population_bound = || {
             (
                 DomainKey::Population {
                     member_type: node("p", "M", 9),
@@ -668,8 +700,10 @@ mod tests {
                 },
                 Some(DomainKind::Population),
                 Bound::Cardinality(7),
-            ),
-        ]);
+            )
+        };
+        add_bound(&mut first, (domain(), None, Bound::Cardinality(3)));
+        add_bound(&mut first, population_bound());
         let mut other = SubjectIdentity::default();
         other.initial.extend(first.initial.iter().rev().cloned());
         other.packages.extend(first.packages.iter().rev().cloned());
@@ -680,9 +714,8 @@ mod tests {
                 .rev()
                 .map(|(key, values)| (key.clone(), values.clone())),
         );
-        other
-            .proof_bounds
-            .extend(first.proof_bounds.iter().rev().cloned());
+        add_bound(&mut other, population_bound());
+        add_bound(&mut other, (domain(), None, Bound::Cardinality(3)));
         assert_eq!(scope(&first), scope(&other));
         let key = DeclarationKey {
             package: "p".into(),
@@ -695,12 +728,12 @@ mod tests {
         assert_ne!(scope(&first), scope(&other));
         first.universes.clear();
         other.universes.clear();
-        first.proof_bounds.insert((
+        add_bound(&mut first, (
             domain(),
             None,
             Bound::Variants(vec!["a".into(), "b".into()]),
         ));
-        other.proof_bounds.insert((
+        add_bound(&mut other, (
             domain(),
             None,
             Bound::Variants(vec!["b".into(), "a".into()]),
@@ -721,12 +754,11 @@ mod tests {
             vec!["a".into(), "b".into()],
         );
         base.packages.insert("domain".into());
-        base.proof_bounds
-            .insert((domain(), None, Bound::Cardinality(3)));
+        add_bound(&mut base, (domain(), None, Bound::Cardinality(3)));
         let expected = scope(&base);
         let mut changed = Vec::new();
         for initial in [("other", "state"), ("source", "other")] {
-            let mut value = base.clone();
+            let mut value = duplicate(&base);
             value.initial.clear();
             value.initial.insert((initial.0.into(), initial.1.into()));
             changed.push(value);
@@ -741,16 +773,16 @@ mod tests {
                 node: "other".into(),
             },
         ] {
-            let mut value = base.clone();
+            let mut value = duplicate(&base);
             value.universes.clear();
             value.universes.insert(key, vec!["a".into(), "b".into()]);
             changed.push(value);
         }
-        let mut value = base.clone();
+        let mut value = duplicate(&base);
         value.packages.clear();
         value.packages.insert("other".into());
         changed.push(value);
-        let nested = NodeKey::new("p", vec![PathSegment::Node(node("p", "N", 7))], 7).unwrap();
+        let nested = crate::test_support::fixture_key("p", vec![PathSegment::Node(node("p", "N", 7))], 7);
         for domain in [
             DomainKey::Node {
                 node: node("other", "N", 7),
@@ -781,11 +813,9 @@ mod tests {
                 ordinal: 3,
             },
         ] {
-            let mut value = base.clone();
+            let mut value = duplicate(&base);
             value.proof_bounds.clear();
-            value
-                .proof_bounds
-                .insert((domain, None, Bound::Cardinality(3)));
+            add_bound(&mut value, (domain, None, Bound::Cardinality(3)));
             changed.push(value);
         }
         for kind in [
@@ -797,11 +827,9 @@ mod tests {
             DomainKind::InfiniteTrace,
             DomainKind::Quantity,
         ] {
-            let mut value = base.clone();
+            let mut value = duplicate(&base);
             value.proof_bounds.clear();
-            value
-                .proof_bounds
-                .insert((domain(), Some(kind), Bound::Cardinality(3)));
+            add_bound(&mut value, (domain(), Some(kind), Bound::Cardinality(3)));
             changed.push(value);
         }
         let projections: Vec<_> = changed.iter().map(scope).collect();
@@ -820,7 +848,7 @@ mod tests {
     fn scope_metadata_debits_the_original_owner_and_preserves_its_denial() {
         let identity = SubjectIdentity::default();
         let mut measured = owner();
-        identity.to_settlement_scope(&mut measured).unwrap();
+        identity.to_settlement_scope(&mut measured, fixture_bounds(), fixture_storage()).unwrap();
         let required = measured.output_bytes();
         let mut exact = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 1_000_000,
@@ -828,7 +856,7 @@ mod tests {
         });
         exact.admit_output_materialization(17).unwrap();
         assert_eq!(
-            identity.to_settlement_scope(&mut exact).unwrap(),
+            identity.to_settlement_scope(&mut exact, fixture_bounds(), fixture_storage()).unwrap(),
             scope(&identity)
         );
         assert_eq!(exact.output_bytes(), required + 17);
@@ -838,14 +866,14 @@ mod tests {
         });
         short.admit_output_materialization(17).unwrap();
         assert!(
-            matches!(identity.to_settlement_scope(&mut short), Err(Error::Policy(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == required + 16)
+            matches!(identity.to_settlement_scope(&mut short, fixture_bounds(), fixture_storage()), Err(Error::Policy(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == required + 16)
         );
         let mut stopped = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });
         assert!(matches!(
-            identity.to_settlement_scope(&mut stopped),
+            identity.to_settlement_scope(&mut stopped, fixture_bounds(), fixture_storage()),
             Err(Error::Policy(OutputAdmissionFailure::Work {
                 limit: 0,
                 consumed: 0,

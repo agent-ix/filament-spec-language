@@ -14,12 +14,36 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use agent_ix_extraction_frontend::identity::PackageIdentity;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::intake::ReadFailure;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 
 mod compile;
 mod systems;
+
+/// Why a model unit did not compile: the diagnostics it earned, or the
+/// caller's stop.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CompileFailure<D = CompleteDiagnostic> {
+    /// The unit is not a valid model unit.
+    Diagnostics(Vec<D>),
+    /// The caller's bounds, cancellation or storage stopped compilation.
+    Stopped(Stop),
+}
+
+impl<D> From<Vec<D>> for CompileFailure<D> {
+    fn from(diagnostics: Vec<D>) -> Self {
+        Self::Diagnostics(diagnostics)
+    }
+}
+
+impl<D> From<Stop> for CompileFailure<D> {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
 
 /// A model unit compiled to the Semantic IR document FR-154 admits.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,7 +91,9 @@ pub fn is_model_unit_source(bytes: &[u8]) -> bool {
 pub(super) fn compile_model_unit_bytes(
     context: &ParserContext,
     bytes: &[u8],
-) -> Result<CompiledModelUnit, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CompiledModelUnit, ReadFailure<ModelRefusal>> {
     let probe = context
         .parse_with_defaults(
             SourceIdentity::new("filament", "model-unit-probe"),
@@ -95,14 +121,21 @@ pub(super) fn compile_model_unit_bytes(
     let parsed = context
         .parse_source_with_defaults(source)
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
-    compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default()).map_err(
-        |diagnostics| {
-            refusal(diagnostics.first().map_or_else(
+    compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+        bounds,
+        storage,
+    )
+    .map_err(|failure| match failure {
+        CompileFailure::Diagnostics(diagnostics) => {
+            ReadFailure::Refused(refusal(diagnostics.first().map_or_else(
                 || "model-unit compilation failed".to_owned(),
                 ToString::to_string,
-            ))
-        },
-    )
+            )))
+        }
+        CompileFailure::Stopped(stop) => ReadFailure::Stopped(stop),
+    })
 }
 
 /// Compile already-labelled sources to package input, preserving each source
@@ -112,25 +145,35 @@ pub(super) fn compile_model_unit_bytes(
 #[implements("FR-710-AC-8")]
 pub fn package_input_from_sources<'a>(
     sources: impl IntoIterator<Item = (&'a str, &'a Source)>,
-) -> Result<ModelPackageInput, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageInput, ReadFailure<ModelRefusal>> {
     let mut documents = Vec::new();
     let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
         let parsed = parser_context
             .parse_source_with_defaults(source.clone())
             .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
-        let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
-            .map_err(|diagnostics| {
-                refusal(diagnostics.first().map_or_else(
+        let compiled = compile_model_unit_with_causes(
+            &parsed,
+            ModelNormalizationLimits::default(),
+            bounds,
+            storage,
+        )
+        .map_err(|failure| match failure {
+            CompileFailure::Diagnostics(diagnostics) => {
+                ReadFailure::Refused(refusal(diagnostics.first().map_or_else(
                     || "model-unit compilation failed".to_owned(),
                     ToString::to_string,
-                ))
-            })?;
+                )))
+            }
+            CompileFailure::Stopped(stop) => ReadFailure::Stopped(stop),
+        })?;
         documents.push((selected_identity.to_owned(), compiled));
     }
     let mut packages = ModelPackageInput::new();
     for (identity, compiled) in documents {
-        let parsed = super::package_input([compiled.bytes()])?;
+        let parsed = super::package_input([compiled.bytes()], bounds, storage)?;
         let document = parsed
             .get(compiled.identity())
             .ok_or_else(|| refusal("compiled package identity changed"))?;
@@ -142,13 +185,13 @@ pub fn package_input_from_sources<'a>(
             )
             .is_err()
         {
-            return Err(ModelRefusal {
+            return Err(ReadFailure::Refused(ModelRefusal {
                 code: fsl_foundation::Code::InvalidPackage,
                 cause: ModelRefusalCause::ConflictingPackage {
                     identity: identity.clone(),
                 },
                 detail: format!("two supplied model units select identity {identity:?}"),
-            });
+            }));
         }
     }
     Ok(packages)
@@ -198,12 +241,18 @@ struct ConnectionDeclaration {
 pub fn compile_model_unit(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
-) -> Result<CompiledModelUnit, Vec<Diagnostic>> {
-    compile_model_unit_with_causes(parsed, limits).map_err(|diagnostics| {
-        diagnostics
-            .iter()
-            .map(|diagnostic| project_diagnostic(parsed.source(), diagnostic))
-            .collect()
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CompiledModelUnit, CompileFailure<Diagnostic>> {
+    compile_model_unit_with_causes(parsed, limits, bounds, storage).map_err(|failure| match failure
+    {
+        CompileFailure::Diagnostics(diagnostics) => CompileFailure::Diagnostics(
+            diagnostics
+                .iter()
+                .map(|diagnostic| project_diagnostic(parsed.source(), diagnostic))
+                .collect(),
+        ),
+        CompileFailure::Stopped(stop) => CompileFailure::Stopped(stop),
     })
 }
 
@@ -215,9 +264,11 @@ pub fn compile_model_unit(
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
-) -> Result<CompiledModelUnit, Vec<CompleteDiagnostic>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CompiledModelUnit, CompileFailure> {
     if !parsed.is_admissible() {
-        return Err(parsed.diagnostics().to_vec());
+        return Err(parsed.diagnostics().to_vec().into());
     }
     let tokens = parsed
         .cst()
@@ -240,7 +291,8 @@ pub fn compile_model_unit_with_causes(
                 .get(cursor)
                 .map_or(Span { start: 0, end: 0 }, |t| t.span),
             "expected a model unit's domain declaration",
-        )]);
+        )]
+        .into());
     };
     if identity == "filament/native"
         || identity == "filament/unit"
@@ -256,7 +308,8 @@ pub fn compile_model_unit_with_causes(
             CompleteCause::MalformedDeclaration,
             span,
             "the domain identity is reserved by FR-154",
-        )]);
+        )]
+        .into());
     }
 
     let source_identity = format!(
@@ -309,7 +362,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid object declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if is_abstract {
                     object.wire["abstract"] = json!(true);
@@ -323,7 +377,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         object.name_span,
                         format!("object {} is declared more than once", object.name),
-                    )]);
+                    )]
+                    .into());
                 }
                 if let Some((member_name, span)) = duplicate_member_name(&object.member_names) {
                     return Err(vec![diagnostic(
@@ -335,7 +390,8 @@ pub fn compile_model_unit_with_causes(
                             "member {member_name:?} is declared more than once on object {:?}",
                             object.name
                         ),
-                    )]);
+                    )]
+                    .into());
                 }
                 references.extend(object.relationship_targets.iter().cloned());
                 push_model_type(
@@ -357,7 +413,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid population declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !population_names.insert(
                     population["displayName"]
@@ -371,7 +428,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start].span,
                         "population is declared more than once",
-                    )]);
+                    )]
+                    .into());
                 }
                 populations.push(population);
                 index = next;
@@ -386,7 +444,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::DeclarationForm,
                         tokens[declaration_start].span,
                         "only scalar native type aliases are supported by model-unit compilation",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -395,7 +454,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(value_type);
                 has_value_type = true;
@@ -410,7 +470,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid map type declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -419,7 +480,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(map_type);
                 index = next;
@@ -432,7 +494,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid event type declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 let event_name = event.name.clone();
                 if !declaration_names.insert(event_name.clone()) {
@@ -442,7 +505,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {event_name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 push_model_type(
                     event,
@@ -464,7 +528,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid namespace declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -473,7 +538,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(namespace);
                 has_namespace = true;
@@ -489,7 +555,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid systems interface declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 let interface_name = interface.name.clone();
                 if !declaration_names.insert(interface_name.clone()) {
@@ -499,7 +566,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {interface_name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 push_model_type(
                     interface,
@@ -521,7 +589,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid systems part declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -530,7 +599,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(node);
                 has_systems_part = true;
@@ -546,7 +616,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid systems port declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -555,7 +626,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(node);
                 has_systems_port = true;
@@ -571,7 +643,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid systems connection declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 let ConnectionDeclaration {
                     wire: node,
@@ -586,7 +659,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(node);
                 connection_ends.extend(ends);
@@ -603,7 +677,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid systems allocation declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -612,7 +687,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(node);
                 has_systems_allocation = true;
@@ -627,7 +703,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid state machine declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(machine.name.clone()) {
                     return Err(vec![diagnostic(
@@ -636,7 +713,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {} is declared more than once", machine.name),
-                    )]);
+                    )]
+                    .into());
                 }
                 push_model_type(
                     machine,
@@ -656,7 +734,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid process declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(process.name.clone()) {
                     return Err(vec![diagnostic(
@@ -665,7 +744,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {} is declared more than once", process.name),
-                    )]);
+                    )]
+                    .into());
                 }
                 if let Some((member_name, span)) = duplicate_member_name(&process.member_names) {
                     return Err(vec![diagnostic(
@@ -677,7 +757,8 @@ pub fn compile_model_unit_with_causes(
                             "member {member_name:?} is declared more than once on process {:?}",
                             process.name
                         ),
-                    )]);
+                    )]
+                    .into());
                 }
                 push_model_type(
                     process,
@@ -697,7 +778,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid persistence interface declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(store.name.clone()) {
                     return Err(vec![diagnostic(
@@ -706,7 +788,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {} is declared more than once", store.name),
-                    )]);
+                    )]
+                    .into());
                 }
                 push_model_type(
                     store,
@@ -728,7 +811,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid dimension declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -737,7 +821,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 dimensions.push(dimension);
                 index = next;
@@ -750,7 +835,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid unit declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -759,7 +845,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 units.push(unit);
                 index = next;
@@ -774,7 +861,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid tuple type declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -785,7 +873,8 @@ pub fn compile_model_unit_with_causes(
                             .get(declaration_start + 1)
                             .map_or(tokens[declaration_start].span, |token| token.span),
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(tuple_type);
                 has_tuple_type = true;
@@ -801,7 +890,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[declaration_start].span,
                         "invalid variant type declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(name.clone()) {
                     return Err(vec![diagnostic(
@@ -812,7 +902,8 @@ pub fn compile_model_unit_with_causes(
                             .get(declaration_start + 1)
                             .map_or(tokens[declaration_start].span, |token| token.span),
                         format!("declaration {name} is declared more than once"),
-                    )]);
+                    )]
+                    .into());
                 }
                 types.push(variant_type);
                 has_variant_type = true;
@@ -826,7 +917,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::DeclarationForm,
                         span,
                         "operations are not admitted on a record value type",
-                    )]);
+                    )]
+                    .into());
                 }
                 let Some((mut record, next)) = read_object(&tokens, index, &identity, parsed)
                 else {
@@ -836,7 +928,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::UnexpectedToken,
                         tokens[index].span,
                         "invalid record declaration",
-                    )]);
+                    )]
+                    .into());
                 };
                 if !declaration_names.insert(record.name.clone()) {
                     return Err(vec![diagnostic(
@@ -847,7 +940,8 @@ pub fn compile_model_unit_with_causes(
                             .get(index + 1)
                             .map_or(tokens[index].span, |token| token.span),
                         format!("declaration {} is declared more than once", record.name),
-                    )]);
+                    )]
+                    .into());
                 }
                 record.wire["kind"]["name"] = json!("record_value_type");
                 if let Some(object) = record.wire.as_object_mut() {
@@ -874,7 +968,8 @@ pub fn compile_model_unit_with_causes(
                         "model declaration `{}` is not supported by intake",
                         token.text
                     ),
-                )]);
+                )]
+                .into());
             }
             None => break,
         }
@@ -900,7 +995,8 @@ pub fn compile_model_unit_with_causes(
                 CompleteCause::MissingDeclaration,
                 span,
                 format!("relationship target {target:?} names no object declaration"),
-            )]);
+            )]
+            .into());
         }
     }
     for (supertype, span) in supertype_references {
@@ -911,7 +1007,8 @@ pub fn compile_model_unit_with_causes(
                 CompleteCause::MissingDeclaration,
                 span,
                 format!("supertype {supertype:?} names no declaration"),
-            )]);
+            )]
+            .into());
         }
     }
     link_inheritance(&mut types, &object_links, &identity, parsed)?;
@@ -935,7 +1032,8 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::MissingDeclaration,
                         span,
                         format!("population member {target:?} names no object declaration"),
-                    )]);
+                    )]
+                    .into());
                 }
             }
         }
@@ -950,7 +1048,8 @@ pub fn compile_model_unit_with_causes(
                 CompleteCause::AmbiguousName,
                 span,
                 format!("constrained inline type {name} collides with another declaration"),
-            )]);
+            )]
+            .into());
         }
         let mut definitions = types.iter().filter(|definition| {
             definition.get("identity").and_then(Value::as_str) == Some(node.as_str())
@@ -962,7 +1061,8 @@ pub fn compile_model_unit_with_causes(
                 CompleteCause::EstablishedInvariantBroken,
                 span,
                 "a constrained inline type has no definition",
-            )]);
+            )]
+            .into());
         };
         if definitions.next().is_some() {
             return Err(vec![diagnostic(
@@ -971,10 +1071,18 @@ pub fn compile_model_unit_with_causes(
                 CompleteCause::AmbiguousName,
                 span,
                 format!("constrained inline type {name} collides with another generated type"),
-            )]);
+            )]
+            .into());
         }
-        fsl_semantics::model::intake::read_value_type(&identity, definition, &node, "$.types")
-            .map_err(|refusal| vec![project_link_refusal(parsed, span, &refusal)])?;
+        fsl_semantics::model::intake::read_value_type(
+            &identity, definition, &node, "$.types", bounds, storage,
+        )
+        .map_err(|failure| match failure {
+            ReadFailure::Refused(refusal) => {
+                CompileFailure::Diagnostics(vec![project_link_refusal(parsed, span, &refusal)])
+            }
+            ReadFailure::Stopped(stop) => CompileFailure::Stopped(stop),
+        })?;
     }
     let mut meanings = Vec::new();
     if has_object_type {
@@ -1121,15 +1229,17 @@ pub fn compile_model_unit_with_causes(
         "types": types, "populations": populations,
         "dimensions": dimensions, "units": units,
     });
-    let encoded = serde_json::to_vec(&document).map_err(|error| {
-        vec![diagnostic(
-            parsed,
-            CompleteCode::RuntimeInvariant,
-            CompleteCause::EstablishedInvariantBroken,
-            Span { start: 0, end: 0 },
-            format!("model-unit document serialization failed: {error}"),
-        )]
-    })?;
+    let encoded = serde_json::to_vec(&document)
+        .map_err(|error| {
+            vec![diagnostic(
+                parsed,
+                CompleteCode::RuntimeInvariant,
+                CompleteCause::EstablishedInvariantBroken,
+                Span { start: 0, end: 0 },
+                format!("model-unit document serialization failed: {error}"),
+            )]
+        })
+        .map_err(CompileFailure::Diagnostics)?;
     compile::canonicalize(
         parsed,
         identity,
@@ -1137,6 +1247,7 @@ pub fn compile_model_unit_with_causes(
         &encoded,
         &object_links,
         limits.intake.input_bytes,
+        (bounds, storage),
     )
 }
 
@@ -1307,7 +1418,9 @@ fn validate_nonobject_links(
     encoded: &[u8],
     objects: &[ObjectLinks],
     parsed: &FormsSource,
-) -> Result<(), Vec<CompleteDiagnostic>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), CompileFailure> {
     let changed: Vec<_> = objects
         .iter()
         .filter_map(|object| {
@@ -1328,9 +1441,18 @@ fn validate_nonobject_links(
     if changed.is_empty() {
         return Ok(());
     }
-    super::parse_and_validate(encoded)
+    super::parse_and_validate(encoded, bounds, storage)
         .map(|_| ())
-        .map_err(|(refusal, _)| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])
+        .map_err(|failure| match failure {
+            ReadFailure::Refused((refusal, _)) => {
+                CompileFailure::Diagnostics(vec![project_link_refusal(
+                    parsed,
+                    changed[0].0.span,
+                    &refusal,
+                )])
+            }
+            ReadFailure::Stopped(stop) => CompileFailure::Stopped(stop),
+        })
 }
 
 fn project_link_refusal(

@@ -2,11 +2,10 @@
 //! Funded native key owners over the original compensation fixture.
 
 use super::*;
-use filament_exact::{
-    Cancel, CancelCause, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,
-};
+use crate::support::route;
+use filament_exact::{CancelCause, Stop};
 use filament_semantic_value::memory::MemoryModelName;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::protocol::{MemoryModel, RestKind, Status};
 use fsl_eval::simulation::TransitionSystem;
 use serde_json::Value as Json;
@@ -24,13 +23,22 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
         input_bytes: 1_000_003,
     };
     let selected = system(&fixture).with_identity_limits(identity);
-    let state = selected.try_initial().unwrap().remove(0);
-    let transition = selected.successors(&state).unwrap().successors.remove(0).0;
-    let key = SubjectSystem::canonical_state_key(&selected, &state).unwrap();
+    let state = selected
+        .try_initial(&mut route::root(&route::bounds()))
+        .unwrap()
+        .remove(0);
+    let transition = selected
+        .successors(&state, &mut route::root(&route::bounds()))
+        .unwrap()
+        .successors
+        .remove(0)
+        .0;
+    let key = SubjectSystem::canonical_state_key(&selected, &state, &route::root(&route::bounds()))
+        .unwrap();
     assert_eq!(
         key.as_bytes(),
         selected
-            .encoded_state_key(&state, identity)
+            .encoded_state_key(&state, identity, &route::root(&route::bounds()))
             .unwrap()
             .as_bytes()
     );
@@ -43,11 +51,13 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
 
     let restricted = selected.with_identity_limits(IdentityLimits { input_bytes: 0 });
     for error in [
-        SubjectSystem::canonical_state_key(&restricted, &state).map(|key| key.as_bytes().to_vec()),
-        SubjectSystem::transition_key(&restricted, &transition),
+        SubjectSystem::canonical_state_key(&restricted, &state, &route::root(&route::bounds()))
+            .map(|key| key.as_bytes().to_vec()),
+        SubjectSystem::transition_key(&restricted, &transition)
+            .map_err(fsl_eval::simulation::StateKeyError::Encoding),
     ] {
         match error {
-            Err(EncodingRefusal::Limit(limit)) => {
+            Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(limit))) => {
                 assert_eq!(limit.setting(), Setting::IdentityInputBytes);
                 assert_eq!(limit.configured_bound(), 0);
                 assert!(limit.actual() > 0);
@@ -57,78 +67,17 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
     }
 }
 
-// The caller's actual ModelKeyBudget seam. ReferenceBudget identity and native
-// join ownership are exercised through the original-subject prefix factory.
-struct KeyBudget {
-    work: u64,
-    storage: usize,
-    work_limit: u64,
-    storage_limit: usize,
-    first_unpaid: Option<&'static str>,
-}
-impl KeyBudget {
-    fn funded() -> Self {
-        Self {
-            work: 0,
-            storage: 0,
-            work_limit: 100_000_000,
-            storage_limit: 1_000_000_000,
-            first_unpaid: None,
-        }
-    }
-}
-impl Reservation for KeyBudget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        if self.first_unpaid.is_some() {
-            return Err(ReservationDenied);
-        }
-        match self.storage.checked_add(bytes) {
-            Some(next) if next <= self.storage_limit => {
-                self.storage = next;
-                Ok(())
-            }
-            _ => {
-                self.first_unpaid = Some("storage");
-                Err(ReservationDenied)
-            }
-        }
-    }
-}
-impl IntegerDecimalBudget for KeyBudget {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        if self.first_unpaid.is_some() {
-            return Err(ReservationDenied);
-        }
-        match self.work.checked_add(units) {
-            Some(next) if next <= self.work_limit => {
-                self.work = next;
-                Ok(())
-            }
-            _ => {
-                self.first_unpaid = Some("work");
-                Err(ReservationDenied)
-            }
-        }
-    }
-}
-impl ModelKeyBudget for KeyBudget {
-    fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
-        self.work(1)
-    }
-}
-
 #[test]
 #[trace("FR-205-AC-9", "FR-120-AC-42")]
 fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
     let fixture = fixture_for_template_with_event(1, None, "Refund", true);
     let system = system(&fixture);
-    let cancel = Cancel::new();
-    system.model().cancel_plan_with(&cancel);
+    let bounds = route::bounds();
+    let ctx = route::root(&bounds);
     let identity = system.identity_limits();
-    let mut budget = KeyBudget::funded();
     assert_eq!(system.memory().models(), &[MemoryModelName::Sc]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the actual origin states settle")
         .remove(0);
     let (_, registered) = bounded_step_successors(&system, StepKind::Event)
@@ -142,10 +91,10 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
     let mut seen_attempt = false;
     for state in states {
         let actual = system
-            .concrete_key_with_budget(&state, identity, &mut budget, &cancel)
+            .concrete_key_with_budget(&state, identity, &ctx)
             .expect("the existing exact key is admitted by the original caller budget");
         let legacy = system
-            .encoded_state_key(&state, identity)
+            .encoded_state_key(&state, identity, &route::root(&route::bounds()))
             .expect("the legacy native key encodes");
         assert_eq!(actual.as_bytes(), legacy.as_bytes());
         let key: Json = serde_json::from_slice(actual.as_bytes()).expect("canonical native key");
@@ -225,59 +174,29 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
         seen_attempt,
         "the real fixture exercised retained attempt records"
     );
-    assert!(budget.work > 0 && budget.storage > 0);
 }
 
 #[test]
 #[trace("FR-120-AC-42")]
 fn native_key_projection_keeps_spent_allowances_and_typed_cancellation() {
     let fixture = fixture(1);
-    for resource in ["work", "storage"] {
-        let system = system(&fixture);
-        let cancel = Cancel::new();
-        system.model().cancel_plan_with(&cancel);
-        let state = system
-            .try_initial()
-            .expect("original initial states")
-            .remove(0);
-        let mut budget = KeyBudget::funded();
-        if resource == "work" {
-            budget
-                .work(budget.work_limit)
-                .expect("earlier actual caller work spends the original allowance");
-        } else {
-            budget
-                .reserve(budget.storage_limit)
-                .expect("earlier actual caller storage spends the original allowance");
-        }
-        assert_eq!(
-            system.concrete_key_with_budget(&state, system.identity_limits(), &mut budget, &cancel),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(budget.first_unpaid, Some(resource));
-        if resource == "work" {
-            assert_eq!(budget.work, budget.work_limit);
-        } else {
-            assert_eq!(budget.storage, budget.storage_limit);
-        }
-    }
+    let system = system(&fixture);
+    let state = system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("original initial states")
+        .remove(0);
+    let bounds = route::bounds();
+    let short = route::root_with_storage(&bounds, 0);
+    assert!(matches!(
+        system.concrete_key_with_budget(&state, system.identity_limits(), &short),
+        Err(ModelKeyError::Stopped(Stop::Physical(_)))
+    ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let system = system(&fixture);
-        let cancel = Cancel::new();
-        system.model().cancel_plan_with(&cancel);
-        let state = system
-            .try_initial()
-            .expect("original initial states")
-            .remove(0);
-        let mut budget = KeyBudget::funded();
-        budget.work(7).expect("earlier original work");
-        budget.reserve(11).expect("earlier original storage");
-        let consumed = (budget.work, budget.storage);
-        cancel.cancel(cause);
+        let cancelled = route::cancelled(cause);
+        let ctx = route::root(&cancelled);
         assert_eq!(
-            system.concrete_key_with_budget(&state, system.identity_limits(), &mut budget, &cancel),
-            Err(ModelKeyError::Cancelled(cause))
+            system.concrete_key_with_budget(&state, system.identity_limits(), &ctx),
+            Err(ModelKeyError::Stopped(Stop::Cancelled { cause }))
         );
-        assert_eq!((budget.work, budget.storage), consumed);
     }
 }

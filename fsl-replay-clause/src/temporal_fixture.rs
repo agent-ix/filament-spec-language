@@ -40,7 +40,7 @@ pub(crate) fn config_version_request_for(
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(),
+        accounting: default_accounting(1_000_000),
     }
 }
 pub(crate) fn config_version_document_ref(identity: &str) -> DocumentRef {

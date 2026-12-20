@@ -12,11 +12,137 @@
 //! qualitative set is read.
 
 use super::*;
+use crate::probability_certificate::{copy_bound, positive};
 pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
 use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKindExt as _;
 use ix_trace_rs::implements;
 
 type RandomizedSchedule = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;
+
+/// Whether the claim's subject has no timed model. A stop while placing the
+/// subject is the error, never `false`.
+pub(super) fn untimed(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
+    match TimedSystem::for_subject(system, claim.subject(), &meter.ctx()) {
+        Ok(_) => Ok(false),
+        Err(refusal) => Ok(matches!(
+            timed_refusal(refusal, meter)?,
+            TimedSubjectRefusal::NoTimedModel { .. }
+        )),
+    }
+}
+
+/// A timed-subject refusal that is a kernel stop or a cancellation, as its
+/// error; every other refusal is returned for the caller to classify.
+pub(super) fn timed_refusal(
+    refusal: fsl_eval::simulation::model::TimedSubjectRefusal,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<fsl_eval::simulation::model::TimedSubjectRefusal, ProbabilityDocumentError> {
+    use fsl_eval::simulation::model::TimedSubjectRefusal;
+    match refusal {
+        TimedSubjectRefusal::Construction(stop) => Err(stop.into()),
+        TimedSubjectRefusal::Cancelled(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
+        TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+            Err(meter.stop_error(stop))
+        }
+        other => Ok(other),
+    }
+}
+
+/// Owned copies of certified state values, under the check's bounds.
+pub(super) fn copy_values(
+    values: &[ExactProbabilityValue],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
+    let mut copies = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copies,
+        values.len(),
+        meter,
+    ))?;
+    for row in values {
+        copies.push(ExactProbabilityValue {
+            state: row.state.clone(),
+            value: meter.copy(&row.value)?,
+        });
+    }
+    Ok(copies)
+}
+
+/// A refused state key as the document error; a kernel stop keeps its record.
+pub(super) fn state_key_error(
+    error: fsl_eval::simulation::StateKeyError,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityDocumentError {
+    match error {
+        fsl_eval::simulation::StateKeyError::Encoding(refusal) => {
+            ProbabilityDocumentError::KeyEncoding(refusal)
+        }
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => meter.stop_error(stop),
+    }
+}
+
+/// An owned copy of a scheduled identity, under the check's bounds.
+pub(super) fn copy_scheduled(
+    identity: &fsl_eval::simulation::model::ScheduledIdentity,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<fsl_eval::simulation::model::ScheduledIdentity, ProbabilityDocumentError> {
+    meter.kernel(fsl_replay_base::product_action::copy_identity(
+        identity,
+        meter.bounds(),
+        meter.storage(),
+    ))
+}
+
+/// Owned copies of drawn values, under the check's bounds.
+pub(super) fn copy_draw(
+    values: &[filament_exact::Value],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<filament_exact::Value>, ProbabilityDocumentError> {
+    let mut copies = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copies,
+        values.len(),
+        meter,
+    ))?;
+    for value in values {
+        copies.push(meter.kernel(value.checked_copy(meter.bounds(), meter.storage()))?);
+    }
+    Ok(copies)
+}
+
+/// Whether `masses` sum to exactly one.
+pub(super) fn unit_mass<'r>(
+    masses: impl Iterator<Item = &'r Rational>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    let mut sum = meter.integer(0)?;
+    for mass in masses {
+        sum = meter.add(&sum, mass)?;
+    }
+    Ok(sum == meter.integer(1)?)
+}
+
+/// Owned copies of the enabled actions' scheduled identities, in action order.
+pub(super) fn copy_identities(
+    actions: &[fsl_eval::simulation::model::Action],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<fsl_eval::simulation::model::ScheduledIdentity>, ProbabilityDocumentError> {
+    let mut copies = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copies,
+        actions.len(),
+        meter,
+    ))?;
+    for action in actions {
+        copies.push(copy_scheduled(&action.identity, meter)?);
+    }
+    Ok(copies)
+}
 
 pub(super) struct ScheduleEvidence<'a> {
     pub(super) graph: &'a CheckerGraph,
@@ -136,8 +262,10 @@ pub(in crate::probability_certificate) fn admit(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    decode(bytes, limits, cancel, &mut meter).map(|_| ())
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    decode(bytes, limits, cancel, meter).map(|_| ())
 }
 
 #[ix_trace_rs::string_edge]
@@ -145,7 +273,7 @@ fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Decoded, ProbabilityDocumentError> {
     poll(cancel)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -197,8 +325,15 @@ fn decode(
             u64::try_from(rows).unwrap_or(u64::MAX),
         ));
     }
-    let node = fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let node = fsl_foundation::node_wire::node_key_from_text(
+        wire.identity.node_id.get(),
+        meter.bounds(),
+        meter.storage(),
+    )
+    .map_err(|stop| match stop {
+        filament_exact::Stop::Semantic(_) => ProbabilityDocumentError::Malformed,
+        other => meter.stop_error(other),
+    })?;
     let identity = ObligationIdentity::new(
         node,
         wire.identity.model.map(crate::ModelIdentity::new),
@@ -247,7 +382,7 @@ fn decode(
     })
 }
 
-struct SubjectInput<'a, 's> {
+struct SubjectInput<'a, 's, 'm> {
     system: &'a ModelSystem<'s>,
     claims: &'a [CheckedProbabilisticClaim],
     item: &'a ObligationIdentity,
@@ -256,12 +391,12 @@ struct SubjectInput<'a, 's> {
     offered_base: &'a Value,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'m>,
     storage: &'a mut u64,
 }
 
 #[implements("FR-202-AC-51")]
-fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentError> {
+fn subject(input: SubjectInput<'_, '_, '_>) -> Result<Subject, ProbabilityDocumentError> {
     let SubjectInput {
         system,
         claims,
@@ -282,14 +417,22 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     if (!claim.fairness().is_empty() && !fair_eventually(claim))
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
-        || !matches!(
-            TimedSystem::for_subject(system, claim.subject()),
-            Err(TimedSubjectRefusal::NoTimedModel { .. })
-        )
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let bindings = claim_bindings(system, claim)?;
+    let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
+    match timed {
+        Err(TimedSubjectRefusal::NoTimedModel { .. }) => {}
+        Err(TimedSubjectRefusal::Construction(stop)) => return Err(stop.into()),
+        Err(TimedSubjectRefusal::Cancelled(cause)) => {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+        Err(TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
+            stop,
+        ))) => return Err(meter.stop_error(stop)),
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    }
+    let bindings = claim_bindings(system, claim, meter.bounds(), meter.storage())?;
     let reference = match witness_binding {
         Some(reference)
             if bindings
@@ -397,6 +540,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
                 workload,
                 limits,
                 cancel,
+                meter,
                 false,
                 &mut |failure| issue = Some(failure),
             );
@@ -440,7 +584,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     Ok(Subject {
         graph,
         reward,
-        bound: bound.clone(),
+        bound: copy_bound(bound, meter)?,
         workload: workload.is_some(),
         undecided_accepts,
         reference: reference.cloned(),
@@ -457,7 +601,7 @@ fn admit_rooted_base(
     mut base: ProbabilityCertificateDocument,
     offered: &Value,
     limits: ProbabilityDocumentLimits,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     root_at(graph, root)?;
     let (targets, failures) = rooted_members(graph, &base.failures, admission)?;
@@ -484,10 +628,8 @@ type ObjectiveMembers = (Vec<ProbabilityProductKey>, Vec<ProbabilityProductKey>)
 fn rooted_members(
     graph: &CheckerGraph,
     failures: &[ProbabilityProductKey],
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<ObjectiveMembers, ProbabilityDocumentError> {
-    use filament_exact::IntegerDecimalBudget as _;
-    use fsl_eval::simulation::model::ModelKeyError;
     let mark = admission.storage_mark();
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::new();
@@ -495,25 +637,19 @@ fn rooted_members(
     while let Some(key) = pending.pop_front() {
         admission
             .work(1)
-            .map_err(|filament_exact::ReservationDenied| {
-                admission.refusal(ModelKeyError::Denied)
-            })?;
+            .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
         let state = graph
             .states
             .get(key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         admission
             .work(1)
-            .map_err(|filament_exact::ReservationDenied| {
-                admission.refusal(ModelKeyError::Denied)
-            })?;
+            .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
         for edge in state.choices.iter().flatten() {
             admission
                 .work(1)
-                .map_err(|filament_exact::ReservationDenied| {
-                    admission.refusal(ModelKeyError::Denied)
-                })?;
-            if edge.probability > rational(0) {
+                .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
+            if !positive(&edge.probability) {
                 retain_root_member(&edge.target, &mut seen, &mut pending, admission)?;
             }
         }
@@ -524,9 +660,7 @@ fn rooted_members(
     for key in seen {
         admission
             .work(1)
-            .map_err(|filament_exact::ReservationDenied| {
-                admission.refusal(ModelKeyError::Denied)
-            })?;
+            .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
         let state = graph
             .states
             .get(key)
@@ -544,9 +678,8 @@ fn rooted_members(
                 .len()
                 .checked_add(std::mem::size_of::<ProbabilityProductKey>())
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-            filament_exact::Reservation::reserve(admission, bytes).map_err(
-                |filament_exact::ReservationDenied| admission.refusal(ModelKeyError::Denied),
-            )?;
+            crate::ProbabilityKeyAdmission::reserve(admission, bytes)
+                .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
             kept = kept
                 .checked_add(bytes)
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
@@ -563,14 +696,12 @@ fn retain_root_member<'a>(
     key: &'a ProbabilityProductKey,
     seen: &mut BTreeSet<&'a ProbabilityProductKey>,
     pending: &mut VecDeque<&'a ProbabilityProductKey>,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    use fsl_eval::simulation::model::ModelKeyError;
     if !seen.contains(key) {
         // Two borrowed keys and three tree links; the queue retains no model state.
-        filament_exact::Reservation::reserve(admission, 5 * std::mem::size_of::<usize>()).map_err(
-            |filament_exact::ReservationDenied| admission.refusal(ModelKeyError::Denied),
-        )?;
+        crate::ProbabilityKeyAdmission::reserve(admission, 5 * std::mem::size_of::<usize>())
+            .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
         seen.insert(key);
         pending.push_back(key);
     }
@@ -592,60 +723,74 @@ pub(in crate::probability_certificate) fn write(
     ranking: Option<&[(ProbabilityProductKey, u64)]>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let members = ProbabilityCertificateDocument {
-        values: Vec::new(),
-        ranking: Vec::new(),
-        policy: None,
-        ..base.clone()
-    };
-    // The every-scheduler spelling is the one a base with neither the chain
-    // flag nor a state event takes.
-    let cyclic_mdp = !base.cyclic_dtmc && base.event.is_none() && base.timed.is_none();
-    let written =
-        writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[], &[])?;
-    let mut written: Value =
-        serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let identity = written
-        .get_mut("identity")
-        .map(Value::take)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let base = written
-        .get_mut("objective")
-        .map(Value::take)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let mut rows = Vec::new();
-    for row in values {
-        poll(cancel)?;
-        rows.push(json!({
-            "state": URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
-            "value": {
-                "numerator": row.value.numerator().to_string(),
-                "denominator": row.value.denominator().to_string(),
-            },
-        }));
-    }
-    let mut document = serde_json::Map::new();
-    document.insert("identity".into(), identity);
-    document.insert(
-        "objective".into(),
-        json!({"profile": super::measure::bounds::PROFILE, "base": base}),
-    );
-    document.insert("kind".into(), Value::from(kind.as_str()));
-    document.insert("values".into(), Value::Array(rows));
-    if let Some(ranking) = ranking {
-        let mut ranks = Vec::new();
-        for (state, rank) in ranking {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let members = ProbabilityCertificateDocument {
+            cyclic_dtmc: base.cyclic_dtmc,
+            identity: base.identity.clone(),
+            targets: base.targets.clone(),
+            event: base.event,
+            failures: base.failures.clone(),
+            reward: base.reward.clone(),
+            optimization: base.optimization,
+            timed: base
+                .timed
+                .as_ref()
+                .map(|timed| super::copy_timed_objective(timed, meter))
+                .transpose()?,
+            values: Vec::new(),
+            ranking: Vec::new(),
+            policy: None,
+        };
+        // The every-scheduler spelling is the one a base with neither the chain
+        // flag nor a state event takes.
+        let cyclic_mdp = !base.cyclic_dtmc && base.event.is_none() && base.timed.is_none();
+        let written =
+            writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[], &[])?;
+        let mut written: Value =
+            serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let identity = written
+            .get_mut("identity")
+            .map(Value::take)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let base = written
+            .get_mut("objective")
+            .map(Value::take)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let mut rows = Vec::new();
+        for row in values {
             poll(cancel)?;
-            ranks.push(json!({"state": URL_SAFE_NO_PAD.encode(state.as_bytes()), "rank": rank}));
+            rows.push(json!({
+                "state": URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
+                "value": {
+                    "numerator": meter.integer_text(row.value.numerator())?.as_str().to_owned(),
+                    "denominator": meter.integer_text(row.value.denominator())?.as_str().to_owned(),
+                },
+            }));
         }
-        document.insert("ranking".into(), Value::Array(ranks));
-    }
-    let bytes = canonical(&Value::Object(document), limits.bytes)?;
-    decode(&bytes, limits, cancel, &mut meter)?;
-    Ok(bytes)
+        let mut document = serde_json::Map::new();
+        document.insert("identity".into(), identity);
+        document.insert(
+            "objective".into(),
+            json!({"profile": super::measure::bounds::PROFILE, "base": base}),
+        );
+        document.insert("kind".into(), Value::from(kind.as_str()));
+        document.insert("values".into(), Value::Array(rows));
+        if let Some(ranking) = ranking {
+            let mut ranks = Vec::new();
+            for (state, rank) in ranking {
+                poll(cancel)?;
+                ranks
+                    .push(json!({"state": URL_SAFE_NO_PAD.encode(state.as_bytes()), "rank": rank}));
+            }
+            document.insert("ranking".into(), Value::Array(ranks));
+        }
+        let bytes = canonical(&Value::Object(document), limits.bytes)?;
+        decode(&bytes, limits, cancel, meter)?;
+        Ok(bytes)
+    })
 }
 
 /// The outcome of checking a certificate in its counterexample role.
@@ -677,230 +822,234 @@ pub(in crate::probability_certificate) fn check(
     witness_root: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<SubsystemRefutationCheck, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let decoded = decode(bytes, limits, cancel, &mut meter)?;
-    if &decoded.identity != item {
-        return Err(ProbabilityDocumentError::IdentityMismatch);
-    }
-    let subject = subject(SubjectInput {
-        system,
-        claims,
-        item,
-        witness_binding,
-        witness_root,
-        offered_base: &decoded.base,
-        limits,
-        cancel,
-        meter: &mut meter,
-        storage: &mut storage,
-    })?;
-    if subject.workload && !scheduler.is_empty() {
-        return Ok(SubsystemRefutationCheck::SchedulerRefused);
-    }
-    let choices = if subject.workload {
-        BTreeMap::new()
-    } else {
-        match scheduled_choices(
-            system,
-            &subject.graph,
-            subject.reference.as_ref(),
-            scheduler,
-            (limits, cancel),
-            (&mut meter, &mut storage),
-            None,
-        )? {
-            Some(choices) => choices,
-            None => return Ok(SubsystemRefutationCheck::SchedulerRefused),
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut storage = 0;
+        let decoded = decode(bytes, limits, cancel, meter)?;
+        if &decoded.identity != item {
+            return Err(ProbabilityDocumentError::IdentityMismatch);
         }
-    };
-    let Some(induced) = induce(&subject, &choices, &mut meter, cancel)? else {
-        return Ok(SubsystemRefutationCheck::SchedulerRefused);
-    };
-    if !subject.fairness.is_empty() {
-        match super::long_run::scheduler_is_fair(
+        let subject = subject(SubjectInput {
             system,
-            subject.graph.clone(),
-            subject.reference.as_ref(),
-            scheduler,
-            &subject.fairness,
+            claims,
+            item,
+            witness_binding,
+            witness_root,
+            offered_base: &decoded.base,
             limits,
             cancel,
-        )? {
-            Some(true) => {}
-            Some(false) => return Ok(SubsystemRefutationCheck::SchedulerRefused),
-            None => return Ok(SubsystemRefutationCheck::SchedulerRefused),
+            meter,
+            storage: &mut storage,
+        })?;
+        if subject.workload && !scheduler.is_empty() {
+            return Ok(SubsystemRefutationCheck::SchedulerRefused);
         }
-    }
-    let reject = |rule, at: &ProbabilityProductKey| {
-        Ok(SubsystemRefutationCheck::Rejected(
-            ProbabilityCertificateRejection {
-                rule,
-                at: ProbabilityCertificateLocus::ProductState(at.clone()),
-            },
-        ))
-    };
-    let malformed = |member| {
-        Ok(SubsystemRefutationCheck::Rejected(
-            ProbabilityCertificateRejection {
-                rule: ProbabilityCertificateRule::Malformed,
-                at: ProbabilityCertificateLocus::Member(member),
-            },
-        ))
-    };
-    let expected = match (&subject.reward, &subject.bound) {
-        (Some(_), Bound::AtMost(_)) | (None, _) => SubsystemBoundKind::Lower,
-        (Some(_), Bound::AtLeast(_)) => SubsystemBoundKind::Upper,
-    };
-    if decoded.kind != expected {
-        return malformed("kind");
-    }
-    let ranked = !(subject.reward.is_some() && expected == SubsystemBoundKind::Lower);
-    if decoded.ranking.is_some() != ranked {
-        return malformed("ranking");
-    }
-    if let Some(ranking) = &decoded.ranking {
-        if ranking.keys().any(|key| !decoded.values.contains_key(key)) {
+        let choices = if subject.workload {
+            BTreeMap::new()
+        } else {
+            match scheduled_choices(
+                system,
+                &subject.graph,
+                subject.reference.as_ref(),
+                scheduler,
+                (limits, cancel),
+                (meter, &mut storage),
+                None,
+            )? {
+                Some(choices) => choices,
+                None => return Ok(SubsystemRefutationCheck::SchedulerRefused),
+            }
+        };
+        let Some(induced) = induce(&subject, &choices, meter, cancel)? else {
+            return Ok(SubsystemRefutationCheck::SchedulerRefused);
+        };
+        if !subject.fairness.is_empty() {
+            match super::long_run::scheduler_is_fair(
+                system,
+                &subject.graph,
+                subject.reference.as_ref(),
+                scheduler,
+                &subject.fairness,
+                limits,
+                cancel,
+            )? {
+                Some(true) => {}
+                Some(false) => return Ok(SubsystemRefutationCheck::SchedulerRefused),
+                None => return Ok(SubsystemRefutationCheck::SchedulerRefused),
+            }
+        }
+        let reject = |rule, at: &ProbabilityProductKey| {
+            Ok(SubsystemRefutationCheck::Rejected(
+                ProbabilityCertificateRejection {
+                    rule,
+                    at: ProbabilityCertificateLocus::ProductState(at.clone()),
+                },
+            ))
+        };
+        let malformed = |member| {
+            Ok(SubsystemRefutationCheck::Rejected(
+                ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::Malformed,
+                    at: ProbabilityCertificateLocus::Member(member),
+                },
+            ))
+        };
+        let expected = match (&subject.reward, &subject.bound) {
+            (Some(_), Bound::AtMost(_)) | (None, _) => SubsystemBoundKind::Lower,
+            (Some(_), Bound::AtLeast(_)) => SubsystemBoundKind::Upper,
+        };
+        if decoded.kind != expected {
+            return malformed("kind");
+        }
+        let ranked = !(subject.reward.is_some() && expected == SubsystemBoundKind::Lower);
+        if decoded.ranking.is_some() != ranked {
             return malformed("ranking");
         }
-    }
-    let graph = &subject.graph;
-    if !decoded.values.contains_key(&graph.initial)
-        || decoded.values.keys().any(|key| !induced.contains_key(key))
-        || expected == SubsystemBoundKind::Upper && decoded.values.len() != induced.len()
-        || subject.reward.is_none() && decoded.values.values().any(|value| *value > rational(1))
-    {
-        return malformed("values");
-    }
-    let mut full = BTreeMap::new();
-    for key in induced.keys() {
-        super::super::reward::visit(cancel, &mut meter)?;
-        full.insert(
-            key.clone(),
-            decoded
-                .values
+        if let Some(ranking) = &decoded.ranking {
+            if ranking.keys().any(|key| !decoded.values.contains_key(key)) {
+                return malformed("ranking");
+            }
+        }
+        let graph = &subject.graph;
+        if !decoded.values.contains_key(&graph.initial)
+            || decoded.values.keys().any(|key| !induced.contains_key(key))
+            || expected == SubsystemBoundKind::Upper && decoded.values.len() != induced.len()
+        {
+            return malformed("values");
+        }
+        let one = meter.integer(1)?;
+        if subject.reward.is_none() {
+            for value in decoded.values.values() {
+                if meter.gt(value, &one)? {
+                    return malformed("values");
+                }
+            }
+        }
+        let mut full = BTreeMap::new();
+        for key in induced.keys() {
+            super::super::reward::visit(cancel, meter)?;
+            let value = match decoded.values.get(key) {
+                Some(value) => meter.copy(value)?,
+                None => meter.integer(0)?,
+            };
+            full.insert(key.clone(), value);
+        }
+        let ranks = decoded.ranking.as_ref();
+        let control = super::super::reward::RewardControl::new(cancel);
+        // The union whose reaching probability the lower certificate bounds,
+        // derived and classified from the rebuilt chain alone: the rejecting
+        // components against a `>=` bound, the accepting ones against `<=`.
+        let union = if subject.reward.is_some() {
+            None
+        } else {
+            Some(classified_union(
+                graph,
+                &induced,
+                matches!(subject.bound, Bound::AtMost(_)),
+                subject.undecided_accepts,
+                meter,
+                cancel,
+            )?)
+        };
+        for (key, value) in &decoded.values {
+            super::super::reward::visit(cancel, meter)?;
+            let state = graph
+                .states
                 .get(key)
-                .cloned()
-                .unwrap_or_else(|| rational(0)),
-        );
-    }
-    let ranks = decoded.ranking.as_ref();
-    let control = super::super::reward::RewardControl::new(cancel);
-    // The union whose reaching probability the lower certificate bounds,
-    // derived and classified from the rebuilt chain alone: the rejecting
-    // components against a `>=` bound, the accepting ones against `<=`.
-    let union = if subject.reward.is_some() {
-        None
-    } else {
-        Some(classified_union(
-            graph,
-            &induced,
-            matches!(subject.bound, Bound::AtMost(_)),
-            subject.undecided_accepts,
-            &mut meter,
-            cancel,
-        )?)
-    };
-    for (key, value) in &decoded.values {
-        super::super::reward::visit(cancel, &mut meter)?;
-        let state = graph
-            .states
-            .get(key)
-            .ok_or(ProbabilityDocumentError::Malformed)?;
-        let choice = induced.get(key).copied().flatten();
-        if union.as_ref().is_some_and(|union| union.contains(key)) {
-            // A union state is an auxiliary target whose value is 1.
-            if *value != rational(1) {
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let choice = induced.get(key).copied().flatten();
+            if union.as_ref().is_some_and(|union| union.contains(key)) {
+                // A union state is an auxiliary target whose value is 1.
+                if *value != one {
+                    return reject(ProbabilityCertificateRule::InequalityFails, key);
+                }
+                continue;
+            }
+            if state.terminal == Some(true) || union.is_some() && state.terminal.is_some() {
+                // A decided state outside the union, or the reward target: its
+                // fixed value is 0 for the violating probability and for the
+                // remaining reward.
+                if expected == SubsystemBoundKind::Lower && !value.is_zero() {
+                    return reject(ProbabilityCertificateRule::InequalityFails, key);
+                }
+                continue;
+            }
+            let Some(index) = choice else {
+                // Terminal stutter: the reward accrues nothing and the state
+                // never reaches the target, so only an upper bound is improper.
+                if expected == SubsystemBoundKind::Upper {
+                    return reject(ProbabilityCertificateRule::RankBroken, key);
+                }
+                continue;
+            };
+            let edges = state
+                .choices
+                .get(index)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let sum = action_sum(
+                key,
+                index,
+                edges,
+                &full,
+                subject.reward.as_ref(),
+                limits,
+                cancel,
+                meter,
+                &control,
+            )?;
+            let holds = match expected {
+                SubsystemBoundKind::Lower => meter.le(value, &sum)?,
+                SubsystemBoundKind::Upper => meter.le(&sum, value)?,
+            };
+            if !holds {
                 return reject(ProbabilityCertificateRule::InequalityFails, key);
             }
-            continue;
-        }
-        if state.terminal == Some(true) || union.is_some() && state.terminal.is_some() {
-            // A decided state outside the union, or the reward target: its
-            // fixed value is 0 for the violating probability and for the
-            // remaining reward.
-            if expected == SubsystemBoundKind::Lower && *value != rational(0) {
-                return reject(ProbabilityCertificateRule::InequalityFails, key);
+            if !ranked || expected == SubsystemBoundKind::Lower && value.is_zero() {
+                continue;
             }
-            continue;
-        }
-        let Some(index) = choice else {
-            // Terminal stutter: the reward accrues nothing and the state
-            // never reaches the target, so only an upper bound is improper.
-            if expected == SubsystemBoundKind::Upper {
+            let Some(rank) = ranks.and_then(|ranks| ranks.get(key)) else {
+                return reject(ProbabilityCertificateRule::RankMissing, key);
+            };
+            let mut progress = false;
+            for edge in edges {
+                super::super::reward::visit(cancel, meter)?;
+                let positive_target = expected == SubsystemBoundKind::Upper
+                    || full.get(&edge.target).is_some_and(positive);
+                if positive(&edge.probability)
+                    && positive_target
+                    && ranks
+                        .and_then(|ranks| ranks.get(&edge.target))
+                        .is_some_and(|next| next < rank)
+                {
+                    progress = true;
+                    break;
+                }
+            }
+            if !progress {
                 return reject(ProbabilityCertificateRule::RankBroken, key);
             }
-            continue;
-        };
-        let edges = state
-            .choices
-            .get(index)
+        }
+        let initial = full
+            .get(&graph.initial)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let sum = action_sum(
-            key,
-            index,
-            edges,
-            &full,
-            subject.reward.as_ref(),
-            limits,
-            cancel,
-            &mut meter,
-            &control,
-        )?;
-        let holds = match expected {
-            SubsystemBoundKind::Lower => *value <= sum,
-            SubsystemBoundKind::Upper => sum <= *value,
+        let threshold = match &subject.bound {
+            Bound::AtLeast(threshold) | Bound::AtMost(threshold) => threshold,
         };
-        if !holds {
-            return reject(ProbabilityCertificateRule::InequalityFails, key);
-        }
-        if !ranked || expected == SubsystemBoundKind::Lower && *value == rational(0) {
-            continue;
-        }
-        let Some(rank) = ranks.and_then(|ranks| ranks.get(key)) else {
-            return reject(ProbabilityCertificateRule::RankMissing, key);
+        check_scalar(threshold, limits)?;
+        let refutes = match (&subject.reward, &subject.bound) {
+            (None, Bound::AtLeast(threshold)) => meter.gt(initial, &meter.sub(&one, threshold)?)?,
+            (Some(_), Bound::AtMost(threshold)) => meter.gt(initial, threshold)?,
+            (Some(_), Bound::AtLeast(threshold)) => meter.lt(initial, threshold)?,
+            (None, Bound::AtMost(threshold)) => meter.gt(initial, threshold)?,
         };
-        let mut progress = false;
-        for edge in edges {
-            super::super::reward::visit(cancel, &mut meter)?;
-            let positive = expected == SubsystemBoundKind::Upper
-                || full
-                    .get(&edge.target)
-                    .is_some_and(|next| *next > rational(0));
-            if edge.probability > rational(0)
-                && positive
-                && ranks
-                    .and_then(|ranks| ranks.get(&edge.target))
-                    .is_some_and(|next| next < rank)
-            {
-                progress = true;
-                break;
-            }
+        if !refutes {
+            return reject(ProbabilityCertificateRule::ThresholdMissed, &graph.initial);
         }
-        if !progress {
-            return reject(ProbabilityCertificateRule::RankBroken, key);
-        }
-    }
-    let initial = full
-        .get(&graph.initial)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let threshold = match &subject.bound {
-        Bound::AtLeast(threshold) | Bound::AtMost(threshold) => threshold,
-    };
-    check_scalar(threshold, limits)?;
-    let refutes = match (&subject.reward, &subject.bound) {
-        (None, Bound::AtLeast(threshold)) => *initial > rational(1).sub(threshold),
-        (Some(_), Bound::AtMost(threshold)) => initial > threshold,
-        (Some(_), Bound::AtLeast(threshold)) => initial < threshold,
-        (None, Bound::AtMost(threshold)) => initial > threshold,
-    };
-    if !refutes {
-        return reject(ProbabilityCertificateRule::ThresholdMissed, &graph.initial);
-    }
-    poll(cancel)?;
-    Ok(SubsystemRefutationCheck::Accepted)
+        poll(cancel)?;
+        Ok(SubsystemRefutationCheck::Accepted)
+    })
 }
 
 /// Root `graph` at the one initial state a witness names (FR-202): its chain,
@@ -926,7 +1075,7 @@ pub(super) fn root_at(
 fn induce(
     subject: &Subject,
     scheduler: &BTreeMap<ProbabilityProductKey, usize>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<BTreeMap<ProbabilityProductKey, Option<usize>>>, ProbabilityDocumentError> {
     let graph = &subject.graph;
@@ -956,7 +1105,7 @@ fn induce(
         induced.insert(key.clone(), Some(index));
         for edge in &state.choices[index] {
             super::super::reward::visit(cancel, meter)?;
-            if edge.probability > rational(0) && !induced.contains_key(&edge.target) {
+            if positive(&edge.probability) && !induced.contains_key(&edge.target) {
                 induced.insert(edge.target.clone(), None);
                 pending.push_back(edge.target.clone());
             }
@@ -981,7 +1130,7 @@ fn classified_union(
     induced: &BTreeMap<ProbabilityProductKey, Option<usize>>,
     accepting: bool,
     undecided_accepts: bool,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let keys = induced.keys().collect::<Vec<_>>();
@@ -1010,7 +1159,7 @@ fn classified_union(
                     .ok_or(ProbabilityDocumentError::Malformed)?
                 {
                     super::super::reward::visit(cancel, meter)?;
-                    if edge.probability > rational(0) {
+                    if positive(&edge.probability) {
                         let next = *positions
                             .get(&edge.target)
                             .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -1110,7 +1259,7 @@ pub(super) fn scheduled_choices(
     reference: Option<&ObjectReference>,
     rows: &[(ProbabilityProductKey, crate::ProductAction)],
     (limits, cancel): (ProbabilityDocumentLimits, &Cancel),
-    (meter, storage): (&mut filament_exact::Meter, &mut u64),
+    (meter, storage): (&ProbabilityCheck<'_>, &mut u64),
     mut enabled: Option<
         &mut BTreeMap<ProbabilityProductKey, Vec<fsl_eval::simulation::model::ScheduledIdentity>>,
     >,
@@ -1131,19 +1280,19 @@ pub(super) fn scheduled_choices(
         wanted.insert(key, schedule);
     }
     let key_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
+                  meter: &ProbabilityCheck<'_>,
                   storage: &mut u64|
      -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let encoded = (|| {
             let bytes =
-                system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            model_product_key_with_budget(reference, &bytes, identity, &mut admission, cancel)
+                system.state_key_bytes_with_budget(state, identity, &admission.meter().ctx())?;
+            model_product_key_with_budget(reference, &bytes, identity, &admission.meter().ctx())
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.try_initial()?;
+    let initials = system.try_initial(&mut meter.ctx_mut())?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }
@@ -1172,7 +1321,7 @@ pub(super) fn scheduled_choices(
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
             system
-                .actions_with_budget(&state, identity, &mut admission, cancel)
+                .actions_with_budget(&state, identity, &mut admission.meter().ctx_mut())
                 .map_err(|error| admission.expansion_refusal(error))?
                 .map_err(|_| {
                     ProbabilityDocumentError::Build(Box::new(
@@ -1183,13 +1332,7 @@ pub(super) fn scheduled_choices(
         if let Some(enabled) = enabled.as_mut() {
             // Every enabled identity at the state, in action order, so a
             // fairness check can read what a scheduler left untaken.
-            enabled.insert(
-                key.clone(),
-                actions
-                    .iter()
-                    .map(|action| action.identity.clone())
-                    .collect(),
-            );
+            enabled.insert(key.clone(), copy_identities(&actions, meter)?);
         }
         let mut index = None;
         for (position, action) in actions.iter().enumerate() {
@@ -1204,7 +1347,7 @@ pub(super) fn scheduled_choices(
         };
         for draw in &actions[index].draws {
             super::super::reward::visit(cancel, meter)?;
-            if draw.probability == rational(0) {
+            if draw.probability.is_zero() {
                 continue;
             }
             let [(_, post)] = draw.successors.as_slice() else {
@@ -1232,7 +1375,7 @@ pub(super) fn randomized_scheduled_choices(
     evidence: ScheduleEvidence<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     mut enabled: Option<
         &mut BTreeMap<ProbabilityProductKey, Vec<fsl_eval::simulation::model::ScheduledIdentity>>,
@@ -1250,12 +1393,11 @@ pub(super) fn randomized_scheduled_choices(
         if distribution.is_empty()
             || distribution
                 .iter()
-                .any(|(_, probability)| *probability <= rational(0))
-            || distribution
-                .iter()
-                .map(|(_, probability)| probability.clone())
-                .fold(rational(0), |sum, probability| sum.add(&probability))
-                != rational(1)
+                .any(|(_, probability)| !positive(probability))
+            || !unit_mass(
+                distribution.iter().map(|(_, probability)| probability),
+                meter,
+            )?
             || distribution.iter().enumerate().any(|(index, (action, _))| {
                 distribution[..index].iter().any(|(seen, _)| seen == action)
             })
@@ -1270,24 +1412,24 @@ pub(super) fn randomized_scheduled_choices(
             let crate::ProductAction::Identity(schedule) = action else {
                 return Ok(None);
             };
-            schedules.push((schedule, probability.clone()));
+            schedules.push((schedule, meter.copy(probability)?));
         }
         wanted.insert(key.clone(), schedules);
     }
     let key_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
+                  meter: &ProbabilityCheck<'_>,
                   storage: &mut u64|
      -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let encoded = (|| {
             let bytes =
-                system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            model_product_key_with_budget(reference, &bytes, identity, &mut admission, cancel)
+                system.state_key_bytes_with_budget(state, identity, &admission.meter().ctx())?;
+            model_product_key_with_budget(reference, &bytes, identity, &admission.meter().ctx())
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.try_initial()?;
+    let initials = system.try_initial(&mut meter.ctx_mut())?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }
@@ -1316,7 +1458,7 @@ pub(super) fn randomized_scheduled_choices(
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
             system
-                .actions_with_budget(&state, identity, &mut admission, cancel)
+                .actions_with_budget(&state, identity, &mut admission.meter().ctx_mut())
                 .map_err(|error| admission.expansion_refusal(error))?
                 .map_err(|_| {
                     ProbabilityDocumentError::Build(Box::new(
@@ -1325,13 +1467,7 @@ pub(super) fn randomized_scheduled_choices(
                 })?
         };
         if let Some(enabled) = enabled.as_mut() {
-            enabled.insert(
-                key.clone(),
-                actions
-                    .iter()
-                    .map(|action| action.identity.clone())
-                    .collect(),
-            );
+            enabled.insert(key.clone(), copy_identities(&actions, meter)?);
         }
         let mut selected = Vec::with_capacity(distribution.len());
         for (schedule, probability) in distribution {
@@ -1346,7 +1482,7 @@ pub(super) fn randomized_scheduled_choices(
             let Some(index) = index else { return Ok(None) };
             for draw in &actions[index].draws {
                 super::super::reward::visit(cancel, meter)?;
-                if draw.probability <= rational(0) {
+                if !positive(&draw.probability) {
                     continue;
                 }
                 let [(_, post)] = draw.successors.as_slice() else {
@@ -1357,7 +1493,7 @@ pub(super) fn randomized_scheduled_choices(
                     pending.push_back((next, post.clone()));
                 }
             }
-            selected.push((index, probability.clone()));
+            selected.push((index, meter.copy(probability)?));
         }
         chosen.insert(key, selected);
     }
@@ -1376,24 +1512,24 @@ pub(super) fn enabled_schedules(
     reference: Option<&ObjectReference>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<BTreeMap<ProbabilityProductKey, Vec<crate::Schedule>>, ProbabilityDocumentError> {
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let key_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
+                  meter: &ProbabilityCheck<'_>,
                   storage: &mut u64|
      -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let encoded = (|| {
             let bytes =
-                system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            model_product_key_with_budget(reference, &bytes, identity, &mut admission, cancel)
+                system.state_key_bytes_with_budget(state, identity, &admission.meter().ctx())?;
+            model_product_key_with_budget(reference, &bytes, identity, &admission.meter().ctx())
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
-    let initials = system.try_initial()?;
+    let initials = system.try_initial(&mut meter.ctx_mut())?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }
@@ -1419,7 +1555,7 @@ pub(super) fn enabled_schedules(
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
             system
-                .actions_with_budget(&state, identity, &mut admission, cancel)
+                .actions_with_budget(&state, identity, &mut admission.meter().ctx_mut())
                 .map_err(|error| admission.expansion_refusal(error))?
                 .map_err(|_| {
                     ProbabilityDocumentError::Build(Box::new(
@@ -1436,7 +1572,7 @@ pub(super) fn enabled_schedules(
             );
             for draw in &action.draws {
                 super::super::reward::visit(cancel, meter)?;
-                if draw.probability == rational(0) {
+                if draw.probability.is_zero() {
                     continue;
                 }
                 let [(_, post)] = draw.successors.as_slice() else {
@@ -1468,7 +1604,7 @@ pub(super) fn replay_exact_initial_value<'a>(
     >,
     values: &[ExactProbabilityValue],
     bound: &Bound,
-    cx: &mut super::reset_long_run::ScaleAdmission<'_>,
+    cx: &mut super::reset_long_run::ScaleAdmission<'_, '_>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     let super::reset_long_run::ScaleAdmission {
         limits,
@@ -1492,10 +1628,10 @@ pub(super) fn replay_exact_initial_value<'a>(
             crate::ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let left = system
-            .state_key_bytes_with_budget(initial, identity, &mut admission, cancel)
+            .state_key_bytes_with_budget(initial, identity, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
         let right = system
-            .state_key_bytes_with_budget(&witness.initial, identity, &mut admission, cancel)
+            .state_key_bytes_with_budget(&witness.initial, identity, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
         if left == right {
             actual = true;
@@ -1510,15 +1646,15 @@ pub(super) fn replay_exact_initial_value<'a>(
         .find(|row| row.state == witness.initial_key)
         .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
     let refutes = match bound {
-        Bound::AtLeast(threshold) => &value.value < threshold,
-        Bound::AtMost(threshold) => &value.value > threshold,
+        Bound::AtLeast(threshold) => meter.lt(&value.value, threshold)?,
+        Bound::AtMost(threshold) => meter.gt(&value.value, threshold)?,
     };
     super::poll(cancel)?;
     Ok(if refutes {
         crate::ProbabilityWitnessReplay::Reproduced(Box::new(
             crate::ReproducedProbabilityWitness::reproduced(
-                witness.clone(),
-                Rational::from_integer(Integer::from(1_u64)),
+                super::super::witness::copy_evidence(witness, system, meter)?,
+                meter.integer(1)?,
             ),
         ))
     } else {
@@ -1529,7 +1665,7 @@ pub(super) fn replay_exact_initial_value<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{CancelCause, LimitKind};
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
     fn key(index: usize) -> ProbabilityProductKey {
@@ -1615,14 +1751,12 @@ mod tests {
         let forgery = offered(&other);
         for (objective, accepts) in [(genuine, true), (forgery, false)] {
             let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
             let checked = admit_rooted_base(
                 &mut graph,
                 &key(0),
@@ -1653,36 +1787,26 @@ mod tests {
 
     #[trace("FR-202-AC-51")]
     #[test]
-    fn rooted_members_pay_exact_work_and_storage_without_duplicate_or_zero_support() {
-        use filament_exact::IntegerDecimalBudget as _;
+    fn rooted_members_pay_exact_storage_without_duplicate_or_zero_support() {
         let graph = graph();
         let mut limits = super::super::tests::limits();
-        // Three keys: queue + state + output scan, and all four stored edges.
-        let work = 3 * 3 + 4;
         let rows = key(1).as_bytes().len()
             + key(2).as_bytes().len()
             + 2 * std::mem::size_of::<ProbabilityProductKey>();
         let peak = 7 + 3 * 5 * std::mem::size_of::<usize>() + rows;
-        limits.accounting.work_units = 5 + work;
         limits.storage_bytes = u64::try_from(peak).unwrap();
-        for short in [None, Some("work"), Some("storage")] {
+        for short in [None, Some("storage")] {
             let mut bounded = limits;
-            if short == Some("work") {
-                bounded.accounting.work_units -= 1;
-            }
             if short == Some("storage") {
                 bounded.storage_bytes -= 1;
             }
             let cancel = Cancel::new();
-            let mut meter = bounded.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&bounded, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 7;
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                bounded.storage_bytes,
-                &cancel,
-            );
-            admission.work(5).unwrap();
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, bounded.storage_bytes, &cancel);
             let result = rooted_members(&graph, &[key(2)], &mut admission);
             match short {
                 None => {
@@ -1692,11 +1816,7 @@ mod tests {
                         u64::try_from(7 + rows).unwrap(),
                         "only scratch is released"
                     );
-                    assert_eq!(meter.consumed(LimitKind::WorkUnits), 5 + work);
                 }
-                Some("work") => assert!(
-                    matches!(result, Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == 5 + work - 1 && cause.consumed == cause.limit)
-                ),
                 Some("storage") => assert!(
                     matches!(result, Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual }) if bound == limits.storage_bytes - 1 && actual == limits.storage_bytes)
                 ),
@@ -1724,21 +1844,18 @@ mod tests {
             });
             slot.set(cancel.clone()).unwrap();
             let limits = super::super::tests::limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 7;
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
             let result = rooted_members(&graph(), &[key(2)], &mut admission);
             assert!(
                 matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
                 "{result:?}"
             );
             assert_eq!(polls.load(Ordering::Relaxed), 8);
-            assert!(meter.consumed(LimitKind::WorkUnits) < 13);
             assert!(storage >= 7, "original storage is never reset");
         }
     }

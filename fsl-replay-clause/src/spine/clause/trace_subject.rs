@@ -11,9 +11,10 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Cancel, Origin, Role, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, Origin, Role, Value, ValueLimits, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{FirstUndefined, TemporalOutcome, DEFAULT_MAX_WINDOW_VALUES};
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
@@ -48,8 +49,10 @@ pub struct TraceSubjectClauseRequest {
     pub samples: Vec<Value>,
     /// Spine stage limits.
     pub limits: super::SpineLimits,
-    /// Evaluation accounting limits.
-    pub accounting: ScalarLimits,
+    /// The route's value limits.
+    pub accounting: ValueLimits,
+    /// The caller's cancellation handle for the whole route.
+    pub cancel: Cancel,
 }
 
 /// Run one temporal clause on a closed finite event-position trace of record
@@ -86,7 +89,10 @@ pub fn run_trace_subject_clause(
             }));
         }
     }
-    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &request.cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let cancel = bounds.cancel();
     let compile = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
@@ -95,7 +101,7 @@ pub fn run_trace_subject_clause(
                 bytes: unit.bytes,
             },
             request.limits.source,
-            &cancel,
+            cancel,
             &parser_context,
         )?
         .into_value();
@@ -103,8 +109,14 @@ pub fn run_trace_subject_clause(
             return Ok(Err(actual));
         }
         let temporal_selections = temporal_clock_selections(&parsed);
-        let models = front_end::select(&parsed, &request.packages, request.limits.model, &cancel)?
-            .into_value();
+        let models = front_end::select(
+            &parsed,
+            &request.packages,
+            request.limits.model,
+            &bounds,
+            ctx.builder(),
+        )?
+        .into_value();
         let checked = fsl_replay_engine::spine::check(
             fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
@@ -117,7 +129,8 @@ pub fn run_trace_subject_clause(
                     &models,
                     &request.dependencies,
                     request.limits,
-                    &cancel,
+                    &bounds,
+                    ctx.builder(),
                 )
             },
         )?
@@ -126,7 +139,7 @@ pub fn run_trace_subject_clause(
             &checked,
             &temporal_selections,
             request.limits.package,
-            &cancel,
+            cancel,
         )?
         .into_value();
         Ok(Ok((models, checked, emitted)))
@@ -153,7 +166,7 @@ pub fn run_trace_subject_clause(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let run = CompiledRun {
-        cancel: Some(&cancel),
+        bounds: &bounds,
         consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
@@ -162,7 +175,6 @@ pub fn run_trace_subject_clause(
             invocations: &empty_invocations,
         },
         observation_limits: ObservationLimits::default(),
-        accounting: request.accounting,
         package,
         package_name: &request.package_name,
         sources: &sources,
@@ -175,8 +187,8 @@ pub fn run_trace_subject_clause(
         &request.subject,
         SubjectInput::Direct(&request.samples),
         DEFAULT_MAX_WINDOW_VALUES,
-        None,
         &mut None,
+        &mut ctx,
     );
     report.binding = Some(Box::new(super::RunBinding {
         package_id: emitted.package().identity().clone(),
@@ -202,11 +214,11 @@ pub struct PackageTraceSubjectRequest<'a> {
     pub subject: &'a ValueType,
     /// Ordered samples, one record for each event position.
     pub samples: &'a [Value],
-    /// Evaluation accounting limits.
-    pub accounting: ScalarLimits,
+    /// The route's value limits.
+    pub accounting: ValueLimits,
     /// FR-194's window limit, `monitor.max_window_values`.
     pub max_window_values: u64,
-    /// The caller's handle, polled at every charge of the run's meter.
+    /// The caller's cancellation handle for the whole route.
     pub cancel: &'a Cancel,
 }
 
@@ -215,8 +227,11 @@ pub struct PackageTraceSubjectRequest<'a> {
 #[implements("FR-283-AC-11", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> ClauseRunReport {
     let empty = DocumentProvision::default();
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let run = CompiledRun {
-        cancel: Some(request.cancel),
+        bounds: &bounds,
         consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
@@ -225,7 +240,6 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
             invocations: &empty,
         },
         observation_limits: ObservationLimits::default(),
-        accounting: request.accounting,
         package: request.package,
         package_name: fsl_package::emitted_package_name(request.package).unwrap_or_default(),
         sources: request.sources,
@@ -238,8 +252,8 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         request.subject,
         SubjectInput::Finite(SubjectSamples::Values(request.samples)),
         request.max_window_values,
-        Some(request.cancel),
         &mut None,
+        &mut ctx,
     )
 }
 
@@ -252,19 +266,12 @@ pub(super) fn run_subject_observing(
     subject: &ValueType,
     input: SubjectInput<'_>,
     max_window_values: u64,
-    cancel: Option<&Cancel>,
     first_undefined: &mut Option<FirstUndefined>,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
     use fsl_replay_engine::source_finite_subject::{run_source_subject, SourceSubjectRefusal};
-    let native = match run_source_subject(
-        run.package,
-        name,
-        subject,
-        input,
-        max_window_values,
-        run.accounting,
-        cancel,
-    ) {
+    let native = match run_source_subject(run.package, name, subject, input, max_window_values, ctx)
+    {
         Ok(native) => native,
         Err(SourceSubjectRefusal::MissingName) => {
             return run.report(ClauseDisposition::MissingName {
@@ -279,6 +286,9 @@ pub(super) fn run_subject_observing(
                 super::TemporalVerdict::Cancelled(cause),
             ));
         }
+        Err(SourceSubjectRefusal::Stopped(stop)) => {
+            return run.report(super::temporal::carried_stop(ctx, stop));
+        }
     };
     let fsl_replay_engine::source_finite_subject::SourceSubjectRun {
         node,
@@ -288,8 +298,6 @@ pub(super) fn run_subject_observing(
         first_undefined: undefined,
         atom_values,
         refused,
-        usage,
-        mut meter,
     } = native;
     *first_undefined = undefined;
     // FR-327 "Refused condition": a stop at a refused condition reports the
@@ -305,13 +313,14 @@ pub(super) fn run_subject_observing(
             false,
             None,
             &BTreeMap::new(),
-            usage,
+            ClauseRunUsage::default(),
+            ctx,
         );
         report.disposition = super::temporal::refused_disposition(
             evaluation,
             run.package.checker_record(),
             run.sources,
-            &mut meter,
+            ctx,
         );
         report.basis = super::undecided_basis(&report.disposition);
         report.refused_at = Some(at.index());
@@ -323,7 +332,8 @@ pub(super) fn run_subject_observing(
         inactive,
         undefined_atom,
         &atom_values,
-        usage,
+        ClauseRunUsage::default(),
+        ctx,
     )
 }
 
@@ -340,6 +350,7 @@ pub(crate) fn subject_report(
     undefined_atom: Option<usize>,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
     usage: ClauseRunUsage,
+    ctx: &EvalContext<'_>,
 ) -> ClauseRunReport {
     let (disposition, decisive) = match result {
         Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(outcome)) => {
@@ -386,10 +397,17 @@ pub(crate) fn subject_report(
         let Some(atom) = atom else {
             return report;
         };
-        let occurrence = OccurrenceKey::new(
-            node.identity().clone(),
-            Origin::new(Role::new("expression"), atom),
-        );
+        let origin = Role::construct("expression".to_owned(), ctx.bounds(), ctx.builder())
+            .and_then(|role| Origin::construct(role, atom, ctx.bounds(), ctx.builder()));
+        let origin = match origin {
+            Ok(origin) => origin,
+            Err(stop) => {
+                report.disposition = super::temporal::carried_stop(ctx, stop);
+                report.basis = super::undecided_basis(&report.disposition);
+                return report;
+            }
+        };
+        let occurrence = OccurrenceKey::new(node.identity().clone(), origin);
         report.decisive = Some(fsl_replay_base::result::TemporalDecisive::aggregate(
             occurrence,
             position,
@@ -899,7 +917,9 @@ mod tests {
             subject,
             samples,
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(),
+            accounting: fsl_replay_spine::spine::default_accounting(
+                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
+            ),
         }
     }
 
@@ -1167,7 +1187,9 @@ mod tests {
             subject,
             samples: vec![Value::Boolean(true)],
             limits: fsl_replay_spine::spine::SpineLimits::default(),
-            accounting: fsl_replay_spine::spine::default_accounting(),
+            accounting: fsl_replay_spine::spine::default_accounting(
+                fsl_replay_spine::spine::DEFAULT_WORK_UNITS,
+            ),
         };
         let report = run_trace_subject_clause(request).expect("request reports");
         assert_eq!(

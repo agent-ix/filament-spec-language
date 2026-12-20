@@ -8,7 +8,8 @@ use std::cell::{Cell, RefCell};
 use super::funding::{self, Checked, Funding};
 
 use filament_checked::model::task::{SchedulingPolicy, Wcet};
-use filament_exact::{Integer, Rational};
+use crate::certificate::exact_ops::{self, Route};
+use filament_exact::{Integer, Rational, StorageBox};
 use fsl_eval::simulation::model::{
     AutomatonClock, AutomatonDiagonal, CertificationRefusal, ClockRole, TaskAutomatonRefusal,
     TaskControl, TaskLocation, TaskProductClock, TaskProductClockKind, TaskProductPlan,
@@ -50,8 +51,8 @@ pub(in super::super) struct TaskKernel<'t, 's, 'a> {
     keys: RefCell<Vec<KeyGroup>>,
 }
 
-pub(super) fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+pub(super) fn zero(route: &(impl Route + ?Sized)) -> Result<Rational, filament_exact::Stop> {
+    exact_ops::whole(&Integer::zero(), route)
 }
 
 /// Task-layer source ceilings from the original B6 compared-constraint walk.
@@ -62,22 +63,31 @@ pub(in super::super) fn source_maxima(
     source: &TimedSystem<'_, '_>,
     compared: &[&filament_checked::model::timed::CheckedClockConstraint],
     funding: &dyn Funding,
-) -> Checked<Vec<Rational>> {
-    let mut maxima = funding::filled(funding, source.model().clocks().len(), zero())?;
+) -> Checked<Vec<StorageBox<Rational>>> {
+    let route = funding.route();
+    let zero = exact_ops::boxed(zero(route)?, route)?;
+    let mut maxima = funding::filled(funding, source.model().clocks().len(), zero)?;
     for constraint in compared {
         funding::spend(funding, 1)?;
         let maximum = maxima
             .get_mut(constraint.clock().index())
             .ok_or(TaskAutomatonRefusal::Layout)?;
-        if constraint.bound() > maximum {
-            *maximum = constraint.bound().clone();
+        if exact_ops::order(constraint.bound(), maximum, route)?.is_gt() {
+            *maximum = exact_ops::boxed_copy(constraint.bound(), route)?;
         }
     }
     funding::spend(funding, 1)?;
-    source.raise_by_carries(&mut maxima);
+    funding::eval(funding, |ctx| {
+        source.raise_by_carries_with_budget(
+            &mut maxima,
+            |left, right| Ok(exact_ops::order(left, right, route)?.is_gt()),
+            ctx,
+        )
+    })?;
     funding::spend(funding, 1)?;
     Ok(maxima)
 }
+
 
 impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
     /// Assemble the task layout from checked declarations and independently
@@ -86,7 +96,7 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
     pub(in super::super) fn new(
         source: &'t TimedSystem<'s, 'a>,
         plan: TaskProductPlan<'a>,
-        source_maxima: &[Rational],
+        source_maxima: &[StorageBox<Rational>],
         funding: &'t dyn Funding,
     ) -> Checked<Self> {
         funding::spend(funding, 1)?;
@@ -142,7 +152,7 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                         task_index,
                         slot: None,
                     }),
-                    ceiling: plan::spacing(task).clone(),
+                    ceiling: exact_ops::boxed_copy(plan::spacing(task), funding.route())?,
                 },
             )?;
         }
@@ -175,7 +185,7 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                                 task_index,
                                 slot: Some(slot),
                             }),
-                            ceiling: task.jitter().clone(),
+                            ceiling: exact_ops::boxed_copy(task.jitter(), funding.route())?,
                         },
                     )?;
                 }
@@ -192,7 +202,9 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                 Wcet::Single(work) => work,
                 Wcet::Dual { hi, .. } => hi,
             };
-            let service_ceiling = maximum_work.max(task.deadline());
+            let service_ceiling =
+                exact_ops::boxed_copy(exact_ops::larger(maximum_work, task.deadline(), funding.route())?, funding.route())?;
+            let deadline_ceiling = exact_ops::boxed_copy(task.deadline(), funding.route())?;
             for slot in 0..bound.max_jobs {
                 funding::spend(funding, 1)?;
                 let service = clocks
@@ -214,8 +226,8 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                     },
                 )?;
                 for (kind, suffix, ceiling) in [
-                    (TaskProductClockKind::Service, "service", service_ceiling),
-                    (TaskProductClockKind::Deadline, "deadline", task.deadline()),
+                    (TaskProductClockKind::Service, "service", &service_ceiling),
+                    (TaskProductClockKind::Deadline, "deadline", &deadline_ceiling),
                 ] {
                     funding::spend(
                         funding,
@@ -257,6 +269,41 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
 
     pub(in super::super) fn spend(&self, units: usize) -> Checked<()> {
         funding::spend(self.funding, units)
+    }
+
+    /// A shared exact zero admitted against the caller's route.
+    pub(super) fn boxed_zero(&self) -> Checked<StorageBox<Rational>> {
+        let route = self.funding.route();
+        Ok(exact_ops::boxed(zero(route)?, route)?)
+    }
+
+    /// A shared copy of `value` admitted against the caller's route.
+    pub(super) fn boxed_copy(&self, value: &Rational) -> Checked<StorageBox<Rational>> {
+        Ok(exact_ops::boxed_copy(value, self.funding.route())?)
+    }
+
+    /// The shared exact `-value`.
+    pub(super) fn boxed_negated(&self, value: &Rational) -> Checked<StorageBox<Rational>> {
+        let route = self.funding.route();
+        let negated = exact_ops::rational(filament_exact::RationalArithmetic::Negate(value), route)?;
+        Ok(exact_ops::boxed(negated, route)?)
+    }
+
+    /// The shared exact `left - right`.
+    pub(super) fn boxed_difference(
+        &self,
+        left: &Rational,
+        right: &Rational,
+    ) -> Checked<StorageBox<Rational>> {
+        let route = self.funding.route();
+        let difference =
+            exact_ops::rational(filament_exact::RationalArithmetic::Subtract(left, right), route)?;
+        Ok(exact_ops::boxed(difference, route)?)
+    }
+
+    /// The caller's route bounds and storage.
+    pub(in super::super) fn route(&self) -> &dyn Route {
+        self.funding.route()
     }
 
     pub(in super::super) fn plan(&self) -> &TaskProductPlan<'a> {
@@ -450,9 +497,16 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                 if left_task == right_task {
                     continue;
                 }
-                let constant = self.plan.task_set.tasks()[*left_task]
-                    .deadline()
-                    .sub(self.plan.task_set.tasks()[*right_task].deadline());
+                let constant = exact_ops::boxed(
+                    exact_ops::rational(
+                        filament_exact::RationalArithmetic::Subtract(
+                            self.plan.task_set.tasks()[*left_task].deadline(),
+                            self.plan.task_set.tasks()[*right_task].deadline(),
+                        ),
+                        self.funding.route(),
+                    )?,
+                    self.funding.route(),
+                )?;
                 for strict in [true, false] {
                     funding::spend(self.funding, 1)?;
                     funding::push(

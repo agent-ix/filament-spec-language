@@ -3,6 +3,7 @@
 //! evaluated through the one clause evaluator over a concrete state of
 //! ADR-020 §8's ring buffer (`tests/support/ring_queue.rs`).
 
+use crate::support::route;
 use std::sync::Arc;
 
 use std::collections::BTreeMap;
@@ -10,10 +11,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{
-    ChargePoint, Integer, IntegerInterval, Meter, ObjectId, ObjectReference, Outcome, ScalarLimits,
-    Value, ValueType,
-};
+use filament_exact::{Integer, IntegerInterval, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
@@ -30,20 +28,6 @@ mod evaluator_closure_cases;
 use ring_queue::{
     all_rows, check_over, checked, checked_over, key, node, queue_spec, ranged, ring_is_queue,
     Checked, QUEUE, RING,
-};
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 /// The index of each `Queue` field row, in `all_rows` order.
@@ -84,7 +68,14 @@ impl World {
         let [facts] = self.package.checker_record().refinement_facts() else {
             panic!("one refinement");
         };
-        fsl_semantics::source::admit_universes(self.refinement(), facts, universes)
+        fsl_semantics::source::admit_universes(
+            self.refinement(),
+            facts,
+            universes,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the route bounds admit the universes")
     }
 
     fn refinement(&self) -> &CheckedRefinement {
@@ -100,10 +91,12 @@ impl World {
             &self.packages,
             ModelNormalizationLimits::default(),
             &key(RING, object_type),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the universe derives")
         .expect("the type is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(object).expect("an id"))
+        crate::object_reference(universe, effective, crate::object_id(object))
     }
 
     /// The state with the ring `r` at `head` holding `size` items, and the
@@ -121,8 +114,8 @@ impl World {
             Arc::new(StateObject {
                 type_identity: key(RING, "Ring"),
                 fields: BTreeMap::from([
-                    (ring("head"), integer(head)),
-                    (ring("size"), integer(size)),
+                    (ring("head"), crate::boxed(integer(head))),
+                    (ring("size"), crate::boxed(integer(size))),
                 ]),
             }),
         )]);
@@ -135,12 +128,15 @@ impl World {
                     Arc::new(StateObject {
                         type_identity: key(RING, "Slot"),
                         fields: BTreeMap::from([
-                            (slot("ring"), Value::Reference(self.reference("Ring", "r"))),
+                            (
+                                slot("ring"),
+                                crate::boxed(Value::Reference(self.reference("Ring", "r"))),
+                            ),
                             (
                                 slot("index"),
-                                integer(i64::try_from(index).expect("an index")),
+                                crate::boxed(integer(i64::try_from(index).expect("an index"))),
                             ),
-                            (slot("value"), integer(*value)),
+                            (slot("value"), crate::boxed(integer(*value))),
                         ]),
                     }),
                 )
@@ -159,9 +155,16 @@ impl World {
         let graph = &self.package.checked();
         StateModel::new(
             graph.model_selections(),
-            graph.scope().types(),
+            crate::kernel::built(
+                graph
+                    .scope()
+                    .types()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
             &self.packages,
             ModelNormalizationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("model views")
         .observation(
@@ -170,13 +173,20 @@ impl World {
                 authority: "test".to_owned(),
                 identity: "state".to_owned(),
             },
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the state observes")
         .environment
     }
 
     /// The `Queue` field row `index` evaluated at `state` for the ring `r`.
-    fn evaluate(&self, state: &ModelState, index: usize, meter: &mut Meter) -> Evaluation {
+    fn evaluate(
+        &self,
+        state: &ModelState,
+        index: usize,
+        meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Evaluation {
         let [queue, _cell] = self.refinement().objects() else {
             panic!("the queue and the cell rows");
         };
@@ -191,7 +201,8 @@ impl World {
     }
 
     fn value(&self, state: &ModelState, index: usize) -> Value {
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         match self.evaluate(state, index, &mut meter).outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
             other => panic!("row {index} completes: {other:?}"),
@@ -209,7 +220,7 @@ fn elements(value: &Value) -> Vec<String> {
 
 /// `value`, rendered: `Value` has no equality of its own.
 fn render(value: &Value) -> String {
-    format!("{value:?}")
+    crate::support::kernel::value_text(value)
 }
 
 /// FR-139-AC-3 (TC-544 step 3): at the state `head = 1`, `size = 2`,
@@ -286,21 +297,12 @@ fn a_population_name_evaluates_to_its_objects_in_ascending_key_order() {
     );
 }
 
-/// FR-139 behavior: each form charges one work unit per object visited, and
-/// the evaluation records the membership it read.
+/// FR-139 behavior: the evaluation records the membership it read.
 #[trace("TC-544")]
 #[test]
-fn a_form_charges_one_work_unit_per_object_visited() {
+fn a_form_records_each_object_it_reads() {
     let world = World::new();
     let state = world.state(1, 2, [0, 1]);
-    let mut meter = Meter::new(UNLIMITED);
-    world.evaluate(&state, USED, &mut meter);
-    let visits = meter
-        .admitted_charges()
-        .iter()
-        .filter(|charge| charge.point == ChargePoint::CollectionVisit)
-        .count();
-    assert_eq!(visits, 2, "one per slot");
 
     let log = ReadLog::new();
     let environment = world.observe(&state).with_read_log(log.clone());
@@ -312,7 +314,7 @@ fn a_form_charges_one_work_unit_per_object_visited() {
         queue.fields()[USED].expression(),
         &environment,
         vec![Value::Reference(world.reference("Ring", "r"))],
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     )
     .expect("the row evaluates");
     assert!(
@@ -332,7 +334,8 @@ fn undefined(
     state: &ModelState,
     row: usize,
 ) -> (UndefinedReason, BTreeMap<&'static str, String>) {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     match world.evaluate(state, row, &mut meter).outcome {
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
             let record = cause.undefined_record();
@@ -394,27 +397,14 @@ fn only_over_a_population_with_no_matches_is_undefined() {
     assert!(!fields.contains_key("found"));
 }
 
-/// FR-139 (`sum`, metering): `sum(s in R::slots where s.ring = self:
-/// s.value)` is the sum over the slots passing the condition, 0 over none,
-/// and visits each slot once; `items` visits 6 (2 elements, then 2 slots for
-/// each).
+/// FR-139 (`sum`): `sum(s in R::slots where s.ring = self: s.value)` is the
+/// sum over the slots passing the condition.
 #[trace("TC-544", "FSpec-TC-311", "FSpec-FR-376-AC-1")]
 #[test]
-fn a_sum_adds_the_matching_objects_and_each_form_visits_an_object_once() {
+fn a_sum_adds_the_matching_objects() {
     let world = World::new();
     let state = world.state(1, 2, [0, 1]);
     assert_eq!(render(&world.value(&state, TOTAL)), render(&integer(1)));
-    let visits = |row| {
-        let mut meter = Meter::new(UNLIMITED);
-        world.evaluate(&state, row, &mut meter);
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| charge.point == ChargePoint::CollectionVisit)
-            .count()
-    };
-    assert_eq!(visits(TOTAL), 2);
-    assert_eq!(visits(ITEMS), 6);
 }
 
 /// The abstract package of the fixture with `Queue.total` typed `Int[lower,
@@ -472,16 +462,48 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         panic!("the sum row records its summand interval");
     };
     for (size, upper) in [(0_u64, 0_i64), (1, 2), (2, 4), (3, 6)] {
-        let expected = IntegerInterval::new(0_i64.into(), upper.into()).expect("an interval");
+        let expected = IntegerInterval::construct(
+            0_i64.into(),
+            upper.into(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("an interval");
         assert_eq!(
-            fsl_semantics::source::admitted_population_type(used, size),
+            fsl_semantics::source::admitted_population_type(
+                used,
+                size,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            )
+            .expect("the route bounds admit the population type"),
             Some(ValueType::Int(expected))
         );
     }
-    let bound = IntegerInterval::new(0_i64.into(), 4_i64.into()).expect("an interval");
+    let bound = IntegerInterval::construct(
+        0_i64.into(),
+        4_i64.into(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("an interval");
     assert_eq!(
-        fsl_semantics::source::admitted_population_type(used, 2),
-        Some(ValueType::Int(bound.clone()))
+        fsl_semantics::source::admitted_population_type(
+            used,
+            2,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the route bounds admit the population type"),
+        Some(ValueType::Int(
+            IntegerInterval::construct(
+                0_i64.into(),
+                4_i64.into(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an interval")
+        ))
     );
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
     assert!(wide.admit_universes(&universe).is_ok());
@@ -499,10 +521,24 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     };
     assert_eq!(
         narrow_use.required(),
-        &ValueType::Int(IntegerInterval::new(2_i64.into(), 4_i64.into()).expect("the target"))
+        &ValueType::Int(
+            IntegerInterval::construct(
+                2_i64.into(),
+                4_i64.into(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            )
+            .expect("the target")
+        )
     );
     assert_eq!(
-        fsl_semantics::source::admitted_population_type(narrow_use, 2),
+        fsl_semantics::source::admitted_population_type(
+            narrow_use,
+            2,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the route bounds admit the population type"),
         Some(ValueType::Int(bound))
     );
     let refusals = narrow
@@ -551,7 +587,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     {
         Arc::make_mut(slot).fields.insert(
             key(RING, "Slot/ring"),
-            Value::Reference(wide.reference("Ring", "q")),
+            crate::boxed(Value::Reference(wide.reference("Ring", "q"))),
         );
     }
     assert_eq!(render(&wide.value(&moved, TOTAL)), render(&integer(0)));

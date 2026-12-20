@@ -23,9 +23,10 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
 use filament_eval::{
-    CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome, SessionLimits,
+    CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome,
+    SessionLimits, StorageLimits,
 };
-use filament_exact::{Charge, ChargePoint, Meter, NodeKey, Outcome, Value};
+use filament_exact::{NodeKey, Outcome, Stop, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -40,16 +41,14 @@ use ix_trace_rs::implements;
 
 use super::evaluate::reader_source::ReaderNode;
 use super::evaluate::{DiagnosticRun, Machine, ReferenceOrigins, UnavailableRead, World};
-use super::protocol_slot::{
-    resolve, BinderCharges, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply,
-};
+use super::protocol_slot::{resolve, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply};
 use super::slot_supply::{admit_slot_supply, AdmittedSupply, SlotHost, SourceView};
 use super::{
     unsupported_projection, ApplicationObservation, ApplicationObservationOptions,
     CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation,
-    QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
-    ValueInvariantEvaluation,
+    QualifiedName, Separation, SuppliedLimits, SuppliedRun, ValueInvariantEvaluation,
 };
+use crate::context::{EvalContext, StorageSettings};
 mod prepared_function;
 pub(crate) use prepared_function::call_prepared_package_function;
 
@@ -66,11 +65,14 @@ pub(crate) fn evaluate_model_capture(
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
-    meter: &mut Meter,
-    consuming: Option<(&OccurrenceKey, &mut filament_contract_model::NativeJoinBudget)>,
+    ctx: &mut EvalContext<'_>,
+    consuming: Option<(
+        &OccurrenceKey,
+        &mut filament_contract_model::NativeJoinBudget,
+    )>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = if let Some((claim, budget)) = consuming {
         if clause != claim.node() {
@@ -92,7 +94,7 @@ pub(crate) fn evaluate_model_capture(
             })?
     } else {
         package
-            .project_capture(clause, index)
+            .project_capture(clause, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(package, failure))?
     };
     evaluate_model_term(
@@ -103,7 +105,7 @@ pub(crate) fn evaluate_model_capture(
         captures,
         objects,
         reference_bindings,
-        meter,
+        ctx,
     )
     .map_err(super::TemporalUseFailure::Call)
 }
@@ -118,7 +120,7 @@ fn evaluate_model_term(
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     evaluate_model_term_in_world(
         World::Bytes(world),
@@ -128,7 +130,7 @@ fn evaluate_model_term(
         captures,
         objects,
         reference_bindings,
-        meter,
+        ctx,
     )
 }
 
@@ -141,11 +143,11 @@ fn evaluate_model_term_in_world(
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
-    let arguments = clause_arguments(term, over, captures)?;
+    let arguments = clause_arguments(ctx, term, over, captures)?;
     let reads = BTreeMap::new();
-    let mut machine = Machine::with_world(world, objects, None, Some(&reads), meter, &[])
+    let mut machine = Machine::with_world(world, objects, None, Some(&reads), ctx, &[])
         .with_reference_bindings(reference_bindings);
     if let Some(population) = absent_population {
         let Value::Reference(key) = over else {
@@ -183,13 +185,13 @@ pub(crate) fn evaluate_model_holds_with_types(
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = package
-        .project_holds(&atom.clause, atom.position)
+        .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_model_term_in_world(
         World::BytesWithTypes {
@@ -202,7 +204,7 @@ pub(crate) fn evaluate_model_holds_with_types(
         captures,
         objects,
         reference_bindings,
-        meter,
+        ctx,
     )
 }
 
@@ -219,7 +221,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     claim: &OccurrenceKey,
     native_budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
@@ -231,7 +233,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
         .into());
     }
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = package
         .project_holds_for_use(claim, atom.position, native_budget)
@@ -254,7 +256,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
         captures,
         objects,
         reference_bindings,
-        meter,
+        ctx,
     )
     .map_err(super::TemporalUseFailure::Call)
 }
@@ -265,26 +267,19 @@ pub fn evaluate_bare_expression(
     world: &BareWorld,
     expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     frame: Vec<Option<Value>>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let objects = ObjectEnvironment::default();
     let reads = BTreeMap::new();
-    Machine::with_world(
-        World::Bytes(world),
-        &objects,
-        None,
-        Some(&reads),
-        meter,
-        &[],
-    )
-    .run_frame(ReaderNode::root(expression), frame)
+    Machine::with_world(World::Bytes(world), &objects, None, Some(&reads), ctx, &[])
+        .run_frame(ReaderNode::root(expression), frame)
 }
 
 /// Evaluate an admitted refinement row over the existing model world's
 /// generated observation and original parameter values.
 ///
 /// This borrows the world's already constructed declarations and uses the
-/// caller's meter through the same machine entry as a source refinement row.
+/// caller's context through the same machine entry as a source refinement row.
 ///
 /// # Errors
 /// Returns the evaluator's invariant fault without a fallback value.
@@ -293,10 +288,10 @@ pub fn evaluate_bare_refinement_row(
     expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = BTreeMap::new();
-    Machine::with_world(World::Bytes(world), current, None, Some(&reads), meter, &[]).run(
+    Machine::with_world(World::Bytes(world), current, None, Some(&reads), ctx, &[]).run(
         ReaderNode::root(expression),
         expression.frame_slots(),
         bindings,
@@ -321,7 +316,7 @@ pub fn evaluate_bare_source_operation_clause(
     clause: SourceOperationClause,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     native_budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Evaluation, BareSourceOperationEvaluationFailure> {
     let projection = package
@@ -331,7 +326,7 @@ pub fn evaluate_bare_source_operation_clause(
                 BareSourceOperationEvaluationFailure::Call(refusal(package, failure))
             }
             fsl_package_read::BareSourceOperationFailure::NativeJoin(failure) => {
-                BareSourceOperationEvaluationFailure::NativeJoin(failure)
+                BareSourceOperationEvaluationFailure::NativeJoin(*failure)
             }
         })?;
     let selected = projection
@@ -343,17 +338,21 @@ pub fn evaluate_bare_source_operation_clause(
             ))
         })
         .map_err(BareSourceOperationEvaluationFailure::Call)?;
-    let parameters = selected
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-        .collect::<Vec<_>>();
-    let world = package
-        .world_with_source_objects()
-        .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
-    super::admit_arguments_under_meter(&parameters, &arguments, objects, world.types(), meter)
+    let parameters = selected_parameters(selected.parameters, ctx)
         .map_err(BareSourceOperationEvaluationFailure::Call)?;
-    Machine::from_bare_package(&world, objects, meter)
+    let world = package
+        .world_with_source_objects(ctx.bounds(), ctx.builder())
+        .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
+    super::admit_arguments_under(
+        &parameters,
+        &arguments,
+        objects,
+        world.types(),
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(BareSourceOperationEvaluationFailure::Call)?;
+    Machine::from_bare_package(&world, objects, ctx)
         .run(ReaderNode::root(&projection), selected.slots, arguments)
         .map_err(|fault| BareSourceOperationEvaluationFailure::Call(CallFailure::Fault(fault)))
 }
@@ -377,12 +376,15 @@ pub enum BareValueInvariantFailure {
     Call(CallFailure),
     /// Ordering the original typed value paths stopped under the output owner.
     PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// Walking or copying the reachable values stopped under the context's
+    /// bounds or storage, with the kernel's original stop.
+    Stopped(Stop),
 }
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
 /// package's own invariant table and nodes, under the caller's original
-/// native ledger `budget` and `cancel` for the funded table read and the
-/// semantic `meter` for evaluation. The original request's `owner` funds
+/// native ledger `budget` (with its bounds' cancellation) for the funded table read and the
+/// execution context `ctx` for evaluation. The original request's `owner` funds
 /// ordering the typed value paths and spans every selection in the request.
 ///
 /// # Errors
@@ -399,14 +401,13 @@ pub fn evaluate_bare_value_invariant_selection(
     package: &BarePackage<'_>,
     world: &fsl_package_read::BareWorld,
     observations: &fsl_semantics::model::observation::ValueInvariantObservations,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &filament_exact::Cancel,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package_read::BareTypeInvariantFailure as Read;
     let invariants = package
-        .type_invariants(budget, cancel)
+        .type_invariants(budget)
         .map_err(|failure| match failure {
             Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
             Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
@@ -417,7 +418,7 @@ pub fn evaluate_bare_value_invariant_selection(
         world,
         &invariants,
         observations,
-        meter,
+        ctx,
         owner,
     )
     .map_err(|failure| match failure {
@@ -426,6 +427,9 @@ pub fn evaluate_bare_value_invariant_selection(
         }
         super::ValueInvariantEvaluationFailure::PathComparison(failure) => {
             BareValueInvariantFailure::PathComparison(failure)
+        }
+        super::ValueInvariantEvaluationFailure::Stopped(stop) => {
+            BareValueInvariantFailure::Stopped(stop)
         }
     })
 }
@@ -445,6 +449,11 @@ pub enum BareSourceOperationEvaluationFailure {
 /// `Package` locus, an unsupported projection at its `Node` locus, a missing
 /// node or member at theirs.
 pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
+    // A stopped read (cancellation, a value limit, storage) is the caller's
+    // stop, never a selection view or a fault.
+    if let Some(stop) = selection_stop(&failure) {
+        return package_stop(stop);
+    }
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
         Err(failure) => resolve::selection_failure(failure),
@@ -453,11 +462,13 @@ pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) 
 
 fn clock_declarations(
     package: &BarePackage<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable, CallFailure>
 {
     use fsl_semantics::model::observation::AdmissionFailure;
     package
-        .clock_declaration_table()
+        .clock_declaration_table(bounds, storage)
         .map_err(|failure| match failure {
             AdmissionFailure::Fault(fault) => CallFailure::Fault(fault),
             AdmissionFailure::Refused(record) => CallFailure::Admission(Box::new(
@@ -472,6 +483,7 @@ fn clock_declarations(
                     locus: CallAdmissionLocus::Package,
                 }),
             )),
+            AdmissionFailure::Stopped(stop) => package_stop(stop),
         })
 }
 
@@ -483,9 +495,9 @@ fn evaluate_hyper_holds(
     atom: filament_checked::model::temporal::FormulaNodeId,
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
-    evaluate_hyper_holds_inner(package, clause, atom, slots, components, None, meter)
+    evaluate_hyper_holds_inner(package, clause, atom, slots, components, None, ctx)
 }
 
 /// FR-487 "Evaluating a match conjunct" over the admitted package: the
@@ -499,7 +511,7 @@ fn evaluate_package_step_predicate(
     part: crate::hyper::MatchPart,
     conjunct: usize,
     labels: &[crate::hyper::StepLabel<'_>],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     use crate::hyper::MatchPart;
     use filament_checked::model::hyper::StepRead;
@@ -537,10 +549,15 @@ fn evaluate_package_step_predicate(
             .position(|quantifier| quantifier.variable() == trace)
             .and_then(|index| labels.get(index))
             .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
-        values.push(
-            crate::hyper::slot_value(read, label)
-                .map_err(|_| fault("step-label-decodes-at-its-type"))?,
-        );
+        match crate::hyper::slot_value(read, label, ctx) {
+            Ok(value) => values.push(value),
+            Err(crate::hyper::SlotFailure::Stopped(stop)) => {
+                return Err(call_stop(values.len(), stop));
+            }
+            Err(crate::hyper::SlotFailure::Undecodable) => {
+                return Err(fault("step-label-decodes-at-its-type"));
+            }
+        }
     }
     let (condition, count) = predicate.condition();
     if count != values.len() {
@@ -550,25 +567,36 @@ fn evaluate_package_step_predicate(
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-    let projection =
-        package
-            .project_hyper_match(&claim, condition)
-            .map_err(|failure| match failure {
-                fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
-                fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
-            })?;
+    let projection = package
+        .project_hyper_match(&claim, condition, ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure {
+            fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+            fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+            fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
+        })?;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let no_objects: Vec<(
         filament_exact::ObjectReference,
         Vec<(&str, filament_exact::FieldValue)>,
     )> = Vec::new();
     let objects = ObjectEnvironment::new(
-        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[])
-            .map_err(|_| fault("empty-object-closure-admits"))?,
+        filament_semantic_value::object_closure::ObjectClosure::new(
+            world.types(),
+            no_objects,
+            &[],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|failure| match failure {
+            filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop) => {
+                package_stop(stop)
+            }
+            _ => fault("empty-object-closure-admits"),
+        })?,
     );
-    Machine::from_bare_package(&world, &objects, meter)
+    Machine::from_bare_package(&world, &objects, ctx)
         .run(
             ReaderNode::root(&projection),
             projection.frame_slots(),
@@ -584,7 +612,7 @@ pub(crate) fn evaluate_hyper_holds_with_component_bindings(
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: &[&crate::simulation::model::ReferenceBindings],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     evaluate_hyper_holds_inner(
         package,
@@ -593,7 +621,7 @@ pub(crate) fn evaluate_hyper_holds_with_component_bindings(
         slots,
         components,
         Some(reference_bindings),
-        meter,
+        ctx,
     )
 }
 
@@ -604,7 +632,7 @@ fn evaluate_hyper_holds_inner(
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: Option<&[&crate::simulation::model::ReferenceBindings]>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
     clause
@@ -625,17 +653,17 @@ fn evaluate_hyper_holds_inner(
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-    let term =
-        package
-            .project_hyper_holds(&claim, atom.index())
-            .map_err(|failure| match failure {
-                fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
-                fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
-            })?;
+    let term = package
+        .project_hyper_holds(&claim, atom.index(), ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure {
+            fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+            fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+            fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
+        })?;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let mut machine = Machine::from_bare_package(&world, first, meter).with_components(
+    let mut machine = Machine::from_bare_package(&world, first, ctx).with_components(
         super::evaluate::ComponentReads {
             environments: components,
             pre_environments: None,
@@ -669,12 +697,13 @@ fn evaluate_hyper_holds_inner(
 fn function_projection(
     package: &BarePackage<'_>,
     function: &QualifiedName,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_package_read::reader_protocol_projection::ReaderProtocolProjection, CallFailure> {
     let name = function
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
     package
-        .project_function(name)
+        .project_function(name, ctx.bounds(), ctx.builder())
         .map_err(|failure| function_refusal(package, failure))?
         .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()).into())
 }
@@ -717,11 +746,21 @@ struct BareHost<'w, 'p> {
     package: &'w BarePackage<'p>,
     world: &'w BareWorld,
     levels: BTreeMap<NodeKey, usize>,
+    bounds: &'w filament_exact::Bounds,
+    storage: &'w filament_exact::StorageBudget,
 }
 
 impl SlotHost for BareHost<'_, '_> {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         self.world.types()
+    }
+
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.bounds
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.storage
     }
 
     fn clock_declarations(
@@ -730,7 +769,7 @@ impl SlotHost for BareHost<'_, '_> {
         fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         CallFailure,
     > {
-        clock_declarations(self.package)
+        clock_declarations(self.package, self.bounds, self.storage)
     }
 
     fn binder_level(&self, key: &NodeKey) -> usize {
@@ -769,14 +808,14 @@ impl SlotHost for BareHost<'_, '_> {
 ///
 /// A [`CallFailure`]: a view-creation refusal as `Admission` with the
 /// catalog pair `unknown_required_feature`/`unsupported-feature` before any
-/// charge, a supply refusal as FR-390 states it, or a fault.
+/// evaluation, a supply refusal as FR-390 states it, or a fault.
 pub fn evaluate_selected_protocol_slot(
     package: &BarePackage<'_>,
     slot: &BareSlot,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
-    evaluate_selected_protocol_slot_with(package, slot, supply, meter, admit_slot_supply)
+    evaluate_selected_protocol_slot_with(package, slot, supply, ctx, admit_slot_supply)
 }
 
 /// Internal model-engine entry for already generated binders. This is not a
@@ -785,7 +824,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
     package: &BarePackage<'_>,
     descriptor: &ProtocolSlot,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
     let descriptor = ProtocolSlotDescriptor::new(
         descriptor.node.clone(),
@@ -793,27 +832,27 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
         descriptor.index,
     );
     let selected = package
-        .select_protocol_slot(&descriptor)
+        .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_selected_protocol_slot_with(
         package,
         &selected,
         supply,
-        meter,
+        ctx,
         super::slot_supply::admit_generated_slot_supply,
     )
 }
 
-/// Retain the admitted generated slot's raw result and charge routing before
-/// ordinary or diagnostic adapters discard native data. The caller supplies
-/// its actual meter and explicit evaluation-session policy.
+/// Retain the admitted generated slot's raw result before ordinary or
+/// diagnostic adapters discard native data. The caller supplies its actual
+/// context and explicit evaluation-session policy.
 #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[cfg(test)]
 pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
     package: &BarePackage<'_>,
     descriptor: &ProtocolSlot,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     session: SessionLimits,
 ) -> Result<ProtocolRun, CallFailure> {
     let descriptor = ProtocolSlotDescriptor::new(
@@ -822,13 +861,13 @@ pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
         descriptor.index,
     );
     let selected = package
-        .select_protocol_slot(&descriptor)
+        .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_selected_protocol_slot_with_mode::<true>(
         package,
         &selected,
         supply,
-        meter,
+        ctx,
         Some(session),
         super::slot_supply::admit_generated_slot_supply,
     )
@@ -844,12 +883,32 @@ pub(crate) fn evaluate_generated_package_protocol_slot_diagnostic(
     session: SessionLimits,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, CallFailure> {
-    owner.with_invocation_meter(|meter| {
-        let (result, _) = evaluate_generated_package_protocol_slot_native_frame(
-            package, descriptor, supply, meter, session,
-        )?;
-        Ok(super::diagnostic::evaluation(result, meter))
-    })
+    let mut ctx = diagnostic_context(owner);
+    let result = evaluate_generated_package_protocol_slot_native_frame(
+        package, descriptor, supply, &mut ctx, session,
+    )?;
+    Ok(super::diagnostic::evaluation(result, &ctx))
+}
+
+/// The execution context of one native diagnostic evaluation: the owner's own
+/// value bounds and cancellation handle, with its retained-byte grant bounding
+/// both storage owners.
+pub(super) fn diagnostic_context(
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> EvalContext<'_> {
+    let retained = owner.retained_bound();
+    let setting = fsl_foundation::Setting::AnalysisRetainedBytes.name();
+    EvalContext::route_root(
+        owner.bounds(),
+        StorageLimits {
+            pending_bytes: retained,
+            builder_bytes: retained,
+        },
+        StorageSettings {
+            builder: setting,
+            pending: setting,
+        },
+    )
 }
 
 /// Evaluate an admitted refinement row using the selected model system's
@@ -861,7 +920,7 @@ pub fn evaluate_bare_refinement_row_with_types(
     expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = BTreeMap::new();
     Machine::with_world(
@@ -869,7 +928,7 @@ pub fn evaluate_bare_refinement_row_with_types(
         current,
         None,
         Some(&reads),
-        meter,
+        ctx,
         &[],
     )
     .run(
@@ -885,7 +944,7 @@ fn evaluate_selected_protocol_slot_with(
     package: &BarePackage<'_>,
     slot: &BareSlot,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     admit: impl FnOnce(
         &dyn SlotHost,
         &[SourceView<'_>],
@@ -893,21 +952,20 @@ fn evaluate_selected_protocol_slot_with(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
-    let (result, charges) = evaluate_selected_protocol_slot_with_mode::<false>(
-        package, slot, supply, meter, None, admit,
+    let result = evaluate_selected_protocol_slot_with_mode::<false>(
+        package, slot, supply, ctx, None, admit,
     )?;
     Ok(match result {
-        Ok((evaluation, _, _)) => ProtocolSlotEvaluation::Evaluated(evaluation, charges),
+        Ok((evaluation, _, _)) => ProtocolSlotEvaluation::Evaluated(evaluation),
         Err((binder, cause, location, _)) => ProtocolSlotEvaluation::Unavailable {
             binder,
             cause,
             location,
-            charges,
         },
     })
 }
 
-type ProtocolRun = (Result<DiagnosticRun, UnavailableRead>, BinderCharges);
+type ProtocolRun = Result<DiagnosticRun, UnavailableRead>;
 
 /// Move the request's global native roots into this prepared reader's local
 /// binder positions. Only admitted structural keys establish correspondence.
@@ -946,16 +1004,7 @@ fn reindex_package_protocol_frame(
         .reference_origins
         .resize_with(projection.frame_slots(), ReferenceOrigins::default);
     for source in slot.sources() {
-        // The prepared reader's local table has at most frame_slots entries.
-        // Prepay every possible tree comparison against this borrowed key;
-        // native comparison's indexed fallback is bounded by its own tokens.
-        let comparison = native_frame_key_work(source.binder(), owner)?;
-        native_frame_work(
-            owner,
-            comparison
-                .checked_mul(projection.frame_slots().max(1))
-                .ok_or(DiagnosticFrameError::SizeOverflow)?,
-        )?;
+        native_frame_poll(owner)?;
         let Some(local) = projection.local_slot(source.binder()) else {
             return Err(fail("native-frame-selected-binder-has-local-slot"));
         };
@@ -964,7 +1013,6 @@ fn reindex_package_protocol_frame(
         }
         let mut selected = None;
         for (global, binder) in &input.binder_slots {
-            native_frame_work(owner, 1)?;
             if native_frame_keys_equal(source.binder(), binder, owner)?
                 && selected.replace(*global).is_some()
             {
@@ -976,17 +1024,6 @@ fn reindex_package_protocol_frame(
         };
         // Validate indices before moving any root; no numeric correspondence
         // between the global Program and selected SourceView is assumed.
-        // Numeric tree operations inspect at most every remaining entry.
-        // Pay their bounded comparisons before lookup/removal/insertion.
-        let map_work = input
-            .binder_slots
-            .len()
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(output.binder_slots.len()))
-            .and_then(|n| n.checked_add(input.unavailable.len().checked_mul(2)?))
-            .and_then(|n| n.checked_add(output.unavailable.len()))
-            .ok_or(DiagnosticFrameError::SizeOverflow)?;
-        native_frame_work(owner, map_work)?;
         let Some(value) = input.frame.get_mut(global) else {
             return Err(fail("native-frame-global-value-slot-exists"));
         };
@@ -1018,7 +1055,7 @@ fn native_frame_reserve<T>(
     additional: usize,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<(), DiagnosticFrameError> {
-    native_frame_work(owner, additional)?;
+    native_frame_poll(owner)?;
     let bytes = additional
         .checked_mul(std::mem::size_of::<T>())
         .ok_or(DiagnosticFrameError::SizeOverflow)?;
@@ -1035,15 +1072,15 @@ fn native_frame_reserve<T>(
         .map_err(|_| DiagnosticFrameError::Allocation { requested })
 }
 
+/// Observe cancellation of the diagnostic owner before one step of a native
+/// frame walk.
 #[implements("FR-226-AC-13")]
-fn native_frame_work(
+fn native_frame_poll(
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    amount: usize,
 ) -> Result<(), DiagnosticFrameError> {
-    let amount = u64::try_from(amount).map_err(|_| DiagnosticFrameError::SizeOverflow)?;
-    owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(filament_exact::Integer::from(amount)))
-        .map_err(DiagnosticFrameError::Budget)
+    owner.bounds().poll().map_err(|stop| {
+        DiagnosticFrameError::Budget(fsl_foundation::budget::BudgetStop::from(stop))
+    })
 }
 
 #[implements("FR-226-AC-13")]
@@ -1056,22 +1093,21 @@ pub(crate) fn native_frame_keys_equal(
     Ok(left == right)
 }
 
-/// The SAME original comparison admission without executing an extra Eq.
-/// The original owner can admit every possible tree comparison before get.
+/// The same original comparison admission without executing an extra Eq: it
+/// observes cancellation for every node of both keys.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn admit_native_frame_key_comparison(
     left: &NodeKey,
     right: &NodeKey,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<(), DiagnosticFrameError> {
-    let work = native_frame_key_work(left, owner)?
-        .checked_add(native_frame_key_work(right, owner)?)
-        .ok_or(DiagnosticFrameError::SizeOverflow)?;
-    native_frame_work(owner, work)
+    native_frame_key_work(left, owner)?;
+    native_frame_key_work(right, owner)?;
+    Ok(())
 }
 
 #[implements("FR-226-AC-13")]
-pub(crate) fn native_frame_key_work(
+fn native_frame_key_work(
     key: &NodeKey,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<usize, DiagnosticFrameError> {
@@ -1100,7 +1136,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for NativeFrameKeyWork<'_> {
     type Error = DiagnosticFrameError;
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        native_frame_work(self.owner, 1)?;
+        native_frame_poll(self.owner)?;
         self.structure = self
             .structure
             .checked_add(2)
@@ -1155,74 +1191,44 @@ fn run_prepared_package_protocol_frame(
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     declarations: fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
-        Option<(
-            &super::diagnostic::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )>,
+        Option<&super::diagnostic::PreparedDiagnosticPoints<'_>>,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
-    let (meter, session, identity) = invocation;
+    let (ctx, session, identity) = invocation;
     let (owner, points) = admission;
-    let (points, copies) = match points {
-        Some((points, budget)) => (
-            Some(points),
-            Some(super::diagnostic::CopyAdmission::new(budget)),
-        ),
-        None => (None, None),
-    };
 
-    let stopped = std::cell::RefCell::new(None);
-    let mut allocation = super::diagnostic::Allocation {
-        owner,
-        stopped: &stopped,
-    };
-    let denied = || super::diagnostic::allocation_stop(&stopped);
     let work = |units| super::diagnostic::work(owner, units);
     let storage = |bytes| super::diagnostic::storage(owner, bytes);
     let fsl_foundation::diagnostic::ProtocolFrame {
         frame,
         reference_origins,
         unavailable,
-        binder_slots,
+        binder_slots: _,
     } = frame;
     let no_reads = BTreeMap::new();
-    let caller_capture = meter.take_charge_accounting().is_some();
     let machine = Machine::with_world(
         World::Bytes(world),
         environment,
         None,
         Some(&no_reads),
-        meter,
+        ctx,
         &[],
     )
     .with_clock_declarations(declarations)
     .with_reference_origins(reference_origins)
     .with_session_limits(session)
-    .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity);
+    .with_diagnostic_accounting(&work, &storage, identity);
     let machine = match points {
         Some(points) => machine.with_diagnostic_points(points),
         None => machine,
     };
-    let machine = match copies.as_ref() {
-        Some(copies) => machine.with_diagnostic_copies(copies),
-        None => machine,
-    };
-    let run = machine.run_protocol_frame_diagnostic(
-        ReaderNode::root(projection),
-        frame,
-        unavailable,
-        binder_slots,
-    );
-    if !caller_capture {
-        meter.disable_charge_accounting();
-    }
-    run
+    machine.run_protocol_frame_diagnostic(ReaderNode::root(projection), frame, unavailable)
 }
 /// Same original state clause with mandatory prepared native points.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1235,18 +1241,17 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
     observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
         &super::diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
-    let (owner, points, copy_budget) = admission;
+    let (owner, points) = admission;
     points.clear_invocation();
     if !points.authenticates_package(world) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
@@ -1263,7 +1268,7 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
         observations,
         frame,
         invocation,
-        (owner, Some((points, copy_budget))),
+        (owner, Some(points)),
     )
     .map_err(DiagnosticFrameError::Fault);
     if matches!(
@@ -1285,29 +1290,19 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
-        Option<(
-            &super::diagnostic::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )>,
+        Option<&super::diagnostic::PreparedDiagnosticPoints<'_>>,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
     let (owner, points) = admission;
-    let (points, copies) = match points {
-        Some((points, budget)) => (
-            Some(points),
-            Some(super::diagnostic::CopyAdmission::new(budget)),
-        ),
-        None => (None, None),
-    };
 
     use filament_checked::model::observation::Observation;
-    let (meter, session, identity) = invocation;
+    let (ctx, session, identity) = invocation;
     let clause = &projected.clause;
     let bounds = match population::projected(clause, observations)? {
         Preflight::Passed(bounds) => bounds,
@@ -1348,56 +1343,40 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
         frame,
         reference_origins,
         unavailable,
-        binder_slots,
+        binder_slots: _,
     } = frame;
     let no_reads = BTreeMap::new();
-    let stopped = std::cell::RefCell::new(None);
-    let mut allocation = super::diagnostic::Allocation {
-        owner,
-        stopped: &stopped,
-    };
-    let denied = || super::diagnostic::allocation_stop(&stopped);
     let work = |units| super::diagnostic::work(owner, units);
     let storage = |bytes| super::diagnostic::storage(owner, bytes);
-    let caller_capture = meter.take_charge_accounting().is_some();
     let machine = Machine::with_world(
         World::Bytes(world),
         &current.borrow().environment,
         pre,
         Some(&no_reads),
-        meter,
+        ctx,
         &[],
     )
     .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(bounds))
     .with_prepared_pre_reads(clause.projection());
-    let run = match machine {
+    match machine {
         Ok(machine) => {
             let machine = machine
                 .with_reference_origins(reference_origins)
                 .with_session_limits(session)
-                .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity);
+                .with_diagnostic_accounting(&work, &storage, identity);
             let machine = match points {
                 Some(points) => machine.with_diagnostic_points(points),
-                None => machine,
-            };
-            let machine = match copies.as_ref() {
-                Some(copies) => machine.with_diagnostic_copies(copies),
                 None => machine,
             };
             machine.run_protocol_frame_diagnostic(
                 ReaderNode::root(clause.projection()),
                 frame,
                 unavailable,
-                binder_slots,
             )
         }
         Err(original) => Err(original),
-    };
-    if !caller_capture {
-        meter.disable_charge_accounting();
     }
-    run
 }
 
 /// Evaluate trusted native roots against this package's actually prepared
@@ -1463,7 +1442,10 @@ pub(crate) fn evaluate_owned_package_protocol_frame_diagnostic(
         &BareWorld,
         &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     ),
-    selected: (&BareSlot, &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection),
+    selected: (
+        &BareSlot,
+        &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    ),
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     invocation: (
@@ -1490,7 +1472,10 @@ pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
         &BareWorld,
         &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     ),
-    selected: (&BareSlot, &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection),
+    selected: (
+        &BareSlot,
+        &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    ),
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     invocation: (
@@ -1498,13 +1483,9 @@ pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &super::diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &super::diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
-    let (points, copy_budget) = points;
     points.clear_invocation();
     if !points.authenticates_package(prepared.0) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
@@ -1520,7 +1501,7 @@ pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
         frame,
         environment,
         invocation,
-        (owner, Some((points, copy_budget))),
+        (owner, Some(points)),
     );
     if matches!(
         &result,
@@ -1537,7 +1518,10 @@ fn evaluate_owned_package_protocol_frame_diagnostic_using(
         &BareWorld,
         &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     ),
-    selected: (&BareSlot, &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection),
+    selected: (
+        &BareSlot,
+        &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    ),
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     invocation: (
@@ -1546,10 +1530,7 @@ fn evaluate_owned_package_protocol_frame_diagnostic_using(
     ),
     admission: (
         &fsl_foundation::budget::DiagnosticBudget,
-        Option<(
-            &super::diagnostic::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )>,
+        Option<&super::diagnostic::PreparedDiagnosticPoints<'_>>,
     ),
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
@@ -1562,19 +1543,17 @@ fn evaluate_owned_package_protocol_frame_diagnostic_using(
     // three immutable Arc roots, without rebuilding declarations or origins.
     owner.retain(24).map_err(DiagnosticFrameError::Budget)?;
     let declarations = declarations.clone();
-    owner.with_invocation_meter(|meter| {
-        let result = run_prepared_package_protocol_frame(
-            world,
-            projection,
-            frame,
-            environment,
-            declarations,
-            (meter, session, identity),
-            (owner, points),
-        )
-        .map_err(DiagnosticFrameError::Fault)?;
-        Ok(result)
-    })
+    let mut ctx = diagnostic_context(owner);
+    run_prepared_package_protocol_frame(
+        world,
+        projection,
+        frame,
+        environment,
+        declarations,
+        (&mut ctx, session, identity),
+        (owner, points),
+    )
+    .map_err(DiagnosticFrameError::Fault)
 }
 
 #[implements("FR-533-AC-1", "FR-226-AC-16")]
@@ -1582,7 +1561,7 @@ fn evaluate_selected_protocol_slot_with_mode<const PRESERVE: bool>(
     package: &BarePackage<'_>,
     slot: &BareSlot,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     session: Option<SessionLimits>,
     admit: impl FnOnce(
         &dyn SlotHost,
@@ -1592,14 +1571,14 @@ fn evaluate_selected_protocol_slot_with_mode<const PRESERVE: bool>(
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolRun, CallFailure> {
     let projection = package
-        .project_protocol_slot(slot)
+        .project_protocol_slot(slot, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_protocol_projection_with_mode::<PRESERVE>(
         package,
         slot.sources(),
         &projection,
         supply,
-        meter,
+        ctx,
         session,
         admit,
     )
@@ -1612,17 +1591,17 @@ pub(crate) fn evaluate_generated_package_protocol_proof(
     package: &BarePackage<'_>,
     proof: &fsl_package_read::BareProtocolProof,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
     let projection = package
-        .project_protocol_proof(proof)
+        .project_protocol_proof(proof, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_protocol_projection_with(
         package,
         proof.sources(),
         &projection,
         supply,
-        meter,
+        ctx,
         super::slot_supply::admit_generated_slot_supply,
     )
 }
@@ -1633,7 +1612,7 @@ fn evaluate_protocol_projection_with(
     binders: &[fsl_package_read::BareSource],
     projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     admit: impl FnOnce(
         &dyn SlotHost,
         &[SourceView<'_>],
@@ -1641,16 +1620,15 @@ fn evaluate_protocol_projection_with(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
-    let (result, charges) = evaluate_protocol_projection_with_mode::<false>(
-        package, binders, projection, supply, meter, None, admit,
+    let result = evaluate_protocol_projection_with_mode::<false>(
+        package, binders, projection, supply, ctx, None, admit,
     )?;
     Ok(match result {
-        Ok((evaluation, _, _)) => ProtocolSlotEvaluation::Evaluated(evaluation, charges),
+        Ok((evaluation, _, _)) => ProtocolSlotEvaluation::Evaluated(evaluation),
         Err((binder, cause, location, _)) => ProtocolSlotEvaluation::Unavailable {
             binder,
             cause,
             location,
-            charges,
         },
     })
 }
@@ -1661,7 +1639,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
     binders: &[fsl_package_read::BareSource],
     projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     session: Option<SessionLimits>,
     admit: impl FnOnce(
         &dyn SlotHost,
@@ -1671,7 +1649,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolRun, CallFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     if binders
         .iter()
@@ -1697,12 +1675,14 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             .iter()
             .map(|source| (source.binder().to_owned(), source.level()))
             .collect(),
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
     };
     let AdmittedSupply {
         mut frame,
         reference_origins,
         unavailable,
-        binder_slots,
+        ..
     } = admit(&host, &sources, binders.len(), supply)?;
     let empty = ObjectEnvironment::default();
     let objects = supply
@@ -1711,40 +1691,29 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         .map(|observation| observation.environment())
         .unwrap_or(&empty);
     let no_reads = BTreeMap::new();
-    // The call owns the meter's interval capture while it runs (FR-520-AC-11).
-    let caller_capture = meter.take_charge_accounting().is_some();
-    meter.enable_charge_accounting();
-    frame.resize(projection.frame_slots().max(frame.len()), None);
+    frame.resize_with(projection.frame_slots().max(frame.len()), || None);
+    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
     let machine = Machine::with_world(
         World::Bytes(&world),
         objects,
         None,
         Some(&no_reads),
-        meter,
+        ctx,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(declarations)
     .with_reference_origins(reference_origins);
     let machine = match session {
         Some(session) => machine.with_session_limits(session),
         None => machine,
     };
-    let run = machine
-        .run_protocol_frame_preserving::<PRESERVE>(
-            ReaderNode::root(projection),
-            frame,
-            unavailable,
-            binder_slots,
-        )
-        .map_err(CallFailure::Fault);
-    if !caller_capture {
-        meter.disable_charge_accounting();
-    }
-    run
+    machine
+        .run_protocol_frame_preserving::<PRESERVE>(ReaderNode::root(projection), frame, unavailable)
+        .map_err(CallFailure::Fault)
 }
 
 /// A capability of the source route the bytes do not carry (FR-531
-/// "Capability inventory"): refused at the `Package` locus, with no charge.
+/// "Capability inventory"): refused at the `Package` locus, before evaluation.
 fn unmet(package: &BarePackage<'_>, reason: &'static str) -> CallFailure {
     let mut record = super::occurrence_record(
         "unknown_required_feature",
@@ -1766,23 +1735,28 @@ fn unmet(package: &BarePackage<'_>, reason: &'static str) -> CallFailure {
 /// The values of a clause term's local slots, in slot order (FR-337
 /// "Captures at S3"): `over` and the trigger binder, which the source route
 /// binds to the same object, and each capture the term reads. The slots are
-/// the term's own binder positions, so every one is given.
+/// the term's own binder positions, so every one is given. Each value is a
+/// bounded copy: the supplied values stay with their owner.
 fn clause_arguments(
+    ctx: &EvalContext<'_>,
     term: &BareClauseTerm,
     over: &Value,
     captures: &[Value],
 ) -> Result<Vec<Value>, CallFailure> {
-    let mut arguments = vec![None; term.binders().len()];
+    let mut arguments = std::iter::repeat_with(|| None)
+        .take(term.binders().len())
+        .collect::<Vec<_>>();
     for (slot, binder) in term.binders() {
-        let value = match binder {
-            ClauseBinder::Over | ClauseBinder::Trigger => over.clone(),
-            ClauseBinder::Capture(index) => captures.get(*index).cloned().ok_or_else(|| {
+        let source = match binder {
+            ClauseBinder::Over | ClauseBinder::Trigger => over,
+            ClauseBinder::Capture(index) => captures.get(*index).ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new(
                     "FR-860",
                     "clause-term-capture-is-supplied",
                 ))
             })?,
         };
+        let value = copy_value(ctx, source).map_err(|stop| call_stop(*slot, stop))?;
         let entry = arguments.get_mut(*slot).ok_or_else(|| {
             CallFailure::Fault(InternalFault::new("FR-940", "clause-binder-slot-in-frame"))
         })?;
@@ -1796,6 +1770,92 @@ fn clause_arguments(
             })
         })
         .collect()
+}
+
+/// A copy of `value` admitted under the context's bounds and builder budget.
+///
+/// # Errors
+///
+/// The cancellation, value limit or storage stop of the copy.
+fn copy_value(ctx: &EvalContext<'_>, value: &Value) -> Result<Value, Stop> {
+    value.checked_copy(ctx.bounds(), ctx.builder())
+}
+
+/// A bounded copy of a local frame, slot by slot.
+pub(super) fn copy_frame(
+    ctx: &EvalContext<'_>,
+    frame: &[Option<Value>],
+) -> Result<Vec<Option<Value>>, CallFailure> {
+    frame
+        .iter()
+        .enumerate()
+        .map(|(slot, value)| {
+            value
+                .as_ref()
+                .map(|value| copy_value(ctx, value).map_err(|stop| call_stop(slot, stop)))
+                .transpose()
+        })
+        .collect()
+}
+
+/// The call failure of a stop that interrupted the copy of the argument at
+/// `parameter`: a cancellation keeps its cause, every other stop names the
+/// argument whose admission it interrupted.
+pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
+    match stop {
+        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+        stop => CallFailure::Storage { parameter, stop },
+    }
+}
+
+/// A selection failure as an evaluation: its stop ends the evaluation before
+/// any node runs, and anything else is `fault`.
+fn selection_evaluation(
+    failure: &BareSelectionFailure,
+    ctx: &EvalContext<'_>,
+    fault: InternalFault,
+) -> Result<Evaluation, InternalFault> {
+    let Some(stop) = selection_stop(failure) else {
+        return Err(fault);
+    };
+    Ok(Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+        location: None,
+        losses: Vec::new(),
+        stop: Some(Box::new(ctx.stop_record(None))),
+        peak_live_occurrences: 0,
+    })
+}
+
+/// A stop reading the package before any argument is admitted or any
+/// evaluation runs: [`call_stop`] at parameter 0, the first position the call
+/// would have admitted. The stop is carried unchanged, never a refusal.
+pub(super) fn package_stop(stop: Stop) -> CallFailure {
+    call_stop(0, stop)
+}
+
+/// The selected function's parameters as argument admission reads them, each
+/// type a bounded copy under `ctx`; a stop names the parameter it copied.
+pub(super) fn selected_parameters(
+    parameters: &[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<(String, filament_exact::ValueType)>, CallFailure> {
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(parameters.len()).map_err(|_| {
+        package_stop(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: parameters
+                .len()
+                .saturating_mul(std::mem::size_of::<(String, filament_exact::ValueType)>()),
+        }))
+    })?;
+    for (index, parameter) in parameters.iter().enumerate() {
+        let value_type = parameter
+            .value_type
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(|stop| call_stop(index, stop))?;
+        copied.push((parameter.name.clone(), value_type));
+    }
+    Ok(copied)
 }
 
 /// The operation table a package-route model-check input carries (FR-940;
@@ -1832,7 +1892,7 @@ impl PackageOperations for filament_checked::model::operation::OperationTable {
 /// `invocation` against the operation frame whose frame node key is `frame`,
 /// the operation read from the package's anchor node and its declared effect
 /// from `operations`. Returns the source form's value: the same verdict,
-/// witness and (empty) location and losses, charging nothing.
+/// witness and (empty) location and losses, evaluating nothing.
 ///
 /// # Errors
 ///
@@ -1844,12 +1904,13 @@ pub fn evaluate_frame(
     operations: &impl PackageOperations,
     frame: &NodeKey,
     invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<FrameEvaluation, CallFailure> {
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
     let bound = package
-        .frame_operation(frame)
+        .frame_operation(frame, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let effect = operations
         .declared_effect(&bound.declaring, &bound.operation)
@@ -1859,7 +1920,7 @@ pub fn evaluate_frame(
                 "checked-identity-not-resolved-by-package",
             ))
         })?;
-    evaluate_bound_frame(frame, effect, invocation)
+    evaluate_bound_frame(frame, effect, invocation, ctx)
 }
 
 /// Evaluate a frame already resolved through an admitted operation anchor.
@@ -1867,18 +1928,26 @@ pub(crate) fn evaluate_bound_frame(
     frame: &NodeKey,
     effect: &filament_checked::model::domain_package::OperationEffect,
     invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<FrameEvaluation, CallFailure> {
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
-    let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(invocation, effect)
-        .map_err(CallFailure::Fault)?;
+    let (outcome, witness) =
+        super::s6a::protocol_clause::frame_outcome(invocation, effect, ctx.bounds(), ctx.builder())
+            .map_err(CallFailure::Fault)?;
+    let outcome = match outcome {
+        filament_eval::EvalOutcome::Kernel(filament_exact::Outcome::Stopped(stop)) => {
+            return Err(package_stop(stop));
+        }
+        outcome => outcome,
+    };
     Ok(FrameEvaluation {
         evaluation: Evaluation {
             outcome: outcome.into(),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         },
         witness,
@@ -1896,12 +1965,19 @@ fn state_clause(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_package_read::BareStateClause, CallFailure> {
     let declared = name
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
-        .project_state_clause_with_types(&observations.clause, declared, types)
+        .project_state_clause_with_types(
+            &observations.clause,
+            declared,
+            types,
+            ctx.bounds(),
+            ctx.builder(),
+        )
         .map_err(|failure| match failure {
             BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::MissingNode(_)
@@ -1922,12 +1998,12 @@ fn evaluate_state_clause(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    evaluate_state_clause_with_types(package, name, observations, world.types(), meter)
+    evaluate_state_clause_with_types(package, name, observations, world.types(), ctx)
 }
 
 #[implements("FR-940-AC-39")]
@@ -1937,9 +2013,9 @@ pub(crate) fn evaluate_state_clause_with_types(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    evaluate_state_clause_observed(package, name, observations, types, meter, None)
+    evaluate_state_clause_observed(package, name, observations, types, ctx, None)
 }
 
 #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -1949,34 +2025,11 @@ fn evaluate_state_clause_observed(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    evaluate_state_clause_observed_using_allocation(
-        package,
-        name,
-        observations,
-        types,
-        meter,
-        limits,
-        &mut fsl_foundation::native_allocation::NoQuotaReservation,
-    )
-}
-
-/// Original strict-package projection, admission and raw result adapter
-/// under the explicitly lent ordinary native allocation capability.
-#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
-pub(super) fn evaluate_state_clause_observed_using_allocation(
-    package: &BarePackage<'_>,
-    name: &QualifiedName,
-    observations: &fsl_semantics::model::observation::AdmittedObservations,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    meter: &mut Meter,
-    limits: Option<super::ConsequentObservationLimits>,
-    allocation: &mut dyn filament_exact::Reservation,
-) -> Result<ClauseEvaluation, CallFailure> {
-    let clause = state_clause(package, name, observations, types)?;
-    run_state_clause(package, &clause, observations, types, meter, limits, allocation)
+    let clause = state_clause(package, name, observations, types, ctx)?;
+    run_state_clause(package, &clause, observations, types, ctx, limits)
 }
 
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
@@ -1985,13 +2038,12 @@ fn run_state_clause(
     clause: &fsl_package_read::BareStateClause,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
-    allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let names: Vec<String> = clause
         .parameters()
@@ -2019,12 +2071,23 @@ fn run_state_clause(
         reference_origins,
         mut trail,
         receiver_path,
-    } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    } = super::bind_clause(
+        clause.observation(),
+        &names,
+        binds_result,
+        observations,
+        ctx,
+    )?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
     let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => {
-            return Ok(population::clause_refusal(refusal, trail, receiver_path))
+            return Ok(population::clause_refusal(
+                ctx,
+                refusal,
+                trail,
+                receiver_path,
+            ))
         }
     };
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
@@ -2034,6 +2097,7 @@ fn run_state_clause(
             .into_iter()
             .map(|location| (location, Observation::Pre))
             .collect();
+    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
     let (evaluation, trail) = Machine::with_world(
         World::BytesWithTypes {
             world: &world,
@@ -2042,12 +2106,11 @@ fn run_state_clause(
         current,
         pre,
         Some(&reads),
-        meter,
+        ctx,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(bounds))
-    .with_ordinary_allocation(allocation)
     .with_reference_origins(reference_origins)
     .with_trail(trail)
     .run_traced(
@@ -2084,20 +2147,25 @@ pub(crate) fn evaluate_state_graph_predicate(
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     further: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
-    let predicate = package
-        .project_state_graph_predicate(claim, role)
-        .map_err(|_| fault("state-graph-predicate-projects"))?;
-    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, meter)
+    let predicate =
+        match package.project_state_graph_predicate(claim, role, ctx.bounds(), ctx.builder()) {
+            Ok(predicate) => predicate,
+            Err(failure) => {
+                let fault = fault("state-graph-predicate-projects");
+                return selection_evaluation(&failure, ctx, fault);
+            }
+        };
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
 
 #[implements("FR-940-AC-39")]
 
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
-    input: crate::simulation::model::ProbabilityPredicateInput<'_>,
+    input: crate::simulation::model::ProbabilityPredicateInput<'_, '_>,
 ) -> Result<Evaluation, InternalFault> {
     let crate::simulation::model::ProbabilityPredicateInput {
         types,
@@ -2106,13 +2174,22 @@ pub(crate) fn evaluate_probability_predicate(
         objects,
         over,
         further,
-        meter,
+        ctx,
     } = input;
-    let predicate = package
-        .project_probability_predicate_node(claim, predicate)
-        .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
+    let predicate = match package.project_probability_predicate_node(
+        claim,
+        predicate,
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Ok(predicate) => predicate,
+        Err(failure) => {
+            let fault = InternalFault::new("FR-940", "probability-predicate-projects");
+            return selection_evaluation(&failure, ctx, fault);
+        }
+    };
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
-    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, meter)
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
 
 fn evaluate_projected_state_predicate(
@@ -2122,12 +2199,15 @@ fn evaluate_projected_state_predicate(
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     mut further: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
-    let world = package
-        .world()
-        .map_err(|_| fault("state-graph-predicate-world"))?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            return selection_evaluation(&failure, ctx, fault("state-graph-predicate-world"));
+        }
+    };
     if predicate
         .parameters()
         .iter()
@@ -2138,7 +2218,7 @@ fn evaluate_projected_state_predicate(
     }
     // The source route evaluates a state-graph predicate as a state-clause
     // body (`Machine::with_pre`, no observations of its own), so its field
-    // reads carry FR-107's model-read charge; the same family here.
+    // reads take the same model-read path; the same family here.
     let reads = std::collections::BTreeMap::new();
     let mut machine = Machine::with_world(
         World::BytesWithTypes {
@@ -2148,7 +2228,7 @@ fn evaluate_projected_state_predicate(
         objects,
         None,
         Some(&reads),
-        meter,
+        ctx,
         &[],
     );
     let mut bindings = Vec::new();
@@ -2185,23 +2265,22 @@ pub(crate) enum StateGraphOver {
 /// FR-940 package form of [`super::source_post_targets`]: the targets of
 /// the postcondition `name` read from its admitted node, bound over
 /// `observations` as [`evaluate_state_clause`] binds it, each `e` evaluated
-/// with a meter from `meter`.
+/// under `ctx`.
 ///
 /// # Errors
 ///
 /// As [`evaluate_state_clause`].
-///
 pub(crate) fn post_targets(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut super::MeterFactory<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let clause = state_clause(package, name, observations, world.types())?;
+    let clause = state_clause(package, name, observations, world.types(), ctx)?;
     let names: Vec<String> = clause
         .parameters()
         .iter()
@@ -2210,7 +2289,13 @@ pub(crate) fn post_targets(
     let binds_result = clause.observation() == Observation::Post
         && names.len() > 1
         && observations.result.is_some();
-    let binding = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    let binding = super::bind_clause(
+        clause.observation(),
+        &names,
+        binds_result,
+        observations,
+        ctx,
+    )?;
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -2219,28 +2304,23 @@ pub(crate) fn post_targets(
             .map(|location| (location, Observation::Pre))
             .collect();
     let mut frame: Vec<Option<Value>> = binding.bindings.into_iter().map(Some).collect();
-    frame.resize(clause.projection().frame_slots().max(frame.len()), None);
+    frame.resize_with(clause.projection().frame_slots().max(frame.len()), || None);
     super::post_targets::targets(
         ReaderNode::root(clause.projection()),
         binds_result,
         |node| {
-            let mut outcome = None;
-            meter(&mut |meter: &mut Meter| {
-                outcome = Some(
-                    Machine::with_world(
-                        World::Bytes(&world),
-                        binding.current,
-                        binding.pre,
-                        Some(&reads),
-                        meter,
-                        &[],
-                    )
-                    .run_frame(node, frame.clone())
-                    .map(|evaluation| evaluation.outcome)
-                    .map_err(CallFailure::Fault),
-                );
-            });
-            outcome.expect("the meter lease runs its evaluation")
+            let frame = copy_frame(ctx, &frame)?;
+            Machine::with_world(
+                World::Bytes(&world),
+                binding.current,
+                binding.pre,
+                Some(&reads),
+                &mut *ctx,
+                &[],
+            )
+            .run_frame(node, frame)
+            .map(|evaluation| evaluation.outcome)
+            .map_err(CallFailure::Fault)
         },
     )
 }
@@ -2264,12 +2344,20 @@ impl ProjectedReward {
     pub fn of(
         package: &BarePackage<'_>,
         reward: &filament_checked::model::probabilistic::CheckedReadReward,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(reward.function())?;
+        let projection = package.project_clause_function(reward.function(), bounds, storage)?;
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package_read::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
-        let (slots, value_type) = (selected.slots, selected.result_type.clone());
+        let (slots, value_type) = (
+            selected.slots,
+            selected
+                .result_type
+                .checked_copy(bounds, storage)
+                .map_err(fsl_package_read::SlotSelectionFailure::Stopped)?,
+        );
         Ok(Self {
             projection,
             slots,
@@ -2294,10 +2382,10 @@ impl ProjectedReward {
         &self,
         world: &BareWorld,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let objects = ObjectEnvironment::default();
-        Machine::from_bare_package(world, &objects, meter).run(
+        Machine::from_bare_package(world, &objects, ctx).run(
             ReaderNode::root(&self.projection),
             self.slots,
             arguments,
@@ -2312,8 +2400,9 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        ctx: &EvalContext<'_>,
     ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
-        Ok(state_clause(self, name, observations, types)?.observation())
+        Ok(state_clause(self, name, observations, types, ctx)?.observation())
     }
 
     #[implements("FR-940-AC-78")]
@@ -2322,9 +2411,9 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_state_clause_with_types(self, name, observations, types, meter)
+        evaluate_state_clause_with_types(self, name, observations, types, ctx)
     }
 }
 const SOURCE_DECLARATION: &str = "needs-source-declaration";
@@ -2340,13 +2429,15 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, super::TemporalUseFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = match context {
             Some((claim, budget)) => {
                 if claim.node() != clause {
@@ -2367,41 +2458,37 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     })?
             }
             None => self
-                .project_aggregate_component(clause, slot)
+                .project_aggregate_component(clause, slot, ctx.bounds(), ctx.builder())
                 .map_err(|failure| refusal(self, failure))?,
         };
         let Some(term) = term else {
             return Ok(None);
         };
-        let arguments = clause_arguments(&term, &over, captures)?;
+        let arguments = clause_arguments(ctx, &term, &over, captures)?;
         let reads = std::collections::BTreeMap::new();
-        Machine::with_world(
-            World::Bytes(&world),
-            objects,
-            None,
-            Some(&reads),
-            meter,
-            &[],
-        )
-        .run(
-            ReaderNode::root(term.projection()),
-            term.projection().frame_slots(),
-            arguments,
-        )
-        .map(Some)
-        .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+        Machine::with_world(World::Bytes(&world), objects, None, Some(&reads), ctx, &[])
+            .run(
+                ReaderNode::root(term.projection()),
+                term.projection().frame_slots(),
+                arguments,
+            )
+            .map(Some)
+            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
     }
     fn call(
         &self,
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let cancel = meter.cancel().cloned().unwrap_or_default();
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-            .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
-        self.call_supplied(function, arguments, objects, meter, &mut run)
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            ctx.bounds().clone(),
+            ctx.builder().clone(),
+        )
+        .map_err(CallFailure::Supplied)?;
+        self.call_supplied(function, arguments, objects, ctx, &mut run)
     }
 
     fn call_observing_applications(
@@ -2409,62 +2496,54 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         options: ApplicationObservationOptions,
     ) -> ApplicationObservation {
-        let displaced_capture = meter.disable_charge_capture();
-        let mut capture = super::OperationCapture::new(options);
-        capture.start(meter);
         let mut observed = Vec::new();
         let mut unavailable_imported_call = false;
         let mut function_evaluations = 0;
         let mut function_case_limit_reached = false;
         let evaluation = (|| {
-            let projection = function_projection(self, function)?;
+            let projection = function_projection(self, function, ctx)?;
             let selected = projection.selected_function().ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new(
                     "FR-945",
                     "bare-call-has-selected-function",
                 ))
             })?;
-            let parameters = selected
-                .parameters
-                .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-                .collect::<Vec<_>>();
+            let parameters = selected_parameters(selected.parameters, ctx)?;
             let body_location = selected
                 .body_location
                 .or_else(|| projection.location(selected.body));
-            let world = self.world().map_err(|failure| refusal(self, failure))?;
-            let cancel = meter.cancel().cloned().unwrap_or_default();
-            let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-                .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
-            super::admit_arguments(&parameters, &arguments, objects, world.types(), &mut run)?;
-            if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-                return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
-                    location: body_location.cloned(),
-                    losses: Vec::new(),
-                    frame_depth: 0,
-                    peak_live_occurrences: 0,
-                });
-            }
-            capture.drain(meter, body_location);
+            let world = self
+                .world(ctx.bounds(), ctx.builder())
+                .map_err(|failure| refusal(self, failure))?;
+            let mut run = SuppliedRun::new(
+                SuppliedLimits::default(),
+                ctx.bounds().clone(),
+                ctx.builder().clone(),
+            )
+            .map_err(CallFailure::Supplied)?;
+            super::admit_arguments(
+                &parameters,
+                &arguments,
+                objects,
+                world.types(),
+                &mut run,
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
                 return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(
-                        filament_exact::Incomplete {
-                            limit_kind: filament_exact::LimitKind::WorkUnits,
-                            limit: 0,
-                            consumed: 0,
-                            next_charge: filament_exact::Integer::from(1_u64),
-                            charge_point: ChargePoint::FunctionCall,
-                        },
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(
+                        super::application_observation::function_case_stop(
+                            options.function_case_limit,
+                        ),
                     )),
                     location: body_location.cloned(),
                     losses: Vec::new(),
-                    frame_depth: 0,
+                    stop: Some(Box::new(ctx.stop_record(None))),
                     peak_live_occurrences: 0,
                 });
             }
@@ -2472,29 +2551,24 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             Machine::observing_bare_package(
                 &world,
                 objects,
-                meter,
+                ctx,
                 super::ApplicationObserver {
                     observed: &mut observed,
                     unavailable_imported_call: &mut unavailable_imported_call,
                     function_case_limit: options.function_case_limit,
                     function_evaluations: &mut function_evaluations,
                     function_case_limit_reached: &mut function_case_limit_reached,
-                    capture: &mut capture,
                 },
             )
             .run(ReaderNode::root(&projection), selected.slots, arguments)
             .map_err(CallFailure::Fault)
         })();
-        let ledger = capture.finish(meter);
         ApplicationObservation {
             evaluation,
             observed,
             unavailable_imported_call,
             function_evaluations,
             function_case_limit_reached,
-            meter_totals: super::ChargeAmounts::from_meter(meter),
-            ledger,
-            displaced_capture,
         }
     }
 
@@ -2504,12 +2578,14 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
-        let projection = function_projection(self, function)?;
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
-        prepared_function::call(&world, &projection, arguments, objects, meter, run)
+        let projection = function_projection(self, function, ctx)?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
+        prepared_function::call(&world, &projection, arguments, objects, ctx, run)
     }
 
     fn evaluate(
@@ -2517,7 +2593,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _expression: &ExpressionRecord,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
     }
@@ -2528,7 +2604,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _session: filament_eval::SessionLimits,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
     }
@@ -2537,14 +2613,14 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         slot: &ProtocolSlot,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         let descriptor =
             ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index);
         let selected = self
-            .select_protocol_slot(&descriptor)
+            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
-        evaluate_selected_protocol_slot(self, &selected, supply, meter)
+        evaluate_selected_protocol_slot(self, &selected, supply, ctx)
     }
 
     fn evaluate_selected_protocol_slot(
@@ -2552,7 +2628,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _view: &fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>,
         selected: &fsl_package_read::evaluation_view::SelectedProtocolTerm<'_, '_>,
         _supply: &ProtocolSupply<'_>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         // A view and a selection of the source side belong to a source
         // package, never to this one (use `evaluate_selected_protocol_slot`
@@ -2570,14 +2646,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
-        let term = self
-            .project_holds(&atom.clause, atom.position)
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        Machine::from_bare_package(&world, objects, meter)
+        let term = self
+            .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
+        let arguments = clause_arguments(ctx, &term, &over, captures)?;
+        Machine::from_bare_package(&world, objects, ctx)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
@@ -2593,14 +2671,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
-        let term = self
-            .project_capture(clause, index)
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        Machine::from_bare_package(&world, objects, meter)
+        let term = self
+            .project_capture(clause, index, ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
+        let arguments = clause_arguments(ctx, &term, &over, captures)?;
+        Machine::from_bare_package(&world, objects, ctx)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
@@ -2619,11 +2699,13 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds(&atom.clause, atom.position)
+            .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         evaluate_model_term(
             &world,
@@ -2633,7 +2715,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
     }
 
@@ -2643,14 +2725,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         binders: super::HoldsBinders<'_>,
         objects: &ObjectEnvironment,
         observation: super::ObservationIdentity,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         let super::HoldsBinders { over, captures } = binders;
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
-        let term = self
-            .project_holds(&atom.clause, atom.position)
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
-        let arguments = clause_arguments(&term, &Value::Reference(over.clone()), captures)?;
+        let term = self
+            .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
+        let arguments = clause_arguments(ctx, &term, &Value::Reference(over.clone()), captures)?;
         // `over` is the condition's receiver: a value read from it is rooted
         // at its declared object identity (FR-107 "The receiver path"), at
         // whichever local slot the projection gave it.
@@ -2668,7 +2752,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                 bindings
             },
         );
-        let (evaluation, trail) = Machine::from_bare_package(&world, objects, meter)
+        let (evaluation, trail) = Machine::from_bare_package(&world, objects, ctx)
             .with_trail(trail)
             .run_traced(
                 ReaderNode::root(term.projection()),
@@ -2692,17 +2776,19 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard(clause)
+            .project_guard(clause, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        let arguments = clause_arguments(&term, &over, &[])?;
-        Machine::from_bare_package(&world, objects, meter)
+        let arguments = clause_arguments(ctx, &term, &over, &[])?;
+        Machine::from_bare_package(&world, objects, ctx)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
@@ -2719,11 +2805,13 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard(clause)
+            .project_guard(clause, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
@@ -2736,7 +2824,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             &[],
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
     }
 
@@ -2748,7 +2836,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, super::TemporalUseFailure> {
@@ -2759,7 +2847,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2770,8 +2860,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     super::TemporalUseFailure::Use(failure)
                 }
             })?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        Machine::from_bare_package(&world, objects, meter)
+        let arguments = clause_arguments(ctx, &term, &over, captures)?;
+        Machine::from_bare_package(&world, objects, ctx)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
@@ -2789,7 +2879,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, super::TemporalUseFailure> {
@@ -2800,7 +2890,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_capture_for_use(claim, index, native_budget)
             .map_err(|failure| match failure {
@@ -2811,8 +2903,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     super::TemporalUseFailure::Use(failure)
                 }
             })?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        Machine::from_bare_package(&world, objects, meter)
+        let arguments = clause_arguments(ctx, &term, &over, captures)?;
+        Machine::from_bare_package(&world, objects, ctx)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
@@ -2832,7 +2924,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, super::TemporalUseFailure> {
@@ -2843,7 +2935,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2862,7 +2956,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
         .map_err(super::TemporalUseFailure::Call)
     }
@@ -2875,7 +2969,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         binders: super::HoldsBinders<'_>,
         objects: &ObjectEnvironment,
         observation: super::ObservationIdentity,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ClauseEvaluation, super::TemporalUseFailure> {
@@ -2887,7 +2981,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .into());
         }
         let super::HoldsBinders { over, captures } = binders;
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2898,7 +2994,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     super::TemporalUseFailure::Use(failure)
                 }
             })?;
-        let arguments = clause_arguments(&term, &Value::Reference(over.clone()), captures)?;
+        let arguments = clause_arguments(ctx, &term, &Value::Reference(over.clone()), captures)?;
         // `over` is the condition's receiver: a value read from it is rooted
         // at its declared object identity (FR-107 "The receiver path"), at
         // whichever local slot the projection gave it.
@@ -2916,7 +3012,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                 bindings
             },
         );
-        let (evaluation, trail) = Machine::from_bare_package(&world, objects, meter)
+        let (evaluation, trail) = Machine::from_bare_package(&world, objects, ctx)
             .with_trail(trail)
             .run_traced(
                 ReaderNode::root(term.projection()),
@@ -2942,7 +3038,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, super::TemporalUseFailure> {
@@ -2953,7 +3049,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard_for_use(claim, native_budget)
             .map_err(|failure| match failure {
@@ -2967,8 +3065,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        let arguments = clause_arguments(&term, &over, &[])?;
-        Machine::from_bare_package(&world, objects, meter)
+        let arguments = clause_arguments(ctx, &term, &over, &[])?;
+        Machine::from_bare_package(&world, objects, ctx)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
@@ -2987,7 +3085,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, super::TemporalUseFailure> {
@@ -2998,7 +3096,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard_for_use(claim, native_budget)
             .map_err(|failure| match failure {
@@ -3020,7 +3120,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             &[],
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
         .map_err(super::TemporalUseFailure::Call)
     }
@@ -3031,9 +3131,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        evaluate_hyper_holds(self, clause, atom, slots, components, meter)
+        evaluate_hyper_holds(self, clause, atom, slots, components, ctx)
     }
 
     #[implements("FR-940-AC-16")]
@@ -3043,9 +3143,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        evaluate_package_step_predicate(self, clause, part, conjunct, labels, meter)
+        evaluate_package_step_predicate(self, clause, part, conjunct, labels, ctx)
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -3054,14 +3154,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         limits: Option<super::ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         if limits.is_none() {
-            return evaluate_state_clause(self, clause, observations, meter);
+            return evaluate_state_clause(self, clause, observations, ctx);
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
-        evaluate_state_clause_observed(self, clause, observations, world.types(), meter, limits)
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
+        evaluate_state_clause_observed(self, clause, observations, world.types(), ctx, limits)
     }
 
     fn evaluate_clause_set(
@@ -3070,10 +3172,12 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             QualifiedName,
             &fsl_semantics::model::observation::AdmittedObservations,
         )],
-        limits: filament_exact::ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
-        super::clause_set::evaluate(self, clauses, limits, world.types())
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
+        super::clause_set::evaluate_clause_set(self, clauses, world.types(), ctx)
     }
 
     // The three value-invariant entries below carry no native ledger or
@@ -3083,7 +3187,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     fn evaluate_value_invariants(
         &self,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
         _owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, super::ValueInvariantEvaluationFailure> {
         Err(unmet(self, UNFUNDED_INVARIANTS).into())
@@ -3092,7 +3196,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     fn evaluate_current_value_invariants(
         &self,
         _current: &fsl_semantics::model::observation::Observation,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
         _owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, super::ValueInvariantEvaluationFailure> {
         Err(unmet(self, UNFUNDED_INVARIANTS).into())
@@ -3101,7 +3205,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     fn evaluate_value_invariant_selection(
         &self,
         _observations: &fsl_semantics::model::observation::ValueInvariantObservations,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
         _owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, super::ValueInvariantEvaluationFailure> {
         Err(unmet(self, UNFUNDED_INVARIANTS).into())
@@ -3112,7 +3216,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _clause: &QualifiedName,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _claim: super::WitnessClaim<'_>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Separation, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))
     }
@@ -3121,7 +3225,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         _frame: NodeKey,
         _invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<FrameEvaluation, CallFailure> {
         // The frame's declared effect is the model-check input's operation
         // table, which this call does not take: the package form is
@@ -3135,7 +3239,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _field: &str,
         _written: &filament_checked::model::timed::CheckedClockWritten,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Option<super::collection_write::WrittenCollection>, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))
     }
@@ -3155,11 +3259,15 @@ pub(crate) fn evaluate_terminal_predicate(
     predicate: &fsl_package_read::BareTerminalPredicate,
     objects: &ObjectEnvironment,
     self_object: Option<filament_exact::ObjectReference>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    let world = package
-        .world()
-        .map_err(|_| InternalFault::new("FR-940", "terminal-predicate-world"))?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            let fault = InternalFault::new("FR-940", "terminal-predicate-world");
+            return selection_evaluation(&failure, ctx, fault);
+        }
+    };
     let bindings = if predicate.reads_self() {
         vec![Value::Reference(self_object.ok_or_else(|| {
             InternalFault::new("FR-124", "terminal-self-object")
@@ -3167,11 +3275,28 @@ pub(crate) fn evaluate_terminal_predicate(
     } else {
         Vec::new()
     };
-    Machine::from_bare_package(&world, objects, meter).run(
+    Machine::from_bare_package(&world, objects, ctx).run(
         ReaderNode::root(predicate.projection()),
         predicate.projection().frame_slots(),
         bindings,
     )
+}
+
+/// The caller's stop a selection failure carries when its read stopped, so
+/// the stop is reported as a stop and never as a fault.
+pub(crate) fn selection_stop(failure: &BareSelectionFailure) -> Option<Stop> {
+    match failure {
+        BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Stopped(stop)) => {
+            Some(stop.clone())
+        }
+        BareSelectionFailure::NativeJoin(failure) => failure.stop().cloned(),
+        BareSelectionFailure::Slot(_)
+        | BareSelectionFailure::Identity(_)
+        | BareSelectionFailure::Equality(_)
+        | BareSelectionFailure::Unsupported(_)
+        | BareSelectionFailure::FunctionParameterType { .. }
+        | BareSelectionFailure::FunctionResultType { .. } => None,
+    }
 }
 
 /// FR-940: run an HP-1 body using only its admitted reader projection.
@@ -3180,20 +3305,29 @@ pub(crate) fn evaluate_model_relation_tuple(
     package: &BarePackage<'_>,
     relation: &crate::simulation::model::ModelRelationDescriptor,
     tuple: crate::simulation::model::ModelRelationTuple<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::ModelRelationEvaluation, InternalFault> {
     use filament_checked::model::observation::Observation;
     use fsl_package_read::analysis_view::AnalysisView;
     let fault = || InternalFault::new("S6a", "relation-package-form-projects");
-    let declaration = package
-        .package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| package.node_key(&node.node_id).as_ref() == Some(relation.occurrence().node()))
-        .ok_or_else(fault)?
-        .node_id
-        .clone();
+    let declaration =
+        package
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find_map(
+                |node| match package.node_key(&node.node_id, ctx.bounds(), ctx.builder()) {
+                    Ok(Some(key)) if &key == relation.occurrence().node() => Some(Ok(node)),
+                    Ok(_) => None,
+                    Err(stop) => Some(Err(stop)),
+                },
+            );
+    let declaration = match declaration {
+        Some(Ok(node)) => node.node_id.clone(),
+        Some(Err(stop)) => return super::RelationBindHalt::Stopped(stop).settle(),
+        None => return Err(fault()),
+    };
     let claim = fsl_package_read::analysis_view::ClaimOccurrence {
         declaration,
         occurrence: filament_contract_model::CheckedOccurrence {
@@ -3201,8 +3335,22 @@ pub(crate) fn evaluate_model_relation_tuple(
             ordinal: relation.occurrence().origin().ordinal(),
         },
     };
-    let form = package.model_relation_form(&claim).map_err(|_| fault())?;
-    let body = package.project_model_relation(&form).map_err(|_| fault())?;
+    let form = match package.model_relation_form(&claim, ctx.bounds(), ctx.builder()) {
+        Ok(form) => form,
+        Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(stop)) => {
+            return super::RelationBindHalt::Stopped(stop).settle();
+        }
+        Err(_) => return Err(fault()),
+    };
+    let body = match package.project_model_relation(&form, ctx.bounds(), ctx.builder()) {
+        Ok(body) => body,
+        Err(failure) => {
+            return match selection_stop(&failure) {
+                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                None => Err(fault()),
+            };
+        }
+    };
     if body.executions() != relation.executions()
         || body.parameters() != relation.parameters()
         || tuple.pre.len() != relation.executions().len()
@@ -3210,21 +3358,33 @@ pub(crate) fn evaluate_model_relation_tuple(
     {
         return Err(fault());
     }
-    let arguments = super::bind_model_relation_transitions(
+    let arguments = match super::bind_model_relation_transitions(
         relation.executions(),
         body.parameters(),
         tuple.transitions,
         tuple.results,
-    )?;
+        ctx,
+    ) {
+        Ok(arguments) => arguments,
+        Err(halt) => return halt.settle(),
+    };
     let current = tuple.post.first().copied().ok_or_else(fault)?;
-    let world = package.world().map_err(|_| fault())?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            return match selection_stop(&failure) {
+                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                None => Err(fault()),
+            };
+        }
+    };
     let observations = body
         .projection()
         .pre_read_locations()
         .into_iter()
         .map(|location| (location, Observation::Pre))
         .collect::<BTreeMap<_, _>>();
-    let evaluation = Machine::from_bare_package(&world, current, meter)
+    let evaluation = Machine::from_bare_package(&world, current, ctx)
         .with_components(super::evaluate::ComponentReads {
             environments: tuple.post,
             pre_environments: Some(tuple.pre),
@@ -3241,27 +3401,19 @@ pub(crate) fn evaluate_model_relation_tuple(
 
 #[cfg(test)]
 mod tests {
+    use super::super::native_allocation_tests::{test_bounds, test_context};
     use super::*;
-    use filament_exact::{Integer, LimitKind, ScalarLimits};
+    use filament_exact::Integer;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_forms::{DeclarationSpans, Expression, ExpressionSpans, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
 
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
-    const UNLIMITED: ScalarLimits = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
+
+    fn unlimited() -> filament_exact::ValueLimits {
+        crate::test_support::value_limits()
+    }
 
     fn package() -> fsl_package_base::CheckedPackage {
         let integer = TypeForm::builtin(fsl_forms::BuiltinType::Integer, SPAN);
@@ -3313,6 +3465,7 @@ mod tests {
     }
 
     fn generated_owner_admission_and_native_frame(clock_field: bool) {
+        let (fixture_bounds, fixture_storage) = crate::test_support::context();
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use super::super::protocol_slot::{ProtocolSuppliedValue, SuppliedValue};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -3335,7 +3488,12 @@ mod tests {
             fields.push(clock);
         }
         let document = serde_json::to_vec(&document).expect("JSON");
-        let models = fsl_model_intake::package_input([document.as_slice()]).expect("Model");
+        let models = fsl_model_intake::package_input(
+            [document.as_slice()],
+            &fixture_bounds,
+            &fixture_storage,
+        )
+        .expect("Model");
         let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             profile m = \"filament.model.complete/v1\";\n\
@@ -3373,6 +3531,8 @@ mod tests {
             &unit.selections().models,
             &models,
             ModelNormalizationLimits::default(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("selection");
         let source = fsl_package_base::CheckedPackage::link(
@@ -3382,6 +3542,8 @@ mod tests {
                 unit,
                 admitted,
                 Vec::new(),
+                &fixture_bounds,
+                &fixture_storage,
             )
             .expect("assembly")
             .with_unwritten_timed_members()
@@ -3394,9 +3556,17 @@ mod tests {
         );
         let state = fsl_semantics::model::state::StateModel::new(
             source.model_inputs(),
-            source.checked().scope().types(),
+            crate::test_support::built(
+                source
+                    .checked()
+                    .scope()
+                    .types()
+                    .checked_copy(&fixture_bounds, &fixture_storage),
+            ),
             &models,
             ModelNormalizationLimits::default(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("model");
         let owner = state
@@ -3406,6 +3576,8 @@ mod tests {
                     node: "ix://example/config-version/ConfigVersion".to_owned(),
                 },
                 "c1",
+                &fixture_bounds,
+                &fixture_storage,
             )
             .expect("actual declared owner identity");
         let keys = source.checked().protocol_node_keys("Owners").expect("keys");
@@ -3414,16 +3586,17 @@ mod tests {
             .iter()
             .find(|binder| binder.name() == "c")
             .expect("owner");
-        let supply = ProtocolSupply {
+        let supply_with = |references| ProtocolSupply {
             binders: vec![(
                 binder.node().clone(),
                 ProtocolSuppliedValue {
                     value: SuppliedValue::Value(Value::Reference(owner.clone())),
-                    references: Vec::new(),
+                    references,
                 },
             )],
             observation: None,
         };
+        let supply = supply_with(Vec::new());
         let read = fsl_package::read_evaluation_package(
             &source,
             fsl_semantics::library::LibraryName::new("generated-origins").expect("name"),
@@ -3458,8 +3631,9 @@ mod tests {
             member: "captures".to_owned(),
             index: Some(index),
         };
+        let bounds = test_bounds();
         let CallFailure::Admission(failure) = bare
-            .evaluate_protocol_slot(&slot(0), &supply, &mut Meter::new(UNLIMITED))
+            .evaluate_protocol_slot(&slot(0), &supply, &mut test_context(&bounds))
             .expect_err("public supply requires P")
         else {
             panic!("admission");
@@ -3474,12 +3648,12 @@ mod tests {
                 "missing-member"
             )
         );
-        let ProtocolSlotEvaluation::Evaluated(evaluation, _) =
+        let ProtocolSlotEvaluation::Evaluated(evaluation) =
             evaluate_generated_package_protocol_slot(
                 &bare,
                 &slot(0),
                 &supply,
-                &mut Meter::new(UNLIMITED),
+                &mut test_context(&bounds),
             )
             .expect("generated ordinary value")
         else {
@@ -3492,12 +3666,12 @@ mod tests {
         };
         assert_eq!(actual, owner);
         let clock_refusal = if clock_field {
-            let ProtocolSlotEvaluation::Evaluated(evaluation, _) =
+            let ProtocolSlotEvaluation::Evaluated(evaluation) =
                 evaluate_generated_package_protocol_slot(
                     &bare,
                     &slot(1),
                     &supply,
-                    &mut Meter::new(UNLIMITED),
+                    &mut test_context(&bounds),
                 )
                 .expect("typed Clock boundary")
             else {
@@ -3529,7 +3703,7 @@ mod tests {
             None
         };
 
-        use fsl_foundation::budget::DiagnosticStop;
+        use fsl_foundation::budget::{BudgetStop, DiagnosticStop};
         use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
         use fsl_semantics::model::object_environment::{ReferenceOccurrence, ReferenceOrigins};
 
@@ -3540,6 +3714,7 @@ mod tests {
         // against `analysis.retained_bytes` before completing, so a zero grant
         // is no longer sufficient. Only the bound under test varies.
         const RETAINED: u64 = 100_000;
+        let copy_context = test_context(&bounds);
         let frame_for = |names: &[String], origins: &ReferenceOrigins, plain: Option<&Value>| {
             let mut frame = Vec::new();
             let mut roots = Vec::new();
@@ -3549,7 +3724,11 @@ mod tests {
                     "c" => (Value::Reference(owner.clone()), origins.clone()),
                     "opened" => (Value::Boolean(true), ReferenceOrigins::default()),
                     "plain" => (
-                        plain.expect("the earlier native capture completed").clone(),
+                        copy_value(
+                            &copy_context,
+                            plain.expect("the earlier native capture completed"),
+                        )
+                        .expect("the earlier capture copies"),
                         origins.clone(),
                     ),
                     other => panic!("unexpected caller binder {other}"),
@@ -3575,8 +3754,12 @@ mod tests {
             .into_iter()
             .find(|population| population.key.node == "ix://example/config-version/config_history")
             .expect("the explicitly selected fixture population");
-        let population = fsl_semantics::model::key::population_node_key(&population.key)
-            .expect("the original population declaration key");
+        let population = fsl_semantics::model::key::population_node_key(
+            &population.key,
+            &fixture_bounds,
+            &fixture_storage,
+        )
+        .expect("the original population declaration key");
         let snapshot_identity = fsl_semantics::model::observation::DocumentRef {
             authority: "test".to_owned(),
             identity: "generated-origins".to_owned(),
@@ -3618,7 +3801,10 @@ mod tests {
                 .iter()
                 .find(|object| object.original_identity() == identity)
                 .expect("the original ConfigVersion object");
-            assert!(object.declared_fields().iter().all(|field| field.name() != "x"));
+            assert!(object
+                .declared_fields()
+                .iter()
+                .all(|field| field.name() != "x"));
             let [clock] = object.declared_clock_fields() else {
                 panic!("ConfigVersion declares one clock");
             };
@@ -3653,16 +3839,24 @@ mod tests {
                 .expect(
                     "the seeded observation requires the actual selected declaration projection",
                 );
-            let observation = bare.admit_protocol_observation(
-                &filament_checked::model::domain_package::DomainPackageRef {
-                    identity: "example/config-version".to_owned(),
-                },
-                &models,
-                ModelNormalizationLimits::default(),
-                &snapshots,
-                &snapshot_identity,
-                fsl_semantics::model::observation::ObservationLimits::default(),
-            );
+            let observation = bare
+                .admit_protocol_observation(
+                    &filament_checked::model::domain_package::DomainPackageRef {
+                        identity: "example/config-version".to_owned(),
+                    },
+                    fsl_package_read::ModelDocuments {
+                        packages: &models,
+                        limits: ModelNormalizationLimits::default(),
+                    },
+                    fsl_package_read::SnapshotProvision {
+                        snapshots: &snapshots,
+                        selected: &snapshot_identity,
+                        limits: fsl_semantics::model::observation::ObservationLimits::default(),
+                    },
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
+                .expect("the seeded observation admits under roomy bounds");
             assert!(
                 matches!(
                     observation,
@@ -3685,8 +3879,7 @@ mod tests {
                 Vec::new()
             };
             let roots = ReferenceOrigins::from_occurrences(references.clone());
-            let mut supplied = supply.clone();
-            supplied.binders[0].1.references = references;
+            let mut supplied = supply_with(references);
             if seeded {
                 let CallFailure::Admission(failure) =
                     evaluate_generated_package_protocol_slot_diagnostic(
@@ -3695,8 +3888,8 @@ mod tests {
                         &supplied,
                         SessionLimits::default(),
                         &fsl_foundation::budget::DiagnosticBudget::new(
-                            0,
-                            UNLIMITED,
+                            RETAINED,
+                            unlimited(),
                             &filament_exact::Cancel::new(),
                         ),
                     )
@@ -3734,18 +3927,17 @@ mod tests {
                     >(),
             )
             .expect("setup bytes fit u64");
-            let mut ordinary_meter = Meter::new(UNLIMITED);
             let ordinary = super::super::evaluate_protocol_slot(
                 &source,
                 capture.initializer(),
-                frame.frame.clone(),
+                copy_frame(&copy_context, &frame.frame).expect("the frame copies"),
                 &ObjectEnvironment::default(),
-                &mut ordinary_meter,
+                &mut test_context(&bounds),
             )
             .expect("ordinary source evaluator");
             let source_owner = fsl_foundation::budget::DiagnosticBudget::new(
                 RETAINED,
-                UNLIMITED,
+                unlimited(),
                 &filament_exact::Cancel::new(),
             );
             let source_result = super::super::evaluate_protocol_slot_diagnostic(
@@ -3753,14 +3945,17 @@ mod tests {
                 capture.initializer(),
                 frame,
                 &ObjectEnvironment::default(),
-                SessionLimits::default(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                (
+                    &mut test_context(&bounds),
+                    SessionLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ),
                 &source_owner,
             )
             .expect("source native data");
             let package_owner = fsl_foundation::budget::DiagnosticBudget::new(
                 RETAINED,
-                UNLIMITED,
+                unlimited(),
                 &filament_exact::Cancel::new(),
             );
             let package_result = evaluate_generated_package_protocol_slot_diagnostic(
@@ -3789,19 +3984,10 @@ mod tests {
             assert!(matches!(&package_value, Value::Reference(actual) if *actual == owner));
             assert_eq!(origins.population(), seeded.then_some(&population));
             assert_eq!(package_origins.population(), origins.population());
-            let ordinary_work = ordinary_meter.consumed(filament_exact::LimitKind::WorkUnits);
-            assert_eq!(
-                package_owner.usage().work_units,
-                ordinary_work,
-                "preserving native origins changes no ordinary work"
-            );
-            // FR-226-AC-13: the source diagnostic route also admits its native
+            // FR-226-AC-13: the source diagnostic route admits its native
             // allocations to the diagnostic owner (QSL-3899). It retains its
             // full frame setup before the body and then at least the body's
-            // root task, and charges each task's allocation work on top of
-            // the ordinary work. The package adapter above has no allocation
-            // accounting, so only the ordinary work is compared across routes.
-            assert!(source_owner.usage().work_units > ordinary_work);
+            // root task.
             assert!(source_owner.usage().retained_bytes > setup);
             if let Some(cause) = &clock_refusal {
                 let capture = &protocol.obligations().captures()[1];
@@ -3810,11 +3996,14 @@ mod tests {
                     capture.initializer(),
                     frame_for(capture.slot_names(), &origins, Some(&value)),
                     &ObjectEnvironment::default(),
-                    SessionLimits::default(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    (
+                        &mut test_context(&bounds),
+                        SessionLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ),
                     &fsl_foundation::budget::DiagnosticBudget::new(
                         RETAINED,
-                        UNLIMITED,
+                        unlimited(),
                         &filament_exact::Cancel::new(),
                     ),
                 )
@@ -3826,7 +4015,7 @@ mod tests {
                     SessionLimits::default(),
                     &fsl_foundation::budget::DiagnosticBudget::new(
                         RETAINED,
-                        UNLIMITED,
+                        unlimited(),
                         &filament_exact::Cancel::new(),
                     ),
                 )
@@ -3865,10 +4054,10 @@ mod tests {
                     Some(1),
                 );
                 let selected = bare
-                    .select_protocol_slot(&descriptor)
+                    .select_protocol_slot(&descriptor, &fixture_bounds, &fixture_storage)
                     .expect("admitted slot");
                 let projection = bare
-                    .project_protocol_slot(&selected)
+                    .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                     .expect("admitted nodes");
                 assert_eq!(
                     projection.occurrence(projection.root()),
@@ -3881,17 +4070,21 @@ mod tests {
         let session = SessionLimits {
             live_occurrences: 0,
             held: 0,
+            held_frames: 0,
         };
         let source_stop = super::super::evaluate_protocol_slot_diagnostic(
             &source,
             capture.initializer(),
             frame_for(capture.slot_names(), &ReferenceOrigins::default(), None),
             &ObjectEnvironment::default(),
-            session,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            (
+                &mut test_context(&bounds),
+                session,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ),
             &fsl_foundation::budget::DiagnosticBudget::new(
                 RETAINED,
-                UNLIMITED,
+                unlimited(),
                 &filament_exact::Cancel::new(),
             ),
         )
@@ -3903,34 +4096,33 @@ mod tests {
             session,
             &fsl_foundation::budget::DiagnosticBudget::new(
                 RETAINED,
-                UNLIMITED,
+                unlimited(),
                 &filament_exact::Cancel::new(),
             ),
         )
         .expect("package session stop");
-        let mut records = Vec::new();
+        let mut denials = Vec::new();
         for stop in [source_stop, package_stop] {
             let DiagnosticEvaluation::Stopped {
-                cause:
-                    DiagnosticStop::KernelAccounting {
-                        record,
-                        configured_limit,
-                    },
+                cause: DiagnosticStop::Budget(BudgetStop::Kernel(denial)),
                 ..
             } = stop
             else {
-                panic!("session denial keeps its native accounting record");
+                panic!("session denial keeps its native stop");
             };
-            assert_eq!(
-                record.limit_kind,
-                filament_exact::LimitKind::LiveOccurrences
-            );
-            assert_eq!(record.limit, 0);
-            assert_eq!(configured_limit, 0);
-            assert!(record.next_charge > filament_exact::Integer::zero());
-            records.push(record);
+            let Stop::ValueLimit {
+                limit,
+                bound,
+                needed: _,
+            } = denial
+            else {
+                panic!("session denial is a value limit: {denial:?}");
+            };
+            assert_eq!(limit, filament_exact::LimitKind::LiveOccurrences);
+            assert_eq!(bound, 0);
+            denials.push(denial);
         }
-        assert_eq!(records[0], records[1]);
+        assert_eq!(denials[0], denials[1]);
     }
 
     fn completed_integer(evaluation: Evaluation) -> Integer {
@@ -3941,13 +4133,18 @@ mod tests {
     }
 
     /// FR-531/FR-945: a call through a bytes-only package returns the same
-    /// value and work usage as the checked package, including observation.
+    /// value as the checked package, including under observation.
     #[trace("FR-531-AC-1", "FR-945-AC-1")]
     #[test]
     fn call_matches_the_checked_package_from_admitted_bytes() {
         let source = package();
-        let models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("the package selects no models");
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let models = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the package selects no models");
         let read = fsl_package::read_evaluation_package(
             &source,
             fsl_semantics::library::LibraryName::new("bare-call-test").expect("library identity"),
@@ -3958,8 +4155,12 @@ mod tests {
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
         let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-        let rows = fsl_package_read::source_read::identity_rows(read.emission(), admitted, &mut rows_budget)
-            .expect("identity rows join the package");
+        let rows = fsl_package_read::source_read::identity_rows(
+            read.emission(),
+            admitted,
+            &mut rows_budget,
+        )
+        .expect("identity rows join the package");
         let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let bare = BarePackage::new(admitted)
             .with_supply(
@@ -3970,54 +4171,50 @@ mod tests {
                 &mut join_budget,
             )
             .expect("the bytes view admits its supply");
-        let function = QualifiedName::unqualified("one").expect("function name");
+        let bounds = test_bounds();
+        let name_context = test_context(&bounds);
+        let function =
+            QualifiedName::unqualified("one", name_context.bounds(), name_context.builder())
+                .expect("function name");
         let objects = ObjectEnvironment::default();
-        let argument = Value::Integer(Integer::from(17_i64));
-        let mut source_meter = Meter::new(UNLIMITED);
         let source_result = source
             .call(
                 &function,
-                vec![argument.clone()],
+                vec![Value::Integer(Integer::from(17_i64))],
                 &objects,
-                &mut source_meter,
+                &mut test_context(&bounds),
             )
             .expect("source call evaluates");
-        let mut bare_meter = Meter::new(UNLIMITED);
         let bare_result = bare
-            .call(&function, vec![argument], &objects, &mut bare_meter)
+            .call(
+                &function,
+                vec![Value::Integer(Integer::from(17_i64))],
+                &objects,
+                &mut test_context(&bounds),
+            )
             .expect("bytes call evaluates");
         let source_value = completed_integer(source_result);
         let bare_value = completed_integer(bare_result);
         assert_eq!(source_value, bare_value);
-        assert_eq!(
-            source_meter.consumed(LimitKind::WorkUnits),
-            bare_meter.consumed(LimitKind::WorkUnits)
-        );
 
-        let mut observed_meter = Meter::new(UNLIMITED);
         let observed = bare.call_observing_applications(
             &function,
             vec![Value::Integer(Integer::from(17_i64))],
             &objects,
-            &mut observed_meter,
+            &mut test_context(&bounds),
             ApplicationObservationOptions {
                 function_case_limit: 10,
-                max_events: 32,
-                max_size_requests: 32,
             },
         );
         let observed_value =
             completed_integer(observed.evaluation.expect("observed bytes call evaluates"));
         assert_eq!(observed_value, Integer::from(17_i64));
         assert_eq!(observed.function_evaluations, 1);
-        assert_eq!(
-            observed_meter.consumed(LimitKind::WorkUnits),
-            bare_meter.consumed(LimitKind::WorkUnits)
-        );
+        assert_eq!(observed_value, bare_value);
     }
 
     /// FR-945-AC-2 / FR-650: nested population types are refused from the
-    /// admitted package before argument admission or a function-call charge.
+    /// admitted package before argument admission or a function call.
     #[trace("FR-945-AC-2", "FR-650-AC-6")]
     #[test]
     fn nested_population_parameter_and_result_have_typed_details() {
@@ -4033,9 +4230,13 @@ mod tests {
             emit_limits,
         )
         .expect("source package emits and is admitted");
-        let mut wire =
-            fsl_package_base::wire_id::resolved_package_value(original.emission().package().bytes())
-                .expect("emitted package resolves to its node ids");
+        let mut wire = fsl_package_base::wire_id::resolved_package_value(
+            original.emission().package().bytes(),
+            &limits.native_join_budget(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
             .expect("semantic graph has nodes");
@@ -4060,10 +4261,19 @@ mod tests {
             .remove("operand_rows");
         fsl_package_base::wire_id::write_operand_rows(&mut wire);
         let nested_population_bytes = serde_json::to_vec(&wire).expect("mutated package encodes");
-        let emission = original
-            .emission()
-            .clone()
-            .with_package_bytes(nested_population_bytes);
+        let emission = std::sync::Arc::new(
+            // Explicit (empty) clock selections keep this emission out of the
+            // package's remembered slot, so the test owns it alone.
+            std::sync::Arc::try_unwrap(
+                fsl_package::emit(
+                    &source,
+                    &fsl_package::EmitRequest::new(emit_limits).selections(&[]),
+                )
+                .expect("the source package emits again"),
+            )
+            .unwrap_or_else(|_| panic!("an emission under explicit selections is not remembered"))
+            .with_package_bytes(nested_population_bytes),
+        );
         let admitted = fsl_package::read_evaluation_emission(
             &source,
             &emission,
@@ -4076,9 +4286,12 @@ mod tests {
         )
         .expect("the checked package with nested-population type nodes admits");
         let mut rows_budget = limits.native_join_budget();
-        let rows =
-            fsl_package_read::source_read::identity_rows(admitted.emission(), admitted.admitted(), &mut rows_budget)
-                .expect("identity rows join the admitted bytes");
+        let rows = fsl_package_read::source_read::identity_rows(
+            admitted.emission(),
+            admitted.admitted(),
+            &mut rows_budget,
+        )
+        .expect("identity rows join the admitted bytes");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(admitted.admitted())
             .with_supply(
@@ -4091,29 +4304,23 @@ mod tests {
             .expect("the bare view admits its rows");
         let objects = ObjectEnvironment::default();
 
-        let mut parameter_meter = Meter::new(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
+        let takes = QualifiedName::unqualified("takes", ctx.bounds(), ctx.builder())
+            .expect("function name");
+        let gives = QualifiedName::unqualified("gives", ctx.bounds(), ctx.builder())
+            .expect("function name");
         let parameter_failure = bare
-            .call(
-                &QualifiedName::unqualified("takes").expect("function name"),
-                vec![Value::Boolean(true)],
-                &objects,
-                &mut parameter_meter,
-            )
+            .call(&takes, vec![Value::Boolean(true)], &objects, &mut ctx)
             .expect_err("the unsupported parameter is refused before argument admission");
         assert_type_refusal(parameter_failure, "position", "0");
-        assert_eq!(parameter_meter.consumed(LimitKind::WorkUnits), 0);
+        assert_eq!(ctx.frame_height(), 0);
 
-        let mut result_meter = Meter::new(UNLIMITED);
         let result_failure = bare
-            .call(
-                &QualifiedName::unqualified("gives").expect("function name"),
-                vec![Value::Boolean(true)],
-                &objects,
-                &mut result_meter,
-            )
+            .call(&gives, vec![Value::Boolean(true)], &objects, &mut ctx)
             .expect_err("the unsupported result is refused before argument admission");
         assert_type_refusal(result_failure, "function", "gives");
-        assert_eq!(result_meter.consumed(LimitKind::WorkUnits), 0);
+        assert_eq!(ctx.frame_height(), 0);
     }
 
     /// FR-945-AC-2 / FR-650: the population-collection package refuses its
@@ -4122,10 +4329,11 @@ mod tests {
     #[test]
     fn population_collection_package_refuses_with_typed_details() {
         let (source, models) = population_collection_package("test:qsl-2877:unit");
-        let package = include_bytes!("../../../../tests/fixtures/population-collection.checked-package.json");
+        let package =
+            include_bytes!("../../../../tests/fixtures/population-collection.checked-package.json");
         let limits = fsl_package_base::V2ReadLimits::fixture();
         let emit_limits = fsl_package_base::EmitLimits::fixture();
-        let original = fsl_package::read_evaluation_package(
+        fsl_package::read_evaluation_package(
             &source,
             fsl_semantics::library::LibraryName::new("test:qsl-2877:unit")
                 .expect("library identity"),
@@ -4134,10 +4342,19 @@ mod tests {
             emit_limits,
         )
         .expect("the source package emits and admits");
-        let emission = original
-            .emission()
-            .clone()
-            .with_package_bytes(package.to_vec());
+        let emission = std::sync::Arc::new(
+            // Explicit (empty) clock selections keep this emission out of the
+            // package's remembered slot, so the test owns it alone.
+            std::sync::Arc::try_unwrap(
+                fsl_package::emit(
+                    &source,
+                    &fsl_package::EmitRequest::new(emit_limits).selections(&[]),
+                )
+                .expect("the source package emits again"),
+            )
+            .unwrap_or_else(|_| panic!("an emission under explicit selections is not remembered"))
+            .with_package_bytes(package.to_vec()),
+        );
         let admitted = fsl_package::read_evaluation_emission(
             &source,
             &emission,
@@ -4168,30 +4385,23 @@ mod tests {
             .expect("the bare view admits the fixture's identity rows");
         let objects = ObjectEnvironment::default();
 
-        let mut result_meter = Meter::new(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
+        let gives = QualifiedName::unqualified("gives", ctx.bounds(), ctx.builder())
+            .expect("function name");
+        let takes = QualifiedName::unqualified("takes", ctx.bounds(), ctx.builder())
+            .expect("function name");
         let result_failure = bare
-            .call(
-                &QualifiedName::unqualified("gives").expect("function name"),
-                Vec::new(),
-                &objects,
-                &mut result_meter,
-            )
+            .call(&gives, Vec::new(), &objects, &mut ctx)
             .expect_err("unsupported Collection<Population> result refuses before call");
         assert_type_refusal(result_failure, "function", "gives");
-        assert_eq!(result_meter.consumed(LimitKind::WorkUnits), 0);
+        assert_eq!(ctx.frame_height(), 0);
 
-        let mut parameter_meter = Meter::new(UNLIMITED);
         let parameter_failure = bare
-            .call(
-                &QualifiedName::unqualified("takes").expect("function name"),
-                vec![Value::Boolean(true)],
-                &objects,
-                &mut parameter_meter,
-            )
+            .call(&takes, vec![Value::Boolean(true)], &objects, &mut ctx)
             .expect_err("unsupported Collection<Population> parameter refuses before call");
         assert_type_refusal(parameter_failure, "position", "0");
-        assert_eq!(parameter_meter.consumed(LimitKind::WorkUnits), 0);
-
+        assert_eq!(ctx.frame_height(), 0);
     }
 
     fn assert_type_refusal(failure: CallFailure, detail: &str, value: &str) {
@@ -4225,7 +4435,7 @@ mod tests {
 mod prepared_native_frame_tests {
     use super::super::native_frame_tests::with_fixture;
     use super::*;
-    use filament_exact::{Cancel, CollectionKind, ScalarLimits};
+    use filament_exact::{Cancel, CollectionKind, ValueLimits};
     use filament_semantic_value::{admission::PathStep, catalog::CatalogCode};
     use fsl_foundation::{
         budget::DiagnosticBudget,
@@ -4236,7 +4446,7 @@ mod prepared_native_frame_tests {
     };
     use ix_trace_rs::trace;
 
-    const LIMITS: ScalarLimits = ScalarLimits {
+    const LIMITS: ValueLimits = ValueLimits {
         integer_bits: 1_000_000,
         decimal_digits: 1_000_000,
         scale_expansion: 1_000_000,
@@ -4245,13 +4455,11 @@ mod prepared_native_frame_tests {
         normalized_scalars: 1_000_000,
         unit_edges: 1_000_000,
         value_occurrences: 1_000_000,
-        work_units: 1_000_000,
-        result_units: 1_000_000,
-        projection_bytes: 0,
     };
     const SESSION: SessionLimits = SessionLimits {
         live_occurrences: 4096,
         held: 0,
+        held_frames: 0,
     };
 
     // These native roots/metadata exist before diagnostic projection. Global
@@ -4283,21 +4491,28 @@ mod prepared_native_frame_tests {
     fn prepared_native_package_frame_moves_displaced_values_and_explicit_origins() {
         with_fixture(
             |_, bare, reference, binder, population, descriptor, observation| {
+                let (fixture_bounds, fixture_storage) = crate::test_support::context();
                 // Actual strict-reader preparation is fixture setup here. This
                 // control does not certify the production paid-preparation sibling.
                 let selected = bare
-                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        descriptor.node.clone(),
-                        descriptor.member.clone(),
-                        descriptor.index,
-                    ))
+                    .select_protocol_slot(
+                        &ProtocolSlotDescriptor::new(
+                            descriptor.node.clone(),
+                            descriptor.member.clone(),
+                            descriptor.index,
+                        ),
+                        &fixture_bounds,
+                        &fixture_storage,
+                    )
                     .expect("actual admitted selected slot");
                 let projection = bare
-                    .project_protocol_slot(&selected)
+                    .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                     .expect("actual reader projection");
-                let world = bare.world().expect("same Bare owner's original world");
-                let declarations =
-                    clock_declarations(bare).expect("actual package Clock authority");
+                let world = bare
+                    .world(&fixture_bounds, &fixture_storage)
+                    .expect("same Bare owner's original world");
+                let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                    .expect("actual package Clock authority");
                 let observation = observation.authority().expect("actual admitted snapshot");
                 let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
                     path: Vec::new(),
@@ -4337,7 +4552,6 @@ mod prepared_native_frame_tests {
                     "the original immutable origin backing remains shared"
                 );
                 assert!(owner.usage().retained_bytes > 0);
-                assert!(owner.usage().work_units > 0);
                 assert_eq!(cancel.tripped(), None);
             },
         );
@@ -4347,18 +4561,26 @@ mod prepared_native_frame_tests {
     #[test]
     fn prepared_native_package_frame_preserves_selected_set_bag_unavailability_lazily() {
         with_fixture(|_, bare, reference, binder, _, descriptor, observation| {
+            let (fixture_bounds, fixture_storage) = crate::test_support::context();
             let selected = bare
-                .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                    descriptor.node.clone(),
-                    descriptor.member.clone(),
-                    descriptor.index,
-                ))
+                .select_protocol_slot(
+                    &ProtocolSlotDescriptor::new(
+                        descriptor.node.clone(),
+                        descriptor.member.clone(),
+                        descriptor.index,
+                    ),
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
                 .expect("selected strict-package slot");
             let projection = bare
-                .project_protocol_slot(&selected)
+                .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                 .expect("reader projection");
-            let world = bare.world().expect("same owner's world");
-            let declarations = clock_declarations(bare).expect("actual Clock declaration context");
+            let world = bare
+                .world(&fixture_bounds, &fixture_storage)
+                .expect("same owner's world");
+            let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                .expect("actual Clock declaration context");
             let observation = observation.authority().expect("actual admitted snapshot");
             for collection in [CollectionKind::Set, CollectionKind::Bag] {
                 // Supplied original native metadata represents selecting a
@@ -4412,18 +4634,26 @@ mod prepared_native_frame_tests {
     #[test]
     fn prepared_native_package_frame_reports_original_marker_only_when_binder_is_read() {
         with_fixture(|_, bare, _, binder, _, descriptor, observation| {
+            let (fixture_bounds, fixture_storage) = crate::test_support::context();
             let selected = bare
-                .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                    descriptor.node.clone(),
-                    descriptor.member.clone(),
-                    descriptor.index,
-                ))
+                .select_protocol_slot(
+                    &ProtocolSlotDescriptor::new(
+                        descriptor.node.clone(),
+                        descriptor.member.clone(),
+                        descriptor.index,
+                    ),
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
                 .expect("actual selected slot");
             let projection = bare
-                .project_protocol_slot(&selected)
+                .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                 .expect("actual reader projection");
-            let world = bare.world().expect("actual world");
-            let declarations = clock_declarations(bare).expect("actual Clock declarations");
+            let world = bare
+                .world(&fixture_bounds, &fixture_storage)
+                .expect("actual world");
+            let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                .expect("actual Clock declarations");
             let cause = CatalogCode::new("unavailable_observation", "missing-required-artifact");
             let frame = displaced_frame(
                 None,
@@ -4474,18 +4704,26 @@ mod prepared_native_frame_tests {
 
         with_fixture(
             |_, bare, reference, binder, population, descriptor, observation| {
+                let (fixture_bounds, fixture_storage) = crate::test_support::context();
                 let selected = bare
-                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        descriptor.node.clone(),
-                        descriptor.member.clone(),
-                        descriptor.index,
-                    ))
+                    .select_protocol_slot(
+                        &ProtocolSlotDescriptor::new(
+                            descriptor.node.clone(),
+                            descriptor.member.clone(),
+                            descriptor.index,
+                        ),
+                        &fixture_bounds,
+                        &fixture_storage,
+                    )
                     .expect("actual selected slot");
                 let projection = bare
-                    .project_protocol_slot(&selected)
+                    .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                     .expect("actual reader projection");
-                let world = bare.world().expect("actual world");
-                let declarations = clock_declarations(bare).expect("actual Clock declarations");
+                let world = bare
+                    .world(&fixture_bounds, &fixture_storage)
+                    .expect("actual world");
+                let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                    .expect("actual Clock declarations");
                 let observation = observation.authority().expect("actual snapshot");
                 let run = |bound| {
                     let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {

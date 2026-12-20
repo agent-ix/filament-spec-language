@@ -24,7 +24,6 @@ pub(crate) fn request<'a>(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
     }

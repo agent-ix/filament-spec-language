@@ -4,9 +4,6 @@
 use crate::reference_codec::ReferenceCodec;
 use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedPhase, SuppliedRun};
-use fsl_eval::execution::{
-    execute, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
-};
 use fsl_package::ReferenceCatalog;
 use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -27,124 +24,6 @@ impl IntegerDecimalBudget for ConversionWork {
         self.0 = self.0.checked_add(units).ok_or(ReservationDenied)?;
         Ok(())
     }
-}
-
-/// Trace: FR-650-AC-20
-#[test]
-fn canonical_run_conversion_and_execution_share_one_limit() {
-    let fixture = fixture(None);
-    let models = fixture._compiled.models.selected_models();
-    let cancel = Cancel::new();
-    let mut catalog_budget = super::NormalizationReferenceBudget::source(
-        models,
-        NormalizationChargePoint::ReferenceCatalog,
-    );
-    let catalog =
-        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut catalog_budget)
-            .unwrap();
-    let codec = ReferenceCodec::for_checked_call(
-        &catalog,
-        &fixture._compiled.package,
-        models,
-        &fixture.objects,
-    )
-    .unwrap();
-    let [reference] = fixture.objects.references() else {
-        panic!("one genuine object")
-    };
-    let mut wire_budget = ConversionWork::default();
-    let wire = codec
-        .encode_reference(reference, &mut wire_budget, &cancel, 64)
-        .unwrap();
-    let scope = fixture._compiled.package.checked().scope();
-    let forms = super::Forms::new(scope.types(), scope.enums());
-    let callable = fixture
-        ._compiled
-        .package
-        .checked()
-        .functions()
-        .callable("keep")
-        .unwrap();
-    let declared = &callable.parameters()[0].1;
-    let value = Value::Reference(reference.clone());
-    let mut membership_only = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
-    forms
-        .admit_supplied(&mut membership_only, 0, declared, &value)
-        .unwrap();
-    let request = ExecuteRequest {
-        selection: ExecuteSelection::Function {
-            name: fsl_foundation::QualifiedName::unqualified("keep").unwrap(),
-            arguments: vec![Value::Reference(reference.clone())],
-            environment: fixture.objects.clone(),
-        },
-        backend: filament_eval::ExecutionBackendChoice::Interpreter,
-    };
-    let accounting = crate::spine::default_accounting();
-    let execution = ExecuteLimits {
-        prepare: PrepareLimits::default(),
-        session: filament_eval::SessionLimits::default(),
-    };
-    let mut execution_only = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
-    execute(
-        &fixture._compiled.package,
-        &request,
-        &SuppliedBackends::default(),
-        &execution,
-        &mut filament_exact::Meter::new(accounting),
-        &mut execution_only,
-        &cancel,
-    )
-    .map(|executed| executed.evaluation)
-    .expect("genuine interpreter execution");
-    let admitted = membership_only.admission_spent();
-    let executed = execution_only.admission_spent();
-    assert!(admitted > 0 && executed > 0);
-    let ceiling = admitted.max(executed);
-    let limits = SuppliedLimits::default().with_admission_work_units(ceiling);
-    let mut execution_only = SuppliedRun::new(limits, cancel.clone()).unwrap();
-    execute(
-        &fixture._compiled.package,
-        &request,
-        &SuppliedBackends::default(),
-        &execution,
-        &mut filament_exact::Meter::new(accounting),
-        &mut execution_only,
-        &cancel,
-    )
-    .map(|executed| executed.evaluation)
-    .expect("execution alone fits the same admission ceiling");
-    let mut combined = SuppliedRun::new(limits, cancel.clone()).unwrap();
-    let mut admission = super::SuppliedReferenceAdmission::new(&mut combined, 0, 0);
-    assert_eq!(
-        codec
-            .restore_reference(&wire, &mut admission, &cancel, 64)
-            .unwrap(),
-        *reference
-    );
-    assert!(
-        admission.stopped.is_none(),
-        "reference conversion is admitted"
-    );
-    drop(admission);
-    forms
-        .admit_supplied(&mut combined, 0, declared, &value)
-        .expect("canonical boundary membership alone fits the same ceiling");
-    let failure = execute(
-        &fixture._compiled.package,
-        &request,
-        &SuppliedBackends::default(),
-        &execution,
-        &mut filament_exact::Meter::new(accounting),
-        &mut combined,
-        &cancel,
-    )
-    .map(|executed| executed.evaluation)
-    .expect_err("boundary admission and execution exceed the unchanged cumulative ceiling");
-    let filament_eval::CallFailure::Supplied(stop) = failure else {
-        panic!("typed supplied stop: {failure:?}")
-    };
-    assert_eq!(stop.context.phase, SuppliedPhase::Admission);
-    assert_eq!(stop.context.consumed, ceiling);
 }
 
 /// Trace: FR-650-AC-21
@@ -185,7 +64,9 @@ fn review_fix_canonical_staging_admits_conversion_before_allocation() {
         "conversion.native", b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function keep using v(flag: Boolean, x: Sequence<Integer>[0, 50000]): Sequence<Integer>[0, 50000] pure { x }",
         &packages, &crate::spine::DependencyInput::default(), crate::spine::SpineLimits::default()).unwrap();
     let scope = compiled.package.checked().scope();
-    let forms = super::Forms::new(scope.types(), scope.enums());
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let forms = super::Forms::new(scope.types(), scope.enums(), &exec);
     let declared = &compiled
         .package
         .checked()

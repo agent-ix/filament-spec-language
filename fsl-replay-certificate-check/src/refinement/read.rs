@@ -22,18 +22,19 @@ pub(crate) fn refinement_input(world: &dyn RefinementWorld) -> ModelCheckInput<'
     }
 }
 
-/// Evaluate the original source or admitted expression under the existing meter.
+/// Evaluate the original source or admitted expression under the route's bounds.
 #[implements("FR-630-AC-13")]
 pub(crate) fn read_expression(
     expression: &dyn MappingExpression,
     system: &ModelSystem<'_>,
     observed: &StateObservation,
     bindings: Vec<Value>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RowReading, ExpansionStop> {
     match expression.member_view() {
-        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings),
+        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings, ctx),
         MappingExpressionView::Package(row) => {
-            system.read_package_refinement_row(row.world, &row.projection, observed, bindings)
+            system.read_package_refinement_row(row.world, &row.projection, observed, bindings, ctx)
         }
     }
 }
@@ -155,7 +156,9 @@ mod tests {
 
         assert!(input.timed_model_in("Impl", OTHER).is_some());
         assert!(input.timed_model_in("Impl", CAS).is_none());
-        let mut concrete_request = world.concrete_request(refinement_fixture::UNLIMITED);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let mut concrete_request = world.concrete_request();
         concrete_request.input = input;
         let payload = TemporalCounterexample {
             initial_state: 0,
@@ -171,7 +174,7 @@ mod tests {
         };
         let replay = replay_timed_refinement_trace(
             &crate::RefinementReplayRequest {
-                cancel: &filament_exact::Cancel::new(),
+                exec: &exec,
                 subject: crate::SimulationCertificateRequest {
                     concrete: crate::certificate::subject::checked_subject(
                         &concrete_request,
@@ -189,7 +192,6 @@ mod tests {
                     limits: ExplorationLimits::default(),
                     ..crate::ModelCheckLimits::default()
                 },
-                retained: None,
             },
             &payload,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,

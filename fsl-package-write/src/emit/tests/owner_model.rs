@@ -100,11 +100,12 @@ pub(super) fn verdict(lowered: &Lowered, envelope: &Value) -> String {
 /// targets plus `owner`, once each in ascending structural-key order (FSpec FR-464
 /// "dependencies").
 pub(super) fn depend_on(envelope: &mut Value, position: usize, owner: &Value) {
-    let graph = crate::wire_id::WireGraph::of_package_value(envelope).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = crate::wire_id::WireGraph::of_package_value(envelope, &bounds, &storage).unwrap();
     let node = &mut envelope["semantic_graph"]["nodes"][position];
     let mut found = vec![owner.clone()];
     targets(&node["body"], &mut found);
-    found.sort_by_key(|value| graph.key_of_value(value).unwrap());
+    found.sort_by_key(|value| graph.key_of_value(value, &bounds, &storage).unwrap());
     found.dedup();
     node["dependencies"] = Value::Array(found);
 }
@@ -118,6 +119,7 @@ pub(super) fn depend_on(envelope: &mut Value, position: usize, owner: &Value) {
 #[trace("FR-383-AC-1", "FR-383-AC-26", "TC-1061")]
 #[test]
 fn a_clause_names_the_object_type_its_over_input_references() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let lowered = emitted(&flow("M::Order"));
     let wire = &lowered.wire;
     let clause = node_of(wire, "protocol", "protocol_clause");
@@ -127,8 +129,12 @@ fn a_clause_names_the_object_type_its_over_input_references() {
 
     let mut expected = vec![owner["node_id"].clone()];
     targets(&clause["body"], &mut expected);
-    let graph = crate::wire_id::WireGraph::of_package_value(wire).unwrap();
-    expected.sort_by_key(|id| graph.key_of_value(id).expect("a structural dependency"));
+    let graph = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage).unwrap();
+    expected.sort_by_key(|id| {
+        graph
+            .key_of_value(id, &bounds, &storage)
+            .expect("a structural dependency")
+    });
     expected.dedup();
     assert_eq!(clause["dependencies"], Value::Array(expected));
 
@@ -238,6 +244,7 @@ fn selected_model_identity_rows_back_reference_projection_and_missing_rows_refus
 #[trace("FR-383-AC-14", "FR-383-AC-26", "TC-1062")]
 #[test]
 fn clauses_over_different_object_types_have_distinct_owner_edges() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let order = emitted(&flow("M::Order"));
     let person = emitted(&flow("M::Person"));
     let clause = |lowered: &Lowered| node_of(&lowered.wire, "protocol", "protocol_clause").clone();
@@ -250,9 +257,9 @@ fn clauses_over_different_object_types_have_distinct_owner_edges() {
         clause(&person)["owner_model"]
     );
     let key = |lowered: &Lowered| {
-        crate::wire_id::WireGraph::of_package_value(&lowered.wire)
+        crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage)
             .unwrap()
-            .key_of_value(&clause(lowered)["node_id"])
+            .key_of_value(&clause(lowered)["node_id"], &bounds, &storage)
             .expect("the clause key")
     };
     // A declared node's key does not read its body, so the two clauses named
@@ -267,6 +274,7 @@ fn clauses_over_different_object_types_have_distinct_owner_edges() {
 #[trace("FR-383-AC-26", "TC-1063")]
 #[test]
 fn each_defect_of_the_edge_is_refused_where_the_reader_reaches_it() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let lowered = emitted(&flow("M::Order"));
     let wire = &lowered.wire;
     let position = clause_position(wire);
@@ -282,7 +290,9 @@ fn each_defect_of_the_edge_is_refused_where_the_reader_reaches_it() {
         .expect("the Boolean type")["node_id"]
         .clone();
     let absent = fsl_foundation::node_wire::node_key_to_json(
-        &NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
+        &crate::emit::tests::node_key("pkg", vec![PathSegment::Text("missing".into())], 0),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let external = json!({"package": "other", "node": owner});

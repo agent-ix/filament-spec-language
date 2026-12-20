@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Check candidate continuity with the checker's own fair-cycle kernel.
 use super::scc::{has_fair_cycle, ProductGraph};
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_replay_base::refinement::vocabulary::{
     CandidateFairState, CandidateFairStep, CandidateLivenessError,
@@ -20,9 +20,9 @@ pub fn candidate_lasso_has_fair_run(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],
     constraints: &[Constraint],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, CandidateLivenessError> {
-    candidate_lasso_has_fair_run_inner(positions, steps, None, constraints, cancel)
+    candidate_lasso_has_fair_run_inner(positions, steps, None, constraints, exec)
 }
 
 /// Check a fair candidate run that also traverses at least one marked edge
@@ -32,9 +32,9 @@ pub fn candidate_lasso_has_fair_run_with_recurring_edge(
     steps: &[Vec<CandidateFairStep>],
     recurring: &[Vec<bool>],
     constraints: &[Constraint],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, CandidateLivenessError> {
-    candidate_lasso_has_fair_run_inner(positions, steps, Some(recurring), constraints, cancel)
+    candidate_lasso_has_fair_run_inner(positions, steps, Some(recurring), constraints, exec)
 }
 
 #[implements(
@@ -51,7 +51,7 @@ fn candidate_lasso_has_fair_run_inner(
     steps: &[Vec<CandidateFairStep>],
     recurring: Option<&[Vec<bool>]>,
     constraints: &[Constraint],
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, CandidateLivenessError> {
     if positions.is_empty() || positions.len() != steps.len() {
         return Err(CandidateLivenessError::InvalidGraph);
@@ -167,6 +167,6 @@ fn candidate_lasso_has_fair_run_inner(
             [recurring_identity],
         ));
     }
-    has_fair_cycle(&graph, &reachable, &constraints, cancel)
+    has_fair_cycle(&graph, &reachable, &constraints, exec)
         .map_err(CandidateLivenessError::Fairness)
 }

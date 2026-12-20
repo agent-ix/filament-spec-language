@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
-use fsl_replay_base::identity::TracePosition;
-use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord, WitnessCheck};
-use filament_exact::{ScalarLimits, Value};
+use filament_exact::{Value, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_replay_base::identity::TracePosition;
+use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord, WitnessCheck};
 
 pub fn regions() -> Vec<SourceRegion> {
     use fsl_foundation::source::provenance::RawSourceRef;
@@ -13,8 +13,8 @@ pub fn regions() -> Vec<SourceRegion> {
     vec![SourceRegion::new(source, 10, 20).unwrap()]
 }
 
-pub fn charges() -> ScalarLimits {
-    ScalarLimits {
+pub fn value_limits() -> ValueLimits {
+    ValueLimits {
         integer_bits: 64,
         decimal_digits: 34,
         scale_expansion: 8,
@@ -23,19 +23,16 @@ pub fn charges() -> ScalarLimits {
         normalized_scalars: 1024,
         unit_edges: 4,
         value_occurrences: 16,
-        work_units: 100,
-        result_units: 10,
-        projection_bytes: 10,
     }
 }
 
 pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
-    use filament_exact::{Origin, Role};
+    use fsl_replay_base::test_support::fixture_origin;
     use filament_semantic_value::value_path::ObservationIdentity;
     SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(
             fsl_replay_base::test_support::fixture_node(7),
-            Origin::new(Role::new("expression"), 0),
+            fixture_origin("expression", 0),
         )),
         deciding_comparison: None,
         operands: None,
@@ -51,7 +48,7 @@ pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
             },
             subject: ValuePathSubject::Built(OccurrenceKey::new(
                 fsl_replay_base::test_support::fixture_node(8),
-                Origin::new(Role::new("expression"), 0),
+                fixture_origin("expression", 0),
             )),
             steps: value_path
                 .into_iter()

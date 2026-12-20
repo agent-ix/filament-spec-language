@@ -1,49 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! One original place/v2 parser with typed ordinary/preparation primitives.
+//! One place/v2 parser, plain or under the caller's bounds and storage.
 
 use ix_trace_rs::implements;
-use std::cell::RefCell;
-use std::mem::size_of;
 
-use filament_canonical::{
-    Limits, Node, NodeRef, Reservation, ReservationDenied, ReservationRequest,
-};
-use fsl_foundation::budget::DiagnosticPreparationBudget;
+use filament_canonical::{Limits, Node, NodeRef};
 
 use super::{
-    check_bytes, hex_digit, string, DeclarationScope, IdentityError, PathEntry, PlaceIdentity,
-    SlotIndex,
+    check_bytes, hex_digit, string, Admission, CodecReservation, DeclarationScope, IdentityError,
+    PathEntry, PlaceIdentity, SlotIndex,
 };
-use crate::model::object_environment::ReferenceOriginProjectionError as PreparationError;
 
 pub(super) trait Access {
-    type Error: core::error::Error;
-    fn work(&self, units: u64) -> Result<(), Self::Error>;
-    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error>;
-    fn copy(&self, text: &str) -> Result<String, Self::Error>;
+    fn poll(&self) -> Result<(), IdentityError>;
+    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), IdentityError>;
+    fn copy(&self, text: &str) -> Result<String, IdentityError>;
     fn document(
         &self,
         bytes: &[u8],
         limits: Limits,
-    ) -> Result<filament_canonical::Document, IdentityError<Self::Error>>;
-    fn encode(
-        &self,
-        identity: &PlaceIdentity,
-        limits: Limits,
-    ) -> Result<String, IdentityError<Self::Error>>;
+    ) -> Result<filament_canonical::Document, IdentityError>;
+    fn encode(&self, identity: &PlaceIdentity, limits: Limits) -> Result<String, IdentityError>;
 }
 
 pub(super) struct Plain;
 impl Access for Plain {
-    type Error = core::convert::Infallible;
-    fn work(&self, _: u64) -> Result<(), Self::Error> {
+    fn poll(&self) -> Result<(), IdentityError> {
         Ok(())
     }
-    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
+    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), IdentityError> {
         values.push(value);
         Ok(())
     }
-    fn copy(&self, text: &str) -> Result<String, Self::Error> {
+    fn copy(&self, text: &str) -> Result<String, IdentityError> {
         Ok(text.to_owned())
     }
     fn document(
@@ -58,75 +46,36 @@ impl Access for Plain {
     }
 }
 
-pub(super) struct Funded<'o, 'b, B: ?Sized>(pub(super) &'o RefCell<&'b mut B>);
-impl<B: DiagnosticPreparationBudget + ?Sized> Access for Funded<'_, '_, B> {
-    type Error = PreparationError;
-    fn work(&self, units: u64) -> Result<(), Self::Error> {
-        self.0
-            .borrow_mut()
-            .work(units)
-            .map_err(|_| PreparationError::Denied)
+/// Cancellation polled and every temporary and output reserved against the
+/// call's [`Admission`].
+pub(super) struct Bounded<'r, 'a>(pub(super) &'r Admission<'a>);
+impl Access for Bounded<'_, '_> {
+    fn poll(&self) -> Result<(), IdentityError> {
+        Ok(self.0.poll()?)
     }
-    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
-        self.0
-            .borrow_mut()
-            .reserve(size_of::<T>())
-            .map_err(|_| PreparationError::Denied)?;
+    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), IdentityError> {
         if values.len() == values.capacity() {
-            let requested = values
-                .len()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(size_of::<T>()))
-                .ok_or(PreparationError::SizeOverflow)?;
-            self.0
-                .borrow_mut()
-                .permit_allocation(requested)
-                .map_err(|_| PreparationError::Denied)?;
-            values
-                .try_reserve_exact(1)
-                .map_err(|_| PreparationError::Allocation { requested })?;
+            self.0.reserve_vec(values, 1)?;
         }
         values.push(value);
         Ok(())
     }
-    fn copy(&self, text: &str) -> Result<String, Self::Error> {
-        self.work(u64::try_from(text.len()).map_err(|_| PreparationError::SizeOverflow)?)?;
-        self.0
-            .borrow_mut()
-            .reserve(text.len())
-            .map_err(|_| PreparationError::Denied)?;
-        let mut result = String::new();
-        if !text.is_empty() {
-            self.0
-                .borrow_mut()
-                .permit_allocation(text.len())
-                .map_err(|_| PreparationError::Denied)?;
-            result
-                .try_reserve_exact(text.len())
-                .map_err(|_| PreparationError::Allocation {
-                    requested: text.len(),
-                })?;
-        }
-        result.push_str(text);
-        Ok(result)
+    fn copy(&self, text: &str) -> Result<String, IdentityError> {
+        super::encoding::copy_text(text, self.0)
     }
     fn document(
         &self,
         bytes: &[u8],
         limits: Limits,
-    ) -> Result<filament_canonical::Document, IdentityError<Self::Error>> {
+    ) -> Result<filament_canonical::Document, IdentityError> {
         Ok(filament_canonical::read_with_reservation(
             bytes,
             limits.max_bytes(),
-            &mut Native(self.0),
+            &mut CodecReservation(self.0),
         )?)
     }
-    fn encode(
-        &self,
-        identity: &PlaceIdentity,
-        limits: Limits,
-    ) -> Result<String, IdentityError<Self::Error>> {
-        super::encoding::encode_prepared(identity, limits, self.0).map_err(IdentityError::prepare)
+    fn encode(&self, identity: &PlaceIdentity, limits: Limits) -> Result<String, IdentityError> {
+        super::encoding::encode_prepared(identity, limits, self.0)
     }
 }
 
@@ -137,25 +86,19 @@ impl<A: Access> Decoder<A> {
     pub(super) fn new(access: A) -> Self {
         Self { access }
     }
-    pub(super) fn work(&self, units: u64) -> Result<(), IdentityError<A::Error>> {
-        self.access.work(units).map_err(IdentityError::Preparation)
+    pub(super) fn poll(&self) -> Result<(), IdentityError> {
+        self.access.poll()
     }
-    pub(super) fn push<T>(
-        &self,
-        values: &mut Vec<T>,
-        value: T,
-    ) -> Result<(), IdentityError<A::Error>> {
-        self.access
-            .push(values, value)
-            .map_err(IdentityError::Preparation)
+    pub(super) fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), IdentityError> {
+        self.access.push(values, value)
     }
-    pub(super) fn copy(&self, text: &str) -> Result<String, IdentityError<A::Error>> {
-        self.access.copy(text).map_err(IdentityError::Preparation)
+    pub(super) fn copy(&self, text: &str) -> Result<String, IdentityError> {
+        self.access.copy(text)
     }
-    pub(super) fn equal(&self, left: &str, right: &str) -> Result<bool, IdentityError<A::Error>> {
+    pub(super) fn equal(&self, left: &str, right: &str) -> Result<bool, IdentityError> {
         let (mut left, mut right) = (left.bytes(), right.bytes());
         loop {
-            self.work(1)?;
+            self.poll()?;
             match (left.next(), right.next()) {
                 (Some(left), Some(right)) if left == right => {}
                 (None, None) => return Ok(true),
@@ -165,13 +108,13 @@ impl<A: Access> Decoder<A> {
     }
 
     #[implements("FR-230-AC-43", "FR-226-AC-13")]
-    pub(super) fn decimal(&self, text: &str) -> Result<super::Decimal, IdentityError<A::Error>> {
-        self.work(1)?;
+    pub(super) fn decimal(&self, text: &str) -> Result<super::Decimal, IdentityError> {
+        self.poll()?;
         if text.is_empty() || (text.len() > 1 && text.starts_with('0')) {
             return Err(IdentityError::Malformed);
         }
         for byte in text.bytes() {
-            self.work(1)?;
+            self.poll()?;
             if !byte.is_ascii_digit() {
                 return Err(IdentityError::Malformed);
             }
@@ -180,22 +123,19 @@ impl<A: Access> Decoder<A> {
     }
 
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
-    pub(super) fn string<'d>(&self, node: NodeRef<'d>) -> Result<&'d str, IdentityError<A::Error>> {
-        self.work(1)?;
-        string(node).map_err(IdentityError::prepare)
+    pub(super) fn string<'d>(&self, node: NodeRef<'d>) -> Result<&'d str, IdentityError> {
+        self.poll()?;
+        string(node)
     }
 
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
-    pub(super) fn array<'d>(
-        &self,
-        node: NodeRef<'d>,
-    ) -> Result<Vec<NodeRef<'d>>, IdentityError<A::Error>> {
-        self.work(1)?;
+    pub(super) fn array<'d>(&self, node: NodeRef<'d>) -> Result<Vec<NodeRef<'d>>, IdentityError> {
+        self.poll()?;
         match node.node() {
             Node::Array(items) => {
                 let mut nodes = Vec::new();
                 for node in items {
-                    self.work(1)?;
+                    self.poll()?;
                     self.push(&mut nodes, node)?;
                 }
                 Ok(nodes)
@@ -205,7 +145,7 @@ impl<A: Access> Decoder<A> {
     }
 
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
-    fn pieces<'s>(&self, text: &'s str) -> Result<Vec<&'s str>, IdentityError<A::Error>> {
+    fn pieces<'s>(&self, text: &'s str) -> Result<Vec<&'s str>, IdentityError> {
         let prefix = "place/v2/";
         let Some(start) = text.get(..prefix.len()) else {
             return Err(IdentityError::Malformed);
@@ -216,7 +156,7 @@ impl<A: Access> Decoder<A> {
         let mut pieces = Vec::new();
         let mut start = prefix.len();
         for (position, byte) in text.bytes().enumerate().skip(prefix.len()) {
-            self.work(1)?;
+            self.poll()?;
             if byte == b'/' {
                 self.push(&mut pieces, &text[start..position])?;
                 start = position + 1;
@@ -231,21 +171,17 @@ impl<A: Access> Decoder<A> {
         &self,
         text: &str,
         limits: Limits,
-    ) -> Result<filament_canonical::Document, IdentityError<A::Error>> {
+    ) -> Result<filament_canonical::Document, IdentityError> {
         let mut bytes = Vec::new();
         let mut digits = text.bytes();
         loop {
-            self.work(1)?;
+            self.poll()?;
             let Some(high) = digits.next() else {
                 break;
             };
-            self.work(1)?;
+            self.poll()?;
             let low = digits.next().ok_or(IdentityError::Malformed)?;
-            self.push(
-                &mut bytes,
-                (hex_digit(high).map_err(IdentityError::prepare)? << 4)
-                    | hex_digit(low).map_err(IdentityError::prepare)?,
-            )?;
+            self.push(&mut bytes, (hex_digit(high)? << 4) | hex_digit(low)?)?;
         }
         self.access.document(&bytes, limits)
     }
@@ -255,8 +191,8 @@ impl<A: Access> Decoder<A> {
         &self,
         text: &str,
         limits: Limits,
-    ) -> Result<PlaceIdentity, IdentityError<A::Error>> {
-        check_bytes(text.len(), limits).map_err(IdentityError::prepare)?;
+    ) -> Result<PlaceIdentity, IdentityError> {
+        check_bytes(text.len(), limits)?;
         let pieces = self.pieces(text)?;
         let [population, owner, scope, path, indices] = pieces.as_slice() else {
             return Err(IdentityError::Malformed);
@@ -269,17 +205,17 @@ impl<A: Access> Decoder<A> {
         let mut decoded_path = Vec::new();
         // Preserve the original field-construction order: P, K, S, T, J.
         let population = DeclarationScope::read(population.root(), self)?;
-        self.work(1)?;
+        self.poll()?;
         let owner = self.copy(self.string(owner.root())?)?;
         let scope = DeclarationScope::read(scope.root(), self)?;
         for entry in self.array(path.root())? {
-            self.work(1)?;
+            self.poll()?;
             let entry = PathEntry::read(entry, self)?;
             self.push(&mut decoded_path, entry)?;
         }
         let mut decoded_indices = Vec::new();
         for index in self.array(indices.root())? {
-            self.work(1)?;
+            self.poll()?;
             let index = SlotIndex::read(index, self)?;
             self.push(&mut decoded_indices, index)?;
         }
@@ -297,37 +233,5 @@ impl<A: Access> Decoder<A> {
             return Err(IdentityError::Malformed);
         }
         Ok(identity)
-    }
-}
-
-// This is the actual delivered canonical4045 event contract. Capacity is
-// permission only; native work and initialized LEN go to their real units.
-struct Native<'o, 'b, B: ?Sized>(&'o RefCell<&'b mut B>);
-impl<B: DiagnosticPreparationBudget + ?Sized> Reservation for Native<'_, '_, B> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0
-            .borrow_mut()
-            .permit_allocation(bytes)
-            .map_err(|_| ReservationDenied)
-    }
-    fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
-        match request {
-            ReservationRequest::Capacity { bytes } => self.reserve(bytes),
-            ReservationRequest::Work { units, .. } => {
-                let units = u64::try_from(units).map_err(|_| ReservationDenied)?;
-                self.0
-                    .borrow_mut()
-                    .work(units)
-                    .map_err(|_| ReservationDenied)
-            }
-            ReservationRequest::Initialized { bytes, .. } => self
-                .0
-                .borrow_mut()
-                .reserve(bytes)
-                .map_err(|_| ReservationDenied),
-            // Preserve the ORIGINAL native AdmissionDenied request for an
-            // unrecognized future request rather than interpreting its units.
-            _ => Err(ReservationDenied),
-        }
     }
 }

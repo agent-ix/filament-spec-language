@@ -19,7 +19,7 @@ use super::step_safety::{
 };
 use super::step_settle::StepSimulationSettlement;
 use crate::TerminalRecord;
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::limits::CertificateCheckLimits;
@@ -118,7 +118,7 @@ impl StepSimulationRecords {
     /// Consume only this parent's original selected safety source. A caller
     /// cannot supply another same-looking row or an index to materialize.
     pub fn into_safety(self) -> StepSimulationSettlement {
-        let safety = match self.safety {
+        match self.safety {
             StepSafety::Settlement(settlement) => *settlement,
             StepSafety::Record(index) => StepSimulationSettlement {
                 value: self
@@ -130,8 +130,7 @@ impl StepSimulationRecords {
                 basis: self.safety_basis,
                 truth: self.safety_truth,
             },
-        };
-        safety
+        }
     }
 }
 
@@ -174,7 +173,8 @@ pub enum StepSimulationRefusal {
 }
 
 /// FR-146: settle `item`'s records and the refinement's safety half under
-/// `cancel`, which stops only the certificate check.
+/// `ctx`, whose bounds the certificate check and the Initial replay run
+/// under.
 ///
 /// # Errors
 ///
@@ -185,7 +185,7 @@ pub enum StepSimulationRefusal {
 #[implements("FR-146-AC-3", "FR-146-AC-8", "FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_step_simulations(
     item: StepSimulationItem<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepSimulationRecords, StepSimulationRefusal> {
     let StepSimulationItem {
         request,
@@ -252,7 +252,7 @@ pub fn settle_step_simulations(
         request,
         certificate.as_ref(),
         &certificate_limits,
-        cancel,
+        ctx,
         output_owner,
     )
     .map_err(StepSimulationRefusal::Certification)?;
@@ -262,6 +262,7 @@ pub fn settle_step_simulations(
         &hypothesis_views,
         source_read,
         replay_initial,
+        ctx,
     )?;
     let super::step_safety::StepRecordsSettlement {
         records: settlements,

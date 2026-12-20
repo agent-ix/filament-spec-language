@@ -32,7 +32,7 @@ use crate::check::source_facts::{HyperClauseFacts, RelationFacts};
 /// What lowering reads of one `holds` atom's condition beside the provider's
 /// record: the name each slot was bound under, the compound units typing
 /// formed and the span of each model read.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct AtomData {
     pub(crate) slot_names: Vec<String>,
     pub(crate) formed_units: UnitTable,
@@ -40,7 +40,7 @@ pub(crate) struct AtomData {
 }
 
 /// What lowering reads of one `match` conjunct beside the provider's record.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ConjunctData {
     /// The name each slot of the condition was bound under.
     pub(crate) slot_names: Vec<String>,
@@ -96,7 +96,7 @@ fn fairness_preserving_copy_group(
 }
 
 /// A hyper clause over `behaviours` while checking and lowering.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct HyperClauseDraft {
     pub(crate) name: String,
     pub(crate) profile: TemporalProfile,
@@ -251,7 +251,7 @@ impl HyperClauseDraft {
 }
 
 /// A step relation while checking and lowering.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct RelationDraft {
     pub(crate) name: String,
     pub(crate) executions: Vec<RelationExecution>,
@@ -268,18 +268,32 @@ pub(crate) struct RelationDraft {
 impl RelationDraft {
     /// The draft of an already published relation, so a graph can finish its
     /// step relations again once an abstraction relation is bound.
-    pub(crate) fn of_published(relation: &CheckedModelRelation, facts: &RelationFacts) -> Self {
-        Self {
+    /// Its body and parameter types are copied under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn of_published(
+        relation: &CheckedModelRelation,
+        facts: &RelationFacts,
+        exact: crate::check::exact_ops::Exact<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        Ok(Self {
             name: relation.name().to_owned(),
             executions: relation.executions().to_vec(),
             aliases: relation.aliases().to_vec(),
-            typed_body: relation.body().clone(),
-            parameters: relation.parameters().to_vec(),
+            typed_body: relation.body().checked_copy(bounds, storage)?,
+            parameters: crate::check::declaration_copy::parameters(
+                relation.parameters(),
+                bounds,
+                storage,
+            )?,
             component_reads: relation.component_reads().clone(),
             claim: relation.claim().clone(),
             execution_aliases: relation.execution_aliases().to_vec(),
             facts: facts.clone(),
-        }
+        })
     }
 
     /// The provider record of this draft, assembled at the step-relation

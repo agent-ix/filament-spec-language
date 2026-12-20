@@ -153,7 +153,7 @@ fn zero_work_units() -> Value {
 #[test]
 fn a_budget_stop_names_its_bound_and_setting() {
     let mut temporal_run = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    temporal_run.accounting = default_accounting();
+    temporal_run.accounting = default_accounting(0);
     let temporal_run = document(&report(temporal_run));
     let mut state_run = super::super::witness::parent_order_request(
         "healthy-parent",
@@ -163,7 +163,7 @@ fn a_budget_stop_names_its_bound_and_setting() {
         ],
         true,
     );
-    state_run.accounting = default_accounting();
+    state_run.accounting = default_accounting(0);
     let state_run = document(&report(state_run));
 
     for stopped in [&temporal_run, &state_run] {
@@ -366,7 +366,7 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting();
+    starved.accounting = default_accounting(0);
     let starved = report(starved);
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
@@ -623,7 +623,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome",
     );
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting();
+    starved.accounting = default_accounting(0);
     let incomplete = document(&report(starved));
     refuses(
         &edited(&incomplete, |value| {
@@ -644,7 +644,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome.limit",
     );
 
-    // FR-109-AC-3's value-limit-stop report is a stage `evaluate` incomplete.
+    // FR-109-AC-3's exhausted-work report is a stage `evaluate` incomplete.
     let mut exhausted = super::super::witness::parent_order_request(
         "healthy-parent",
         vec![
@@ -653,7 +653,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         ],
         true,
     );
-    exhausted.accounting = default_accounting();
+    exhausted.accounting = default_accounting(0);
     let exhausted = document(&run_clause(exhausted).expect("a well-formed request always reports"));
     assert_eq!(exhausted["disposition"]["stage"], "evaluate");
     assert_eq!(exhausted["disposition"]["outcome"]["kind"], "incomplete");

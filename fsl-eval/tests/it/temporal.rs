@@ -55,3 +55,151 @@ mod timed_recorded_trace;
 mod timed_subject;
 mod timed_trace;
 mod window_aggregates;
+
+/// Bounds over the test route's limits that nothing cancels, shared by every
+/// evaluation of this binary that is not about a bound or a cancellation.
+fn shared_bounds() -> &'static filament_exact::Bounds {
+    static BOUNDS: std::sync::OnceLock<filament_exact::Bounds> = std::sync::OnceLock::new();
+    BOUNDS.get_or_init(support::route::bounds)
+}
+
+/// A fresh route-root context over the shared bounds and the test route's
+/// storage, for one evaluation that is not about a bound.
+pub(crate) fn ctx() -> fsl_eval::context::EvalContext<'static> {
+    support::route::root(shared_bounds())
+}
+
+/// A builder storage budget of the route's size, for one construction.
+pub(crate) fn builder() -> filament_exact::StorageBudget {
+    support::route::builder(support::route::STORAGE_BYTES)
+}
+
+/// The occurrence `ordinal` of `role`, admitted under the route's bounds.
+pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let role = filament_exact::Role::construct(role.to_owned(), shared_bounds(), &builder())
+        .expect("an admitted role");
+    filament_exact::Origin::construct(role, ordinal, shared_bounds(), &builder())
+        .expect("an admitted occurrence")
+}
+
+/// Exact rational arithmetic, copy and order under the route's bounds, for
+/// fixtures: kernel values have no `Clone`, `Ord` or operators.
+pub(crate) mod num {
+    use std::cmp::Ordering;
+
+    use filament_exact::{
+        evaluate_rational_arithmetic, Outcome, Rational, RationalArithmetic, SemanticStop, Stop,
+        Undefined,
+    };
+
+    fn completed(outcome: Outcome<Rational>) -> Result<Rational, Stop> {
+        match outcome {
+            Outcome::Completed(value) => Ok(value),
+            Outcome::Stopped(stop) => Err(stop),
+        }
+    }
+
+    fn arithmetic(operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
+        completed(evaluate_rational_arithmetic(
+            operation,
+            None,
+            super::shared_bounds(),
+            &super::builder(),
+        ))
+    }
+
+    /// `left * right`.
+    pub(crate) fn mul(left: &Rational, right: &Rational) -> Rational {
+        arithmetic(RationalArithmetic::Multiply(left, right)).expect("an admitted product")
+    }
+
+    /// `left + right`.
+    pub(crate) fn add(left: &Rational, right: &Rational) -> Rational {
+        arithmetic(RationalArithmetic::Add(left, right)).expect("an admitted sum")
+    }
+
+    /// `left / right`, or `None` for a zero divisor.
+    pub(crate) fn div(left: &Rational, right: &Rational) -> Option<Rational> {
+        match arithmetic(RationalArithmetic::Divide(left, right)) {
+            Ok(value) => Some(value),
+            Err(Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero))) => None,
+            Err(stop) => panic!("an admitted quotient: {stop:?}"),
+        }
+    }
+
+    /// An admitted copy of `value`.
+    pub(crate) fn copy(value: &Rational) -> Rational {
+        value
+            .checked_copy(super::shared_bounds(), &super::builder())
+            .expect("an admitted copy")
+    }
+
+    /// The order of `left` and `right`.
+    pub(crate) fn order(left: &Rational, right: &Rational) -> Ordering {
+        fsl_eval_kernel::rational_compare(left, right, super::shared_bounds(), &super::builder())
+            .expect("an admitted order")
+    }
+
+    /// `numerator/denominator` spelling of `value`.
+    pub(crate) fn text(value: &Rational) -> String {
+        crate::support::kernel::rational_text(value)
+    }
+}
+
+/// `value` held under the route's builder storage.
+pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
+    filament_exact::StorageBox::admitted(value, shared_bounds(), &builder()).expect("admitted")
+}
+
+/// An admitted copy of a checked temporal clause.
+pub(crate) fn clause_copy(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+) -> filament_checked::model::temporal::CheckedTemporalClause {
+    clause
+        .checked_copy(shared_bounds(), &builder())
+        .expect("an admitted clause copy")
+}
+
+/// A comparable reading of a clock constraint: its place, operator and bound.
+pub(crate) fn constraint_view(
+    constraint: &fsl_eval_kernel::PlaceConstraint,
+) -> (usize, String, String) {
+    (
+        constraint.place(),
+        format!("{:?}", constraint.op()),
+        num::text(constraint.bound()),
+    )
+}
+
+/// A comparable reading of a clock-guarded edge.
+pub(crate) type EdgeView = (
+    fsl_eval::automaton::StateId,
+    Vec<(usize, String, String)>,
+    Vec<usize>,
+);
+
+/// The comparable reading of `edge`.
+pub(crate) fn edge_view(edge: &fsl_eval::automaton::ClockedEdge) -> EdgeView {
+    (
+        edge.target,
+        edge.guard.iter().map(constraint_view).collect(),
+        edge.resets.to_vec(),
+    )
+}
+
+/// An admitted copy of a kernel value.
+pub(crate) fn value_copy(value: &filament_exact::Value) -> filament_exact::Value {
+    value
+        .checked_copy(shared_bounds(), &builder())
+        .expect("an admitted value copy")
+}
+
+/// The comparable reading of a guarded step's constraint parts.
+pub(crate) fn parts_view(
+    parts: &[Vec<fsl_eval_kernel::PlaceConstraint>],
+) -> Vec<Vec<(usize, String, String)>> {
+    parts
+        .iter()
+        .map(|part| part.iter().map(constraint_view).collect())
+        .collect()
+}

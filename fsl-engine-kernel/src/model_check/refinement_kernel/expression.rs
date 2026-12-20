@@ -2,6 +2,7 @@
 //! Producer evaluation of the original source or package mapping row.
 
 use filament_exact::Value;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_replay_base::refinement::read::vocabulary::MappingExpression;
@@ -13,11 +14,12 @@ pub fn read_expression(
     system: &ModelSystem<'_>,
     observed: &StateObservation,
     bindings: Vec<Value>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RowReading, ExpansionStop> {
     match expression.member_view() {
-        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings),
+        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings, ctx),
         MappingExpressionView::Package(row) => {
-            system.read_package_refinement_row(row.world, &row.projection, observed, bindings)
+            system.read_package_refinement_row(row.world, &row.projection, observed, bindings, ctx)
         }
     }
 }

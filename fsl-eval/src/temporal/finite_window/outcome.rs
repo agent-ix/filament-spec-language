@@ -3,7 +3,7 @@
 //! report").
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Incomplete;
+use fsl_foundation::stop_record::StopRecord;
 
 use super::cover::ClockCover;
 use super::trace::LowerBoundary;
@@ -105,9 +105,10 @@ pub enum WindowVerdict {
     },
     /// An atom is undefined (FR-327).
     Undefined(UndefinedEvaluation),
-    /// The work budget ran out; no truth value (FR-327 "Work").
-    Incomplete(Incomplete),
-    /// A semantic family result was incomplete independently of the meter.
+    /// The evaluation stopped on a bound or an interruption; no truth value
+    /// (FR-327 "Work").
+    Incomplete(Box<StopRecord>),
+    /// A semantic family result was incomplete independently of any stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// An aggregate window exceeded `monitor.max_window_values`.
     WindowLimitReached(crate::temporal::window::WindowLimitReached),

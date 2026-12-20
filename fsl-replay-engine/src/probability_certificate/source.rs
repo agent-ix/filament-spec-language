@@ -2,9 +2,11 @@
 //! Source admission, package equality and private resumption for FR-282.
 
 use crate::certificate::source::SourcePhase;
+use filament_exact::node_wire::node_key_from_text;
 use filament_exact::Cancel;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_eval::simulation::model::PopulationUniverse;
-use fsl_foundation::node_wire::{node_key_from_text, node_key_to_json};
+use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::source::Source;
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::ObligationIdentity;
@@ -292,7 +294,10 @@ fn prepare_source<'a>(
     let held = HeldCertificate::read(request.certificate);
     let mut resolved = None;
     if let (Some(held), Some(emitted)) = (&held, emitted) {
-        resolved = Some(held.resolve(emitted, &request.item)?);
+        let bounds = fsl_replay_spine::route::route_bounds(limits.scalar, cancel);
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        resolved = Some(held.resolve(emitted, &request.item, limits, &bounds, ctx.builder())?);
     }
     let document = resolved.as_deref().unwrap_or(request.certificate);
     // Refuse a foreign claim before compiler/model work as well as enumeration.
@@ -375,9 +380,17 @@ fn prepare_source<'a>(
     if !parsed.unit().selections().imports.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported.into());
     }
-    let models = spine::select(&parsed, packages, limits.spine.model, cancel)
-        .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
-        .into_value();
+    let bounds = fsl_replay_spine::route::route_bounds(limits.scalar, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.spine.model,
+        &bounds,
+        ctx.builder(),
+    )
+    .map_err(|failure| ProbabilitySourceError::Compile(Box::new(failure)))?
+    .into_value();
     Ok(ProbabilityPreparation {
         checked_for_emission: None,
         parsed,
@@ -444,11 +457,20 @@ fn check_document(
         ..
     } = request;
     let several_initial = request.initial.len() > 1;
+    let bounds = fsl_replay_spine::route::route_bounds(limits.scalar, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     if let (Some(held), None, None) = (&held, emitted, &resolved) {
         let recompiled = emission
             .as_ref()
             .ok_or(ProbabilitySourceError::PackageMismatch)?;
-        resolved = Some(held.resolve(recompiled.package().bytes(), &request.item)?);
+        resolved = Some(held.resolve(
+            recompiled.package().bytes(),
+            &request.item,
+            limits,
+            &bounds,
+            ctx.builder(),
+        )?);
         refuse_foreign_claim(
             resolved.as_deref().unwrap_or_default(),
             &claimed(&request.item, true),
@@ -472,18 +494,28 @@ fn check_document(
                 normalization: limits.spine.model,
                 observation: limits.observation,
                 expansion: limits.expansion,
-                meter: limits.scalar,
                 emit: limits.spine.package.emit(),
             },
         },
-        cancel,
+        &mut ctx,
     );
     poll_cancel(cancel).map_err(ProbabilityDocumentError::from)?;
     let subject = subject.map_err(ProbabilitySourceError::Subject)?;
     if several_initial {
-        if let Some(outcome) =
-            subject.instancing(claims, &claimed(&request.item, held.is_some()), cancel)?
-        {
+        let check_bounds =
+            fsl_replay_certificate_check::probability_certificate::ProbabilityBounds::new(
+                &limits.document,
+                cancel,
+            );
+        let work = fsl_replay_certificate_check::probability_certificate::ProbabilityCheck::start(
+            &check_bounds,
+        );
+        if let Some(outcome) = subject.instancing(
+            claims,
+            &claimed(&request.item, held.is_some()),
+            cancel,
+            &work,
+        )? {
             return Ok(outcome);
         }
         return Err(ProbabilityDocumentError::Unsupported.into());
@@ -583,16 +615,30 @@ impl HeldCertificate {
         &self,
         package: &[u8],
         item: &ObligationIdentity,
+        limits: ProbabilitySourceLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes(package)
-            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let native = limits
+            .spine
+            .imports
+            .native_join_budget()
+            .with_execution(bounds, storage);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+            package,
+            &native,
+            identity,
+            bounds.cancel(),
+        )
+        .map_err(graph_error)?;
         let mut structural = graph
-            .structural_value(&self.document)
-            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            .structural_value_accounted(&self.document, &native, identity, bounds.cancel())
+            .map_err(graph_error)?;
         // An identity nests as deeply as its text says, so the value that
         // holds it is encoded and released without recursion.
         let written = self
-            .restore_identities(&mut structural, item)
+            .restore_identities(&mut structural, item, bounds, storage)
             .and_then(|()| {
                 filament_canonical::to_vec(&structural, filament_canonical::Limits::new(u64::MAX))
                     .map_err(|_| ProbabilityDocumentError::Malformed)
@@ -607,6 +653,8 @@ impl HeldCertificate {
         &self,
         structural: &mut serde_json::Value,
         item: &ObligationIdentity,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), ProbabilityDocumentError> {
         let model = item.model().map(|model| model.as_str());
         let model = model.map_or(serde_json::Value::Null, serde_json::Value::from);
@@ -619,12 +667,37 @@ impl HeldCertificate {
                 return Err(ProbabilityDocumentError::IdentityMismatch);
             }
             identity.insert("model".to_owned(), serde_json::Value::Null);
-            let node_id = node_key_from_text(written.get())
-                .and_then(|key| node_key_to_json(&key))
-                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            let node_id = node_key_from_text(written.get(), bounds, storage)
+                .and_then(|key| node_key_to_json(&key, bounds, storage))
+                .map_err(stop_error)?;
             identity.insert("node_id".to_owned(), node_id);
         }
         Ok(())
+    }
+}
+
+/// A held document whose text is not a node identity is malformed; a limit,
+/// cancellation or physical stop is carried as the kernel stop it is.
+fn stop_error(stop: Stop) -> ProbabilityDocumentError {
+    match stop {
+        Stop::Semantic(_) => ProbabilityDocumentError::Malformed,
+        stop => ProbabilityDocumentError::Kernel(Box::new(stop)),
+    }
+}
+
+/// A graph read of the held package: its cancellation and kernel stops are
+/// carried, any other refusal leaves the held document malformed.
+fn graph_error(error: fsl_package_base::wire_id::WireGraphError) -> ProbabilityDocumentError {
+    use fsl_package_base::wire_id::{
+        StructuralKeyMaterializationError as Materialization, WireGraphError,
+        WireGraphPreparationError as Preparation, WireIdError,
+    };
+    match error {
+        WireGraphError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
+        WireGraphError::Materialization(Materialization::Stopped { stop, .. })
+        | WireGraphError::Materialization(Materialization::Wire(WireIdError::Stopped(stop)))
+        | WireGraphError::Preparation(Preparation::Stopped(stop)) => stop_error(stop),
+        _ => ProbabilityDocumentError::Malformed,
     }
 }
 

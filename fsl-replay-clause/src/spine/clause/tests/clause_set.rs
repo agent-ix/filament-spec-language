@@ -133,7 +133,7 @@ fn evaluate(
     let borrowed: Vec<_> = set.iter().map(|(name, o)| (name.clone(), o)).collect();
     unit.compiled
         .package
-        .evaluate_clause_set(&borrowed, default_accounting())
+        .evaluate_clause_set(&borrowed, default_accounting(work_units))
 }
 
 /// The entries as (name, completed Boolean or none).

@@ -8,7 +8,9 @@
 use filament_checked::node::EndSide;
 use std::collections::BTreeMap;
 
-use filament_exact::EffectiveId;
+use filament_exact::{EffectiveId, Stop};
+
+use super::exact_ops::Exact;
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 
@@ -118,14 +120,19 @@ impl Relationships {
 
     /// Whether `receiver` can use `role` to name a relationship end, even
     /// when an explicit `deref` prevents using that end as a field.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of a conformance test under `exact`.
     #[implements("FR-363-AC-5")]
     pub(crate) fn declares_role_for(
         &self,
         types: &TypeEnvironment,
         receiver: EffectiveId,
         role: &str,
-    ) -> bool {
-        self.navigable(types, receiver, role).next().is_some()
+        exact: Exact<'_>,
+    ) -> Result<bool, Stop> {
+        Ok(!self.navigable(types, receiver, role, exact)?.is_empty())
     }
 
     /// The object type the end on `side` of the relationship `key` names.
@@ -142,37 +149,58 @@ impl Relationships {
 
     /// The relationship ends `name` names that a value of the object type
     /// `receiver` navigates: those whose near end's type `receiver` conforms
-    /// to.
+    /// to, each conformance tested under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of a conformance test.
     pub(crate) fn navigable<'a>(
         &'a self,
         types: &'a TypeEnvironment,
         receiver: EffectiveId,
         name: &str,
-    ) -> impl Iterator<Item = Navigable<'a>> {
-        self.navigable_while(types, receiver, name, || true)
+        exact: Exact<'_>,
+    ) -> Result<Vec<Navigable<'a>>, Stop> {
+        self.navigable_while(types, receiver, name, exact, || true)
     }
 
-    pub(crate) fn navigable_while<'a, F: FnMut() -> bool>(
+    /// [`Self::navigable`], visiting ends only while `before` admits one more.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of a conformance test.
+    pub(crate) fn navigable_while<'a>(
         &'a self,
         types: &'a TypeEnvironment,
         receiver: EffectiveId,
         name: &str,
-        mut before: F,
-    ) -> impl Iterator<Item = Navigable<'a>> + use<'a, F> {
-        self.by_role
-            .get_key_value(name)
-            .into_iter()
-            .flat_map(|(role, ends)| ends.iter().map(move |end| (role.as_str(), end)))
-            .take_while(move |_| before())
-            .filter_map(move |(role, &(position, near))| {
-                let relationship = self.declared.get(position)?;
-                types
-                    .conforms(receiver.clone(), relationship.end(near).object.clone())
-                    .then_some(Navigable {
-                        relationship,
-                        near,
-                        role,
-                    })
-            })
+        exact: Exact<'_>,
+        mut before: impl FnMut() -> bool,
+    ) -> Result<Vec<Navigable<'a>>, Stop> {
+        let mut navigable = Vec::new();
+        let Some((role, ends)) = self.by_role.get_key_value(name) else {
+            return Ok(navigable);
+        };
+        for &(position, near) in ends {
+            if !before() {
+                break;
+            }
+            let Some(relationship) = self.declared.get(position) else {
+                continue;
+            };
+            if types.conforms(
+                &receiver,
+                &relationship.end(near).object,
+                exact.bounds(),
+                exact.storage(),
+            )? {
+                navigable.push(Navigable {
+                    relationship,
+                    near,
+                    role: role.as_str(),
+                });
+            }
+        }
+        Ok(navigable)
     }
 }

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 #[cfg(test)]
-use filament_exact::{Origin, Value};
+use filament_exact::Value;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
 #[cfg(test)]
@@ -24,6 +24,7 @@ use filament_semantic_value::value_path::{
 };
 use fsl_foundation::diagnostic::catalog_category;
 use fsl_foundation::expression_location_wire::ExpressionLocationWire;
+use fsl_foundation::identity_text::WireLimits;
 #[cfg(test)]
 use fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire;
 use fsl_foundation::witness::SeparationStep;
@@ -44,9 +45,9 @@ pub mod fairness;
 mod refinement;
 use refinement::FailureObject;
 pub mod temporal;
-pub mod witness_record;
 #[cfg(test)]
 mod value;
+pub mod witness_record;
 use crate::result::wire::witness_record::{present, ElementSlot, Elements, RecordWire};
 use fsl_foundation::value_wire::{decode_element, ValueWireContext};
 
@@ -71,19 +72,26 @@ impl DisagreementCause {
     /// # Errors
     /// Returns the shared member/value refusal or missing hybrid context.
     #[implements("FR-630-AC-14", "FR-630-AC-15")]
-    pub fn validate_json_shape_for(text: &str, family: CauseFamily) -> Result<(), CauseCodecError> {
+    pub fn validate_json_shape_for(
+        text: &str,
+        family: CauseFamily,
+        w: WireLimits<'_>,
+    ) -> Result<(), CauseCodecError> {
         let document = filament_canonical::read(text.as_bytes(), u64::MAX)?;
         let splice = Splice {
             document: &document,
             elements: RefCell::new(Vec::new()),
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
-        let wire: CauseWire<ElementSlot> = serde_json::from_slice(&bytes)
-            .map_err(|_| CauseCodecError::Shape("/disagreement"))?;
+        let wire: CauseWire<ElementSlot> =
+            serde_json::from_slice(&bytes).map_err(|_| CauseCodecError::Shape("/disagreement"))?;
         match wire {
             CauseWire::Verdicts { .. } | CauseWire::NoValue { .. } => Ok(()),
-            CauseWire::Failure { expected, recomputed } if family == CauseFamily::Refinement => {
-                FailureObject::pair(*expected, *recomputed).map(drop)
+            CauseWire::Failure {
+                expected,
+                recomputed,
+            } if family == CauseFamily::Refinement => {
+                FailureObject::pair(*expected, *recomputed, &w).map(drop)
             }
             CauseWire::Failure { .. } => Err(CauseCodecError::Shape("/disagreement")),
             CauseWire::Witness { .. } if family != CauseFamily::Witness => {
@@ -97,7 +105,7 @@ impl DisagreementCause {
             } => {
                 let elements = splice.elements.into_inner();
                 for record in given.into_iter().chain(derived) {
-                    record.validate_syntax(&elements)?;
+                    record.validate_syntax(&elements, &w)?;
                 }
                 failure.read()?;
                 Ok(())
@@ -111,10 +119,12 @@ impl DisagreementCause {
     pub fn to_json(
         &self,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: WireLimits<'_>,
     ) -> Result<String, CauseCodecError> {
         Ok(serde_json::to_string(&CauseWire::<Box<RawValue>>::encode(
             self,
             hybrid_model,
+            &w,
         )?)?)
     }
 
@@ -126,6 +136,7 @@ impl DisagreementCause {
         text: &str,
         package: &CheckedPackage,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         // The deciding element nests as deep as the value it holds, which
         // serde_json's recursive reader refuses past 128 levels. The shared
@@ -140,7 +151,7 @@ impl DisagreementCause {
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
         let wire = serde_json::from_slice::<CauseWire<ElementSlot>>(&bytes)?;
-        let keys = ValueWireContext::new(package.checked().scope().types());
+        let keys = ValueWireContext::new(package.checked().scope().types(), w);
         let mut elements = splice
             .elements
             .into_inner()
@@ -264,26 +275,34 @@ impl CauseWire<Box<RawValue>> {
     pub fn of(
         cause: &DisagreementCause,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         if matches!(cause, DisagreementCause::Failure { .. }) {
             return Err(CauseCodecError::Shape("/disagreement"));
         }
-        Self::encode(cause, hybrid_model)
+        Self::encode(cause, hybrid_model, w)
     }
 
     #[implements("FR-072-AC-8")]
     fn encode(
         cause: &DisagreementCause,
         hybrid_model: Option<&CheckedHybridModel>,
+        w: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         Ok(match cause {
-            DisagreementCause::Failure { expected, recomputed } => {
-                let expected = FailureObject::of(expected)?;
-                let recomputed = FailureObject::of(recomputed)?;
+            DisagreementCause::Failure {
+                expected,
+                recomputed,
+            } => {
+                let expected = FailureObject::of(expected, w)?;
+                let recomputed = FailureObject::of(recomputed, w)?;
                 if expected == recomputed {
                     return Err(CauseCodecError::Shape("/disagreement"));
                 }
-                Self::Failure { expected: Box::new(expected), recomputed: Box::new(recomputed) }
+                Self::Failure {
+                    expected: Box::new(expected),
+                    recomputed: Box::new(recomputed),
+                }
             }
             DisagreementCause::Verdicts { proved, replayed } => Self::Verdicts {
                 proved: VerdictWire::of(*proved),
@@ -304,12 +323,12 @@ impl CauseWire<Box<RawValue>> {
                 replayed: VerdictWire::of(*replayed),
                 given: given
                     .as_deref()
-                    .map(RecordWire::of)
+                    .map(|record| RecordWire::of(record, w))
                     .transpose()?
                     .map(Box::new),
                 derived: derived
                     .as_deref()
-                    .map(RecordWire::of)
+                    .map(|record| RecordWire::of(record, w))
                     .transpose()?
                     .map(Box::new),
                 failure: FailureWire::of(failure),
@@ -318,6 +337,7 @@ impl CauseWire<Box<RawValue>> {
                 disagreement: Box::new(HybridDisagreementWire::of(
                     disagreement,
                     hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?,
+                    w,
                 )?),
             },
         })
@@ -333,7 +353,10 @@ impl CauseWire<ElementSlot> {
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<DisagreementCause, CauseCodecError> {
         Ok(match self {
-            Self::Failure { expected, recomputed } => FailureObject::pair(*expected, *recomputed)?,
+            Self::Failure {
+                expected,
+                recomputed,
+            } => FailureObject::pair(*expected, *recomputed, &keys.limits())?,
             Self::Verdicts { proved, replayed } => DisagreementCause::Verdicts {
                 proved: proved.read(),
                 replayed: replayed.read(),
@@ -362,7 +385,10 @@ impl CauseWire<ElementSlot> {
                 failure: failure.read()?,
             },
             Self::HybridTrace { disagreement } => DisagreementCause::HybridTrace(
-                disagreement.read(hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?)?,
+                disagreement.read(
+                    hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?,
+                    &keys.limits(),
+                )?,
             ),
         })
     }
@@ -387,24 +413,29 @@ impl HybridDisagreementWire {
     fn of(
         disagreement: &HybridTraceDisagreement,
         model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
     ) -> Result<Self, CauseCodecError> {
         match disagreement {
             HybridTraceDisagreement::NotReproduced { counterexample } => Ok(Self::NotReproduced {
-                counterexample: counterexample_wire(counterexample, model)?,
+                counterexample: counterexample_wire(counterexample, model, w)?,
             }),
             HybridTraceDisagreement::NotExact { counterexample } => Ok(Self::NotExact {
-                counterexample: counterexample_wire(counterexample, model)?,
+                counterexample: counterexample_wire(counterexample, model, w)?,
             }),
         }
     }
 
-    fn read(self, model: &CheckedHybridModel) -> Result<HybridTraceDisagreement, CauseCodecError> {
+    fn read(
+        self,
+        model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
+    ) -> Result<HybridTraceDisagreement, CauseCodecError> {
         match self {
             Self::NotReproduced { counterexample } => Ok(HybridTraceDisagreement::NotReproduced {
-                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model, w)?),
             }),
             Self::NotExact { counterexample } => Ok(HybridTraceDisagreement::NotExact {
-                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model, w)?),
             }),
         }
     }
@@ -415,13 +446,14 @@ impl HybridDisagreementWire {
 fn counterexample_wire(
     counterexample: &HybridCounterexample,
     model: &CheckedHybridModel,
+    w: &WireLimits<'_>,
 ) -> Result<serde_json::Value, CauseCodecError> {
     let HybridCounterexampleKind::Formula = counterexample.kind else {
         return Err(CauseCodecError::HybridKind);
     };
-    crate::hybrid_replay::trace::admit(model, &counterexample.trace)
+    crate::hybrid_replay::trace::admit(model, &counterexample.trace, w)?
         .map_err(|_| CauseCodecError::HybridIndex("trace"))?;
-    Ok(counterexample.to_wire(model, &|_| serde_json::Value::Null))
+    Ok(counterexample.to_wire(model, &|_| serde_json::Value::Null, w)?)
 }
 
 /// A verdict on the wire: its category's [`Category::as_str`] label. A
@@ -615,6 +647,14 @@ fn is_spelling(text: &str) -> bool {
 }
 
 #[cfg(test)]
+fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    fsl_foundation::identity_text::WireLimits::new(
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
+}
+
+#[cfg(test)]
 mod tc235_path_tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -634,6 +674,7 @@ mod tc235_path_tests {
             },
             steps: vec![ValuePathStep::Field("placed".to_owned())],
         };
+        let (bounds, storage) = crate::shared_wire::serde_context();
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
@@ -643,14 +684,14 @@ mod tc235_path_tests {
             },
         );
         assert_eq!(
-            fsl_foundation::runtime_value_path::runtime_value_path_cmp_with_funding(
-                &parameter, &receiver, &mut owner,
+            fsl_foundation::runtime_value_path::runtime_value_path_cmp(
+                &parameter, &receiver, bounds, storage, &mut owner,
             )
             .unwrap(),
             std::cmp::Ordering::Less,
         );
         let encode = |path: &RuntimeValuePath| {
-            serde_json::to_value(RuntimeValuePathWire::of(path).unwrap()).unwrap()
+            serde_json::to_value(RuntimeValuePathWire::of(path, &wire_limits()).unwrap()).unwrap()
         };
         let receiver_json = encode(&receiver);
         let parameter_json = encode(&parameter);
@@ -670,15 +711,15 @@ mod tc235_path_tests {
             assert_eq!(json["steps"][0]["tag"], "field");
             assert_eq!(json["steps"][0]["name"], "placed");
             let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
-            wire.validate_shape().unwrap();
+            wire.validate_shape(&wire_limits()).unwrap();
         }
         assert_ne!(receiver_json, parameter_json);
         let process = RuntimeValuePath {
             observation: identity("q1"),
-            subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+            subject: ValuePathSubject::Object(crate::test_support::fixture_object_reference(
                 crate::fixture_universe(1),
                 crate::fixture_effective(2),
-                filament_exact::ObjectId::new("r1").unwrap(),
+                "r1",
             )),
             steps: vec![ValuePathStep::Member("attempts".to_owned())],
         };
@@ -699,7 +740,7 @@ mod tc235_path_tests {
             .remove("parameter");
         let wire: RuntimeValuePathWire = serde_json::from_value(missing_parameter).unwrap();
         assert!(matches!(
-            wire.validate_shape(),
+            wire.validate_shape(&wire_limits()),
             Err(fsl_foundation::value_wire::ValueWireError::Shape(
                 "invocation_binding"
             ))
@@ -730,8 +771,8 @@ mod tc235_path_tests {
         };
         let first = path("a1");
         let second = path("b2");
-        let json = serde_json::to_value(RuntimeValuePathWire::of(&first).unwrap()).unwrap();
-        let second_json = serde_json::to_value(RuntimeValuePathWire::of(&second).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&first, &wire_limits()).unwrap()).unwrap();
+        let second_json = serde_json::to_value(RuntimeValuePathWire::of(&second, &wire_limits()).unwrap()).unwrap();
         assert_ne!(json, second_json);
         assert_eq!(json["root"]["subject"]["tag"], "invocation");
         assert_eq!(json["root"]["subject"]["invocation"]["authority"], "test");
@@ -751,7 +792,7 @@ mod tc235_path_tests {
             serde_json::json!([{"tag": "index", "index": 2}])
         );
         let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
-        wire.validate_shape().unwrap();
+        wire.validate_shape(&wire_limits()).unwrap();
         assert_eq!(serde_json::to_value(wire).unwrap(), json);
     }
 
@@ -765,16 +806,17 @@ mod tc235_path_tests {
             },
             subject: ValuePathSubject::Built(OccurrenceKey::new(
                 crate::fixture_node(1),
-                Origin::new(filament_exact::Role::new("test"), 0),
+                crate::test_support::fixture_origin("test", 0),
             )),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
-        let encoded = serde_json::to_value(RuntimeValuePathWire::of(&path).unwrap()).unwrap();
+        let encoded = serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
         let equivalent = RuntimeValuePath {
             observation: path.observation.clone(),
             subject: path.subject.clone(),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
+        let (bounds, storage) = crate::shared_wire::serde_context();
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 1_000,
@@ -782,16 +824,18 @@ mod tc235_path_tests {
             },
         );
         assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &equivalent,
+                bounds,
+                storage,
                 &mut owner,
             )
             .unwrap()
         );
         assert_eq!(
-            serde_json::to_vec(&RuntimeValuePathWire::of(&path).unwrap()).unwrap(),
-            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent, &wire_limits()).unwrap()).unwrap(),
             "typed equality and the established path wire have identical identity semantics"
         );
         let different_key = RuntimeValuePath {
@@ -808,9 +852,11 @@ mod tc235_path_tests {
             },
         );
         assert!(
-            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &different_key,
+                bounds,
+                storage,
                 &mut second,
             )
             .unwrap()
@@ -822,9 +868,11 @@ mod tc235_path_tests {
             },
         );
         assert!(matches!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &equivalent,
+                bounds,
+                storage,
                 &mut denied,
             ),
             Err(
@@ -849,10 +897,10 @@ mod tc235_path_tests {
     #[test]
     fn a_reference_step_serializes_the_referenced_object_identity() {
         let object = |key: &str| {
-            filament_exact::ObjectReference::new(
+            crate::test_support::fixture_object_reference(
                 crate::fixture_universe(1),
                 crate::fixture_effective(2),
-                filament_exact::ObjectId::new(key).unwrap(),
+                key,
             )
         };
         let path = RuntimeValuePath {
@@ -866,24 +914,24 @@ mod tc235_path_tests {
                 ValuePathStep::Reference(object("root")),
             ],
         };
-        let json = serde_json::to_value(RuntimeValuePathWire::of(&path).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
         assert_eq!(
             json["steps"][1],
             serde_json::json!({
                 "tag": "reference",
                 "object": {
-                    "universe": crate::id_text::universe_text(&crate::fixture_universe(1)).unwrap(),
+                    "universe": crate::id_text::universe_text(&crate::fixture_universe(1), &wire_limits()).unwrap(),
                     "type": crate::id_text::effective_text(&crate::fixture_effective(2)).unwrap(),
                     "object_identity": "root",
                 },
             })
         );
         let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
-        wire.validate_shape().unwrap();
+        wire.validate_shape(&wire_limits()).unwrap();
         let mut malformed = json;
         malformed["steps"][1]["object"]["universe"] = serde_json::json!("not hex");
         let wire: RuntimeValuePathWire = serde_json::from_value(malformed).unwrap();
-        assert!(wire.validate_shape().is_err());
+        assert!(wire.validate_shape(&wire_limits()).is_err());
     }
 }
 

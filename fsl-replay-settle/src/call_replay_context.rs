@@ -11,7 +11,8 @@
 
 use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_replay_base::identity::PackageIdExt as _;
-use filament_exact::Cancel;
+use filament_exact::Stop;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -159,6 +160,7 @@ impl CallReplayContext {
         proof_bounds: &[ProofBound],
         plugin: &BackendId,
         assignments: Vec<CanonicalAssignment>,
+        exec: &Exec<'_>,
     ) -> Result<ReplayRequestWire, PluginReplayRefusal> {
         if run_token != self.run_token {
             return Err(PluginReplayRefusal::ForeignRun {
@@ -172,7 +174,7 @@ impl CallReplayContext {
             .find(|member| member.request_index() == request_index)
             .ok_or(PluginReplayRefusal::NotACallItem { request_index })?;
         self.context
-            .request(member.occurrence(), proof_bounds, plugin, assignments)
+            .request(member.occurrence(), proof_bounds, plugin, assignments, exec)
     }
 }
 
@@ -245,8 +247,9 @@ pub struct ReplayContextRun<'a> {
     pub call: &'a Call,
     /// The call's object context.
     pub objects: &'a ObjectEnvironment,
-    /// The run's cancel handle.
-    pub cancel: &'a Cancel,
+    /// The run's route context: its bounds carry the cancel handle, and the
+    /// call's argument copies are reserved from its storage.
+    pub exec: &'a Exec<'a>,
 }
 
 /// [`run_with_requirements`](fsl_replay_spine::spine::call_requirements::run_with_requirements) that also returns
@@ -290,7 +293,7 @@ fn run_with_replay_context_using_allocator(
         source_documents,
         call,
         objects,
-        cancel,
+        exec,
     } = request;
     let run_token = allocator
         .next()
@@ -303,7 +306,7 @@ fn run_with_replay_context_using_allocator(
             limits.spine,
             call,
             objects,
-            cancel,
+            exec.bounds().cancel(),
         ),
         move |checked, emitted, models| {
             let graph = checked.package().checker_record();
@@ -321,7 +324,9 @@ fn run_with_replay_context_using_allocator(
                     observation,
                     source_documents,
                 ),
-            );
+                exec,
+            )
+            .map_err(|stop| requirements_stop(exec, stop))?;
             Ok((members, context, package_id))
         },
     )?;
@@ -330,12 +335,28 @@ fn run_with_replay_context_using_allocator(
         package_name,
         package_id: package_id.clone(),
         outcome: outcome.outcome,
-        requirements: CallRequirements::new(call, members.clone()),
+        requirements: CallRequirements::new(call, members.clone(), exec)
+            .map_err(|stop| requirements_stop(exec, stop))?,
         context: CallReplayContext {
             package_id,
             run_token,
             context,
             members,
+        },
+    })
+}
+
+/// A kernel stop building the run's call requirements or replay context: a
+/// cancellation is carried as one, every other stop as its record.
+fn requirements_stop(exec: &Exec<'_>, stop: Stop) -> Box<RunRefusal> {
+    Box::new(match stop {
+        Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
+        other => match exec.stop_record(other) {
+            Ok(record) => RunRefusal::Stopped(record),
+            Err(_) => RunRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "call-requirements",
+                "replay-context-builds-under-the-route-bounds",
+            )),
         },
     })
 }
@@ -380,7 +401,7 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(3_i64)),
             }],
-            accounting: default_accounting(),
+            accounting: default_accounting(1_000_000),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -634,7 +655,7 @@ mod tests {
             snapshot: None,
             function: "missing".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(),
+            accounting: default_accounting(1_000_000),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -758,7 +779,7 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(0_i64)),
             }],
-            accounting: default_accounting(),
+            accounting: default_accounting(1_000_000),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -921,7 +942,7 @@ mod tests {
                 parameter: "x".to_owned(),
                 value: Value::Integer(Integer::from(x)),
             }],
-            accounting: default_accounting(),
+            accounting: default_accounting(work_units),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,

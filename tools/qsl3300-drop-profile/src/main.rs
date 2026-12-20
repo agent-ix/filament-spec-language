@@ -55,7 +55,10 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use filament_checked::model::capability::Capability;
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_exact::{
+        Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass,
+        ValueLimits,
+    };
     use fsl_semantics::check::{PathGuard, RequirementMap, RequirementRecord};
     use fsl_semantics::family::{ClaimExtent, Requirements};
     use ix_trace_rs::trace;
@@ -63,18 +66,40 @@ mod tests {
     use super::LIVE_BYTES;
 
     fn retained_map(depth: usize) -> (u64, RequirementMap) {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
         let guards: Vec<_> = (0..depth)
             .map(|index| {
-                let node = NodeKey::new(
-                    "p",
+                let node = NodeKey::construct(
+                    "p".to_owned(),
                     vec![PathSegment::Text(format!("guard-{index}"))],
                     index as u64,
+                    &bounds,
+                    &storage,
                 )
                 .unwrap();
                 PathGuard::new(
                     filament_semantic_value::provenance::OccurrenceKey::new(
                         node,
-                        Origin::new(Role::new("expression"), 0),
+                        Origin::construct(
+                            Role::construct("expression".to_owned(), &bounds, &storage).unwrap(),
+                            0,
+                            &bounds,
+                            &storage,
+                        )
+                        .unwrap(),
                     ),
                     index % 2 == 0,
                 )
@@ -82,19 +107,34 @@ mod tests {
             .collect();
         let keys: Vec<_> = (0..depth / 4)
             .map(|index| {
-                let node = NodeKey::new(
-                    "p",
+                let node = NodeKey::construct(
+                    "p".to_owned(),
                     vec![PathSegment::Text(format!("record-{index}"))],
                     index as u64,
+                    &bounds,
+                    &storage,
                 )
                 .unwrap();
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     node,
-                    Origin::new(Role::new("claim"), 0),
+                    Origin::construct(
+                        Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
+                        0,
+                        &bounds,
+                        &storage,
+                    )
+                    .unwrap(),
                 )
             })
             .collect();
-        let result_node = NodeKey::new("p", vec![PathSegment::Text("bool".into())], 0).unwrap();
+        let result_node = NodeKey::construct(
+            "p".to_owned(),
+            vec![PathSegment::Text("bool".into())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
 
         let before = LIVE_BYTES.load(Ordering::Relaxed);
         let map: RequirementMap = keys
@@ -106,7 +146,10 @@ mod tests {
                 let record = RequirementRecord::model_claim(
                     Requirements::new(Capability::ValueValidity, ClaimExtent::Bounded),
                     result_node.clone(),
+                    &bounds,
+                    &storage,
                 )
+                .unwrap()
                 .with_path_condition(path_condition);
                 (key, record)
             })

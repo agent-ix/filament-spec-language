@@ -316,7 +316,7 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
 fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
     let alone = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
     let mut starved = finite(Unit::OwnerReach, "Reach", &[0, 1, 2]);
-    starved.accounting = fsl_replay_spine::spine::default_accounting();
+    starved.accounting = fsl_replay_spine::spine::default_accounting(0);
     let starved = report(starved);
     let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
 

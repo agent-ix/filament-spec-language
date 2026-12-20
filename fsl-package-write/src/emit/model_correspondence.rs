@@ -15,7 +15,9 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
 use ix_trace_rs::implements;
 
-use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
+use super::{
+    node_id, push_scalar_type, source_artifact, Admission, EmitRefusal, OutputMeter, GRAPH_V2,
+};
 
 /// Append one model-correspondence node per `model_root` that has an admitted
 /// effective view, in `model_roots` order. Aliases that select one package
@@ -38,6 +40,7 @@ pub(super) fn append<'a>(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     meter: &mut OutputMeter,
+    admission: Admission<'_>,
 ) -> Result<
     Vec<(
         filament_exact::NodeKey,
@@ -45,6 +48,7 @@ pub(super) fn append<'a>(
     )>,
     EmitRefusal,
 > {
+    let Admission { bounds, storage } = admission;
     // The source model is selected under the empty alias.
     let views: Vec<_> = graph
         .selected_model_views()
@@ -79,13 +83,19 @@ pub(super) fn append<'a>(
     };
     let text_type = node_id(
         ids,
-        fsl_semantics::check::builtin_text_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        fsl_semantics::check::builtin_text_type_key(
+            graph.checked().package_name(),
+            bounds,
+            storage,
+        )?,
     );
     let integer_type = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        fsl_semantics::check::builtin_integer_type_key(
+            graph.checked().package_name(),
+            bounds,
+            storage,
+        )?,
     );
     push_scalar_type(nodes, source_map, &text_type, "text", first_region);
     push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
@@ -115,7 +125,7 @@ pub(super) fn append<'a>(
         let key = graph
             .model_correspondence_key(index)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
-            .map_err(encoding)?
+            .map_err(|stop| EmitRefusal::from(stop.clone()))?
             .clone();
         let id = node_id(ids, key.clone());
         let occurrence = CheckedOccurrence {
@@ -184,16 +194,18 @@ fn visit_preimage<E>(
 ) -> Result<(), E> {
     visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
     visit_declaration(entry.original(), visit)?;
-    let derivation = entry.derivation();
-    visit(LiteralKind::Integer, &derivation.len().to_string())?;
-    for fact in &derivation {
-        visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
-        visit(LiteralKind::Text, fact.rule.identity)?;
-        visit(LiteralKind::Integer, &fact.inputs.len().to_string())?;
-        for input in &fact.inputs {
+    visit(LiteralKind::Integer, &entry.facts().count().to_string())?;
+    for fact in entry.facts() {
+        visit(LiteralKind::Integer, &fact.ordinal().to_string())?;
+        visit(LiteralKind::Text, fact.rule().identity)?;
+        visit(LiteralKind::Integer, &fact.inputs().count().to_string())?;
+        for input in fact.inputs() {
             visit_declaration(input, visit)?;
         }
-        visit_optional_effective_id(fact.parent.as_ref(), visit)?;
+        match fact.parent_chain() {
+            Some(chain) => visit_chain(chain, visit)?,
+            None => visit(LiteralKind::Text, "none")?,
+        }
     }
     Ok(())
 }
@@ -202,22 +214,27 @@ fn visit_optional_effective_id<E>(
     identity: Option<&EffectiveId>,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut chain = Vec::new();
-    let mut current = identity.cloned();
-    while let Some(value) = current {
-        current = value.owner_effective_type().clone();
-        chain.push(value);
+    let chain = identity.map_or(&[][..], EffectiveId::owner_chain);
+    visit_chain(
+        chain
+            .iter()
+            .map(|original| (original.package(), original.node())),
+        visit,
+    )
+}
+
+/// An effective ID's owner chain: one `some` per key, then `none`, then each
+/// `(package, node)` key, the root type first. An empty chain is `none`.
+fn visit_chain<'k, E>(
+    chain: impl Iterator<Item = (&'k str, &'k str)> + Clone,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    for _ in chain.clone() {
+        visit(LiteralKind::Text, "some")?;
     }
-    if chain.is_empty() {
-        visit(LiteralKind::Text, "none")?;
-    } else {
-        for _ in &chain {
-            visit(LiteralKind::Text, "some")?;
-        }
-        visit(LiteralKind::Text, "none")?;
-        for value in chain.iter().rev() {
-            visit_original_pair(value.original().package(), value.original().node(), visit)?;
-        }
+    visit(LiteralKind::Text, "none")?;
+    for (package, node) in chain {
+        visit_original_pair(package, node, visit)?;
     }
     Ok(())
 }

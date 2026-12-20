@@ -10,7 +10,8 @@ use super::facts::{ArgumentShape, CallSite, CallEdgeKind};
 use super::refusal::{CheckCause, MeasureObligation, SemanticCheckRefusal};
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;
-use filament_exact::ValueType;
+use filament_exact::{Stop, ValueType};
+use super::exact_ops::Exact;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// One element of a measure, naming the parameter it measures.
@@ -42,8 +43,12 @@ pub(crate) struct TerminationSubject<'a> {
 
 /// Typing preserves a measure element through a coercion or an implicit exact
 /// integer widening at the same source position. An authored conversion has
-/// its own operand position and is not a measure element.
-fn through_measure_coercions(mut node: CheckedNode<'_>) -> CheckedNode<'_> {
+/// its own operand position and is not a measure element. The widening is
+/// classified under `exact`.
+fn through_measure_coercions<'n>(
+    mut node: CheckedNode<'n>,
+    exact: Exact<'_>,
+) -> Result<CheckedNode<'n>, Stop> {
     loop {
         match node.kind() {
             NodeKind::Coerce(operand, _) => node = node.at(*operand),
@@ -56,23 +61,27 @@ fn through_measure_coercions(mut node: CheckedNode<'_>) -> CheckedNode<'_> {
                     && matches!(target, ValueType::Integer | ValueType::Int(_))
                     && node.location() == operand.location()
                     && matches!(
-                        super::numeric_conversion::classify(source, target),
+                        super::numeric_conversion::classify(source, target, exact)?,
                         Some(super::numeric_conversion::Class::Exact)
                     )
                 {
                     node = operand;
                 } else {
-                    return node;
+                    return Ok(node);
                 }
             }
-            _ => return node,
+            _ => return Ok(node),
         }
     }
 }
 
 /// The measure elements, `None` at a position that is not an element.
-fn elements(member: &TerminationSubject<'_>, measure: CheckedNode<'_>) -> Vec<Option<Element>> {
-    let measure = through_measure_coercions(measure);
+fn elements(
+    member: &TerminationSubject<'_>,
+    measure: CheckedNode<'_>,
+    exact: Exact<'_>,
+) -> Result<Vec<Option<Element>>, Stop> {
+    let measure = through_measure_coercions(measure, exact)?;
     let parts: Vec<CheckedNode<'_>> = match measure.kind() {
         NodeKind::Tuple { arguments, .. } => arguments.iter().map(|id| measure.at(*id)).collect(),
         _ => vec![measure],
@@ -80,30 +89,30 @@ fn elements(member: &TerminationSubject<'_>, measure: CheckedNode<'_>) -> Vec<Op
     parts
         .into_iter()
         .map(|part| {
-            let part = through_measure_coercions(part);
+            let part = through_measure_coercions(part, exact)?;
             let parameter = |slot: Slot| {
                 member
                     .parameters
                     .get(slot)
                     .map(|(_, value_type)| value_type)
             };
-            match part.kind() {
-                NodeKind::Local(slot) => match parameter(*slot)? {
-                    ValueType::Integer | ValueType::Int(_) => Some(Element::Integer(*slot)),
-                    ValueType::Composite(_) => Some(Element::Structural(*slot)),
+            Ok(match part.kind() {
+                NodeKind::Local(slot) => match parameter(*slot) {
+                    Some(ValueType::Integer | ValueType::Int(_)) => Some(Element::Integer(*slot)),
+                    Some(ValueType::Composite(_)) => Some(Element::Structural(*slot)),
                     _ => None,
                 },
                 NodeKind::Size(operand) => {
-                    match through_measure_coercions(part.at(*operand)).kind() {
-                        NodeKind::Local(slot) => match parameter(*slot)? {
-                            ValueType::Collection(_) => Some(Element::Cardinality(*slot)),
+                    match through_measure_coercions(part.at(*operand), exact)?.kind() {
+                        NodeKind::Local(slot) => match parameter(*slot) {
+                            Some(ValueType::Collection(_)) => Some(Element::Cardinality(*slot)),
                             _ => None,
                         },
                         _ => None,
                     }
                 }
                 _ => None,
-            }
+            })
         })
         .collect()
 }
@@ -203,8 +212,11 @@ fn recursive_components(members: &[TerminationSubject<'_>]) -> Components {
 }
 
 /// Check every recursive component, in first-declaration order.
-pub(crate) fn check(members: &[TerminationSubject<'_>]) -> Vec<SemanticCheckRefusal> {
-    check_components(members, &recursive_components(members))
+pub(crate) fn check(
+    members: &[TerminationSubject<'_>],
+    exact: Exact<'_>,
+) -> Vec<SemanticCheckRefusal> {
+    check_components(members, &recursive_components(members), exact)
 }
 
 /// The refusals of `components`, one at most per component, in order. The
@@ -213,6 +225,7 @@ pub(crate) fn check(members: &[TerminationSubject<'_>]) -> Vec<SemanticCheckRefu
 fn check_components(
     members: &[TerminationSubject<'_>],
     components: &Components,
+    exact: Exact<'_>,
 ) -> Vec<SemanticCheckRefusal> {
     let mut parent: Vec<Option<usize>> = vec![None; members.len()];
     let mut refusals = Vec::new();
@@ -221,7 +234,7 @@ fn check_components(
             refusals.push(refusal);
             continue;
         }
-        if let Err(refusal) = check_component(members, &component, &mut parent) {
+        if let Err(refusal) = check_component(members, &component, &mut parent, exact) {
             refusals.push(refusal);
         }
     }
@@ -329,13 +342,41 @@ fn path(
 /// and the obligation.
 type Failure<'m> = (usize, &'m CallSite, MeasureObligation);
 
+/// Why a component's obligations do not hold: a failed obligation, or the
+/// stop that ended the check.
+enum Unproved<'m> {
+    Obligation(Failure<'m>),
+    Stopped(Stop),
+}
+
+impl<'m> From<Failure<'m>> for Unproved<'m> {
+    fn from(failure: Failure<'m>) -> Self {
+        Self::Obligation(failure)
+    }
+}
+
+impl From<Stop> for Unproved<'_> {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 fn check_component(
     members: &[TerminationSubject<'_>],
     component: &Component<'_>,
     parent: &mut [Option<usize>],
+    exact: Exact<'_>,
 ) -> Result<(), SemanticCheckRefusal> {
-    let Err((caller, edge, obligation)) = component_obligations(members, component) else {
-        return Ok(());
+    let (caller, edge, obligation) = match component_obligations(members, component, exact) {
+        Ok(()) => return Ok(()),
+        Err(Unproved::Obligation(failure)) => failure,
+        // A stop is the observed cause, never an unproved decrease.
+        Err(Unproved::Stopped(stop)) => {
+            return Err(super::stage_exec::stop_refusal(
+                &Location::root(filament_semantic_value::location::ExpressionOwner::Expression),
+                &stop,
+            ))
+        }
     };
     let mut cycle: Vec<usize> = vec![caller];
     cycle.extend(path(members, component, parent, edge.callee, caller));
@@ -355,7 +396,8 @@ fn check_component(
 fn component_obligations<'m>(
     members: &'m [TerminationSubject<'_>],
     component: &Component<'_>,
-) -> Result<(), Failure<'m>> {
+    exact: Exact<'_>,
+) -> Result<(), Unproved<'m>> {
     let edges: Vec<(usize, &CallSite)> = component
         .members
         .iter()
@@ -380,11 +422,11 @@ fn component_obligations<'m>(
         let measure = member
             .measure
             .ok_or_else(|| component_refusal(MeasureObligation::MissingMeasure))?;
-        measures.push((index, elements(member, measure)));
+        measures.push((index, elements(member, measure, exact)?));
     }
     let arity = measures.first().map_or(0, |(_, elements)| elements.len());
     if measures.iter().any(|(_, elements)| elements.len() != arity) {
-        return Err(component_refusal(MeasureObligation::MeasureArity));
+        return Err(component_refusal(MeasureObligation::MeasureArity).into());
     }
     let mut typed: Vec<(usize, Vec<Element>)> = Vec::with_capacity(measures.len());
     for (index, elements) in measures {
@@ -400,7 +442,7 @@ fn component_obligations<'m>(
                 .any(|(element, expected)| !element.same_kind(*expected))
         });
         if mismatched {
-            return Err(component_refusal(MeasureObligation::MeasureKind));
+            return Err(component_refusal(MeasureObligation::MeasureKind).into());
         }
     }
     for (index, elements) in &typed {
@@ -415,7 +457,7 @@ fn component_obligations<'m>(
             Element::Cardinality(_) | Element::Structural(_) => true,
         });
         if !nonnegative {
-            return Err(component_refusal(MeasureObligation::Nonnegative));
+            return Err(component_refusal(MeasureObligation::Nonnegative).into());
         }
     }
     // `typed` follows `component.members`, which `Components::new` sorted.
@@ -431,7 +473,7 @@ fn component_obligations<'m>(
         let (Some(caller_measure), Some(callee_measure)) =
             (measure_of(caller), measure_of(edge.callee))
         else {
-            return Err((caller, edge, MeasureObligation::Decrease));
+            return Err((caller, edge, MeasureObligation::Decrease).into());
         };
         let mut decreased = false;
         for (at_caller, at_callee) in caller_measure.iter().zip(callee_measure) {
@@ -469,7 +511,7 @@ fn component_obligations<'m>(
             }
         }
         if !decreased {
-            return Err((caller, edge, MeasureObligation::Decrease));
+            return Err((caller, edge, MeasureObligation::Decrease).into());
         }
     }
     Ok(())
@@ -479,7 +521,7 @@ fn component_obligations<'m>(
 mod tests {
     use std::collections::BTreeSet;
 
-    use filament_exact::{Integer, IntegerInterval};
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -564,6 +606,7 @@ mod tests {
         check_components(
             members,
             &Components::new(closure_components(members), members.len()),
+            crate::check::test_exact::exact(),
         )
     }
 
@@ -700,7 +743,9 @@ mod tests {
     const PARAMETERS: usize = 3;
 
     fn parameters() -> Vec<(String, ValueType)> {
-        let bounded = IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap();
+        let bounded = crate::check::test_exact::exact()
+            .interval(Integer::from(0_i64), Integer::from(9_i64))
+            .unwrap();
         vec![
             ("n".to_owned(), ValueType::Int(bounded)),
             ("m".to_owned(), ValueType::Integer),
@@ -743,7 +788,7 @@ mod tests {
                             body.finish(
                                 NodeDraft {
                                     kind: NodeKind::Tuple {
-                                        declaration: filament_exact::NodeKey::new(
+                                        declaration: crate::check::test_exact::node_key_of(
                                             "fixture".to_owned(),
                                             vec![filament_exact::PathSegment::Text(
                                                 "n3".to_owned(),
@@ -815,7 +860,7 @@ mod tests {
             let members = measured_members(&names, &parameters, &measures, &calls);
             let expected = closure_components(&members);
             assert_eq!(recursive_components(&members).list, expected, "seed {seed}");
-            let refusals = check(&members);
+            let refusals = check(&members, crate::check::test_exact::exact());
             let expected_refusals = closure_check(&members);
             assert_eq!(refusals.len(), expected_refusals.len(), "seed {seed}");
             for (actual, expected) in refusals.iter().zip(&expected_refusals) {
@@ -944,7 +989,7 @@ mod scaling {
                 })
                 .collect();
             let start = std::time::Instant::now();
-            let refusals = check(&members);
+            let refusals = check(&members, crate::check::test_exact::exact());
             let elapsed = start.elapsed();
             assert_eq!(refusals.len(), count);
             println!(

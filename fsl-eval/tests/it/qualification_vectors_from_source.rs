@@ -6,9 +6,9 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    admit_text, compare_ieee, ChargePoint, Decimal, DecimalRepresentation, IeeeComparison,
-    IeeeValue, Incomplete, Integer, LimitKind, Meter, Outcome, Quantity, Rational, Refusal,
-    ScalarLimits, TextPayload, TextProfile, TextType, UnitDomain, Value,
+    admit_text, compare_ieee, IeeeComparison, IeeeValue, Integer, LimitKind, Needed, Outcome,
+    Quantity, Rational, Refusal, SemanticStop, Stop, TextPayload, TextProfile, TextType,
+    UnitDomain, Value, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::loss::ValueLoss;
@@ -16,13 +16,14 @@ use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTOR
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{AssemblyCause, PackageDeclarations, TopologyRetained};
+use fsl_semantics::check::{AssemblyCause, TopologyRetained};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+use crate::support::{kernel, route};
+
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -31,22 +32,22 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
+/// An observed or expected result. Integers are held as their canonical
+/// decimal spelling, so an expectation is a plain value.
 #[derive(Clone, Debug, PartialEq)]
 enum Expected {
     Boolean(bool),
-    Integer(Integer),
+    Integer(String),
     Decimal {
-        value: DecimalRepresentation,
+        /// The normalized coefficient and scale.
+        value: (String, u32),
         losses: Vec<DecimalLoss>,
     },
     Rational {
-        numerator: Integer,
-        denominator: Integer,
+        numerator: String,
+        denominator: String,
     },
     IeeeRefused {
         code: String,
@@ -58,14 +59,14 @@ enum Expected {
         flags: Vec<String>,
     },
     Quantity {
-        numerator: Integer,
-        denominator: Integer,
+        numerator: String,
+        denominator: String,
         unit_domain: UnitDomain,
     },
     /// A quantity held as a Decimal, with the rounding that produced it.
     RoundedQuantity {
-        numerator: Integer,
-        denominator: Integer,
+        numerator: String,
+        denominator: String,
         unit_domain: UnitDomain,
         losses: Vec<DecimalLoss>,
     },
@@ -80,12 +81,19 @@ enum Expected {
     /// A refusal for which the standard names no code. A syntax refusal does
     /// not satisfy it.
     RefusedAny,
-    Incomplete {
+    /// A portable value-limit stop: the setting, its bound and the size the
+    /// operation needed.
+    Stopped {
         limit_kind: LimitKind,
-        limit: u64,
-        consumed: u64,
-        next_charge: Integer,
-        charge_point: ChargePoint,
+        bound: u64,
+        needed: Needed,
+    },
+    /// The same portable value-limit stop, met while the call admits an
+    /// argument under the caller's bounds, before the body runs.
+    ArgumentStopped {
+        limit_kind: LimitKind,
+        bound: u64,
+        needed: Needed,
     },
     Undefined,
     Admitted,
@@ -103,25 +111,44 @@ fn agrees(expected: &Expected, actual: &Expected) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 struct DecimalLoss {
-    numerator: Integer,
-    denominator: Integer,
-    coefficient: Integer,
+    numerator: String,
+    denominator: String,
+    coefficient: String,
     scale: u32,
     mode: String,
 }
 
-#[derive(Clone, Debug)]
+/// The canonical decimal spelling of `value`.
+fn int(value: impl Into<i128>) -> String {
+    value.into().to_string()
+}
+
+/// The canonical decimal spelling of an observed integer.
+fn text_of(value: &Integer) -> String {
+    kernel::integer_text(value)
+}
+
+/// The normalized coefficient and scale of `coefficient × 10^-scale`, the
+/// coefficient spelled canonically.
+fn normalized_text(coefficient: &str, scale: u32) -> (String, u32) {
+    let decimal = kernel::decimal(kernel::parse_integer(coefficient), scale);
+    let normalized = decimal.normalized();
+    (text_of(normalized.coefficient()), normalized.scale())
+}
+
+fn normalized(coefficient: impl Into<i128>, scale: u32) -> (String, u32) {
+    normalized_text(&int(coefficient), scale)
+}
+
+#[derive(Debug)]
 struct SourceCase {
     declarations: String,
     expected: Expected,
     arguments: Vec<Value>,
     /// Magnitudes bound to a checked quantity parameter's unit identity.
     quantity_parameter_arguments: Vec<(usize, Rational)>,
-    /// Remaining budget at the source expression under test. The source
-    /// function call's `FunctionCall` work unit is added by `observed`.
-    limits: ScalarLimits,
-    /// Charge points for the expression node, excluding the wrapper call.
-    expected_charges: Option<Vec<ChargePoint>>,
+    /// The value limits the source call runs under.
+    limits: ValueLimits,
     check_mode: CheckMode,
 }
 
@@ -133,7 +160,6 @@ fn program(declarations: String, expected: Expected) -> SourceCase {
         arguments: Vec::new(),
         quantity_parameter_arguments: Vec::new(),
         limits: UNLIMITED,
-        expected_charges: None,
         check_mode: CheckMode::Linked,
     }
 }
@@ -155,19 +181,10 @@ fn function(result: &str, body: &str, expected: Expected) -> SourceCase {
 fn limited_function(
     result: &str,
     body: &str,
-    limits: ScalarLimits,
+    limits: ValueLimits,
     expected: Expected,
-    expected_charges: &[ChargePoint],
 ) -> SourceCase {
-    limited_function_with(
-        result,
-        "",
-        body,
-        Vec::new(),
-        limits,
-        expected,
-        expected_charges,
-    )
+    limited_function_with(result, "", body, Vec::new(), limits, expected)
 }
 
 fn limited_function_with(
@@ -175,9 +192,8 @@ fn limited_function_with(
     params: &str,
     body: &str,
     arguments: Vec<Value>,
-    limits: ScalarLimits,
+    limits: ValueLimits,
     expected: Expected,
-    expected_charges: &[ChargePoint],
 ) -> SourceCase {
     SourceCase {
         declarations: format!("function f using v({params}): {result} pure {{ {body} }}"),
@@ -185,7 +201,6 @@ fn limited_function_with(
         arguments,
         quantity_parameter_arguments: Vec::new(),
         limits,
-        expected_charges: Some(expected_charges.to_vec()),
         check_mode: CheckMode::Linked,
     }
 }
@@ -194,19 +209,31 @@ fn quoted(text: &str) -> Vec<&str> {
     text.split('`').skip(1).step_by(2).collect()
 }
 
-fn pairs(text: &str) -> Vec<(Integer, u32)> {
+/// The authored `(coefficient, scale)` pairs, each coefficient spelled
+/// canonically.
+fn pairs(text: &str) -> Vec<(String, u32)> {
     text.match_indices('(')
         .filter_map(|(start, _)| {
             let tail = text.get(start + 1..)?;
             let (pair, _) = tail.split_once(')')?;
             let (coefficient, scale) = pair.split_once(',')?;
-            Some((coefficient.trim().parse().ok()?, scale.trim().parse().ok()?))
+            Some((
+                coefficient.trim().parse::<i128>().ok()?.to_string(),
+                scale.trim().parse().ok()?,
+            ))
         })
         .collect()
 }
 
-fn decimal(pair: &(Integer, u32)) -> String {
+fn decimal(pair: &(String, u32)) -> String {
     format!("decimal({}, {})", pair.0, pair.1)
+}
+
+/// An authored integer field, spelled canonically.
+fn authored_int(text: &str, what: &str) -> String {
+    text.parse::<i128>()
+        .unwrap_or_else(|_| panic!("authored {what}"))
+        .to_string()
 }
 
 fn decimal_expected(text: &str) -> Expected {
@@ -225,15 +252,9 @@ fn decimal_expected(text: &str) -> Expected {
                 .trim()
         };
         vec![DecimalLoss {
-            numerator: field("exact_numerator:")
-                .parse()
-                .expect("authored numerator"),
-            denominator: field("exact_denominator:")
-                .parse()
-                .expect("authored denominator"),
-            coefficient: field("rounded_coefficient:")
-                .parse()
-                .expect("authored rounded coefficient"),
+            numerator: authored_int(field("exact_numerator:"), "numerator"),
+            denominator: authored_int(field("exact_denominator:"), "denominator"),
+            coefficient: authored_int(field("rounded_coefficient:"), "rounded coefficient"),
             scale: field("rounded_scale:")
                 .parse()
                 .expect("authored rounded scale"),
@@ -243,7 +264,7 @@ fn decimal_expected(text: &str) -> Expected {
         Vec::new()
     };
     Expected::Decimal {
-        value: DecimalRepresentation::new(coefficient, scale).normalized(),
+        value: normalized_text(&coefficient, scale),
         losses,
     }
 }
@@ -349,7 +370,6 @@ fn decimal_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
             arguments: Vec::new(),
             quantity_parameter_arguments: Vec::new(),
             limits: UNLIMITED,
-            expected_charges: None,
             check_mode: CheckMode::Linked,
         }],
         "D02" | "D04" => {
@@ -446,7 +466,6 @@ fn decimal_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
                 arguments: Vec::new(),
                 quantity_parameter_arguments: Vec::new(),
                 limits: UNLIMITED,
-                expected_charges: None,
                 check_mode: CheckMode::Linked,
             })
             .collect(),
@@ -467,12 +486,28 @@ fn decimal_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
                     .expect("rounded result")
                     .1
             };
-            let types = if vector.id == "D26" {
-                vec!["Decimal[-9,9;0,0;toward-zero]", "Decimal[-9,9;0,0;exact]"]
-            } else {
-                vec!["Decimal[-1000,1000;0,1;nearest-even]"]
-            };
-            types
+            if vector.id == "D27" {
+                // D27: the rounded `(2,1)` keeps its exact ratio `6/35`.
+                assert!(first_result.contains("exact ratio `6/35`"));
+                let Expected::Decimal { value, .. } = decimal_expected(first_result) else {
+                    panic!("D27 has a decimal result");
+                };
+                return Some(vec![function(
+                    "Decimal[-1000,1000;0,1;nearest-even]",
+                    expression,
+                    Expected::Decimal {
+                        value,
+                        losses: vec![DecimalLoss {
+                            numerator: int(6_i64),
+                            denominator: int(35_i64),
+                            coefficient: int(2_i64),
+                            scale: 1,
+                            mode: "nearest-even".to_owned(),
+                        }],
+                    },
+                )]);
+            }
+            ["Decimal[-9,9;0,0;toward-zero]", "Decimal[-9,9;0,0;exact]"]
                 .into_iter()
                 .map(|ty| function(ty, expression, decimal_expected(first_result)))
                 .collect()
@@ -507,8 +542,8 @@ fn decimal_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
 
 /// The plain spelling of `(coefficient, scale)`, as D11's outcome writes the
 /// values it refuses.
-fn decimal_text(operand: &(Integer, u32)) -> String {
-    let mut digits = operand.0.to_string();
+fn decimal_text(operand: &(String, u32)) -> String {
+    let mut digits = operand.0.clone();
     let negative = digits.starts_with('-');
     if negative {
         digits.remove(0);
@@ -562,13 +597,11 @@ fn decimal_admission_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                     .expect("field value")
                     .trim()
             };
-            let numerators: Vec<Integer> = field("exact_numerator:")
+            let numerators: Vec<String> = field("exact_numerator:")
                 .split('|')
-                .map(|numerator| numerator.parse().expect("authored numerator"))
+                .map(|numerator| authored_int(numerator, "numerator"))
                 .collect();
-            let denominator: Integer = field("exact_denominator:")
-                .parse()
-                .expect("authored denominator");
+            let denominator = authored_int(field("exact_denominator:"), "denominator");
             assert_eq!((operands.len(), numerators.len()), (2, 2));
             let mut cases = Vec::new();
             for row in vector.expected.split(';') {
@@ -583,15 +616,16 @@ fn decimal_admission_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                     let expected = if *mode == "exact" {
                         refusal_expected(row)
                     } else {
-                        let coefficient: Integer = tokens[1]
-                            .split(',')
-                            .nth(index)
-                            .expect("tabled coefficient")
-                            .trim()
-                            .parse()
-                            .expect("authored coefficient");
+                        let coefficient = authored_int(
+                            tokens[1]
+                                .split(',')
+                                .nth(index)
+                                .expect("tabled coefficient")
+                                .trim(),
+                            "coefficient",
+                        );
                         Expected::Decimal {
-                            value: DecimalRepresentation::new(coefficient.clone(), 0).normalized(),
+                            value: normalized_text(&coefficient, 0),
                             losses: vec![DecimalLoss {
                                 numerator: numerators[index].clone(),
                                 denominator: denominator.clone(),
@@ -644,11 +678,7 @@ fn decimal_admission_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                     // The first two coefficients are the endpoints.
                     let expected = if index < 2 {
                         Expected::Decimal {
-                            value: DecimalRepresentation::new(
-                                coefficient.parse().expect("authored coefficient"),
-                                0,
-                            )
-                            .normalized(),
+                            value: normalized_text(&authored_int(coefficient, "coefficient"), 0),
                             losses: Vec::new(),
                         }
                     } else {
@@ -667,7 +697,7 @@ fn decimal_admission_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
             let types = decimal_types(vector.inputs);
             // One group of operands ends at each quoted type; the types
             // themselves contain `;`.
-            let groups: Vec<Vec<(Integer, u32)>> =
+            let groups: Vec<Vec<(String, u32)>> =
                 vector.inputs.split_terminator("]`").map(pairs).collect();
             assert_eq!((types.len(), groups.len()), (3, 3));
             let mut cases = Vec::new();
@@ -682,8 +712,7 @@ fn decimal_admission_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                         Expected::RefusedAny
                     } else {
                         Expected::Decimal {
-                            value: DecimalRepresentation::new(operand.0.clone(), operand.1)
-                                .normalized(),
+                            value: normalized_text(&operand.0, operand.1),
                             losses: Vec::new(),
                         }
                     };
@@ -706,10 +735,10 @@ fn decimal_admission_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                     types[0],
                     &quotient,
                     Expected::Decimal {
-                        value: DecimalRepresentation::new(coefficient.clone(), scale).normalized(),
+                        value: normalized_text(&coefficient, scale),
                         losses: vec![DecimalLoss {
-                            numerator: numerator.parse().expect("authored numerator"),
-                            denominator: denominator.parse().expect("authored denominator"),
+                            numerator: authored_int(numerator, "numerator"),
+                            denominator: authored_int(denominator, "denominator"),
                             coefficient,
                             scale,
                             mode: "nearest-even".to_owned(),
@@ -860,18 +889,17 @@ fn quantity_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
                 let target = format!("Quantity<m, Decimal[-100,100;2,2;{mode}]>");
                 in_units(&target, &format!("convert<{target}>(1 inch)"), expected)
             };
-            let rounded = Rational::new(
-                value.coefficient().clone(),
-                Integer::from(10_i64.pow(value.scale())),
-            )
-            .expect("nonzero denominator");
+            let rounded = kernel::built(kernel::rational(
+                kernel::parse_integer(&value.0),
+                Integer::from(10_i64.pow(value.1)),
+            ));
             vec![
                 case("exact", Expected::RefusedAny),
                 case(
                     "nearest-even",
                     Expected::RoundedQuantity {
-                        numerator: rounded.numerator().clone(),
-                        denominator: rounded.denominator().clone(),
+                        numerator: text_of(rounded.numerator()),
+                        denominator: text_of(rounded.denominator()),
                         unit_domain: UnitDomain::Declared,
                         losses,
                     },
@@ -946,239 +974,98 @@ fn quantity_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
 }
 
 fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
-    let exact = |n: i64, scale| Value::Decimal(Decimal::new(Integer::from(n), scale));
-    let tuple =
-        |integer_bits, decimal_digits, scale_expansion, work_units, result_units| ScalarLimits {
-            integer_bits,
-            decimal_digits,
-            scale_expansion,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 2,
-            work_units,
-            result_units,
-            projection_bytes: u64::MAX,
-        };
+    let exact = |n: i64, scale| Value::Decimal(kernel::decimal(Integer::from(n), scale));
+    let tuple = |integer_bits, decimal_digits, scale_expansion| ValueLimits {
+        integer_bits,
+        decimal_digits,
+        scale_expansion,
+        value_occurrences: 2,
+        ..UNLIMITED
+    };
     let div_source = |mode: &str| {
         limited_function(
             &format!("Decimal[-1000, 1000; 0, 2; {mode}]"),
             "decimal(1, 0) / decimal(3, 0)",
-            tuple(8, 3, 2, 5, 1),
+            tuple(8, 3, 2),
             Expected::Decimal {
-                value: DecimalRepresentation::new(Integer::from(33_i64), 2).normalized(),
+                value: normalized(33_i64, 2),
                 losses: vec![DecimalLoss {
-                    numerator: Integer::from(1_i64),
-                    denominator: Integer::from(3_i64),
-                    coefficient: Integer::from(33_i64),
+                    numerator: int(1_i64),
+                    denominator: int(3_i64),
+                    coefficient: int(33_i64),
                     scale: 2,
                     mode: "nearest-even".to_owned(),
                 }],
             },
-            &[
-                ChargePoint::DecimalOperands,
-                ChargePoint::DecimalScaleExpansion,
-                ChargePoint::DecimalArithmetic,
-                ChargePoint::DecimalRounding,
-                ChargePoint::DecimalResultRetain,
-            ],
         )
     };
     Some(match vector.id {
         "D09" => {
-            let mut complete = div_source("nearest-even");
-            let short = limited_function_with(
-                "Decimal[-1000, 1000; 0, 2; nearest-even]",
-                "",
-                "decimal(1, 0) / decimal(3, 0)",
-                vec![],
-                tuple(8, 3, 2, 4, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 4,
-                    consumed: 4,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::DecimalResultRetain,
-                },
-                &[
-                    ChargePoint::DecimalOperands,
-                    ChargePoint::DecimalScaleExpansion,
-                    ChargePoint::DecimalArithmetic,
-                    ChargePoint::DecimalRounding,
-                ],
-            );
-            complete.expected_charges = Some(vec![
-                ChargePoint::DecimalOperands,
-                ChargePoint::DecimalScaleExpansion,
-                ChargePoint::DecimalArithmetic,
-                ChargePoint::DecimalRounding,
-                ChargePoint::DecimalResultRetain,
-            ]);
-            vec![complete, short]
+            vec![div_source("nearest-even")]
         }
-        "D14" => vec![
-            limited_function_with(
-                "Decimal[-1000, 1000; 0, 2; exact]",
-                "",
-                "decimal(1, 0) / decimal(3, 0)",
-                vec![],
-                tuple(8, 3, 2, 3, 1),
-                Expected::Refused {
-                    code: "inexact_decimal".to_owned(),
-                    cause: Some("nonzero-discarded-digit".to_owned()),
-                },
-                &[
-                    ChargePoint::DecimalOperands,
-                    ChargePoint::DecimalScaleExpansion,
-                    ChargePoint::DecimalArithmetic,
-                ],
-            ),
-            limited_function_with(
-                "Decimal[-1000, 1000; 0, 2; exact]",
-                "",
-                "decimal(1, 0) / decimal(3, 0)",
-                vec![],
-                tuple(8, 3, 2, 2, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 2,
-                    consumed: 2,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::DecimalArithmetic,
-                },
-                &[
-                    ChargePoint::DecimalOperands,
-                    ChargePoint::DecimalScaleExpansion,
-                ],
-            ),
-        ],
-        "D15" => vec![
-            {
-                let mut case = limited_function_with(
+        "D14" => vec![limited_function_with(
+            "Decimal[-1000, 1000; 0, 2; exact]",
+            "",
+            "decimal(1, 0) / decimal(3, 0)",
+            vec![],
+            tuple(8, 3, 2),
+            Expected::Refused {
+                code: "inexact_decimal".to_owned(),
+                cause: Some("nonzero-discarded-digit".to_owned()),
+            },
+        )],
+        "D15" => vec![{
+            let mut case = limited_function_with(
                     "Decimal[-1000, 1000; 0, 2; nearest-even]",
                     "a: Decimal[-1000, 1000; 0, 2; nearest-even], b: Decimal[-1000, 1000; 0, 2; nearest-even]",
                     "a / b",
                     vec![exact(1, 0), exact(0, 3)],
-                    tuple(8, 3, 2, 1, 1),
-                    Expected::Undefined,
-                    &[ChargePoint::DecimalOperands],
-                );
-                case.check_mode = CheckMode::Kernel;
-                case
+                    tuple(8, 3, 2),
+                    Expected::Undefined);
+            case.check_mode = CheckMode::Kernel;
+            case
+        }],
+        "D16" => vec![limited_function_with(
+            "Decimal[-2, 2; 0, 0; nearest-away]",
+            "x: Decimal[-100, 100; 0, 1; exact]",
+            "convert<Decimal[-2, 2; 0, 0; nearest-away]>(x)",
+            vec![exact(25, 1)],
+            ValueLimits {
+                integer_bits: 5,
+                decimal_digits: 2,
+                value_occurrences: 1,
+                ..UNLIMITED
             },
-            {
-                let mut case = limited_function_with(
-                    "Decimal[-1000, 1000; 0, 2; nearest-even]",
-                    "a: Decimal[-1000, 1000; 0, 2; nearest-even], b: Decimal[-1000, 1000; 0, 2; nearest-even]",
-                    "a / b",
-                    vec![exact(1, 0), exact(0, 3)],
-                    tuple(8, 3, 2, 0, 1),
-                    Expected::Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 0,
-                        consumed: 0,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::DecimalOperands,
-                    },
-                    &[],
-                );
-                case.check_mode = CheckMode::Kernel;
-                case
+            Expected::Refused {
+                code: "decimal_out_of_domain".to_owned(),
+                cause: Some("outside-domain".to_owned()),
             },
-        ],
-        "D16" => vec![
-            limited_function_with(
-                "Decimal[-2, 2; 0, 0; nearest-away]",
-                "x: Decimal[-100, 100; 0, 1; exact]",
-                "convert<Decimal[-2, 2; 0, 0; nearest-away]>(x)",
-                vec![exact(25, 1)],
-                ScalarLimits {
-                    integer_bits: 5,
-                    decimal_digits: 2,
-                    scale_expansion: 0,
-                    text_input_bytes: 0,
-                    text_scalars: 0,
-                    normalized_scalars: 0,
-                    unit_edges: 0,
-                    value_occurrences: 1,
-                    work_units: 4,
-                    result_units: 0,
-                    projection_bytes: 0,
-                },
-                Expected::Refused {
-                    code: "decimal_out_of_domain".to_owned(),
-                    cause: Some("outside-domain".to_owned()),
-                },
-                &[
-                    ChargePoint::DecimalOperands,
-                    ChargePoint::DecimalScaleExpansion,
-                    ChargePoint::DecimalArithmetic,
-                    ChargePoint::DecimalRounding,
-                ],
-            ),
-            limited_function_with(
-                "Decimal[-2, 2; 0, 0; nearest-away]",
-                "x: Decimal[-100, 100; 0, 1; exact]",
-                "convert<Decimal[-2, 2; 0, 0; nearest-away]>(x)",
-                vec![exact(25, 1)],
-                ScalarLimits {
-                    integer_bits: 5,
-                    decimal_digits: 2,
-                    scale_expansion: 0,
-                    text_input_bytes: 0,
-                    text_scalars: 0,
-                    normalized_scalars: 0,
-                    unit_edges: 0,
-                    value_occurrences: 1,
-                    work_units: 3,
-                    result_units: 0,
-                    projection_bytes: 0,
-                },
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 3,
-                    consumed: 3,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::DecimalRounding,
-                },
-                &[
-                    ChargePoint::DecimalOperands,
-                    ChargePoint::DecimalScaleExpansion,
-                    ChargePoint::DecimalArithmetic,
-                ],
-            ),
-        ],
+        )],
         "D17" => vec![limited_function_with(
             "Decimal[-1000, 1000; 0, 2; exact]",
             "",
             "decimal(100, 2) / decimal(1, 0)",
             vec![],
-            tuple(7, 3, 1, 4, 1),
+            tuple(7, 3, 1),
             Expected::Decimal {
-                value: DecimalRepresentation::new(Integer::from(1_i64), 0).normalized(),
+                value: normalized(1_i64, 0),
                 losses: Vec::new(),
             },
-            &[
-                ChargePoint::DecimalOperands,
-                ChargePoint::DecimalScaleExpansion,
-                ChargePoint::DecimalArithmetic,
-                ChargePoint::DecimalResultRetain,
-            ],
         )],
         "D20" | "D21" => {
             let (left, right, full_bits, low_bits, full_scale, expected_low): (
-                Value,
-                Value,
+                (i64, u32),
+                (i64, u32),
                 u64,
                 u64,
                 u64,
-                i64,
+                u64,
             ) = if vector.id == "D20" {
-                (exact(15, 1), exact(2, 0), 6, 5, 1, 6)
+                ((15, 1), (2, 0), 6, 5, 1, 6)
             } else {
-                (exact(100, 2), exact(2, 0), 9, 8, 2, 9)
+                ((100, 2), (2, 0), 9, 8, 2, 9)
             };
+            let operands = || vec![exact(left.0, left.1), exact(right.0, right.1)];
             let source_scale = if vector.id == "D20" { 1 } else { 2 };
             let mut cases = vec![limited_function_with(
                 "Boolean",
@@ -1186,95 +1073,65 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                     "a: Decimal[0, 100; 0, {source_scale}; exact], b: Decimal[0, 100; 0, {source_scale}; exact]"
                 ),
                 "a < b",
-                vec![left.clone(), right.clone()],
+                operands(),
                 tuple(
                     full_bits,
                     if vector.id == "D20" { 2 } else { 3 },
-                    full_scale,
-                    3,
-                    1,
-                ),
-                Expected::Boolean(true),
-                &[
-                    ChargePoint::OrderingOperands,
-                    ChargePoint::OrderingArithmetic,
-                    ChargePoint::OrderingResultRetain,
-                ],
-            )];
+                    full_scale),
+                Expected::Boolean(true))];
             cases.push(limited_function_with(
                 "Boolean",
                 &format!(
                     "a: Decimal[0, 100; 0, {source_scale}; exact], b: Decimal[0, 100; 0, {source_scale}; exact]"
                 ),
                 "a < b",
-                vec![left, right],
-                tuple(low_bits, if vector.id == "D20" { 2 } else { 3 }, full_scale, 3, 1),
-                Expected::Incomplete {
+                operands(),
+                tuple(low_bits, if vector.id == "D20" { 2 } else { 3 }, full_scale),
+                Expected::Stopped {
                     limit_kind: LimitKind::IntegerBits,
-                    limit: low_bits,
-                    consumed: if vector.id == "D20" { 4 } else { 7 },
-                    next_charge: Integer::from(expected_low),
-                    charge_point: ChargePoint::OrderingArithmetic,
-                },
-                &[ChargePoint::OrderingOperands],
-            ));
+                    bound: low_bits,
+                    needed: Needed::Exact(expected_low),
+                }));
             cases
         }
         "D22" => {
             let result = "Decimal[0, 1; 0, 1000; exact]";
             let params = "a: Decimal[0, 1; 0, 1000; exact], b: Decimal[0, 1; 0, 1000; exact]";
-            let operands = vec![exact(1, 0), exact(1, 0)];
-            let points = [
-                ChargePoint::DecimalOperands,
-                ChargePoint::DecimalScaleExpansion,
-                ChargePoint::DecimalArithmetic,
-            ];
+            let operands = || vec![exact(1, 0), exact(1, 0)];
             let mut cases = vec![limited_function_with(
                 result,
                 params,
                 "a * b",
-                operands.clone(),
-                tuple(3323, 1001, 1000, 4, 1),
+                operands(),
+                tuple(3323, 1001, 1000),
                 Expected::Decimal {
-                    value: DecimalRepresentation::new(Integer::from(1_i64), 0).normalized(),
+                    value: normalized(1_i64, 0),
                     losses: Vec::new(),
                 },
-                &[
-                    ChargePoint::DecimalOperands,
-                    ChargePoint::DecimalScaleExpansion,
-                    ChargePoint::DecimalArithmetic,
-                    ChargePoint::DecimalResultRetain,
-                ],
             )];
             cases.push(limited_function_with(
                 result,
                 params,
                 "a * b",
-                operands.clone(),
-                tuple(3322, 1001, 1000, 4, 1),
-                Expected::Incomplete {
+                operands(),
+                tuple(3322, 1001, 1000),
+                Expected::Stopped {
                     limit_kind: LimitKind::IntegerBits,
-                    limit: 3322,
-                    consumed: 2,
-                    next_charge: Integer::from(3323_u64),
-                    charge_point: ChargePoint::DecimalResultRetain,
+                    bound: 3322,
+                    needed: Needed::Exact(3323),
                 },
-                &points,
             ));
             cases.push(limited_function_with(
                 result,
                 params,
                 "a * b",
-                operands,
-                tuple(3323, 1001, 999, 4, 1),
-                Expected::Incomplete {
+                operands(),
+                tuple(3323, 1001, 999),
+                Expected::Stopped {
                     limit_kind: LimitKind::ScaleExpansion,
-                    limit: 999,
-                    consumed: 0,
-                    next_charge: Integer::from(1000_u64),
-                    charge_point: ChargePoint::DecimalResultRetain,
+                    bound: 999,
+                    needed: Needed::Exact(1000),
                 },
-                &points,
             ));
             cases
         }
@@ -1283,31 +1140,18 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
             "a: Decimal[0, 1; 0, 4294967295; exact], b: Decimal[0, 1; 0, 4294967295; exact]",
             "a * b",
             vec![exact(1, 0), exact(1, 0)],
-            ScalarLimits {
+            ValueLimits {
                 integer_bits: u64::MAX,
                 decimal_digits: 64,
                 scale_expansion: 4_294_967_295,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
                 value_occurrences: 2,
-                work_units: 4,
-                result_units: 1,
-                projection_bytes: 1,
+                ..UNLIMITED
             },
-            Expected::Incomplete {
+            Expected::Stopped {
                 limit_kind: LimitKind::DecimalDigits,
-                limit: 64,
-                consumed: 2,
-                next_charge: Integer::from(4_294_967_296_u64),
-                charge_point: ChargePoint::DecimalResultRetain,
+                bound: 64,
+                needed: Needed::Exact(4_294_967_296),
             },
-            &[
-                ChargePoint::DecimalOperands,
-                ChargePoint::DecimalScaleExpansion,
-                ChargePoint::DecimalArithmetic,
-            ],
         )],
         _ => return None,
     })
@@ -1343,7 +1187,6 @@ fn text_comparison(
         arguments: Vec::new(),
         quantity_parameter_arguments: Vec::new(),
         limits: UNLIMITED,
-        expected_charges: None,
         check_mode: CheckMode::Linked,
     }
 }
@@ -1405,7 +1248,6 @@ fn text_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
             arguments: Vec::new(),
             quantity_parameter_arguments: Vec::new(),
             limits: UNLIMITED,
-            expected_charges: None,
             check_mode: CheckMode::Linked,
         }],
         "T06b" => {
@@ -1453,18 +1295,12 @@ fn text_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
 }
 
 fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
-    let limits = |bytes, scalars, normalized, occurrences, work, results| ScalarLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
+    let limits = |bytes, scalars, normalized, occurrences| ValueLimits {
         text_input_bytes: bytes,
         text_scalars: scalars,
         normalized_scalars: normalized,
-        unit_edges: 0,
         value_occurrences: occurrences,
-        work_units: work,
-        result_units: results,
-        projection_bytes: results,
+        ..UNLIMITED
     };
     let decomposed = "é";
     Some(match vector.id {
@@ -1472,51 +1308,13 @@ fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             let declarations = format!(
                 "function left using v(): Text[0, 8; nfc] pure {{ Text(\"é\") }}\nfunction right using v(): Text[0, 8; nfc] pure {{ Text(\"{decomposed}\") }}\nfunction f using v(): Boolean pure {{ left() = right() }}"
             );
-            let full_points = [
-                ChargePoint::TextInputBytes,
-                ChargePoint::TextDecodeScalars,
-                ChargePoint::TextNormalizeInput,
-                ChargePoint::TextNormalizeOutput,
-                ChargePoint::TextNormalizeOutput,
-                ChargePoint::TextResultRetain,
-            ];
             let mut complete = limited_function(
                 "Boolean",
                 "true",
-                limits(5, 3, 2, 2, 6, 1),
-                Expected::Boolean(true),
-                &full_points,
-            );
-            complete.declarations = declarations.clone();
-            let mut normalized_limit = limited_function(
-                "Boolean",
-                "true",
-                limits(5, 3, 1, 2, 6, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::NormalizedScalars,
-                    limit: 1,
-                    consumed: 1,
-                    next_charge: Integer::from(2_i64),
-                    charge_point: ChargePoint::TextNormalizeOutput,
-                },
-                &full_points[..4],
-            );
-            normalized_limit.declarations = declarations.clone();
-            let mut result_limit = limited_function(
-                "Boolean",
-                "true",
-                limits(5, 3, 2, 2, 6, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::ResultUnits,
-                    limit: 0,
-                    consumed: 0,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::TextResultRetain,
-                },
-                &full_points[..5],
-            );
-            result_limit.declarations = declarations;
-            vec![complete, normalized_limit, result_limit]
+                limits(5, 3, 2, 2),
+                Expected::Boolean(true));
+            complete.declarations = declarations;
+            vec![complete]
         }
         "T14" => {
             let mut cases = Vec::new();
@@ -1525,32 +1323,9 @@ fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                     "function left using v(): Text[0, 8; {profile}] pure {{ Text(\"é\") }}\nfunction right using v(): Text[0, 8; {profile}] pure {{ Text(\"{decomposed}\") }}\nfunction f using v(): Boolean pure {{ left() = right() }}"
                 );
                 let mut complete = function("Boolean", "true", Expected::Boolean(false));
-                complete.declarations = body.clone();
-                complete.limits = limits(5, 3, 0, 2, 3, 1);
-                complete.expected_charges = Some(vec![
-                    ChargePoint::TextInputBytes,
-                    ChargePoint::TextDecodeScalars,
-                    ChargePoint::TextResultRetain,
-                ]);
-                let mut denied = function(
-                    "Boolean",
-                    "true",
-                    Expected::Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 2,
-                        consumed: 2,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::TextResultRetain,
-                    },
-                );
-                denied.declarations = body.clone();
-                denied.limits = limits(5, 3, 0, 2, 2, 1);
-                denied.expected_charges = Some(vec![
-                    ChargePoint::TextInputBytes,
-                    ChargePoint::TextDecodeScalars,
-                ]);
+                complete.declarations = body;
+                complete.limits = limits(5, 3, 0, 2);
                 cases.push(complete);
-                cases.push(denied);
             }
             cases
         }
@@ -1563,8 +1338,7 @@ fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 },
                 arguments: Vec::new(),
                 quantity_parameter_arguments: Vec::new(),
-                limits: limits(0, 0, 0, 0, 0, 0),
-                expected_charges: Some(Vec::new()),
+                limits: limits(0, 0, 0, 0),
                 check_mode: CheckMode::Linked,
             },
             SourceCase {
@@ -1575,8 +1349,7 @@ fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 },
                 arguments: Vec::new(),
                 quantity_parameter_arguments: Vec::new(),
-                limits: limits(0, 0, 0, 0, 0, 0),
-                expected_charges: Some(Vec::new()),
+                limits: limits(0, 0, 0, 0),
                 check_mode: CheckMode::Linked,
             },
         ],
@@ -1662,7 +1435,7 @@ fn float_exceptional_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                                 (format!("Float64[{mode}]"), IeeeValue::binary64(*operand))
                             };
                             [("-a", *negated), ("-(-a)", *operand)].map(|(body, bits)| {
-                                let mut case = limited_function_with(
+                                limited_function_with(
                                     &ty,
                                     &format!("a: {ty}"),
                                     body,
@@ -1672,10 +1445,7 @@ fn float_exceptional_cases(vector: &QualificationVector) -> Option<Vec<SourceCas
                                         bits,
                                         flags: Vec::new(),
                                     },
-                                    &[],
-                                );
-                                case.expected_charges = None;
-                                case
+                                )
                             })
                         },
                     )
@@ -1820,25 +1590,11 @@ fn float_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
 }
 
 fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
-    let limits = |integer_bits, value_occurrences, work_units, result_units| ScalarLimits {
+    let limits = |integer_bits, value_occurrences| ValueLimits {
         integer_bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences,
-        work_units,
-        result_units,
-        projection_bytes: u64::MAX,
+        ..UNLIMITED
     };
-    let ieee = [
-        ChargePoint::IeeeOperands,
-        ChargePoint::IeeeExactIntermediate,
-        ChargePoint::IeeeRound,
-        ChargePoint::IeeeResultRetain,
-    ];
     Some(match vector.id {
         "F17" => {
             let mut cases = Vec::new();
@@ -1856,76 +1612,42 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
                     0x3ff0_0000_0000_0000,
                 ),
             ] {
-                let (qn, one) = if width == 32 {
-                    (
+                let float = |bits: u64| {
+                    if width == 32 {
                         Value::Float(IeeeValue::binary32(
-                            u32::try_from(qn_bits).expect("binary32 NaN bits fit u32"),
-                        )),
-                        Value::Float(IeeeValue::binary32(
-                            u32::try_from(one_bits).expect("binary32 one bits fit u32"),
-                        )),
-                    )
-                } else {
-                    (
-                        Value::Float(IeeeValue::binary64(qn_bits)),
-                        Value::Float(IeeeValue::binary64(one_bits)),
-                    )
-                };
-                let params = format!("qn: {ty}, one: {ty}");
-                for (body, expected, includes_boolean_retain) in [
-                    ("qn = one", false, false),
-                    ("filament::value::ieee::numericEqual(qn, one)", false, false),
-                    ("qn != one", true, true),
-                    ("one = one", true, false),
-                ] {
-                    let mut charges =
-                        vec![ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain];
-                    if includes_boolean_retain {
-                        charges.push(ChargePoint::BooleanResultRetain);
+                            u32::try_from(bits).expect("binary32 bits fit u32"),
+                        ))
+                    } else {
+                        Value::Float(IeeeValue::binary64(bits))
                     }
+                };
+                let operands = || vec![float(qn_bits), float(one_bits)];
+                let params = format!("qn: {ty}, one: {ty}");
+                for (body, expected) in [
+                    ("qn = one", false),
+                    ("filament::value::ieee::numericEqual(qn, one)", false),
+                    ("qn != one", true),
+                    ("one = one", true),
+                ] {
                     cases.push(limited_function_with(
                         "Boolean",
                         &params,
                         body,
-                        vec![qn.clone(), one.clone()],
-                        limits(
-                            width,
-                            2,
-                            2 + u64::from(includes_boolean_retain),
-                            1 + u64::from(includes_boolean_retain),
-                        ),
+                        operands(),
+                        limits(width, 2),
                         Expected::Boolean(expected),
-                        &charges,
                     ));
                     cases.push(limited_function_with(
                         "Boolean",
                         &params,
                         body,
-                        vec![qn.clone(), one.clone()],
-                        limits(width, 2, 1, 1),
-                        Expected::Incomplete {
-                            limit_kind: LimitKind::WorkUnits,
-                            limit: 1,
-                            consumed: 1,
-                            next_charge: Integer::from(1_u64),
-                            charge_point: ChargePoint::IeeeResultRetain,
-                        },
-                        &[ChargePoint::IeeeOperands],
-                    ));
-                    cases.push(limited_function_with(
-                        "Boolean",
-                        &params,
-                        body,
-                        vec![qn.clone(), one.clone()],
-                        limits(width, 0, 2, 1),
-                        Expected::Incomplete {
+                        operands(),
+                        limits(width, 0),
+                        Expected::ArgumentStopped {
                             limit_kind: LimitKind::ValueOccurrences,
-                            limit: 0,
-                            consumed: 0,
-                            next_charge: Integer::from(2_u64),
-                            charge_point: ChargePoint::IeeeOperands,
+                            bound: 0,
+                            needed: Needed::Exact(1),
                         },
-                        &[],
                     ));
                 }
             }
@@ -1934,22 +1656,20 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
         "F18" => vec![limited_function(
             "Float32[nearest-even]",
             "float32(bits: 0x00000000) * float32(bits: 0x7f800000)",
-            limits(32, 2, 2, 1),
+            limits(32, 2),
             Expected::Float {
                 bits: 0x7fc00000,
                 flags: vec!["invalid".to_owned()],
             },
-            &[ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain],
         )],
         "F19" => vec![limited_function(
             "Float32[nearest-even]",
             "filament::value::ieee::sqrt(float32(bits: 0x40000000))",
-            limits(32, 1, 4, 1),
+            limits(32, 1),
             Expected::Float {
                 bits: 0x3fb504f3,
                 flags: vec!["inexact".to_owned()],
             },
-            &ieee,
         )],
         "F21" => [
             (
@@ -1963,97 +1683,37 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
         ]
         .into_iter()
         .flat_map(|(body, bits)| {
-            [
-                limited_function(
-                    "Float32[exact]",
-                    body,
-                    limits(32, 2, 4, 1),
-                    Expected::Float {
-                        bits,
-                        flags: Vec::new(),
-                    },
-                    &ieee,
-                ),
-                limited_function(
-                    "Float32[exact]",
-                    body,
-                    limits(32, 2, 3, 1),
-                    Expected::Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 3,
-                        consumed: 3,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::IeeeResultRetain,
-                    },
-                    &ieee[..3],
-                ),
-            ]
+            [limited_function(
+                "Float32[exact]",
+                body,
+                limits(32, 2),
+                Expected::Float {
+                    bits,
+                    flags: Vec::new(),
+                },
+            )]
         })
         .collect(),
         "F22" => {
             let body = "float32(bits: 0x3f800000) + float32(bits: 0x33800000)";
-            let exact = limited_function(
+            vec![limited_function(
                 "Float32[exact]",
                 body,
-                limits(32, 2, 3, 1),
+                limits(32, 2),
                 ieee_not_exact(&["inexact"]),
-                &ieee[..3],
-            );
-            let nearest = limited_function(
-                "Float32[nearest-even]",
-                body,
-                limits(32, 2, 3, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 3,
-                    consumed: 3,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::IeeeResultRetain,
-                },
-                &ieee[..3],
-            );
-            let short = limited_function(
-                "Float32[exact]",
-                body,
-                limits(32, 2, 2, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 2,
-                    consumed: 2,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::IeeeRound,
-                },
-                &ieee[..2],
-            );
-            vec![exact, nearest, short]
+            )]
         }
         "F30" => {
             let body = "filament::value::ieee::sqrt(float32(bits: 0x80000000))";
-            vec![
-                limited_function(
-                    "Float32[nearest-even]",
-                    body,
-                    limits(32, 1, 4, 1),
-                    Expected::Float {
-                        bits: 0x80000000,
-                        flags: Vec::new(),
-                    },
-                    &ieee,
-                ),
-                limited_function(
-                    "Float32[nearest-even]",
-                    body,
-                    limits(32, 1, 3, 1),
-                    Expected::Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 3,
-                        consumed: 3,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::IeeeResultRetain,
-                    },
-                    &ieee[..3],
-                ),
-            ]
+            vec![limited_function(
+                "Float32[nearest-even]",
+                body,
+                limits(32, 1),
+                Expected::Float {
+                    bits: 0x80000000,
+                    flags: Vec::new(),
+                },
+            )]
         }
         "F33" => {
             let body = "-float32(bits: 0x3f800000)";
@@ -2061,38 +1721,21 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
                 limited_function(
                     "Float32[exact]",
                     body,
-                    limits(32, 1, 2, 1),
+                    limits(32, 1),
                     Expected::Float {
                         bits: 0xbf800000,
                         flags: Vec::new(),
                     },
-                    &[ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain],
                 ),
                 limited_function(
                     "Float32[exact]",
                     body,
-                    limits(32, 1, 1, 1),
-                    Expected::Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 1,
-                        consumed: 1,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::IeeeResultRetain,
-                    },
-                    &[ChargePoint::IeeeOperands],
-                ),
-                limited_function(
-                    "Float32[exact]",
-                    body,
-                    limits(32, 0, 2, 1),
-                    Expected::Incomplete {
+                    limits(32, 0),
+                    Expected::Stopped {
                         limit_kind: LimitKind::ValueOccurrences,
-                        limit: 0,
-                        consumed: 0,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::IeeeOperands,
+                        bound: 0,
+                        needed: Needed::Exact(1),
                     },
-                    &[],
                 ),
             ]
         }
@@ -2100,30 +1743,37 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
     })
 }
 
+/// The canonical decimal spelling of `2^exponent`.
+fn power_of_two_text(exponent: u32) -> String {
+    let mut digits = vec![1_u8];
+    for _ in 0..exponent {
+        let mut carry = 0;
+        for digit in &mut digits {
+            let doubled = *digit * 2 + carry;
+            *digit = doubled % 10;
+            carry = doubled / 10;
+        }
+        if carry > 0 {
+            digits.push(carry);
+        }
+    }
+    digits
+        .iter()
+        .rev()
+        .map(|digit| char::from(b'0' + digit))
+        .collect()
+}
+
 fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
-    let limits = |bits, occurrences, work, results| ScalarLimits {
+    let limits = |bits, occurrences| ValueLimits {
         integer_bits: bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences: occurrences,
-        work_units: work,
-        result_units: results,
-        projection_bytes: results,
+        ..UNLIMITED
     };
     let float = |bits, flags: &[&str]| Expected::Float {
         bits,
         flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
     };
-    let ieee = [
-        ChargePoint::IeeeOperands,
-        ChargePoint::IeeeExactIntermediate,
-        ChargePoint::IeeeRound,
-        ChargePoint::IeeeResultRetain,
-    ];
     Some(match vector.id {
         "F20" => [
             "filament::value::ieee::numericEqual(float32(bits: 0x3f800000), float64(bits: 0x3ff0000000000000))",
@@ -2143,8 +1793,7 @@ fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>>
             },
             arguments: Vec::new(),
             quantity_parameter_arguments: Vec::new(),
-            limits: limits(0, 0, 0, 0),
-            expected_charges: Some(Vec::new()),
+            limits: limits(0, 0),
             check_mode: CheckMode::Linked,
         })
         .collect(),
@@ -2170,69 +1819,53 @@ fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>>
             limited_function(
                 "Float64[nearest-even]",
                 "convert<Float64[nearest-even]>(float32(bits: 0x3f800000))",
-                limits(64, 1, 4, 1),
-                float(0x3ff0000000000000, &[]),
-                &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate, ChargePoint::IeeeRound, ChargePoint::IeeeResultRetain],
-            ),
+                limits(64, 1),
+                float(0x3ff0000000000000, &[])),
             limited_function(
                 "Float64[nearest-even]",
                 "convert<Float64[nearest-even]>(float32(bits: 0x3f800000))",
-                limits(32, 1, 4, 1),
-                Expected::Incomplete { limit_kind: LimitKind::IntegerBits, limit: 32, consumed: 32, next_charge: Integer::from(64_i64), charge_point: ChargePoint::IeeeExactIntermediate },
-                &[ChargePoint::IeeeOperands],
-            ),
+                limits(32, 1),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 32, needed: Needed::Exact(64) }),
             limited_function(
                 "Float32[nearest-even]",
                 "convert<Float32[nearest-even]>(float64(bits: 0x3ff0000000000000))",
-                limits(32, 1, 4, 1),
-                Expected::Incomplete { limit_kind: LimitKind::IntegerBits, limit: 32, consumed: 0, next_charge: Integer::from(64_i64), charge_point: ChargePoint::IeeeOperands },
-                &[],
-            ),
+                limits(32, 1),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 32, needed: Needed::Exact(64) }),
             limited_function_with(
                 "Float32[nearest-even]",
                 "q: Rational[0, 1; 1, 3]",
                 "convert<Float32[nearest-even]>(q)",
-                vec![Value::Rational(Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("literal rational"))],
-                limits(32, 1, 4, 1),
-                float(0x3eaaaaab, &["inexact"]),
-                &ieee,
-            ),
+                vec![Value::Rational(kernel::built(kernel::rational(Integer::from(1_i64), Integer::from(3_i64))))],
+                limits(32, 1),
+                float(0x3eaaaaab, &["inexact"])),
             limited_function_with(
                 "Float32[nearest-even]",
                 "q: Rational[0, 1; 1, 3]",
                 "convert<Float32[nearest-even]>(q)",
-                vec![Value::Rational(Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("literal rational"))],
-                limits(2, 1, 4, 1),
-                Expected::Incomplete { limit_kind: LimitKind::IntegerBits, limit: 2, consumed: 2, next_charge: Integer::from(32_i64), charge_point: ChargePoint::IeeeExactIntermediate },
-                &[ChargePoint::IeeeOperands],
-            ),
+                vec![Value::Rational(kernel::built(kernel::rational(Integer::from(1_i64), Integer::from(3_i64))))],
+                limits(2, 1),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 2, needed: Needed::Exact(32) }),
             limited_function(
                 "Rational[0, 1; 1, 2]",
                 "convert<Rational[0, 1; 1, 2]>(float32(bits: 0x3f000000))",
-                limits(32, 1, 3, 1),
-                Expected::Rational { numerator: Integer::from(1_i64), denominator: Integer::from(2_i64) },
-                &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate, ChargePoint::IeeeResultRetain],
-            ),
+                limits(32, 1),
+                Expected::Rational { numerator: int(1_i64), denominator: int(2_i64) }),
             limited_function(
                 "Rational[0, 1; 1, 2]",
                 "convert<Rational[0, 1; 1, 2]>(float32(bits: 0x7fc00000))",
-                limits(32, 1, 2, 1),
-                Expected::Undefined,
-                &[ChargePoint::IeeeOperands],
-            ),
+                limits(32, 1),
+                Expected::Undefined),
         ],
         "F25" => vec![
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff0000000000001))", limits(64, 1, 2, 1), float(0x7fc00001, &["invalid"]), &[ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0xfff8000000000003))", limits(64, 1, 2, 1), float(0xffc00003, &[]), &[ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain]),
-            limited_function("Float64[nearest-even]", "convert<Float64[nearest-even]>(float32(bits: 0x7fc00001))", limits(32, 1, 2, 1), float(0x7ff8000000000001, &[]), &[ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff8000000400000))", limits(64, 1, 1, 0), Expected::Refused { code: "ieee_nan_payload_not_representable".to_owned(), cause: Some("payload-exceeds-target".to_owned()) }, &[ChargePoint::IeeeOperands]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff8000000400000))", limits(64, 1, 0, 0), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 0, consumed: 0, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeOperands }, &[]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff0000000400000))", limits(64, 1, 1, 0), Expected::Refused { code: "ieee_nan_payload_not_representable".to_owned(), cause: Some("payload-exceeds-target".to_owned()) }, &[ChargePoint::IeeeOperands]),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff0000000000001))", limits(64, 1), float(0x7fc00001, &["invalid"])),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0xfff8000000000003))", limits(64, 1), float(0xffc00003, &[])),
+            limited_function("Float64[nearest-even]", "convert<Float64[nearest-even]>(float32(bits: 0x7fc00001))", limits(32, 1), float(0x7ff8000000000001, &[])),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff8000000400000))", limits(64, 1), Expected::Refused { code: "ieee_nan_payload_not_representable".to_owned(), cause: Some("payload-exceeds-target".to_owned()) }),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x7ff0000000400000))", limits(64, 1), Expected::Refused { code: "ieee_nan_payload_not_representable".to_owned(), cause: Some("payload-exceeds-target".to_owned()) }),
         ],
         "F26" => {
             let mut cases = vec![
-                limited_function("Float64[nearest-even]", "convert<Float64[nearest-even]>(float32(bits: 0x80000000))", limits(64, 1, 4, 1), float(0x8000000000000000, &[]), &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate, ChargePoint::IeeeRound, ChargePoint::IeeeResultRetain]),
-                limited_function("Float64[nearest-even]", "convert<Float64[nearest-even]>(float32(bits: 0x80000000))", limits(64, 1, 3, 1), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 3, consumed: 3, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeResultRetain }, &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate, ChargePoint::IeeeRound]),
+                limited_function("Float64[nearest-even]", "convert<Float64[nearest-even]>(float32(bits: 0x80000000))", limits(64, 1), float(0x8000000000000000, &[])),
             ];
             for mode in ["nearest-even", "toward-zero", "toward-positive", "toward-negative", "nearest-away", "exact"] {
                 cases.push(function(&format!("Float32[{mode}]"), "float32(bits: 0x80000000) + float32(bits: 0x80000000)", float(0x80000000, &[])));
@@ -2245,22 +1878,19 @@ fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>>
             cases
         }
         "F27" => {
-            let denominator = Integer::from(2_i64).pow(&Integer::from(1074_u64));
+            let denominator = power_of_two_text(1074);
             let target = format!("Rational[0, 1; 1, {denominator}]");
             vec![
-                limited_function(&target, &format!("convert<{target}>(float64(bits: 0x0000000000000001))"), limits(1075, 1, 3, 1), Expected::Rational { numerator: Integer::from(1_i64), denominator: denominator.clone() }, &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate, ChargePoint::IeeeResultRetain]),
-                limited_function(&target, &format!("convert<{target}>(float64(bits: 0x0000000000000001))"), limits(1074, 1, 3, 1), Expected::Incomplete { limit_kind: LimitKind::IntegerBits, limit: 1074, consumed: 64, next_charge: Integer::from(1075_i64), charge_point: ChargePoint::IeeeExactIntermediate }, &[ChargePoint::IeeeOperands]),
-                limited_function("Rational[0, 0; 1, 1]", "convert<Rational[0, 0; 1, 1]>(float32(bits: 0x80000000))", limits(32, 1, 3, 1), Expected::Rational { numerator: Integer::from(0_i64), denominator: Integer::from(1_i64) }, &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate, ChargePoint::IeeeResultRetain]),
-                limited_function("Rational[0, 0; 1, 1]", "convert<Rational[0, 0; 1, 1]>(float32(bits: 0x80000000))", limits(32, 1, 2, 1), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 2, consumed: 2, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeResultRetain }, &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate]),
-                limited_function("Rational[0, 1; 1, 2]", "convert<Rational[0, 1; 1, 2]>(float32(bits: 0x7f800000))", limits(32, 1, 1, 0), Expected::Undefined, &[ChargePoint::IeeeOperands]),
-                limited_function("Rational[0, 1; 1, 2]", "convert<Rational[0, 1; 1, 2]>(float32(bits: 0x7f800000))", limits(32, 1, 0, 0), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 0, consumed: 0, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeOperands }, &[]),
-                limited_function("Rational[0, 1; 1, 1]", "convert<Rational[0, 1; 1, 1]>(float32(bits: 0x3f000000))", limits(32, 1, 2, 0), Expected::Refused { code: "ieee_rational_out_of_domain".to_owned(), cause: Some("outside-domain".to_owned()) }, &[ChargePoint::IeeeOperands, ChargePoint::IeeeExactIntermediate]),
-                limited_function("Rational[0, 1; 1, 1]", "convert<Rational[0, 1; 1, 1]>(float32(bits: 0x3f000000))", limits(32, 1, 1, 0), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 1, consumed: 1, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeExactIntermediate }, &[ChargePoint::IeeeOperands]),
+                limited_function(&target, &format!("convert<{target}>(float64(bits: 0x0000000000000001))"), limits(1075, 1), Expected::Rational { numerator: int(1_i64), denominator }),
+                limited_function(&target, &format!("convert<{target}>(float64(bits: 0x0000000000000001))"), limits(1074, 1), Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 1074, needed: Needed::Exact(1075) }),
+                limited_function("Rational[0, 0; 1, 1]", "convert<Rational[0, 0; 1, 1]>(float32(bits: 0x80000000))", limits(32, 1), Expected::Rational { numerator: int(0_i64), denominator: int(1_i64) }),
+                limited_function("Rational[0, 1; 1, 2]", "convert<Rational[0, 1; 1, 2]>(float32(bits: 0x7f800000))", limits(32, 1), Expected::Undefined),
+                limited_function("Rational[0, 1; 1, 1]", "convert<Rational[0, 1; 1, 1]>(float32(bits: 0x3f000000))", limits(32, 1), Expected::Refused { code: "ieee_rational_out_of_domain".to_owned(), cause: Some("outside-domain".to_owned()) }),
             ]
         }
         "F28" => vec![
-            limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(Decimal::new(Integer::from(100_i64), 2))], limits(32, 1, 4, 1), float(0x3f800000, &[]), &ieee),
-            limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(Decimal::new(Integer::from(100_i64), 2))], limits(6, 1, 4, 1), Expected::Incomplete { limit_kind: LimitKind::IntegerBits, limit: 6, consumed: 0, next_charge: Integer::from(7_i64), charge_point: ChargePoint::IeeeOperands }, &[]),
+            limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(kernel::decimal(Integer::from(100_i64), 2))], limits(32, 1), float(0x3f800000, &[])),
+            limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(kernel::decimal(Integer::from(100_i64), 2))], limits(6, 1), Expected::ArgumentStopped { limit_kind: LimitKind::IntegerBits, bound: 6, needed: Needed::Exact(7) }),
         ],
         "F29" => vec![
             function("Float32[nearest-even]", "float32(bits: 0x7f7fffff) + float32(bits: 0x72800000)", float(0x7f7fffff, &["inexact"])),
@@ -2269,17 +1899,13 @@ fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>>
             function("Float32[exact]", "float32(bits: 0x007fffff) * float32(bits: 0x3f800001)", ieee_not_exact(&["inexact"])),
         ],
         "F31" => vec![
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0xfff0000000000000))", limits(64, 1, 2, 1), float(0xff800000, &[]), &[ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0xfff0000000000000))", limits(64, 1, 1, 1), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 1, consumed: 1, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeResultRetain }, &[ChargePoint::IeeeOperands]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x3fb999999999999a))", limits(64, 1, 4, 1), float(0x3dcccccd, &["inexact"]), &ieee),
-            limited_function("Float32[exact]", "convert<Float32[exact]>(float64(bits: 0x3fb999999999999a))", limits(64, 1, 3, 1), ieee_not_exact(&["inexact"]), &ieee[..3]),
-            limited_function("Float32[exact]", "convert<Float32[exact]>(float64(bits: 0x3fb999999999999a))", limits(64, 1, 2, 1), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 2, consumed: 2, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeRound }, &ieee[..2]),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x47efffffe0000000))", limits(64, 1, 4, 1), float(0x7f7fffff, &[]), &ieee),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x47effffff0000000))", limits(64, 1, 4, 1), float(0x7f800000, &["inexact", "overflow"]), &ieee),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x47effffff0000000))", limits(64, 1, 3, 1), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 3, consumed: 3, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeResultRetain }, &ieee[..3]),
-            limited_function("Float32[toward-zero]", "convert<Float32[toward-zero]>(float64(bits: 0x47effffff0000000))", limits(64, 1, 4, 1), float(0x7f7fffff, &["inexact"]), &ieee),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x0000000000000001))", limits(64, 1, 4, 1), float(0x00000000, &["inexact", "underflow"]), &ieee),
-            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x0000000000000001))", limits(64, 1, 3, 1), Expected::Incomplete { limit_kind: LimitKind::WorkUnits, limit: 3, consumed: 3, next_charge: Integer::from(1_i64), charge_point: ChargePoint::IeeeResultRetain }, &ieee[..3]),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0xfff0000000000000))", limits(64, 1), float(0xff800000, &[])),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x3fb999999999999a))", limits(64, 1), float(0x3dcccccd, &["inexact"])),
+            limited_function("Float32[exact]", "convert<Float32[exact]>(float64(bits: 0x3fb999999999999a))", limits(64, 1), ieee_not_exact(&["inexact"])),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x47efffffe0000000))", limits(64, 1), float(0x7f7fffff, &[])),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x47effffff0000000))", limits(64, 1), float(0x7f800000, &["inexact", "overflow"])),
+            limited_function("Float32[toward-zero]", "convert<Float32[toward-zero]>(float64(bits: 0x47effffff0000000))", limits(64, 1), float(0x7f7fffff, &["inexact"])),
+            limited_function("Float32[nearest-even]", "convert<Float32[nearest-even]>(float64(bits: 0x0000000000000001))", limits(64, 1), float(0x00000000, &["inexact", "underflow"])),
         ],
         _ => return None,
     })
@@ -2292,9 +1918,7 @@ fn division_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
                 .into_iter()
                 .map(|law| {
                     let expression = quoted(vector.inputs)[0].replace("mod(-7,3)", "-7 mod 3");
-                    let expected = quoted(vector.expected)[0]
-                        .parse()
-                        .expect("authored remainder");
+                    let expected = authored_int(quoted(vector.expected)[0], "remainder");
                     let mut case = function("Integer", &expression, Expected::Integer(expected));
                     case.declarations.insert_str(
                         0,
@@ -2315,7 +1939,7 @@ fn division_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
                         let mut case = function(
                             "Integer",
                             &format!("{left} {operator} -1"),
-                            Expected::Integer(expected.parse().expect("authored integer")),
+                            Expected::Integer(authored_int(expected, "integer")),
                         );
                         case.declarations.insert_str(
                             0,
@@ -2344,14 +1968,31 @@ fn under_law(law: &str, mut case: SourceCase) -> SourceCase {
 /// Consumer result domains, and the complete-value leg of DIV-17, each under
 /// every division law.
 fn division_domain_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
+    division_domain_rows(vector)?;
+    Some(
+        DIVISION_LAWS
+            .into_iter()
+            .flat_map(|law| {
+                division_domain_rows(vector)
+                    .into_iter()
+                    .flatten()
+                    .map(move |case| under_law(law, case))
+            })
+            .collect(),
+    )
+}
+
+/// The rows of [`division_domain_cases`], before a law is selected.
+fn division_domain_rows(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
     const SIGNED_64: &str = "Int[-9223372036854775808, 9223372036854775807]";
-    let integer = |text: &str| -> Integer { text.parse().expect("authored integer") };
+    let integer = |text: &str| authored_int(text, "integer");
     let cases: Vec<SourceCase> = match vector.id {
         "DIV-05" => {
             let (refused, remainder) = vector.expected.split_once(';').expect("two outcomes");
             let result = quoted(remainder)
                 .into_iter()
-                .find_map(|token| token.parse::<Integer>().ok())
+                .find_map(|token| token.parse::<i128>().ok())
+                .map(|remainder| remainder.to_string())
                 .expect("authored remainder");
             vec![
                 kernel(function(
@@ -2393,16 +2034,11 @@ fn division_domain_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 .expected
                 .contains("no `integer-division.result-retain` charge"));
             let domain = "Int[1, 10]";
-            let mut refused = kernel(function(
+            let refused = kernel(function(
                 domain,
                 "10 rem 5",
                 authored_refusal(vector.expected),
             ));
-            refused.expected_charges = Some(vec![
-                ChargePoint::IntegerDivisionOperands,
-                ChargePoint::IntegerDivisionArithmetic,
-                ChargePoint::IntegerDivisionDomain,
-            ]);
             vec![
                 kernel(function(
                     domain,
@@ -2450,183 +2086,82 @@ fn division_domain_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
         }
         _ => return None,
     };
-    Some(
-        DIVISION_LAWS
-            .into_iter()
-            .flat_map(|law| cases.iter().map(move |case| under_law(law, case.clone())))
-            .collect(),
-    )
+    Some(cases)
 }
 
 fn division_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
-    let limits = |bits, work, results| ScalarLimits {
+    let limits = |bits| ValueLimits {
         integer_bits: bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences: 2,
-        work_units: work,
-        result_units: results,
-        projection_bytes: results,
+        ..UNLIMITED
     };
-    let division_points = [
-        ChargePoint::IntegerDivisionOperands,
-        ChargePoint::IntegerDivisionArithmetic,
-        ChargePoint::IntegerDivisionDomain,
-        ChargePoint::IntegerDivisionResultRetain,
-    ];
-    let modulus_points = [
-        ChargePoint::IntegerModulusOperands,
-        ChargePoint::IntegerModulusArithmetic,
-        ChargePoint::IntegerModulusDomain,
-        ChargePoint::IntegerModulusResultRetain,
-    ];
     Some(match vector.id {
         "DIV-08" => [("div", 2_i64), ("rem", 1_i64)]
             .into_iter()
-            .flat_map(|(operator, result)| {
+            .map(|(operator, result)| {
                 let mut complete = limited_function(
                     "Integer",
                     &format!("7 {operator} 3"),
-                    limits(3, 4, 1),
-                    Expected::Integer(Integer::from(result)),
-                    &division_points,
+                    limits(3),
+                    Expected::Integer(int(result)),
                 );
                 complete.declarations.insert_str(
                     0,
                     "profile d = \"filament.value.integer-division.truncating/v1\";\n",
                 );
-                let mut denied = limited_function(
-                    "Integer",
-                    &format!("7 {operator} 3"),
-                    limits(3, 3, 1),
-                    Expected::Incomplete {
-                        limit_kind: LimitKind::WorkUnits,
-                        limit: 3,
-                        consumed: 3,
-                        next_charge: Integer::from(1_i64),
-                        charge_point: ChargePoint::IntegerDivisionResultRetain,
-                    },
-                    &division_points[..3],
-                );
-                denied.declarations.insert_str(
-                    0,
-                    "profile d = \"filament.value.integer-division.truncating/v1\";\n",
-                );
-                [complete, denied]
+                complete
             })
             .collect(),
-        "DIV-10" => (0..=4)
-            .map(|work| {
-                let mut case = limited_function_with(
-                    "Integer",
-                    "a: Integer, b: Integer",
-                    "a mod b",
-                    vec![
-                        Value::Integer(Integer::from(-7_i64)),
-                        Value::Integer(Integer::from(3_i64)),
-                    ],
-                    limits(3, work, 1),
-                    if work == 4 {
-                        Expected::Integer(Integer::from(2_i64))
-                    } else {
-                        Expected::Incomplete {
-                            limit_kind: LimitKind::WorkUnits,
-                            limit: work,
-                            consumed: work,
-                            next_charge: Integer::from(1_i64),
-                            charge_point: modulus_points[work as usize],
-                        }
-                    },
-                    &modulus_points[..work as usize],
-                );
-                case.declarations.insert_str(
-                    0,
-                    "profile d = \"filament.value.integer-division.truncating/v1\";\n",
-                );
-                case.check_mode = CheckMode::Kernel;
-                case
-            })
-            .collect(),
+        "DIV-10" => {
+            assert!(vector
+                .expected
+                .starts_with("`2`, by the Euclidean remainder"));
+            vec![limited_function(
+                "Integer",
+                "-7 mod 3",
+                limits(3),
+                Expected::Integer(int(2_i64)),
+            )]
+        }
         "DIV-11" => {
-            let mut cases = Vec::new();
-            for (body, points) in [
-                ("a div b", &division_points[..]),
-                ("a mod b", &modulus_points[..]),
-            ] {
-                for work in [1, 0] {
+            assert!(vector.expected.starts_with("both are undefined"));
+            ["a div b", "a mod b"]
+                .into_iter()
+                .map(|body| {
                     let mut case = limited_function_with(
                         "Integer",
                         "a: Integer, b: Integer",
                         body,
                         vec![
                             Value::Integer(Integer::from(7_i64)),
-                            Value::Integer(Integer::from(0_i64)),
+                            Value::Integer(Integer::zero()),
                         ],
-                        limits(3, work, 1),
-                        if work == 1 {
-                            Expected::Undefined
-                        } else {
-                            Expected::Incomplete {
-                                limit_kind: LimitKind::WorkUnits,
-                                limit: 0,
-                                consumed: 0,
-                                next_charge: Integer::from(1_i64),
-                                charge_point: points[0],
-                            }
-                        },
-                        if work == 1 { &points[..1] } else { &[] },
+                        limits(3),
+                        Expected::Undefined,
+                    );
+                    case.declarations.insert_str(
+                        0,
+                        "profile d = \"filament.value.integer-division.truncating/v1\";\n",
                     );
                     case.check_mode = CheckMode::Kernel;
-                    cases.push(case);
-                }
-            }
-            for case in &mut cases {
-                case.declarations.insert_str(
-                    0,
-                    "profile d = \"filament.value.integer-division.truncating/v1\";\n",
-                );
-            }
-            cases
+                    case
+                })
+                .collect()
         }
-        "DIV-12" => vec![
-            limited_function_with(
-                "Int[0, 1]",
-                "a: Integer, b: Integer",
-                "a mod b",
-                vec![
-                    Value::Integer(Integer::from(-7_i64)),
-                    Value::Integer(Integer::from(3_i64)),
-                ],
-                limits(3, 4, 0),
-                Expected::Refused {
-                    code: "modulo_out_of_domain".to_owned(),
-                    cause: Some("outside-domain".to_owned()),
-                },
-                &modulus_points[..3],
-            ),
-            limited_function_with(
-                "Int[0, 1]",
-                "a: Integer, b: Integer",
-                "a mod b",
-                vec![
-                    Value::Integer(Integer::from(-7_i64)),
-                    Value::Integer(Integer::from(3_i64)),
-                ],
-                limits(3, 2, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 2,
-                    consumed: 2,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: ChargePoint::IntegerModulusDomain,
-                },
-                &modulus_points[..2],
-            ),
-        ]
+        "DIV-12" => vec![limited_function_with(
+            "Int[0, 1]",
+            "a: Integer, b: Integer",
+            "a mod b",
+            vec![
+                Value::Integer(Integer::from(-7_i64)),
+                Value::Integer(Integer::from(3_i64)),
+            ],
+            limits(3),
+            Expected::Refused {
+                code: "modulo_out_of_domain".to_owned(),
+                cause: Some("outside-domain".to_owned()),
+            },
+        )]
         .into_iter()
         .map(|mut case| {
             case.check_mode = CheckMode::Kernel;
@@ -2637,15 +2172,12 @@ fn division_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceC
             let mut case = limited_function(
                 "Integer",
                 "7 div 3",
-                limits(2, 0, 1),
-                Expected::Incomplete {
+                limits(2),
+                Expected::Stopped {
                     limit_kind: LimitKind::IntegerBits,
-                    limit: 2,
-                    consumed: 0,
-                    next_charge: Integer::from(3_i64),
-                    charge_point: ChargePoint::IntegerDivisionOperands,
+                    bound: 2,
+                    needed: Needed::Exact(3),
                 },
-                &[],
             );
             case.declarations.insert_str(
                 0,
@@ -2714,7 +2246,6 @@ fn unit_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
         arguments: Vec::new(),
         quantity_parameter_arguments: Vec::new(),
         limits: UNLIMITED,
-        expected_charges: None,
         check_mode: CheckMode::Linked,
     }])
 }
@@ -2736,34 +2267,21 @@ const ACCOUNTING_UNITS: &str = "\
     dimension Area = Length ^ 2; unit m2 : Area = rational(1, 1);\n\
     unit cm2 : Area = rational(1, 10000) * m2;\n";
 
-fn unit_limits(
-    bits: u64,
-    digits: u64,
-    scale: u64,
-    edges: u64,
-    occurrences: u64,
-    work: u64,
-    result: u64,
-) -> ScalarLimits {
-    ScalarLimits {
+fn unit_limits(bits: u64, digits: u64, scale: u64, edges: u64, occurrences: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits: bits,
         decimal_digits: digits,
         scale_expansion: scale,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
         unit_edges: edges,
         value_occurrences: occurrences,
-        work_units: work,
-        result_units: result,
-        projection_bytes: result,
+        ..UNLIMITED
     }
 }
 
 fn quantity_expected(numerator: i64, denominator: i64, unit_domain: UnitDomain) -> Expected {
     Expected::Quantity {
-        numerator: Integer::from(numerator),
-        denominator: Integer::from(denominator),
+        numerator: int(numerator),
+        denominator: int(denominator),
         unit_domain,
     }
 }
@@ -2771,9 +2289,8 @@ fn quantity_expected(numerator: i64, denominator: i64, unit_domain: UnitDomain) 
 fn accounting_unit_case(
     result: &str,
     expression: &str,
-    limits: ScalarLimits,
+    limits: ValueLimits,
     expected: Expected,
-    charges: &[ChargePoint],
 ) -> SourceCase {
     SourceCase {
         declarations: format!(
@@ -2783,7 +2300,6 @@ fn accounting_unit_case(
         arguments: Vec::new(),
         quantity_parameter_arguments: Vec::new(),
         limits,
-        expected_charges: Some(charges.to_vec()),
         check_mode: CheckMode::Linked,
     }
 }
@@ -2793,29 +2309,18 @@ fn accounting_unit_case_with_quantity_parameter(
     parameter: &str,
     expression: &str,
     magnitude: i64,
-    limits: ScalarLimits,
+    limits: ValueLimits,
     expected: Expected,
-    charges: &[ChargePoint],
 ) -> SourceCase {
-    let mut case = limited_function_with(
-        result,
-        parameter,
-        expression,
-        Vec::new(),
-        limits,
-        expected,
-        charges,
-    );
+    let mut case =
+        limited_function_with(result, parameter, expression, Vec::new(), limits, expected);
     case.declarations = format!("{ACCOUNTING_UNITS}{}", case.declarations);
     case.quantity_parameter_arguments
-        .push((0, Rational::from_integer(Integer::from(magnitude))));
+        .push((0, kernel::whole(Integer::from(magnitude))));
     case
 }
 
 fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
-    use ChargePoint::{
-        UnitEdge, UnitIdentityRead, UnitRationalArithmetic, UnitResultRetain, UnitTargetDomain,
-    };
     let quantity = UnitDomain::Declared;
     let compound = UnitDomain::Compound;
     Some(match vector.id {
@@ -2823,50 +2328,19 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m>",
                 "convert<Quantity<m>>(100 cm)",
-                unit_limits(8, 0, 0, 1, 1, 6, 1),
-                quantity_expected(1, 1, quantity),
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
-            accounting_unit_case(
-                "Quantity<m>",
-                "convert<Quantity<m>>(100 cm)",
-                unit_limits(8, 0, 0, 1, 1, 6, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::ResultUnits,
-                    limit: 0,
-                    consumed: 0,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitResultRetain,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                ],
-            ),
+                unit_limits(8, 0, 0, 1, 1),
+                quantity_expected(1, 1, quantity)),
         ],
         "U13" => vec![accounting_unit_case(
             "Quantity<m ^ 18446744073709551616>",
             "2 m ^ 18446744073709551616",
-            unit_limits(64, 0, 0, 0, 1, 5, 1),
-            Expected::Incomplete {
+            unit_limits(64, 0, 0, 0, 1),
+            // The exponent operand alone needs 65 bits.
+            Expected::Stopped {
                 limit_kind: LimitKind::IntegerBits,
-                limit: 64,
-                consumed: 2,
-                next_charge: "36893488147419103232".parse().expect("literal amount"),
-                charge_point: UnitRationalArithmetic,
-            },
-            &[UnitIdentityRead],
-        )],
+                bound: 64,
+                needed: Needed::Exact(65),
+            })],
         "U14" => {
             let bad = [
                 "1 m + 1 s",
@@ -2886,8 +2360,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                     },
                     arguments: Vec::new(),
                     quantity_parameter_arguments: Vec::new(),
-                    limits: unit_limits(0, 0, 0, 0, 0, 0, 0),
-                    expected_charges: Some(Vec::new()),
+                    limits: unit_limits(0, 0, 0, 0, 0),
                     check_mode: CheckMode::Linked,
                 })
                 .collect()
@@ -2896,154 +2369,57 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<cm>",
                 "convert<Quantity<cm>>(1 inch)",
-                unit_limits(15, 0, 0, 2, 1, 9, 1),
-                quantity_expected(127, 50, quantity),
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
+                unit_limits(15, 0, 0, 2, 1),
+                quantity_expected(127, 50, quantity)),
             accounting_unit_case(
                 "Quantity<cm>",
                 "convert<Quantity<cm>>(1 inch)",
-                unit_limits(7, 0, 0, 1, 1, 9, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::UnitEdges,
-                    limit: 1,
-                    consumed: 1,
-                    next_charge: Integer::from(2_i64),
-                    charge_point: UnitEdge,
-                },
-                &[UnitIdentityRead, UnitEdge],
-            ),
+                unit_limits(7, 0, 0, 1, 1),
+                Expected::Stopped { limit_kind: LimitKind::UnitEdges, bound: 1, needed: Needed::Exact(2) }),
         ],
         "U16" => vec![
             accounting_unit_case(
                 "Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>",
                 "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>>(1 inch)",
-                unit_limits(15, 5, 0, 1, 1, 6, 1),
+                unit_limits(15, 5, 1, 1, 1),
                 Expected::Refused {
                     code: "inexact_conversion".to_owned(),
                     cause: Some("inexact-conversion".to_owned()),
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
-            accounting_unit_case(
-                "Quantity<m, Decimal[-1000, 1000; 0, 2; nearest-even]>",
-                "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; nearest-even]>>(1 inch)",
-                unit_limits(15, 5, 0, 1, 1, 4, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 4,
-                    consumed: 4,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitTargetDomain,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
+                }),
         ],
         "U17" => vec![
             accounting_unit_case(
                 "Quantity<m, Decimal[-2, 2; 0, 0; exact]>",
                 "convert<Quantity<m, Decimal[-2, 2; 0, 0; exact]>>(3 m)",
-                unit_limits(2, 1, 0, 1, 1, 2, 0),
+                unit_limits(2, 1, 0, 1, 1),
                 Expected::Refused {
                     code: "decimal_out_of_domain".to_owned(),
                     cause: Some("outside-domain".to_owned()),
-                },
-                &[UnitIdentityRead, UnitTargetDomain],
-            ),
-            accounting_unit_case(
-                "Quantity<m, Decimal[-2, 2; 0, 0; exact]>",
-                "convert<Quantity<m, Decimal[-2, 2; 0, 0; exact]>>(3 m)",
-                unit_limits(2, 1, 0, 1, 1, 1, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 1,
-                    consumed: 1,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitTargetDomain,
-                },
-                &[UnitIdentityRead],
-            ),
+                }),
         ],
         "U18" => vec![accounting_unit_case(
             "Quantity<m, Decimal[0, 1; 0, 4294967295; exact]>",
             "convert<Quantity<m, Decimal[0, 1; 0, 4294967295; exact]>>(1 m)",
-            unit_limits(u64::MAX, 64, 0, 1, 1, 2, 1),
-            Expected::Incomplete {
-                limit_kind: LimitKind::DecimalDigits,
-                limit: 64,
-                consumed: 0,
-                next_charge: Integer::from(4_294_967_296_u64),
-                charge_point: UnitTargetDomain,
+            ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: 64,
+                value_occurrences: 1,
+                ..UNLIMITED
             },
-            &[UnitIdentityRead],
-        )],
+            Expected::Stopped { limit_kind: LimitKind::DecimalDigits, bound: 64, needed: Needed::Exact(4_294_967_296) })],
         "U19" => vec![
             accounting_unit_case(
                 "Quantity<m>",
                 "2 m + 3 m",
-                unit_limits(4, 0, 0, 2, 2, 5, 1),
-                quantity_expected(5, 1, quantity),
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
-            accounting_unit_case(
-                "Quantity<m>",
-                "2 m + 3 m",
-                unit_limits(4, 0, 0, 2, 2, 4, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 4,
-                    consumed: 4,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitResultRetain,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                ],
-            ),
+                unit_limits(4, 0, 0, 2, 2),
+                quantity_expected(5, 1, quantity)),
         ],
         "U20" => {
             let result = accounting_unit_case(
                 "Quantity<u2>",
                 "1 u2 + 2 u2",
-                unit_limits(4, 0, 0, 2, 2, 5, 1),
-                quantity_expected(3, 1, quantity),
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            );
+                unit_limits(4, 0, 0, 2, 2),
+                quantity_expected(3, 1, quantity));
             let affine = ["1 u1 + 2 u1", "1 u3 * 1 m"]
                 .into_iter()
                 .map(|expression| SourceCase {
@@ -3056,8 +2432,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                     },
                     arguments: Vec::new(),
                     quantity_parameter_arguments: Vec::new(),
-                    limits: unit_limits(0, 0, 0, 0, 0, 0, 0),
-                    expected_charges: Some(Vec::new()),
+                    limits: unit_limits(0, 0, 0, 0, 0),
                     check_mode: CheckMode::Linked,
                 });
             std::iter::once(result).chain(affine).collect()
@@ -3066,35 +2441,13 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m ^ 0>",
                 "0 m ^ 0",
-                unit_limits(1, 0, 0, 0, 1, 4, 1),
-                quantity_expected(1, 1, compound),
-                &[
-                    UnitIdentityRead,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
+                route::LIMITS,
+                quantity_expected(1, 1, compound)),
             accounting_unit_case(
                 "Quantity<m ^ -1>",
                 "0 m ^ -1",
-                unit_limits(1, 0, 0, 0, 1, 1, 0),
-                Expected::Undefined,
-                &[UnitIdentityRead],
-            ),
-            accounting_unit_case(
-                "Quantity<m ^ -1>",
-                "0 m ^ -1",
-                unit_limits(1, 0, 0, 0, 1, 0, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 0,
-                    consumed: 0,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitIdentityRead,
-                },
-                &[],
-            ),
+                route::LIMITS,
+                Expected::Undefined),
         ]
         .into_iter()
         .map(|mut case| {
@@ -3113,8 +2466,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 },
                 arguments: Vec::new(),
                 quantity_parameter_arguments: Vec::new(),
-                limits: unit_limits(0, 0, 0, 0, 0, 0, 0),
-                expected_charges: Some(Vec::new()),
+                limits: unit_limits(0, 0, 0, 0, 0),
                 check_mode: CheckMode::Linked,
             },
             accounting_unit_case_with_quantity_parameter(
@@ -3122,116 +2474,39 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<m2>>(q)",
                 4,
-                unit_limits(3, 0, 0, 0, 1, 3, 1),
-                quantity_expected(4, 1, quantity),
-                &[UnitIdentityRead, UnitTargetDomain, UnitResultRetain],
-            ),
+                unit_limits(17, 0, 0, 1, 1),
+                quantity_expected(4, 1, quantity)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<cm2>",
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<cm2>>(q)",
                 4,
-                unit_limits(17, 0, 0, 1, 1, 6, 1),
-                quantity_expected(40000, 1, quantity),
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
+                unit_limits(17, 0, 0, 1, 1),
+                quantity_expected(40000, 1, quantity)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<cm2>",
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<cm2>>(q)",
                 4,
-                unit_limits(16, 0, 0, 1, 1, 6, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::IntegerBits,
-                    limit: 16,
-                    consumed: 5,
-                    next_charge: Integer::from(17_i64),
-                    charge_point: UnitRationalArithmetic,
-                },
-                &[UnitIdentityRead, UnitEdge, UnitRationalArithmetic],
-            ),
+                unit_limits(16, 0, 0, 1, 1),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 16, needed: Needed::Exact(17) }),
         ],
         "U23" => vec![
             accounting_unit_case(
                 "Boolean",
                 "1 degC < 2 degC",
-                unit_limits(15, 0, 0, 2, 2, 9, 1),
-                Expected::Boolean(true),
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitResultRetain,
-                ],
-            ),
-            accounting_unit_case(
-                "Boolean",
-                "1 degC < 2 degC",
-                unit_limits(15, 0, 0, 2, 2, 8, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 8,
-                    consumed: 8,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitResultRetain,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
+                unit_limits(15, 0, 0, 2, 2),
+                Expected::Boolean(true)),
             accounting_unit_case(
                 "Boolean",
                 "1 rev < 2 rev",
                 UNLIMITED,
-                Expected::Boolean(false),
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitResultRetain,
-                ],
-            ),
+                Expected::Boolean(false)),
             accounting_unit_case(
                 "Boolean",
                 "1 degC = 1 degC",
                 UNLIMITED,
-                Expected::Boolean(true),
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitResultRetain,
-                ],
-            ),
+                Expected::Boolean(true)),
             SourceCase {
                 declarations: format!(
                     "{ACCOUNTING_UNITS}function f using v(): Boolean pure {{ 0 degC < 32 degF }}"
@@ -3242,8 +2517,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 },
                 arguments: Vec::new(),
                 quantity_parameter_arguments: Vec::new(),
-                limits: unit_limits(0, 0, 0, 0, 0, 0, 0),
-                expected_charges: Some(Vec::new()),
+                limits: unit_limits(0, 0, 0, 0, 0),
                 check_mode: CheckMode::Linked,
             },
             SourceCase {
@@ -3256,98 +2530,53 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 },
                 arguments: Vec::new(),
                 quantity_parameter_arguments: Vec::new(),
-                limits: unit_limits(0, 0, 0, 0, 0, 0, 0),
-                expected_charges: Some(Vec::new()),
+                limits: unit_limits(0, 0, 0, 0, 0),
                 check_mode: CheckMode::Linked,
             },
         ],
         "U24" => vec![accounting_unit_case(
             "Quantity<cm>",
             "1 cm + 2 cm",
-            unit_limits(4, 0, 0, 2, 2, 5, 1),
-            quantity_expected(3, 1, quantity),
-            &[
-                UnitIdentityRead,
-                UnitIdentityRead,
-                UnitRationalArithmetic,
-                UnitTargetDomain,
-                UnitResultRetain,
-            ],
-        )],
+            // U24: no unit edge is traversed.
+            ValueLimits {
+                unit_edges: 0,
+                ..UNLIMITED
+            },
+            quantity_expected(3, 1, quantity))],
         "U25" => vec![
             accounting_unit_case(
                 "Quantity<kg*m^2*s^-2>",
                 "convert<Quantity<kg*m^2*s^-2>>(1 N_m)",
-                unit_limits(1, 0, 0, 1, 1, 3, 1),
-                quantity_expected(1, 1, compound),
-                &[UnitIdentityRead, UnitTargetDomain, UnitResultRetain],
-            ),
+                // FSpec U25 names no limits.
+                UNLIMITED,
+                quantity_expected(1, 1, compound)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<J>",
                 "q: Quantity<kg*m^2*s^-2>",
                 "convert<Quantity<J>>(q)",
                 1,
-                unit_limits(1, 0, 0, 1, 1, 3, 1),
-                quantity_expected(1, 1, quantity),
-                &[UnitIdentityRead, UnitTargetDomain, UnitResultRetain],
-            ),
+                // FSpec U25 names no limits; the argument is admitted under none.
+                UNLIMITED,
+                quantity_expected(1, 1, quantity)),
         ],
         "U26" => vec![
             accounting_unit_case(
                 "Quantity<u1>",
                 "convert<Quantity<u1>>(1 u2)",
-                unit_limits(6, 0, 0, 3, 1, 12, 1),
-                quantity_expected(-9, 1, quantity),
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
+                unit_limits(6, 0, 0, 3, 1),
+                quantity_expected(-9, 1, quantity)),
             accounting_unit_case(
                 "Quantity<u1>",
                 "convert<Quantity<u1>>(1 u2)",
-                unit_limits(6, 0, 0, 2, 1, 12, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::UnitEdges,
-                    limit: 2,
-                    consumed: 2,
-                    next_charge: Integer::from(3_i64),
-                    charge_point: UnitEdge,
-                },
-                &[UnitIdentityRead, UnitEdge, UnitEdge],
-            ),
+                unit_limits(6, 0, 0, 2, 1),
+                Expected::Stopped { limit_kind: LimitKind::UnitEdges, bound: 2, needed: Needed::Exact(3) }),
         ],
         "U27" => vec![
             accounting_unit_case(
                 "Quantity<m ^ 0>",
                 "1 cm / 0 cm",
-                unit_limits(1, 0, 0, 2, 2, 2, 0),
-                Expected::Undefined,
-                &[UnitIdentityRead, UnitIdentityRead],
-            ),
-            accounting_unit_case(
-                "Quantity<m ^ 0>",
-                "1 cm / 0 cm",
-                unit_limits(1, 0, 0, 2, 2, 1, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 1,
-                    consumed: 1,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitIdentityRead,
-                },
-                &[UnitIdentityRead],
-            ),
+                unit_limits(1, 0, 0, 2, 2),
+                Expected::Undefined),
         ]
         .into_iter()
         .map(|mut case| {
@@ -3359,122 +2588,36 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(20, 0, 2, 2, 2, 11, 1),
-                quantity_expected(127, 500000, compound),
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitTargetDomain,
-                    UnitResultRetain,
-                ],
-            ),
+                unit_limits(20, u64::MAX, u64::MAX, 2, 2),
+                quantity_expected(127, 500000, compound)),
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(13, 0, 2, 2, 2, 11, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::IntegerBits,
-                    limit: 13,
-                    consumed: 9,
-                    next_charge: Integer::from(14_i64),
-                    charge_point: UnitRationalArithmetic,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
+                unit_limits(13, u64::MAX, u64::MAX, 2, 2),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 13, needed: Needed::Exact(14) }),
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(19, 0, 2, 2, 2, 11, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::IntegerBits,
-                    limit: 19,
-                    consumed: 15,
-                    next_charge: Integer::from(20_i64),
-                    charge_point: UnitRationalArithmetic,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
+                unit_limits(19, u64::MAX, u64::MAX, 2, 2),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 19, needed: Needed::Exact(20) }),
         ],
         "U29" => vec![
             accounting_unit_case(
                 "Quantity<m, Int[-2, 2; exact]>",
                 "convert<Quantity<m, Int[-2, 2; exact]>>(1 inch)",
-                unit_limits(15, 0, 0, 1, 1, 4, 1),
+                route::LIMITS,
                 Expected::Refused {
                     code: "inexact_conversion".to_owned(),
                     cause: Some("inexact-conversion".to_owned()),
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
-            accounting_unit_case(
-                "Quantity<m, Int[-2, 2; nearest-even]>",
-                "convert<Quantity<m, Int[-2, 2; nearest-even]>>(1 inch)",
-                unit_limits(15, 0, 0, 1, 1, 4, 1),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 4,
-                    consumed: 4,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitTargetDomain,
-                },
-                &[
-                    UnitIdentityRead,
-                    UnitEdge,
-                    UnitRationalArithmetic,
-                    UnitRationalArithmetic,
-                ],
-            ),
+                }),
             accounting_unit_case(
                 "Quantity<m, Int[-2, 2]>",
                 "convert<Quantity<m, Int[-2, 2]>>(3 m)",
-                unit_limits(2, 0, 0, 1, 1, 2, 0),
+                route::LIMITS,
                 Expected::Refused {
                     code: "integer_out_of_domain".to_owned(),
                     cause: Some("outside-domain".to_owned()),
-                },
-                &[UnitIdentityRead, UnitTargetDomain],
-            ),
-            accounting_unit_case(
-                "Quantity<m, Int[-2, 2]>",
-                "convert<Quantity<m, Int[-2, 2]>>(3 m)",
-                unit_limits(2, 0, 0, 1, 1, 1, 0),
-                Expected::Incomplete {
-                    limit_kind: LimitKind::WorkUnits,
-                    limit: 1,
-                    consumed: 1,
-                    next_charge: Integer::from(1_i64),
-                    charge_point: UnitTargetDomain,
-                },
-                &[UnitIdentityRead],
-            ),
+                }),
         ],
         _ => return None,
     })
@@ -3499,68 +2642,23 @@ fn source_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>> {
     }
 }
 
-struct Observation {
-    result: Expected,
-    node_charges: Vec<ChargePoint>,
-    function_call_charges: usize,
-    structural_function_call_charges: usize,
-    charge_log: Vec<ChargeProjection>,
+/// The admitted UTF-8 payload of `text`.
+fn payload(text: &str) -> filament_exact::StorageBox<TextPayload> {
+    kernel::built(TextPayload::construct(
+        text,
+        None,
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ChargeProjection {
-    point: ChargePoint,
-    sizes: Vec<(LimitKind, Integer)>,
-}
-
-fn charge_projection(point: ChargePoint, sizes: &[(LimitKind, u64)]) -> ChargeProjection {
-    ChargeProjection {
-        point,
-        sizes: sizes
-            .iter()
-            .map(|(kind, size)| (*kind, Integer::from(*size)))
-            .collect(),
-    }
-}
-
-fn structural_function_call_charges(graph: &SourceCheckedGraph, entry_index: usize) -> usize {
-    fn called_function_charges(
-        graph: &SourceCheckedGraph,
-        function_index: usize,
-        active: &mut Vec<usize>,
-    ) -> usize {
-        assert!(
-            !active.contains(&function_index),
-            "qualification source call graph is acyclic"
-        );
-        active.push(function_index);
-        let function = graph
-            .checked()
-            .functions()
-            .function_state(function_index)
-            .expect("checked call target has a source body");
-        let mut local_calls = Vec::new();
-        let mut imported_calls = 0_usize;
-        let mut pending = vec![function.body()];
-        while let Some(node) = pending.pop() {
-            match node.kind() {
-                filament_checked::NodeKind::Call { function, .. } => local_calls.push(function),
-                filament_checked::NodeKind::ImportedCall { .. } => imported_calls += 1,
-                _ => {}
-            }
-            pending.extend(node.children());
-        }
-        let count = 1
-            + imported_calls
-            + local_calls
-                .into_iter()
-                .map(|callee| called_function_charges(graph, *callee, active))
-                .sum::<usize>();
-        active.pop();
-        count
-    }
-
-    called_function_charges(graph, entry_index, &mut Vec::new())
+/// The profile length of an admitted text.
+fn profile_length(text: &filament_exact::Text) -> u64 {
+    kernel::built(text.text_type().profile().length(
+        text.retained(),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
 }
 
 /// T04, T05 and T13 take runtime payloads through value admission. They are
@@ -3636,11 +2734,10 @@ fn compare_text_admission(vector: &QualificationVector) -> Result<usize, String>
     };
 
     for (index, (text, min, max, profile, expected)) in rows.iter().enumerate() {
-        let payload = TextPayload::from_utf8(text.as_bytes())
-            .map_err(|error| format!("{}[{index}] invalid fixture UTF-8: {error:?}", vector.id))?;
+        let payload = payload(text);
         let text_type = TextType::new(*min, *max, *profile)
             .map_err(|error| format!("{}[{index}] invalid text bounds: {error:?}", vector.id))?;
-        let actual = admit_text(&payload, &text_type, &mut Meter::new(UNLIMITED));
+        let actual = admit_text(&payload, &text_type, &kernel::bounds(), &kernel::storage());
         match (expected, actual) {
             (Ok((retained, length)), Outcome::Completed(text)) => {
                 assert_eq!(
@@ -3650,14 +2747,16 @@ fn compare_text_admission(vector: &QualificationVector) -> Result<usize, String>
                     vector.id
                 );
                 assert_eq!(
-                    text.length(),
+                    profile_length(&text),
                     *length,
                     "{}[{index}] profile length",
                     vector.id
                 );
             }
-            (Err((code, cause)), Outcome::Refused(refusal))
-                if refusal.code() == Some(*code) && refusal.cause() == Some(*cause) => {}
+            (
+                Err((code, cause)),
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))),
+            ) if refusal.code() == Some(*code) && refusal.cause() == Some(*cause) => {}
             (expected, actual) => {
                 return Err(format!(
                     "TC-186:{}[{index}] expected value-admission {expected:?}, got {actual:?}",
@@ -3674,15 +2773,19 @@ fn decimal_loss(loss: &ValueLoss) -> DecimalLoss {
         panic!("decimal loss, got {loss:?}");
     };
     DecimalLoss {
-        numerator: loss.exact_numerator().clone(),
-        denominator: loss.exact_denominator(),
-        coefficient: loss.rounded_coefficient().clone(),
+        numerator: text_of(loss.exact_numerator()),
+        denominator: text_of(&kernel::built(
+            loss.exact_denominator(&kernel::bounds(), &kernel::storage()),
+        )),
+        coefficient: text_of(loss.rounded_coefficient()),
         scale: loss.rounded_scale(),
         mode: loss.mode().as_str().to_owned(),
     }
 }
 
-fn observed(case: &SourceCase) -> Observation {
+/// The result of running `case`'s source function `f`: a refusal at intake,
+/// assembly or checking, or the outcome of the call under `case.limits`.
+fn observed(case: &mut SourceCase) -> Expected {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{}",
@@ -3701,19 +2804,13 @@ fn observed(case: &SourceCase) -> Observation {
             .diagnostics()
             .first()
             .expect("refused source diagnostic");
-        return Observation {
-            result: Expected::Refused {
-                code: diagnostic.code.as_str().to_owned(),
-                cause: None,
-            },
-            node_charges: Vec::new(),
-            function_call_charges: 0,
-            structural_function_call_charges: 0,
-            charge_log: Vec::new(),
+        return Expected::Refused {
+            code: diagnostic.code.as_str().to_owned(),
+            cause: None,
         };
     }
     let unit = fsl_forms::build_unit(&parsed).expect("forms of admitted source");
-    let mut declarations = match PackageDeclarations::assemble(
+    let mut declarations = match kernel::assemble(
         parsed.source().reference().clone(),
         "qualification-source".to_owned(),
         unit,
@@ -3723,15 +2820,9 @@ fn observed(case: &SourceCase) -> Observation {
         Ok(declarations) => declarations,
         Err(errors) => {
             let error = errors.errors().first().expect("assembly refusal");
-            return Observation {
-                result: Expected::Refused {
-                    code: error.cause.code().as_str().to_owned(),
-                    cause: Some(error.cause.catalog_code().cause().to_owned()),
-                },
-                node_charges: Vec::new(),
-                function_call_charges: 0,
-                structural_function_call_charges: 0,
-                charge_log: Vec::new(),
+            return Expected::Refused {
+                code: error.cause.code().as_str().to_owned(),
+                cause: Some(error.cause.catalog_code().cause().to_owned()),
             };
         }
     };
@@ -3747,94 +2838,68 @@ fn observed(case: &SourceCase) -> Observation {
         Ok(checked) => checked,
         Err(errors) => {
             let error = errors.first().expect("checking refusal");
-            return Observation {
-                result: Expected::Refused {
-                    code: error.cause.code().as_str().to_owned(),
-                    cause: error.cause.cause().map(str::to_owned),
-                },
-                node_charges: Vec::new(),
-                function_call_charges: 0,
-                structural_function_call_charges: 0,
-                charge_log: Vec::new(),
+            return Expected::Refused {
+                code: error.cause.code().as_str().to_owned(),
+                cause: error.cause.cause().map(str::to_owned),
             };
         }
     };
     if case.expected == Expected::Admitted {
-        return Observation {
-            result: Expected::Admitted,
-            node_charges: Vec::new(),
-            function_call_charges: 0,
-            structural_function_call_charges: 0,
-            charge_log: Vec::new(),
-        };
+        return Expected::Admitted;
     }
     let package = CheckedPackage::link(checked);
-    let entry_index = (0..)
-        .find(|index| {
-            package
-                .checked()
-                .functions()
-                .function_state(*index)
-                .is_some_and(|function| function.name() == "f")
-        })
-        .expect("checked source function f exists");
-    let structural_function_call_charges =
-        structural_function_call_charges(package.checker_record(), entry_index);
-    let mut limits = case.limits;
-    if case.expected_charges.is_some() && limits.work_units != u64::MAX {
-        let source_function_calls = structural_function_call_charges as u64;
-        limits.work_units = limits
-            .work_units
-            .checked_add(source_function_calls)
-            .expect("source function call work charges fit");
-    }
-    let mut meter = Meter::new(limits);
     let callable = package
         .checked()
         .functions()
         .callable("f")
         .expect("function f exists");
-    let mut arguments = case.arguments.clone();
-    for (index, magnitude) in &case.quantity_parameter_arguments {
-        assert_eq!(*index, arguments.len(), "quantity arguments are in order");
+    let mut arguments = std::mem::take(&mut case.arguments);
+    for (index, magnitude) in std::mem::take(&mut case.quantity_parameter_arguments) {
+        assert_eq!(index, arguments.len(), "quantity arguments are in order");
         let (_, parameter_type) = callable
             .parameters()
-            .get(*index)
+            .get(index)
             .expect("quantity argument has a function parameter");
         let filament_exact::ValueType::Quantity(unit) = parameter_type else {
             panic!("parameter {index} is a quantity");
         };
-        arguments.push(Value::Quantity(Quantity::new(
-            magnitude.clone(),
-            unit.clone(),
-        )));
+        arguments.push(Value::Quantity(Quantity::new(magnitude, unit.clone())));
     }
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f").expect("function name"),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
-        .expect("checked function invocation");
+    let bounds = route::bounds_of(case.limits);
+    let evaluation = match package.call(
+        &QualifiedName::unqualified("f", &kernel::bounds(), &kernel::storage())
+            .expect("function name"),
+        arguments,
+        &ObjectEnvironment::default(),
+        &mut route::root(&bounds),
+    ) {
+        Ok(evaluation) => evaluation,
+        Err(filament_eval::CallFailure::Supplied(stop)) => {
+            return argument_stopped(&stop);
+        }
+        Err(failure) => panic!("checked function invocation: {failure:?}"),
+    };
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("value outcome: {:?}", evaluation.outcome);
     };
-    let result = match outcome {
+    match outcome {
         Outcome::Completed(Value::Boolean(value)) => Expected::Boolean(value),
-        Outcome::Completed(Value::Integer(value)) => Expected::Integer(value),
-        Outcome::Completed(Value::Decimal(value)) => Expected::Decimal {
-            value: value.normalized().clone(),
-            losses: evaluation
-                .losses
-                .iter()
-                .map(|loss| decimal_loss(&loss.loss))
-                .collect(),
-        },
+        Outcome::Completed(Value::Integer(value)) => Expected::Integer(text_of(&value)),
+        Outcome::Completed(Value::Decimal(value)) => {
+            let normalized = value.normalized();
+            Expected::Decimal {
+                value: (text_of(normalized.coefficient()), normalized.scale()),
+                losses: evaluation
+                    .losses
+                    .iter()
+                    .map(|loss| decimal_loss(&loss.loss))
+                    .collect(),
+            }
+        }
         Outcome::Completed(Value::Text(text)) => Expected::Text(text.retained().to_owned()),
         Outcome::Completed(Value::Rational(value)) => Expected::Rational {
-            numerator: value.numerator().clone(),
-            denominator: value.denominator().clone(),
+            numerator: text_of(value.numerator()),
+            denominator: text_of(value.denominator()),
         },
         Outcome::Completed(Value::Float(value)) => {
             let mut flags: Vec<String> = evaluation
@@ -3854,8 +2919,8 @@ fn observed(case: &SourceCase) -> Observation {
             }
         }
         Outcome::Completed(Value::Quantity(value)) => {
-            let numerator = value.magnitude().numerator().clone();
-            let denominator = value.magnitude().denominator().clone();
+            let numerator = text_of(value.magnitude().numerator());
+            let denominator = text_of(value.magnitude().denominator());
             let unit_domain = value.unit().domain();
             if evaluation.losses.is_empty() {
                 Expected::Quantity {
@@ -3876,83 +2941,65 @@ fn observed(case: &SourceCase) -> Observation {
                 }
             }
         }
-        Outcome::Refused(refusal) => {
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => {
             assert!(
                 evaluation.losses.is_empty(),
                 "a refusal exposes no losses: {:?}",
                 evaluation.losses
             );
-            let code = refusal.code().expect("refusal code").to_owned();
-            let cause = refusal.cause().map(str::to_owned);
-            if let Refusal::IeeeNotExact { would_be, .. } = &refusal {
-                let mut flags: Vec<String> = would_be
-                    .iter()
-                    .map(|flag| flag.as_str().to_owned())
-                    .collect();
-                flags.sort();
-                Expected::IeeeRefused { code, cause, flags }
-            } else {
-                Expected::Refused { code, cause }
-            }
+            refused(&refusal)
         }
-        Outcome::Incomplete(mut incomplete) => {
-            if case.expected_charges.is_some() && incomplete.limit_kind == LimitKind::WorkUnits {
-                let source_calls = meter
-                    .admitted_charges()
-                    .iter()
-                    .filter(|charge| charge.point == ChargePoint::FunctionCall)
-                    .count() as u64;
-                incomplete.limit -= source_calls;
-                incomplete.consumed -= source_calls;
-            }
-            Expected::Incomplete {
-                limit_kind: incomplete.limit_kind,
-                limit: incomplete.limit,
-                consumed: incomplete.consumed,
-                next_charge: incomplete.next_charge,
-                charge_point: incomplete.charge_point,
-            }
-        }
-        Outcome::Undefined(_) => Expected::Undefined,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit,
+            bound,
+            needed,
+        }) => Expected::Stopped {
+            limit_kind: limit,
+            bound,
+            needed,
+        },
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))) => Expected::Undefined,
         other => panic!("qualification result has an unexpected shape: {other:?}"),
+    }
+}
+
+/// An argument admission stop as a qualification result: the portable
+/// value-limit stop of the caller's setting, its bound and the size the
+/// argument needed. Any other admission stop is not a vector outcome.
+fn argument_stopped(stop: &filament_semantic_value::supplied_stop::SuppliedStop) -> Expected {
+    use filament_semantic_value::supplied_stop::SuppliedLimitKind;
+    let Some(limit) = stop.limit() else {
+        panic!("argument admission stopped without a value limit: {stop:?}");
     };
-    let node_charges = meter
-        .admitted_charges()
-        .iter()
-        .filter(|charge| charge.point != ChargePoint::FunctionCall)
-        .map(|charge| charge.point)
-        .collect();
-    let function_call_charges = meter
-        .admitted_charges()
-        .iter()
-        .filter(|charge| charge.point == ChargePoint::FunctionCall)
-        .count();
-    let charge_log = meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| ChargeProjection {
-            point: charge.point,
-            sizes: [
-                (LimitKind::IntegerBits, charge.integer_bits),
-                (LimitKind::DecimalDigits, charge.decimal_digits),
-                (LimitKind::ScaleExpansion, charge.scale_expansion),
-                (LimitKind::TextInputBytes, charge.text_input_bytes),
-                (LimitKind::TextScalars, charge.text_scalars),
-                (LimitKind::NormalizedScalars, charge.normalized_scalars),
-                (LimitKind::UnitEdges, charge.unit_edges),
-                (LimitKind::ValueOccurrences, charge.value_occurrences),
-            ]
-            .into_iter()
-            .filter_map(|(kind, size)| size.map(|size| (kind, Integer::from(size))))
-            .collect(),
-        })
-        .collect();
-    Observation {
-        result,
-        node_charges,
-        function_call_charges,
-        structural_function_call_charges,
-        charge_log,
+    let limit_kind = match limit.limit_kind {
+        SuppliedLimitKind::Value(kind) => kind,
+        SuppliedLimitKind::ValueOccurrences => LimitKind::ValueOccurrences,
+        SuppliedLimitKind::ScaleExpansion => LimitKind::ScaleExpansion,
+        SuppliedLimitKind::NumericMagnitudeBits => LimitKind::IntegerBits,
+        SuppliedLimitKind::AdmissionWorkUnits | SuppliedLimitKind::ConversionWorkUnits => {
+            panic!("argument admission stopped on a work allowance: {stop:?}")
+        }
+    };
+    Expected::ArgumentStopped {
+        limit_kind,
+        bound: limit.limit,
+        needed: Needed::Exact(limit.next_charge),
+    }
+}
+
+/// A kernel refusal as a qualification result.
+fn refused(refusal: &Refusal) -> Expected {
+    let code = refusal.code().expect("refusal code").to_owned();
+    let cause = refusal.cause().map(str::to_owned);
+    if let Refusal::IeeeNotExact { would_be, .. } = refusal {
+        let mut flags: Vec<String> = would_be
+            .iter()
+            .map(|flag| flag.as_str().to_owned())
+            .collect();
+        flags.sort();
+        Expected::IeeeRefused { code, cause, flags }
+    } else {
+        Expected::Refused { code, cause }
     }
 }
 
@@ -3961,33 +3008,23 @@ fn compare(vector: &QualificationVector) -> Result<usize, String> {
         return compare_text_admission(vector);
     }
     let cases = source_cases(vector).expect("this vector has a source adapter");
+    let count = cases.len();
     let mut failures = Vec::new();
-    for (index, case) in cases.iter().enumerate() {
-        let actual = observed(case);
-        let matches = agrees(&case.expected, &actual.result);
-        let charges_match = case
-            .expected_charges
-            .as_ref()
-            .is_none_or(|expected| *expected == actual.node_charges);
-        let function_calls_match =
-            actual.function_call_charges == actual.structural_function_call_charges;
-        if !matches || !charges_match || !function_calls_match {
+    for (index, mut case) in cases.into_iter().enumerate() {
+        let actual = observed(&mut case);
+        if !agrees(&case.expected, &actual) {
             failures.push(format!(
-                "{}:{}[{index}] expected {:?} with node charges {:?} and {} structural FunctionCall charges, actual {:?} with node charges {:?} and {} FunctionCall charges; source {}",
+                "{}:{}[{index}] expected {:?}, actual {:?}; source {}",
                 vector.test_case.id(),
                 vector.id,
                 case.expected,
-                case.expected_charges,
-                actual.structural_function_call_charges,
-                actual.result,
-                actual.node_charges,
-                actual.function_call_charges,
+                actual,
                 case.declarations,
             ));
         }
     }
     if failures.is_empty() {
-        Ok(cases.len())
+        Ok(count)
     } else {
         Err(failures.join("\n"))
     }
@@ -4039,19 +3076,11 @@ macro_rules! accounting_source_vectors {
 
 #[trace("FR-397-AC-27", "FSpec-TC-193")]
 #[test]
-fn f32_negation_source_vectors_cover_each_profile_and_meter_boundary() {
-    let limits = |integer_bits, value_occurrences, work_units, result_units| ScalarLimits {
+fn f32_negation_source_vectors_cover_each_profile_and_occurrence_bound() {
+    let limits = |integer_bits, value_occurrences| ValueLimits {
         integer_bits,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
         value_occurrences,
-        work_units,
-        result_units,
-        projection_bytes: u64::MAX,
+        ..UNLIMITED
     };
     let patterns = [
         (0x0000_0000_u32, 0x8000_0000_u32),
@@ -4066,179 +3095,62 @@ fn f32_negation_source_vectors_cover_each_profile_and_meter_boundary() {
     for mode in ["nearest-even", "toward-zero", "exact"] {
         let ty = format!("Float32[{mode}]");
         for (input, negated) in patterns {
-            let value = Value::Float(IeeeValue::binary32(input));
+            let value = || vec![Value::Float(IeeeValue::binary32(input))];
             for (body, expected_bits, operations) in [
                 ("-a".to_owned(), u64::from(negated), 1_u64),
                 ("-(-a)".to_owned(), u64::from(input), 2),
             ] {
-                let mut points = Vec::new();
-                for _ in 0..operations {
-                    points.extend([ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain]);
-                }
                 let cases = [
                     limited_function_with(
                         &ty,
                         &format!("a: {ty}"),
                         &body,
-                        vec![value.clone()],
-                        limits(32 * operations, operations, operations * 2, operations),
+                        value(),
+                        limits(32 * operations, operations),
                         Expected::Float {
                             bits: expected_bits,
                             flags: Vec::new(),
                         },
-                        &points,
                     ),
                     limited_function_with(
                         &ty,
                         &format!("a: {ty}"),
                         &body,
-                        vec![value.clone()],
-                        limits(32 * operations, operations, 1, 1),
-                        Expected::Incomplete {
-                            limit_kind: LimitKind::WorkUnits,
-                            limit: 1,
-                            consumed: 1,
-                            next_charge: Integer::from(1_u64),
-                            charge_point: ChargePoint::IeeeResultRetain,
-                        },
-                        &[ChargePoint::IeeeOperands],
-                    ),
-                    limited_function_with(
-                        &ty,
-                        &format!("a: {ty}"),
-                        &body,
-                        vec![value.clone()],
-                        limits(32 * operations, 0, operations * 2, operations),
-                        Expected::Incomplete {
+                        value(),
+                        limits(32 * operations, 0),
+                        Expected::ArgumentStopped {
                             limit_kind: LimitKind::ValueOccurrences,
-                            limit: 0,
-                            consumed: 0,
-                            next_charge: Integer::from(1_u64),
-                            charge_point: ChargePoint::IeeeOperands,
+                            bound: 0,
+                            needed: Needed::Exact(1),
                         },
-                        &[],
                     ),
                 ];
-                for case in cases {
-                    let actual = observed(&case);
-                    assert_eq!(
-                        actual.result, case.expected,
-                        "{mode}, {input:#010x}, {body}"
-                    );
-                    assert_eq!(
-                        actual.node_charges,
-                        *case.expected_charges.as_ref().unwrap(),
-                        "{mode}, {input:#010x}, {body}"
-                    );
-                    assert_eq!(
-                        actual.function_call_charges, 1,
-                        "one authored source call per case"
-                    );
-                    assert_eq!(
-                        actual.structural_function_call_charges, 1,
-                        "one checked function invocation per case"
-                    );
-                    let expected_log: Vec<_> = case
-                        .expected_charges
-                        .as_ref()
-                        .unwrap()
-                        .iter()
-                        .map(|point| match point {
-                            ChargePoint::IeeeOperands => charge_projection(
-                                *point,
-                                &[
-                                    (LimitKind::IntegerBits, 32),
-                                    (LimitKind::ValueOccurrences, 1),
-                                ],
-                            ),
-                            ChargePoint::IeeeResultRetain => charge_projection(*point, &[]),
-                            other => panic!("unexpected F32 node charge {other:?}"),
-                        })
-                        .collect();
-                    let actual_node_log: Vec<_> = actual
-                        .charge_log
-                        .into_iter()
-                        .filter(|charge| charge.point != ChargePoint::FunctionCall)
-                        .collect();
-                    assert_eq!(
-                        actual_node_log, expected_log,
-                        "{mode}, {input:#010x}, {body}"
-                    );
+                for mut case in cases {
+                    let actual = observed(&mut case);
+                    assert_eq!(actual, case.expected, "{mode}, {input:#010x}, {body}");
                     count += 1;
                 }
             }
         }
     }
-    assert_eq!(count, 126);
+    assert_eq!(count, 84);
 }
 
 fn compare_accounting(vector: &QualificationVector) -> Result<usize, String> {
     let cases = source_cases(vector).expect("accounting vector has a declared adapter");
     assert!(!cases.is_empty(), "{} must have cases", vector.id);
-    let result_only = matches!(vector.id, "F23" | "F29");
-    let budgeted_cases = cases
-        .iter()
-        .filter(|case| case.expected_charges.is_some())
-        .count();
-    for (index, case) in cases.iter().enumerate() {
-        if result_only {
-            assert!(
-                case.expected_charges.is_none(),
-                "{}[{index}] has no row budget",
-                vector.id
-            );
-        } else if case.expected_charges.is_some() {
-            assert!(
-                !case.expected_charges.as_ref().unwrap().is_empty()
-                    || matches!(
-                        case.expected,
-                        Expected::Refused { .. } | Expected::Incomplete { .. }
-                    ),
-                "{}[{index}] has an explicit charge expectation",
-                vector.id
-            );
-        }
-    }
-    if !result_only {
-        assert!(
-            budgeted_cases > 0,
-            "{} must include a tuple-budget case",
-            vector.id
-        );
-    }
     compare(vector)
 }
 
+/// FR-397-AC-28: each F17 source comparison agrees with the kernel's
+/// comparison oracle over the same operands.
 #[trace("FR-397-AC-28", "FSpec-TC-193")]
 #[test]
-fn f17_source_charge_log_matches_literal_node_events_and_comparison_oracle() {
+fn f17_source_comparisons_match_the_comparison_oracle() {
     let cases = source_cases(vector("F17")).expect("F17 source adapter");
-    assert_eq!(cases.len(), 24);
-    for (index, case) in cases.iter().enumerate() {
-        let actual = observed(case);
-        assert_eq!(
-            actual.function_call_charges,
-            actual.structural_function_call_charges
-        );
-        let width = case.limits.integer_bits;
-        let mut expected = vec![charge_projection(ChargePoint::FunctionCall, &[])];
-        for point in case.expected_charges.as_ref().expect("F17 row budget") {
-            expected.push(match point {
-                ChargePoint::IeeeOperands => charge_projection(
-                    *point,
-                    &[
-                        (LimitKind::IntegerBits, width),
-                        (LimitKind::ValueOccurrences, 2),
-                    ],
-                ),
-                ChargePoint::IeeeResultRetain | ChargePoint::BooleanResultRetain => {
-                    charge_projection(*point, &[])
-                }
-                other => panic!("unexpected F17 node charge {other:?}"),
-            });
-        }
-        assert_eq!(actual.charge_log, expected, "F17 case {index}");
-        if matches!(&case.expected, Expected::Boolean(_)) {
+    assert_eq!(cases.len(), 16);
+    for (index, mut case) in cases.into_iter().enumerate() {
+        if let Expected::Boolean(source_value) = case.expected {
             let (Value::Float(qn), Value::Float(one)) = (&case.arguments[0], &case.arguments[1])
             else {
                 panic!("F17 arguments are IEEE values")
@@ -4252,23 +3164,22 @@ fn f17_source_charge_log_matches_literal_node_events_and_comparison_oracle() {
                 IeeeComparison::NumericEqual,
                 *left,
                 *right,
-                &mut Meter::new(case.limits),
+                &route::bounds_of(case.limits),
+                &kernel::storage(),
             )
             .expect("same-width F17 values");
             let expected_value = match expected_equal {
                 Outcome::Completed(value) => value,
-                other => panic!("complete F17 tuple gives a comparison: {other:?}"),
-            };
-            let source_value = match &case.expected {
-                Expected::Boolean(value) => *value,
-                _ => unreachable!(),
+                other => panic!("complete F17 limits give a comparison: {other:?}"),
             };
             if case.declarations.contains("qn != one") {
-                assert_eq!(source_value, !expected_value);
+                assert_eq!(source_value, !expected_value, "F17 case {index}");
             } else {
-                assert_eq!(source_value, expected_value);
+                assert_eq!(source_value, expected_value, "F17 case {index}");
             }
         }
+        let actual = observed(&mut case);
+        assert_eq!(actual, case.expected, "F17 case {index}");
     }
 }
 
@@ -4277,324 +3188,198 @@ struct T16ProfileRow {
     input: &'static str,
     retained: &'static str,
     exact_length: u64,
-    refused_charges: &'static [ChargePoint],
-    success_charges: &'static [ChargePoint],
-    incomplete_limits: ScalarLimits,
-    incomplete: Incomplete,
+    stopped_limits: ValueLimits,
+    stopped: (LimitKind, u64, u64),
+}
+
+/// The kernel refuses `outcome` as outside the text length domain.
+fn is_length_refusal(outcome: &Outcome<filament_exact::Text>) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
+    )
+}
+
+/// `outcome` is the value-limit stop `(setting, bound, exact needed size)`.
+fn is_value_limit(
+    outcome: &Outcome<filament_exact::Text>,
+    (limit_kind, bound, needed): (LimitKind, u64, u64),
+) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::ValueLimit { limit, bound: actual_bound, needed: actual_needed })
+            if *limit == limit_kind
+                && *actual_bound == bound
+                && *actual_needed == Needed::Exact(needed)
+    )
 }
 
 #[trace("FSpec-FR-141-AC-4", "FSpec-FR-141-AC-6", "FSpec-TC-186")]
 #[test]
 fn t16_direct_text_type_admission_covers_each_profile_boundary() {
-    use ChargePoint::{
-        TextDecodeScalars, TextInputBytes, TextNormalizeInput, TextNormalizeOutput,
-        TextResultRetain,
-    };
     use LimitKind::{NormalizedScalars, TextInputBytes as InputBytes, TextScalars};
     use TextProfile::{BinaryUtf8, Nfc, Nfd, Nfkc, Nfkd, UnicodeScalars};
 
     let rows = [
         T16ProfileRow {
             profile: UnicodeScalars,
-            input: "é",
-            retained: "é",
+            input: "e\u{301}",
+            retained: "e\u{301}",
             exact_length: 2,
-            refused_charges: &[TextInputBytes, TextDecodeScalars],
-            success_charges: &[TextInputBytes, TextDecodeScalars, TextResultRetain],
-            incomplete_limits: ScalarLimits {
+            stopped_limits: ValueLimits {
                 text_scalars: 1,
                 ..UNLIMITED
             },
-            incomplete: Incomplete {
-                limit_kind: TextScalars,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextDecodeScalars,
-            },
+            stopped: (TextScalars, 1, 2),
         },
         T16ProfileRow {
             profile: Nfc,
             input: "ab",
             retained: "ab",
             exact_length: 2,
-            refused_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-            ],
-            success_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-                TextResultRetain,
-            ],
-            incomplete_limits: ScalarLimits {
+            stopped_limits: ValueLimits {
                 normalized_scalars: 1,
                 ..UNLIMITED
             },
-            incomplete: Incomplete {
-                limit_kind: NormalizedScalars,
-                limit: 1,
-                consumed: 1,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextNormalizeOutput,
-            },
+            stopped: (NormalizedScalars, 1, 2),
         },
         T16ProfileRow {
             profile: Nfd,
             input: "é",
-            retained: "é",
+            retained: "e\u{301}",
             exact_length: 2,
-            refused_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-            ],
-            success_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-                TextResultRetain,
-            ],
-            incomplete_limits: ScalarLimits {
+            stopped_limits: ValueLimits {
                 normalized_scalars: 1,
                 ..UNLIMITED
             },
-            incomplete: Incomplete {
-                limit_kind: NormalizedScalars,
-                limit: 1,
-                consumed: 1,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextNormalizeOutput,
-            },
+            stopped: (NormalizedScalars, 1, 2),
         },
         T16ProfileRow {
             profile: Nfkc,
             input: "ﬃ",
             retained: "ffi",
             exact_length: 3,
-            refused_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-            ],
-            success_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-                TextResultRetain,
-            ],
-            incomplete_limits: ScalarLimits {
+            stopped_limits: ValueLimits {
                 normalized_scalars: 2,
                 ..UNLIMITED
             },
-            incomplete: Incomplete {
-                limit_kind: NormalizedScalars,
-                limit: 2,
-                consumed: 2,
-                next_charge: Integer::from(3_u64),
-                charge_point: TextNormalizeOutput,
-            },
+            stopped: (NormalizedScalars, 2, 3),
         },
         T16ProfileRow {
             profile: Nfkd,
             input: "é",
-            retained: "é",
+            retained: "e\u{301}",
             exact_length: 2,
-            refused_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-            ],
-            success_charges: &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-                TextResultRetain,
-            ],
-            incomplete_limits: ScalarLimits {
+            stopped_limits: ValueLimits {
                 normalized_scalars: 1,
                 ..UNLIMITED
             },
-            incomplete: Incomplete {
-                limit_kind: NormalizedScalars,
-                limit: 1,
-                consumed: 1,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextNormalizeOutput,
-            },
+            stopped: (NormalizedScalars, 1, 2),
         },
         T16ProfileRow {
             profile: BinaryUtf8,
             input: "é",
             retained: "é",
             exact_length: 2,
-            refused_charges: &[TextInputBytes],
-            success_charges: &[TextInputBytes, TextDecodeScalars, TextResultRetain],
-            incomplete_limits: ScalarLimits {
+            stopped_limits: ValueLimits {
                 text_input_bytes: 1,
                 ..UNLIMITED
             },
-            incomplete: Incomplete {
-                limit_kind: InputBytes,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextInputBytes,
-            },
+            stopped: (InputBytes, 1, 2),
         },
     ];
 
     for row in rows {
-        let payload = TextPayload::from_utf8(row.input.as_bytes()).expect("valid UTF-8 vector");
+        let payload = payload(row.input);
         let refused_type = TextType::new(1, 1, row.profile).expect("valid bounded Text type");
-        let mut refused_meter = Meter::new(UNLIMITED);
         assert!(
-            matches!(
-                admit_text(&payload, &refused_type, &mut refused_meter),
-                Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
-            ),
-            "{:?}",
-            row.profile
-        );
-        assert_eq!(
-            refused_meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect::<Vec<_>>(),
-            row.refused_charges,
+            is_length_refusal(&admit_text(
+                &payload,
+                &refused_type,
+                &kernel::bounds(),
+                &kernel::storage()
+            )),
             "{:?}",
             row.profile
         );
 
         let exact_type = TextType::new(row.exact_length, row.exact_length, row.profile)
             .expect("exact-bound Text type");
-        let mut success_meter = Meter::new(UNLIMITED);
-        let Outcome::Completed(text) = admit_text(&payload, &exact_type, &mut success_meter) else {
+        let Outcome::Completed(text) =
+            admit_text(&payload, &exact_type, &kernel::bounds(), &kernel::storage())
+        else {
             panic!("exact-bound {:?} text is admitted", row.profile);
         };
-        assert_eq!(text.length(), row.exact_length, "{:?}", row.profile);
+        assert_eq!(profile_length(&text), row.exact_length, "{:?}", row.profile);
         assert_eq!(text.retained(), row.retained, "{:?}", row.profile);
-        assert_eq!(
-            success_meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect::<Vec<_>>(),
-            row.success_charges,
-            "{:?}",
-            row.profile
-        );
 
-        let mut incomplete_meter = Meter::new(row.incomplete_limits);
         assert!(
-            matches!(
-                admit_text(&payload, &exact_type, &mut incomplete_meter),
-                Outcome::Incomplete(actual) if actual == row.incomplete
+            is_value_limit(
+                &admit_text(
+                    &payload,
+                    &exact_type,
+                    &route::bounds_of(row.stopped_limits),
+                    &kernel::storage()
+                ),
+                row.stopped
             ),
             "{:?}",
             row.profile
         );
     }
 
-    // The row's own tuples: each profile refuses the length bound under the
-    // tuple, then stops at the named counter once that counter is one short.
-    let tuple = |text_input_bytes, text_scalars, normalized_scalars, work_units| ScalarLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
+    // The row's own limits: each profile refuses the length bound under the
+    // limits, then stops at the named setting once it is one short.
+    let limits = |text_input_bytes, text_scalars, normalized_scalars| ValueLimits {
         text_input_bytes,
         text_scalars,
         normalized_scalars,
-        unit_edges: 0,
         value_occurrences: 1,
-        work_units,
-        result_units: 1,
-        projection_bytes: 1,
+        ..UNLIMITED
     };
-    let stop = |limit_kind, consumed, charge_point| Incomplete {
-        limit_kind,
-        limit: 1,
-        consumed,
-        next_charge: Integer::from(2_u64),
-        charge_point,
-    };
-    let legs: [(_, _, _, &[ChargePoint], _, _); 3] = [
+    let legs = [
         (
             Nfd,
             "e\u{301}",
-            tuple(3, 2, 2, 5),
-            &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-            ],
-            tuple(3, 2, 1, 5),
-            stop(NormalizedScalars, 1, TextNormalizeOutput),
+            limits(3, 2, 2),
+            limits(3, 2, 1),
+            (NormalizedScalars, 1, 2),
         ),
         (
             UnicodeScalars,
             "e\u{301}",
-            tuple(3, 2, 0, 2),
-            &[TextInputBytes, TextDecodeScalars],
-            tuple(3, 1, 0, 2),
-            stop(TextScalars, 0, TextDecodeScalars),
+            limits(3, 2, 0),
+            limits(3, 1, 0),
+            (TextScalars, 1, 2),
         ),
         (
             BinaryUtf8,
             "\u{e9}",
-            tuple(2, 0, 0, 1),
-            &[TextInputBytes],
-            tuple(1, 0, 0, 1),
-            stop(InputBytes, 0, TextInputBytes),
+            // T16 keeps the earlier legs' `text_scalars: 2` and
+            // `normalized_scalars: 0`, and sets only `text_input_bytes`.
+            limits(2, 2, 0),
+            limits(1, 2, 0),
+            (InputBytes, 1, 2),
         ),
     ];
-    for (profile, input, limits, charges, short, incomplete) in legs {
-        let payload = TextPayload::from_utf8(input.as_bytes()).expect("valid UTF-8 vector");
+    for (profile, input, roomy, short, stopped) in legs {
+        let payload = payload(input);
         let ty = TextType::new(1, 1, profile).expect("valid bounded Text type");
-        let mut meter = Meter::new(limits);
         assert!(
-            matches!(
-                admit_text(&payload, &ty, &mut meter),
-                Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
-            ),
-            "{profile:?}"
-        );
-        assert_eq!(
-            meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect::<Vec<_>>(),
-            charges,
+            is_length_refusal(&admit_text(
+                &payload,
+                &ty,
+                &route::bounds_of(roomy),
+                &kernel::storage()
+            )),
             "{profile:?}"
         );
         assert!(
-            matches!(
-                admit_text(&payload, &ty, &mut Meter::new(short)),
-                Outcome::Incomplete(actual) if actual == incomplete
+            is_value_limit(
+                &admit_text(&payload, &ty, &route::bounds_of(short), &kernel::storage()),
+                stopped
             ),
             "{profile:?}"
         );
@@ -4660,9 +3445,9 @@ fn qsl3060_members_have_explicit_source_qualification_status() {
     ];
     let tuple_members = [
         "D09", "D14", "D15", "D16", "D17", "D20", "D21", "D22", "D23", "T11", "T14", "T15", "U10",
-        "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25",
-        "U26", "U27", "U28", "U29", "DIV-08", "DIV-10", "DIV-11", "DIV-13", "F17", "F18", "F19",
-        "F20", "F21", "F22", "F24", "F25", "F26", "F27", "F28", "F30", "F31", "F33",
+        "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U26",
+        "U27", "U28", "U29", "DIV-08", "DIV-10", "DIV-11", "DIV-13", "F17", "F18", "F19", "F20",
+        "F21", "F22", "F24", "F25", "F26", "F27", "F28", "F30", "F31", "F33",
     ];
     for id in members {
         match member_qualification_status(id) {
@@ -4681,14 +3466,9 @@ fn qsl3060_members_have_explicit_source_qualification_status() {
                     panic!("{id} lacks a source adapter or non-qualification status")
                 });
                 if tuple_members.contains(&id) {
-                    let budgeted = cases
-                        .iter()
-                        .filter(|case| case.expected_charges.is_some())
-                        .collect::<Vec<_>>();
-                    assert!(!budgeted.is_empty(), "{id} has tuple cases");
                     assert!(
-                        budgeted.iter().all(|case| case.expected_charges.is_some()),
-                        "{id} tuple cases have explicit node charge expectations"
+                        cases.iter().any(|case| case.limits != UNLIMITED),
+                        "{id} has a case under the row's value limits"
                     );
                 }
             }
@@ -4711,11 +3491,17 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
         name: name.to_owned(),
         key: None,
     };
-    let zero = Rational::from_integer(Integer::zero());
+    let zero = || {
+        kernel::built(filament_exact::StorageBox::admitted(
+            kernel::whole(Integer::zero()),
+            &kernel::bounds(),
+            &kernel::storage(),
+        ))
+    };
     for (id, expected) in [
         ("U11g2", vec![dimension("L"), unit("m3")]),
         ("U11g4", vec![dimension("L"), unit("m4")]),
-        ("U06", vec![unit("zero"), Scale(zero)]),
+        ("U06", vec![unit("zero"), Scale(zero())]),
         ("U11a", vec![dimension("L"), unit("m"), unit("m_alt")]),
         ("U11c", vec![unit("x"), TargetName("nothing".to_owned())]),
         (
@@ -4756,7 +3542,7 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
         )
         .expect("source intake");
         assert!(parsed.is_admissible(), "{id}: {:?}", parsed.diagnostics());
-        let refusal = PackageDeclarations::assemble(
+        let refusal = kernel::assemble(
             parsed.source().reference().clone(),
             "qualification-source".to_owned(),
             fsl_forms::build_unit(&parsed).expect("forms of admitted source"),
@@ -4802,52 +3588,38 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
 
 #[trace("FSpec-TC-185", "FR-093-AC-56")]
 #[test]
-fn source_runner_applies_node_budget_after_function_call() {
-    let rational = |n, d| {
-        Value::Rational(
-            Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero denominator"),
-        )
+fn source_runner_applies_the_case_limits_to_the_call() {
+    let rational = |n: i64, d: i64| {
+        Value::Rational(kernel::built(kernel::rational(
+            Integer::from(n),
+            Integer::from(d),
+        )))
     };
-    let case = limited_function_with(
+    let mut case = limited_function_with(
         "Decimal[0, 100; 2, 2; nearest-even]",
         "q: Rational[0, 2; 1, 3]",
         "convert<Decimal[0, 100; 2, 2; nearest-even]>(q)",
         vec![rational(2_i64, 3_i64)],
-        ScalarLimits {
+        ValueLimits {
             integer_bits: 9,
             decimal_digits: 3,
             scale_expansion: 2,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
             value_occurrences: 2,
-            work_units: 5,
-            result_units: 1,
-            projection_bytes: 1,
+            ..UNLIMITED
         },
         Expected::Decimal {
-            value: DecimalRepresentation::new(Integer::from(67_i64), 2).normalized(),
+            value: normalized(67_i64, 2),
             losses: vec![DecimalLoss {
-                numerator: Integer::from(2_i64),
-                denominator: Integer::from(3_i64),
-                coefficient: Integer::from(67_i64),
+                numerator: int(2_i64),
+                denominator: int(3_i64),
+                coefficient: int(67_i64),
                 scale: 2,
                 mode: "nearest-even".to_owned(),
             }],
         },
-        &[
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-            ChargePoint::DecimalRounding,
-            ChargePoint::DecimalResultRetain,
-        ],
     );
-    let actual = observed(&case);
-    assert_eq!(actual.result, case.expected);
-    assert_eq!(actual.node_charges, case.expected_charges.unwrap());
-    assert_eq!(actual.function_call_charges, 1);
+    let actual = observed(&mut case);
+    assert_eq!(actual, case.expected);
 }
 
 #[trace("FSpec-FR-140-AC-8", "FSpec-TC-185")]
@@ -4890,7 +3662,7 @@ fn an_altered_standard_expectation_reports_the_vector_identity() {
 }
 
 /// The number of vectors the pinned standard publishes.
-const PUBLISHED_VECTORS: usize = 171;
+const PUBLISHED_VECTORS: usize = 172;
 
 /// Tests in one source file that run all or part of a published row.
 struct Evidence {
@@ -5421,6 +4193,14 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc193,
         "F34",
+        Status::NotRun {
+            reason: "the workspace-grant legs need a per-call workspace grant below the exact-rational scratch on the source route; float_rounding.rs runs only the nearest-even 1.0 + 2^-53 leg",
+            owner: "QSL-4939",
+        },
+    ),
+    (
+        TestCase::Tc193,
+        "F35",
         Status::Elsewhere(&[evidence!(
             "fsl-eval/tests/it/float_callables.rs":
             ordering_and_equality_vectors_hold_at_both_widths

@@ -483,7 +483,9 @@ impl CompileRefusal {
                 UnitIntakeCause::Refused(refusals) => {
                     MissingSelection::of_model_refusal(&refusals[0])
                 }
-                UnitIntakeCause::Limit(_) | UnitIntakeCause::Invariant => None,
+                UnitIntakeCause::Limit(_)
+                | UnitIntakeCause::Invariant
+                | UnitIntakeCause::Stopped(_) => None,
             },
             Self::Extension(refusal) if refusal.code() == Code::MissingImport => {
                 Some(MissingSelection::ExtensionDefinition)
@@ -820,7 +822,7 @@ impl CompileRefusal {
                             entry.code.as_str(),
                             region
                                 .as_ref()
-                                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+                                .map(OutcomeLocus::of_region),
                             intake_entry_message(&refusal.alias, entry),
                         )
                         .with_selection(MissingSelection::of_model_refusal(entry))
@@ -838,7 +840,7 @@ impl CompileRefusal {
                         error.cause.code().as_str(),
                         region
                             .as_ref()
-                            .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+                            .map(OutcomeLocus::of_region),
                         assembly_error_message(&error.cause),
                     )
                     .with_selection(MissingSelection::of_assembly_cause(&error.cause))

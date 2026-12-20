@@ -475,19 +475,25 @@ pub fn package_claim(
 ///
 /// # Errors
 /// The package arena or horizon refusal, or `Shape` for a missing, extra,
-/// source-backed or foreign-claim predicate.
+/// source-backed or foreign-claim predicate; `Stopped` for the kernel stop
+/// under `bounds` and `storage`.
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
 pub fn package_temporal_formula(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     nodes: &[crate::check::temporal_clause::PackageFormulaNode],
     conditions: BTreeMap<usize, provider::CheckedPredicate>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<
     (provider::CheckedTemporalFormula, u64),
     crate::check::temporal_clause::PackageClauseRefusal,
 > {
     use crate::check::temporal_clause::{package_horizon, PackageClauseRefusal};
     use filament_checked::model::temporal::FormulaNode;
-    let (formula, _) = crate::check::temporal_clause::package::package_formula(nodes)?;
+    let (formula, _) = crate::check::temporal_clause::package::package_formula(
+        nodes,
+        crate::check::exact_ops::Exact::new(bounds, storage),
+    )?;
     let atoms = formula
         .nodes()
         .iter()

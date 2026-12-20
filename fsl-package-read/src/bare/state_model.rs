@@ -27,7 +27,7 @@ pub(super) fn with_population_domains(mut model: StateModel) -> StateModel {
 #[implements("FR-104-AC-5", "FR-336-AC-7")]
 pub fn state_model_with_population_domains<'a>(
     selections: impl Into<ModelSelections<'a>>,
-    types: &TypeEnvironment,
+    types: TypeEnvironment,
     owners: &Arc<Vec<NormalizedModel>>,
 ) -> Result<StateModel, AdmissionFailure> {
     StateModel::from_prepared_models(selections, types, owners).map(with_population_domains)

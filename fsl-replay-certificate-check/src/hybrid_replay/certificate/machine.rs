@@ -2,10 +2,12 @@
 //! The interval reading of FSpec FR-652 "Interval reading": exact rational
 //! evaluation over a box, definedness, the contractor, guarded parts and
 //! post images, tubes and advances, boundary faces and strictly decided
-//! conditionals. Each evaluation of one expression over one box is one unit
-//! of the item's work meter ("Work limit").
+//! conditionals. Each evaluation of one expression over one box is one visit
+//! counted against `hybrid.max_constraints`.
 
 use filament_checked::model::function::CheckedFunctions;
+use std::cmp::Ordering;
+
 use filament_exact::Rational;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
@@ -15,25 +17,20 @@ use super::super::counterexample::TermLocus;
 use super::super::expand::{Exp, Expander, RangeRole};
 use super::super::interval::{IValue, Interval, IntervalEvaluator, Tri};
 use super::super::trace::zero;
-use super::super::{HybridReplayMeter, HybridReplayRefusal, UndefinedCause};
+use super::super::{HybridCheck, HybridReplayRefusal, UndefinedCause};
 
 pub(super) type Bx = Vec<Interval>;
 
 /// Why a read stopped before it decided.
 #[derive(Debug)]
 pub(super) enum Stop {
-    /// The item's work meter stopped the check.
-    WorkLimit,
-    /// A fault of the checked model.
+    /// A bound, the deadline, a cancellation or a fault of the checked model.
     Fault(HybridReplayRefusal),
 }
 
 impl From<HybridReplayRefusal> for Stop {
     fn from(refusal: HybridReplayRefusal) -> Self {
-        match refusal {
-            HybridReplayRefusal::ResourceExhausted { .. } => Self::WorkLimit,
-            other => Self::Fault(other),
-        }
+        Self::Fault(refusal)
     }
 }
 
@@ -117,27 +114,69 @@ pub(super) fn bound_form(exp: &Exp) -> Option<(usize, &Exp, CompareOp)> {
     }
 }
 
-pub(super) fn is_empty(interval: &Interval) -> bool {
-    matches!((&interval.lower, &interval.upper), (Some(l), Some(u)) if l > u)
-}
-
-/// `a` lies in `b`: every interval of `a` in the interval of `b`.
-pub(super) fn within(a: &[Interval], b: &[Interval]) -> bool {
-    a.iter().zip(b).all(|(x, y)| {
-        let low = match &y.lower {
-            None => true,
-            Some(bound) => x.lower.as_ref().is_some_and(|value| value >= bound),
-        };
-        let high = match &y.upper {
-            None => true,
-            Some(bound) => x.upper.as_ref().is_some_and(|value| value <= bound),
-        };
-        low && high
+pub(super) fn is_empty(
+    interval: &Interval,
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
+    Ok(match (&interval.lower, &interval.upper) {
+        (Some(l), Some(u)) => meter.compare(l, u)? == Ordering::Greater,
+        _ => false,
     })
 }
 
-pub(super) fn hull_boxes(a: &[Interval], b: &[Interval]) -> Bx {
-    a.iter().zip(b).map(|(x, y)| x.hull(y)).collect()
+/// `a` lies in `b`: every interval of `a` in the interval of `b`.
+pub(super) fn within(
+    a: &[Interval],
+    b: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<bool, HybridReplayRefusal> {
+    for (x, y) in a.iter().zip(b) {
+        let low = match (&y.lower, &x.lower) {
+            (None, _) => true,
+            (Some(bound), Some(value)) => meter.compare(value, bound)? != Ordering::Less,
+            (Some(_), None) => false,
+        };
+        let high = match (&y.upper, &x.upper) {
+            (None, _) => true,
+            (Some(bound), Some(value)) => meter.compare(value, bound)? != Ordering::Greater,
+            (Some(_), None) => false,
+        };
+        if !(low && high) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn hull_boxes(
+    a: &[Interval],
+    b: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<Bx, HybridReplayRefusal> {
+    let mut hull = Vec::new();
+    meter.growth(&mut hull, a.len().min(b.len()))?;
+    for (x, y) in a.iter().zip(b) {
+        hull.push(x.hull(y, meter)?);
+    }
+    Ok(hull)
+}
+
+/// A copy of a box under the check's bounds and storage.
+pub(super) fn copy_box(bx: &[Interval], meter: &HybridCheck<'_>) -> Result<Bx, HybridReplayRefusal> {
+    let mut copied = Vec::new();
+    meter.growth(&mut copied, bx.len())?;
+    for interval in bx {
+        copied.push(interval.copy(meter)?);
+    }
+    Ok(copied)
+}
+
+/// A box of `n` whole lines.
+pub(super) fn whole_box(n: usize, meter: &HybridCheck<'_>) -> Result<Bx, HybridReplayRefusal> {
+    let mut whole = Vec::new();
+    meter.growth(&mut whole, n)?;
+    whole.resize_with(n, Interval::whole);
+    Ok(whole)
 }
 
 fn excludes_zero(interval: &Interval) -> bool {
@@ -147,35 +186,47 @@ fn excludes_zero(interval: &Interval) -> bool {
 /// The reading machine over one checked graph.
 pub(super) struct Machine<'g, 'w> {
     pub(super) expander: Expander<'g>,
-    pub(super) scratch: HybridReplayMeter,
-    work: &'w mut HybridReplayMeter,
+    work: &'w HybridCheck<'w>,
 }
 
 impl<'g, 'w> Machine<'g, 'w> {
-    pub(super) fn new(graph: &'g SourceCheckedGraph, work: &'w mut HybridReplayMeter) -> Self {
+    pub(super) fn new(graph: &'g SourceCheckedGraph, work: &'w HybridCheck<'w>) -> Self {
         Self::with_functions(Some(graph.checked().functions()), work)
     }
 
     pub(super) fn with_functions(
         functions: Option<&'g CheckedFunctions>,
-        work: &'w mut HybridReplayMeter,
+        work: &'w HybridCheck<'w>,
     ) -> Self {
-        let mut scratch = HybridReplayMeter::new(u64::MAX);
-        scratch.cancel = work.cancel.clone();
         Self {
             expander: Expander::with_functions(functions),
-            scratch,
             work,
         }
     }
 
-    /// Charge one evaluation to the item's meter.
+    /// The context the machine counts and does arithmetic in.
+    pub(super) const fn meter(&self) -> &'w HybridCheck<'w> {
+        self.work
+    }
+
+    /// Count one certificate box against `hybrid.max_boxes`.
+    pub(super) fn visit_box(&mut self) -> Result<(), Stop> {
+        self.work.visit_box().map_err(Stop::from)
+    }
+
+    /// Count one witness evaluation against `hybrid.max_witnesses`.
+    pub(super) fn visit_witness(&mut self) -> Result<(), Stop> {
+        self.work.visit_witness().map_err(Stop::from)
+    }
+
+    /// Count one evaluation of an expression over a box against
+    /// `hybrid.max_constraints`.
     pub(super) fn unit(&mut self) -> Result<(), Stop> {
-        self.work.charge().map_err(Stop::from)
+        self.work.visit_constraint().map_err(Stop::from)
     }
 
     pub(super) fn expand(&mut self, term: &HybridTerm) -> Result<Exp, Stop> {
-        Ok(self.expander.term(term, &mut self.scratch)?)
+        Ok(self.expander.term(term, self.work)?)
     }
 
     pub(super) fn expand_model(&mut self, model: &CheckedHybridModel) -> Result<ModelX, Stop> {
@@ -231,14 +282,14 @@ impl<'g, 'w> Machine<'g, 'w> {
     #[implements("FR-356-AC-5")]
     fn raw_value(&mut self, exp: &Exp, bx: &[Interval]) -> Result<IValue, Stop> {
         Ok(
-            IntervalEvaluator::new(&mut self.expander, zero(), &mut self.scratch)
-                .evaluate(exp.map_reads(&|_| None), bx)?,
+            IntervalEvaluator::new(&mut self.expander, zero(), self.work)
+                .evaluate(exp.copy(self.work)?, bx)?,
         )
     }
 
     fn raw_num(&mut self, exp: &Exp, bx: &[Interval]) -> Result<Interval, Stop> {
         Ok(match self.raw_value(exp, bx)? {
-            IValue::Number(interval) => interval,
+            IValue::Number(interval) => *interval,
             IValue::Boolean(_) => Interval::whole(),
         })
     }
@@ -459,8 +510,15 @@ impl<'g, 'w> Machine<'g, 'w> {
                         continue;
                     }
                     let found = self.raw_num(value, bx)?;
-                    let below = matches!((&range.lower, &found.upper), (Some(l), Some(u)) if u < l);
-                    let above = matches!((&range.upper, &found.lower), (Some(u), Some(l)) if l > u);
+                    let meter = self.work;
+                    let below = match (&range.lower, &found.upper) {
+                        (Some(l), Some(u)) => meter.compare(u, l)? == Ordering::Less,
+                        _ => false,
+                    };
+                    let above = match (&range.upper, &found.lower) {
+                        (Some(u), Some(l)) => meter.compare(l, u)? == Ordering::Greater,
+                        _ => false,
+                    };
                     if below || above {
                         done.push(Def::No(Undefined {
                             locus: locus.clone(),
@@ -481,14 +539,17 @@ impl<'g, 'w> Machine<'g, 'w> {
                         }));
                         continue;
                     }
-                    let inside = range
-                        .lower
-                        .as_ref()
-                        .is_none_or(|l| found.lower.as_ref().is_some_and(|v| v >= l))
-                        && range
-                            .upper
-                            .as_ref()
-                            .is_none_or(|u| found.upper.as_ref().is_some_and(|v| v <= u));
+                    let low_inside = match (&range.lower, &found.lower) {
+                        (None, _) => true,
+                        (Some(l), Some(v)) => meter.compare(v, l)? != Ordering::Less,
+                        (Some(_), None) => false,
+                    };
+                    let high_inside = match (&range.upper, &found.upper) {
+                        (None, _) => true,
+                        (Some(u), Some(v)) => meter.compare(v, u)? != Ordering::Greater,
+                        (Some(_), None) => false,
+                    };
+                    let inside = low_inside && high_inside;
                     done.push(if inside { dv } else { Def::Maybe });
                 }
             }
@@ -513,35 +574,37 @@ impl<'g, 'w> Machine<'g, 'w> {
             let value = self.num(bound, &bx)?;
             let narrowed = &mut bx[i];
             match op {
-                CompareOp::Eq => match narrowed.intersect(&value) {
+                CompareOp::Eq => match narrowed.intersect(&value, self.work)? {
                     Some(meet) => *narrowed = meet,
                     None => return Ok(None),
                 },
                 CompareOp::Lt | CompareOp::Le => {
                     if let Some(upper) = value.upper {
-                        if narrowed
-                            .upper
-                            .as_ref()
-                            .is_none_or(|current| upper < *current)
-                        {
+                        let tighter = match &narrowed.upper {
+                            None => true,
+                            Some(current) => self.work.compare(&upper, current)? == Ordering::Less,
+                        };
+                        if tighter {
                             narrowed.upper = Some(upper);
                         }
                     }
                 }
                 CompareOp::Gt | CompareOp::Ge => {
                     if let Some(lower) = value.lower {
-                        if narrowed
-                            .lower
-                            .as_ref()
-                            .is_none_or(|current| lower > *current)
-                        {
+                        let tighter = match &narrowed.lower {
+                            None => true,
+                            Some(current) => {
+                                self.work.compare(&lower, current)? == Ordering::Greater
+                            }
+                        };
+                        if tighter {
                             narrowed.lower = Some(lower);
                         }
                     }
                 }
                 CompareOp::Ne => {}
             }
-            if is_empty(narrowed) {
+            if is_empty(narrowed, self.work)? {
                 return Ok(None);
             }
         }
@@ -550,7 +613,8 @@ impl<'g, 'w> Machine<'g, 'w> {
 
     /// `Hull(c)`: the contraction of the unbounded box.
     pub(super) fn hull(&mut self, conditions: &[&Exp], n: usize) -> Result<Option<Bx>, Stop> {
-        self.contract(conditions, vec![Interval::whole(); n])
+        let whole = whole_box(n, self.work)?;
+        self.contract(conditions, whole)
     }
 
     /// The post image `Post(G)` of the guarded part `g` by the resets
@@ -572,7 +636,7 @@ impl<'g, 'w> Machine<'g, 'w> {
     /// admitted by the reset relation for some pre-state in `g`.
     #[implements("FSpec-FR-652-AC-5")]
     pub(super) fn reset_image(&mut self, transition: &TransX, g: &Bx) -> Result<Option<Bx>, Stop> {
-        let mut image = g.clone();
+        let mut image = copy_box(g, self.work)?;
         for (i, slot) in image.iter_mut().enumerate() {
             let mut value: Option<Interval> = None;
             for (variable, op, bound) in &transition.resets {
@@ -594,7 +658,7 @@ impl<'g, 'w> Machine<'g, 'w> {
                 };
                 value = Some(match value {
                     None => part,
-                    Some(previous) => match previous.intersect(&part) {
+                    Some(previous) => match previous.intersect(&part, self.work)? {
                         Some(meet) => meet,
                         None => return Ok(None),
                     },
@@ -640,7 +704,7 @@ impl<'g, 'w> Machine<'g, 'w> {
         x: &Bx,
         target_invariant: &Exp,
     ) -> Result<Option<(Bx, Bx)>, Stop> {
-        let Some(g) = self.contract(&[&transition.guard], x.clone())? else {
+        let Some(g) = self.contract(&[&transition.guard], copy_box(x, self.work)?)? else {
             return Ok(None);
         };
         if self.tri(&transition.guard, &g)? == Tri::False {
@@ -668,11 +732,11 @@ impl<'g, 'w> Machine<'g, 'w> {
             }
         }
         let rates = self.rates(mode, ap)?;
-        let region = tube(bx, h, &rates);
+        let region = tube(bx, h, &rates, self.work)?;
         if mode.admitted {
             return Ok(match self.contract(&[&mode.invariant], region)? {
                 None => true,
-                Some(contracted) => within(&contracted, ap),
+                Some(contracted) => within(&contracted, ap, self.work)?,
             });
         }
         for rate in &mode.rates {
@@ -680,7 +744,7 @@ impl<'g, 'w> Machine<'g, 'w> {
                 return Ok(false);
             }
         }
-        Ok(within(&region, ap))
+        Ok(within(&region, ap, self.work)?)
     }
 
     /// The rates of `mode` over `bx`.
@@ -722,10 +786,14 @@ impl<'g, 'w> Machine<'g, 'w> {
                 continue;
             }
             let value = self.num(bound, bx)?;
-            let covered = if upper {
-                matches!((&bx[i].upper, &value.upper), (Some(face), Some(limit)) if face >= limit)
-            } else {
-                matches!((&bx[i].lower, &value.lower), (Some(face), Some(limit)) if face <= limit)
+            let covered = match (upper, &bx[i].upper, &value.upper, &bx[i].lower, &value.lower) {
+                (true, Some(face), Some(limit), _, _) => {
+                    self.work.compare(face, limit)? != Ordering::Less
+                }
+                (false, _, _, Some(face), Some(limit)) => {
+                    self.work.compare(face, limit)? != Ordering::Greater
+                }
+                _ => false,
             };
             if covered {
                 return Ok(true);
@@ -786,7 +854,7 @@ impl<'g, 'w> Machine<'g, 'w> {
                 Exp::Compare(_, a, b) => {
                     let left = self.raw_num(a, bx)?;
                     let right = self.raw_num(b, bx)?;
-                    if !excludes_zero(&left.add(&right.neg())) {
+                    if !excludes_zero(&left.add(&right.neg(self.work)?, self.work)?) {
                         return Ok(false);
                     }
                     pending.extend([&**a, &**b]);
@@ -808,24 +876,38 @@ impl<'g, 'w> Machine<'g, 'w> {
 }
 
 /// `box + [0, h] * rates`, per variable.
-pub(super) fn tube(bx: &Bx, h: &Rational, rates: &[Interval]) -> Bx {
+pub(super) fn tube(
+    bx: &Bx,
+    h: &Rational,
+    rates: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<Bx, HybridReplayRefusal> {
     let span = Interval {
         lower: Some(zero()),
-        upper: Some(h.clone()),
+        upper: Some(meter.copy(h)?),
     };
-    bx.iter()
-        .zip(rates)
-        .map(|(x, rate)| x.add(&span.mul(rate)))
-        .collect()
+    let mut moved = Vec::new();
+    meter.growth(&mut moved, bx.len().min(rates.len()))?;
+    for (x, rate) in bx.iter().zip(rates) {
+        moved.push(x.add(&span.mul(rate, meter)?, meter)?);
+    }
+    Ok(moved)
 }
 
 /// `box + h * rates`, per variable.
-pub(super) fn advance(bx: &Bx, h: &Rational, rates: &[Interval]) -> Bx {
-    let point = Interval::point(h.clone());
-    bx.iter()
-        .zip(rates)
-        .map(|(x, rate)| x.add(&point.mul(rate)))
-        .collect()
+pub(super) fn advance(
+    bx: &Bx,
+    h: &Rational,
+    rates: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<Bx, HybridReplayRefusal> {
+    let point = Interval::point(meter.copy(h)?, meter)?;
+    let mut moved = Vec::new();
+    meter.growth(&mut moved, bx.len().min(rates.len()))?;
+    for (x, rate) in bx.iter().zip(rates) {
+        moved.push(x.add(&point.mul(rate, meter)?, meter)?);
+    }
+    Ok(moved)
 }
 
 #[cfg(test)]
@@ -842,8 +924,9 @@ mod deep_tests {
     fn deep_terms_are_read_on_a_small_stack() {
         on_small_stack(|| {
             let graph = super::super::super::tests::graph_for_class_walk();
-            let mut work = HybridReplayMeter::new(u64::MAX);
-            let mut machine = Machine::new(&graph, &mut work);
+            let work_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let work = HybridCheck::replay(&work_bounds);
+            let mut machine = Machine::new(&graph, &work);
             let conjunction = and_chain(DEPTH);
             let mut out = Vec::new();
             conjuncts(&conjunction, &mut out);

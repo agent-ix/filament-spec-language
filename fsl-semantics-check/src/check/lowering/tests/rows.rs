@@ -549,6 +549,8 @@ fn enum_binding(name: &str, cases: &[&str]) -> EnumBinding {
         AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
     };
     use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
+    let exec = crate::check::stage_exec::StageExec::roomy();
+    let (bounds, storage) = (exec.bounds(), exec.storage());
     let subject = OwnerSubject::new("agent-ix", "example-model", "example-model");
     let owners = OwnerSelection::new([NodeOwner::Definition(subject.clone())]);
     let preimage = EnumDeclarationPreimage::new(
@@ -556,23 +558,24 @@ fn enum_binding(name: &str, cases: &[&str]) -> EnumBinding {
         vec!["Example".to_owned(), name.to_owned()],
         false,
         cases.iter().map(|case| (*case).to_owned()).collect(),
+        bounds,
+        storage,
     )
     .unwrap();
-    let key = preimage.key().unwrap();
-    let declaration = AdmittedEnumDeclaration::admit(preimage, key.clone(), &owners).unwrap();
+    let key = preimage.key(bounds, storage).unwrap();
+    let declaration =
+        AdmittedEnumDeclaration::admit(preimage, key.clone(), &owners, bounds, storage).unwrap();
     let members = cases
         .iter()
         .map(|case| {
-            let member = EnumMemberPreimage::new(key.clone(), *case).unwrap();
-            let member_key = member.key().unwrap();
-            declaration.admit_member(&member, member_key).unwrap()
+            let member = EnumMemberPreimage::new(key.clone(), *case, bounds, storage).unwrap();
+            let member_key = member.key(bounds, storage).unwrap();
+            declaration
+                .admit_member(&member, member_key, bounds, storage)
+                .unwrap()
         })
         .collect();
-    EnumBinding {
-        name: name.to_owned(),
-        declaration,
-        members,
-    }
+    EnumBinding::new(name.to_owned(), declaration, members, bounds, storage).unwrap()
 }
 
 /// FR-092-AC-19: two bindings of one admitted enum declaration whose names
@@ -585,10 +588,8 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
     let first = SourceOwner::new("first", "unit-a").expect("a source owner");
     let second = SourceOwner::new("second", "unit-b").expect("a source owner");
     let status = status();
-    let alias = EnumBinding {
-        name: "Alias".to_owned(),
-        ..status.clone()
-    };
+    let mut alias = status.clone();
+    alias.name = "Alias".to_owned();
     let owners = std::collections::BTreeMap::from([
         (status.name.clone(), first.clone()),
         (alias.name.clone(), second),
@@ -596,7 +597,7 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
     let scope = crate::check::family::fixtures::empty_scope();
     let unit = SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &unit,
@@ -607,7 +608,7 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &mut exec,
         "fixture",
     );
     lowering

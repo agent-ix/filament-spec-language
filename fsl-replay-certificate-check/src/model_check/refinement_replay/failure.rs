@@ -6,6 +6,8 @@ use super::{
     ModelState, RefinementFailure, RefinementTraceSettlement, UndefinedEvaluation, UndefinedLocus,
 };
 use fsl_replay_base::result::FailureEvidence;
+use crate::execute::refusal::ReplayRefusal;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 
 #[implements("FR-145-AC-10")]
@@ -30,20 +32,21 @@ pub(super) fn settle_failure(
     kind: &CounterexampleKind,
     found: Found,
     mapped: Vec<ModelState>,
-) -> RefinementTraceSettlement {
+    ctx: &EvalContext<'_>,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     use RefinementTraceSettlement::{Inconclusive, Reproduced, Stopped};
     let mismatch = || Inconclusive(disagreement(Category::Violation));
     let recomputed = match found {
-        Found::Nothing => return Inconclusive(disagreement(Category::Success)),
-        Found::Undetermined => return Inconclusive(no_value_cause()),
-        Found::Stopped(reached) => return Stopped(reached),
+        Found::Nothing => return Ok(Inconclusive(disagreement(Category::Success))),
+        Found::Undetermined => return Ok(Inconclusive(no_value_cause())),
+        Found::Stopped(reached) => return Ok(Stopped(reached)),
         Found::Failed(failure) => FailureEvidence {
             failure,
             evaluation: None,
         },
         Found::Undefined(evaluation) => {
             let Some(failure) = undefined_failure(&evaluation) else {
-                return mismatch();
+                return Ok(mismatch());
             };
             FailureEvidence {
                 failure,
@@ -54,12 +57,16 @@ pub(super) fn settle_failure(
     let evaluation = match recorded {
         RefinementFailure::Undefined { .. } | RefinementFailure::UndefinedContract { .. } => {
             let CounterexampleKind::UndefinedEvaluation(claimed) = kind else {
-                return mismatch();
+                return Ok(mismatch());
             };
             if undefined_failure(claimed).as_ref() != Some(recorded) {
-                return mismatch();
+                return Ok(mismatch());
             }
-            Some(claimed.clone())
+            Some(
+                claimed
+                    .copy_within(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::super::replay::stop_refusal(ctx, stop))?,
+            )
         }
         _ => None,
     };
@@ -68,18 +75,18 @@ pub(super) fn settle_failure(
         evaluation,
     };
     if expected != recomputed {
-        return Inconclusive(DisagreementCause::Failure {
+        return Ok(Inconclusive(DisagreementCause::Failure {
             expected: Box::new(expected),
             recomputed: Box::new(recomputed),
-        });
+        }));
     }
     if expected.evaluation.is_none() && *kind != CounterexampleKind::Formula {
-        return mismatch();
+        return Ok(mismatch());
     }
-    Reproduced {
+    Ok(Reproduced {
         failure: recomputed.failure,
         mapped,
-    }
+    })
 }
 
 #[cfg(test)]

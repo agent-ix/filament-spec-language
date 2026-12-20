@@ -34,6 +34,7 @@ pub type ProbabilityUndefinedWitness =
     crate::exact_probabilistic::ProbabilityUndefinedWitness<ProbabilitySubsystemCertificate>;
 
 use super::*;
+use crate::certificate::exact_ops;
 pub use crate::exact_probabilistic::{
     ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessStep,
 };
@@ -41,6 +42,7 @@ pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::ProductAction;
 use crate::{ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::{
     same_values, PredicateReading, TimedSubjectRefusal, TimedSystem, TransitionId,
 };
@@ -134,7 +136,7 @@ pub fn subsystem_from_value_bound(
     ranking: Option<&[(ProbabilityProductKey, u64)]>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
         super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
@@ -168,6 +170,174 @@ pub(crate) fn deterministic_scheduler_rows(
         .collect()
 }
 
+/// A bounded copy of `evidence` under `meter`: every state, transition,
+/// scheduled identity, value and rational member is copied against the
+/// check's bounds and storage. A stop is the check's stop error.
+///
+/// # Errors
+/// The check's stop, or `Malformed` for a member the system cannot copy.
+pub(in crate::probability_certificate) fn copy_evidence(
+    evidence: &ProbabilisticCounterexample,
+    system: &ModelSystem<'_>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<ProbabilisticCounterexample, ProbabilityDocumentError> {
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let (bounds, storage) = (meter.bounds(), meter.storage());
+    let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        _ => ProbabilityDocumentError::Malformed,
+    };
+    let mut scheduler = Vec::new();
+    meter.kernel(exact_ops::growth(
+        &mut scheduler,
+        evidence.scheduler.len(),
+        meter,
+    ))?;
+    for (state, choice) in &evidence.scheduler {
+        let choice = match choice {
+            ProbabilisticSchedulerChoice::Deterministic(action) => {
+                ProbabilisticSchedulerChoice::Deterministic(action.clone())
+            }
+            ProbabilisticSchedulerChoice::Randomized(distribution) => {
+                let mut copied = Vec::new();
+                meter.kernel(exact_ops::growth(&mut copied, distribution.len(), meter))?;
+                for (action, weight) in distribution {
+                    copied.push((action.clone(), meter.copy(weight)?));
+                }
+                ProbabilisticSchedulerChoice::Randomized(copied)
+            }
+        };
+        scheduler.push((state.clone(), choice));
+    }
+    let mut paths = Vec::new();
+    meter.kernel(exact_ops::growth(&mut paths, evidence.paths.len(), meter))?;
+    for path in &evidence.paths {
+        let mut steps = Vec::new();
+        meter.kernel(exact_ops::growth(&mut steps, path.steps.len(), meter))?;
+        for step in &path.steps {
+            steps.push(copy_step(step, system, meter)?);
+        }
+        paths.push(crate::exact_probabilistic::ProbabilityWitnessPath { steps });
+    }
+    Ok(ProbabilisticCounterexample {
+        item: evidence.item.clone(),
+        binding: evidence.binding.clone(),
+        instance: evidence.instance.clone(),
+        initial: system
+            .clone_state_within(&evidence.initial, identity, bounds, storage)
+            .map_err(key)?,
+        initial_key: evidence.initial_key.clone(),
+        scheduler,
+        paths,
+        subsystem: evidence.subsystem.clone(),
+    })
+}
+
+/// A bounded copy of one witness step under `meter`.
+///
+/// # Errors
+/// The check's stop, or `Malformed` for a member the system cannot copy.
+pub(in crate::probability_certificate) fn copy_step(
+    step: &crate::exact_probabilistic::ProbabilityWitnessStep,
+    system: &ModelSystem<'_>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<crate::exact_probabilistic::ProbabilityWitnessStep, ProbabilityDocumentError> {
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let (bounds, storage) = (meter.bounds(), meter.storage());
+    let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        _ => ProbabilityDocumentError::Malformed,
+    };
+    let draw = match step.draw.as_deref() {
+        None => None,
+        Some(values) => {
+            let mut copied = Vec::new();
+            meter.kernel(exact_ops::growth(&mut copied, values.len(), meter))?;
+            for value in values {
+                copied.push(meter.kernel(value.checked_copy(bounds, storage))?);
+            }
+            Some(copied)
+        }
+    };
+    Ok(crate::exact_probabilistic::ProbabilityWitnessStep {
+        choice: step.choice.clone(),
+        action: step
+            .action
+            .as_ref()
+            .map(|action| system.clone_scheduled_identity_within(action, identity, bounds, storage))
+            .transpose()
+            .map_err(key)?,
+        transition: step
+            .transition
+            .as_ref()
+            .map(|transition| system.clone_transition_within(transition, identity, bounds, storage))
+            .transpose()
+            .map_err(key)?,
+        draw,
+        post: system
+            .clone_state_within(&step.post, identity, bounds, storage)
+            .map_err(key)?,
+        post_key: step.post_key.clone(),
+        resolved: step.resolved.clone(),
+        elapsed: meter.copy(&step.elapsed)?,
+    })
+}
+
+/// A bounded copy of an undefined-read witness under `meter`, as
+/// [`copy_evidence`] copies its path.
+///
+/// # Errors
+/// The check's stop, or `Malformed` for a member the system cannot copy.
+pub(in crate::probability_certificate) fn copy_undefined(
+    witness: &ProbabilityUndefinedWitness,
+    system: &ModelSystem<'_>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<ProbabilityUndefinedWitness, ProbabilityDocumentError> {
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let site = &witness.evaluation.site;
+    let time = match &site.time {
+        None => None,
+        Some(point) => {
+            let mut clocks = Vec::new();
+            meter.kernel(exact_ops::growth(&mut clocks, point.clocks.len(), meter))?;
+            for clock in &point.clocks {
+                clocks.push(meter.copy(clock)?);
+            }
+            Some(Box::new(
+                fsl_replay_base::model_check::counterexample::TimedPoint {
+                    stamp: meter.copy(&point.stamp)?,
+                    clocks,
+                },
+            ))
+        }
+    };
+    let transition = site
+        .transition
+        .as_ref()
+        .map(|transition| {
+            system.clone_transition_within(transition, identity, meter.bounds(), meter.storage())
+        })
+        .transpose()
+        .map_err(|error| match error {
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+            _ => ProbabilityDocumentError::Malformed,
+        })?;
+    Ok(ProbabilityUndefinedWitness {
+        path: copy_evidence(&witness.path, system, meter)?,
+        evaluation: fsl_replay_base::model_check::counterexample::UndefinedEvaluation {
+            site: fsl_replay_base::model_check::counterexample::UndefinedSite {
+                position: site.position,
+                state_key: site.state_key.clone(),
+                locus: site.locus.clone(),
+                transition,
+                time,
+            },
+            cause: witness.evaluation.cause.clone(),
+        },
+        product_state: witness.product_state.clone(),
+    })
+}
+
 impl ReproducedProbabilityWitness {
     /// The reproduction of a path-set refutation whose mass the checker
     /// recomputed itself.
@@ -196,7 +366,7 @@ impl ReproducedProbabilityWitness {
 }
 
 /// A refutation reproduced by the qualified core. No caller can construct it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReproducedProbabilityWitness {
     evidence: ProbabilisticCounterexample,
     mass: Option<Rational>,
@@ -221,7 +391,7 @@ impl ReproducedProbabilityWitness {
 }
 
 /// A completed replay either reproduces a refutation or disagrees with it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ProbabilityWitnessReplay {
     /// All semantic and threshold checks passed.
     Reproduced(Box<ReproducedProbabilityWitness>),
@@ -233,18 +403,19 @@ fn validate_randomized_entry(
     distribution: &[(ProductAction, Rational)],
     enabled: &[ProductAction],
     max_rational_bits: u64,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityWitnessError> {
     // One encoding per choice: a single certain choice is a deterministic entry.
     if distribution.len() < 2 {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let mut total = rational(0);
+    let zero = meter.integer(0)?;
+    let mut total = meter.integer(0)?;
     let mut seen = Vec::new();
     for (action, weight) in distribution {
         check_bits(weight, max_rational_bits)?;
-        if weight <= &rational(0) || seen.contains(&action) || !enabled.contains(action) {
+        if meter.le(weight, &zero)? || seen.contains(&action) || !enabled.contains(action) {
             return Err(ProbabilityWitnessError::Refused);
         }
         seen.push(action);
@@ -255,7 +426,7 @@ fn validate_randomized_entry(
         )?;
         check_bits(&total, max_rational_bits)?;
     }
-    if total != rational(1) {
+    if total != meter.integer(1)? {
         return Err(ProbabilityWitnessError::Refused);
     }
     Ok(())
@@ -276,8 +447,18 @@ mod randomized_entry_tests {
         enabled: &[ProductAction],
         max_bits: u64,
     ) -> Result<(), ProbabilityWitnessError> {
-        let mut meter = filament_exact::Meter::new(crate::spine::default_accounting());
-        validate_randomized_entry(distribution, enabled, max_bits, &mut meter, &Cancel::new())
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 1_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 1_000_000,
+            state_edge_visits: 1_000_000,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
+        validate_randomized_entry(distribution, enabled, max_bits, &meter, &cancel)
     }
 
     fn both() -> Vec<ProductAction> {
@@ -424,7 +605,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
@@ -444,6 +625,32 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
     )
 }
 
+/// Whether the claim's subject has no timed model. Placing the timed subject
+/// under the caller's check may stop; that stop is the error, never `false`.
+fn untimed(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&ProbabilityCheck<'_>>,
+) -> Result<bool, ProbabilityWitnessError> {
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let placed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
+        match placed {
+            Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(true),
+            Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel {
+                Some(kernel) => Err(meter.stop_error(*kernel).into()),
+                None => Ok(false),
+            },
+            Err(TimedSubjectRefusal::Cancelled(cause)) => {
+                Err(ProbabilityDocumentError::Cancelled(cause).into())
+            }
+            _ => Ok(false),
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
 #[implements("FR-1042-AC-11", "FR-202-AC-3")]
@@ -456,7 +663,7 @@ fn replay_probabilistic_witness_impl(
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
@@ -471,7 +678,7 @@ fn replay_probabilistic_witness_impl(
     // bind the failing instance before strict scalar refutation. Other Each
     // witnesses retain their dedicated profile-specific replay entry.
     if let Some(subsystem) = &witness.subsystem {
-        let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+        let document_limits = ProbabilityDocumentLimits::for_exact(limits);
         if super::document::general_long_run::owns(subsystem.as_bytes(), document_limits, cancel)? {
             return super::document::general_long_run::replay(
                 system,
@@ -482,12 +689,10 @@ fn replay_probabilistic_witness_impl(
             );
         }
     }
+    let timed = super::document::is_timed_witness_claim(system, claim, limits, cancel, work)?;
     // An `on each` bounded timed Steps claim is replayed by the window
     // checker, which independently rebuilds its per-instance product.
-    if witness.instance.is_some()
-        && !(super::document::is_timed_witness_claim(system, claim)
-            && super::document::is_window_claim(claim))
-    {
+    if witness.instance.is_some() && !(timed && super::document::is_window_claim(claim)) {
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
@@ -503,17 +708,13 @@ fn replay_probabilistic_witness_impl(
                 observe,
             );
         }
-        if super::document::is_elapsed_quantile_claim(claim)
-            && super::document::is_timed_witness_claim(system, claim)
-        {
+        if super::document::is_elapsed_quantile_claim(claim) && timed {
             return super::document::replay_elapsed_subsystem(
                 system, claim, witness, limits, cancel, work,
             );
         }
         // A time-window measure's subsystem is its timed-product document.
-        if super::document::is_window_claim(claim)
-            && super::document::is_timed_witness_claim(system, claim)
-        {
+        if super::document::is_window_claim(claim) && timed {
             return super::document::replay_window_subsystem(
                 system, claim, witness, limits, cancel, work,
             );
@@ -524,7 +725,7 @@ fn replay_probabilistic_witness_impl(
             subsystem::replay(system, claim, witness, limits, cancel, work)
         };
     }
-    if super::document::is_timed_witness_claim(system, claim) {
+    if timed {
         return super::document::replay_timed_witness(system, claim, witness, limits, cancel, work);
     }
     if fsl_semantics::check::claim_bounded_measure(claim) {
@@ -552,193 +753,177 @@ fn replay_probabilistic_witness_impl(
             check_bits(threshold, limits.max_rational_bits)?
         }
     }
-    if !matches!(
-        TimedSystem::for_subject(system, claim.subject()),
-        Err(TimedSubjectRefusal::NoTimedModel { .. })
-    ) {
+    if !untimed(system, claim, limits, cancel, work)? {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     }
-    let bindings = claim_bindings(system, claim)?;
-    let reference = match witness.binding.as_ref() {
-        Some(reference)
-            if bindings
-                .iter()
-                .any(|binding| &binding.reference == reference) =>
-        {
+    let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let bindings = claim_bindings(system, claim, meter.bounds(), meter.storage())?;
+        let reference = match witness.binding.as_ref() {
             Some(reference)
-        }
-        None if bindings.is_empty() => None,
-        _ => return Err(ProbabilityWitnessError::Refused),
-    };
-    let mut model_states = BTreeMap::new();
-    let graph_storage = std::cell::RefCell::new(0u64);
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
+                if bindings
+                    .iter()
+                    .any(|binding| &binding.reference == reference) =>
+            {
+                Some(reference)
+            }
+            None if bindings.is_empty() => None,
+            _ => return Err(ProbabilityWitnessError::Refused),
+        };
+        let mut model_states = BTreeMap::new();
+        let graph_storage = std::cell::RefCell::new(0u64);
+        let key_error = std::cell::RefCell::new(None);
+        let mut issue = None;
+        let graph = enumerate_model_graph_with_keys_and_reservation(
+            system,
+            None::<&filament_checked::model::probabilistic::CheckedPredicate>,
+            reference,
+            None,
+            limits.model.limits.max_states,
+            limits.model.limits.max_transitions,
+            cancel,
+            meter,
+            false,
+            &|state| {
+                key_of(system, reference, state, limits, cancel, meter).map_err(|error| {
+                    *key_error.borrow_mut() = Some(error);
+                    ExactProbabilityGraphError::ExpansionRefused
+                })
+            },
+            &mut |bytes| {
+                bounded::retain(bytes, &mut graph_storage.borrow_mut(), limits).map_err(|error| {
+                    *key_error.borrow_mut() = Some(error);
+                    ExactProbabilityGraphError::ExpansionRefused
+                })
+            },
+            #[cfg(feature = "test-support")]
+            observe,
+            &mut |key, state| {
+                bounded::visit(meter, cancel).map_err(|error| {
+                    *key_error.borrow_mut() = Some(error);
+                    ExactProbabilityGraphError::ExpansionRefused
+                })?;
+                bounded::retain(
+                    key.as_bytes().len().saturating_mul(2),
+                    &mut graph_storage.borrow_mut(),
+                    limits,
+                )
+                .map_err(|error| {
+                    *key_error.borrow_mut() = Some(error);
+                    ExactProbabilityGraphError::ExpansionRefused
+                })?;
+                let copy = system
+                    .clone_state_within(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        meter.bounds(),
+                        meter.storage(),
+                    )
+                    .map_err(|error| {
+                        *key_error.borrow_mut() = Some(meter.key_refusal(error).into());
+                        ExactProbabilityGraphError::ExpansionRefused
+                    })?;
+                model_states.insert(key.clone(), copy);
+                Ok(())
+            },
+            &mut |failure| {
+                issue = Some(failure);
+            },
         )
-        .with_cancel(cancel.clone());
-    let key_error = std::cell::RefCell::new(None);
-    let mut issue = None;
-    let graph = enumerate_model_graph_with_keys_and_reservation(
-        system,
-        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
-        reference,
-        None,
-        limits.model.limits.max_states,
-        limits.model.limits.max_transitions,
-        cancel,
-        false,
-        &|state| {
-            key_of(system, reference, state, limits, cancel).map_err(|error| {
-                *key_error.borrow_mut() = Some(error);
-                ExactProbabilityGraphError::ExpansionRefused
+        .map_err(|error| {
+            if let Some(error) = key_error.borrow_mut().take() {
+                return error;
+            }
+            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
+                ProbabilityWitnessError::Build(Box::new(issue))
             })
-        },
-        &mut |bytes| {
-            bounded::retain(bytes, &mut graph_storage.borrow_mut(), limits).map_err(|error| {
-                *key_error.borrow_mut() = Some(error);
-                ExactProbabilityGraphError::ExpansionRefused
-            })
-        },
-        #[cfg(feature = "test-support")]
-        observe,
-        &mut |key, state| {
-            bounded::visit(&mut meter, cancel).map_err(|error| {
-                *key_error.borrow_mut() = Some(error);
-                ExactProbabilityGraphError::ExpansionRefused
-            })?;
+        })?;
+        let mut storage = graph_storage.into_inner();
+        // Kahn's checker retains an indegree map, ready set, and output keys.
+        for key in graph.states.keys() {
+            poll_cancel(cancel)?;
             bounded::retain(
-                key.as_bytes().len().saturating_mul(2),
-                &mut graph_storage.borrow_mut(),
+                key.as_bytes()
+                    .len()
+                    .saturating_mul(3)
+                    .saturating_add(std::mem::size_of::<ProbabilityProductKey>().saturating_mul(3)),
+                &mut storage,
                 limits,
-            )
-            .map_err(|error| {
-                *key_error.borrow_mut() = Some(error);
-                ExactProbabilityGraphError::ExpansionRefused
-            })?;
-            model_states.insert(key.clone(), state.clone());
-            Ok(())
-        },
-        &mut |failure| {
-            issue = Some(failure);
-        },
-    )
-    .map_err(|error| {
-        if let Some(error) = key_error.borrow_mut().take() {
-            return error;
+            )?;
         }
-        issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
-            ProbabilityWitnessError::Build(Box::new(issue))
-        })
-    })?;
-    let mut storage = graph_storage.into_inner();
-    // Kahn's checker retains an indegree map, ready set, and output keys.
-    for key in graph.states.keys() {
-        poll_cancel(cancel)?;
-        bounded::retain(
-            key.as_bytes()
-                .len()
-                .saturating_mul(3)
-                .saturating_add(std::mem::size_of::<ProbabilityProductKey>().saturating_mul(3)),
-            &mut storage,
-            limits,
-        )?;
-    }
-    // A fair unbounded eventual witness may traverse a cyclic model graph;
-    // the independently rebuilt bottom components below establish fairness.
-    if !fair_unbounded_eventual {
-        topological_order(&graph, cancel)?;
-    }
-    let initials = system.try_initial()?;
-    if initials.is_empty() {
-        return Err(ExactProbabilityGraphError::NoInitialState.into());
-    }
-    let mut initial = None;
-    for candidate in &initials {
-        if key_of(system, reference, candidate, limits, cancel)? == witness.initial_key {
-            initial = Some(candidate);
-            break;
+        // A fair unbounded eventual witness may traverse a cyclic model graph;
+        // the independently rebuilt bottom components below establish fairness.
+        if !fair_unbounded_eventual {
+            topological_order(&graph, cancel)?;
         }
-    }
-    let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
-    if key_of(system, reference, initial, limits, cancel)? != witness.initial_key
-        || key_of(system, reference, &witness.initial, limits, cancel)? != witness.initial_key
-        || initial.anchor() != witness.initial.anchor()
-        || initial.reached_by() != witness.initial.reached_by()
-    {
-        return Err(ProbabilityWitnessError::Refused);
-    }
-    if u64::try_from(witness.paths.len()).unwrap_or(u64::MAX) > limits.max_witness_paths {
-        return Err(ProbabilityWitnessError::Limit {
-            limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
-            value: limits.max_witness_paths,
-        });
-    }
-    if witness.scheduler.len() > limits.model.limits.max_states {
-        return Err(ExactProbabilityGraphError::LimitReached.into());
-    }
-    let workload = match &claim.scheduler() {
-        ProbScheduler::Every => None,
-        ProbScheduler::Workload(name) => Some(
-            system
-                .input()
-                .probabilistic
-                .workload(name)
-                .ok_or(ProbabilityWitnessError::Refused)?,
-        ),
-    };
-    if workload.is_some() && !witness.scheduler.is_empty() {
-        return Err(ProbabilityWitnessError::Refused);
-    }
-    let mut scheduler = BTreeMap::new();
-    let mut previous = None;
-    for (key, entry) in &witness.scheduler {
-        poll_cancel(cancel)?;
-        if previous.is_some_and(|previous| previous >= key) || !graph.states.contains_key(key) {
+        let initials = system.try_initial(&mut meter.ctx_mut())?;
+        if initials.is_empty() {
+            return Err(ExactProbabilityGraphError::NoInitialState.into());
+        }
+        let mut initial = None;
+        for candidate in &initials {
+            if key_of(system, reference, candidate, limits, cancel, meter)? == witness.initial_key {
+                initial = Some(candidate);
+                break;
+            }
+        }
+        let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
+        if key_of(system, reference, initial, limits, cancel, meter)? != witness.initial_key
+            || key_of(system, reference, &witness.initial, limits, cancel, meter)?
+                != witness.initial_key
+            || initial.anchor() != witness.initial.anchor()
+            || initial.reached_by() != witness.initial.reached_by()
+        {
             return Err(ProbabilityWitnessError::Refused);
         }
-        previous = Some(key);
-        let state = model_states
-            .get(key)
-            .ok_or(ProbabilityWitnessError::Refused)?;
-        let enabled = system
-            .actions_with_cancel(state, cancel)
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
-            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-        // An identity with no schedule is not an enabled choice; it never refuses the entry itself.
-        let enabled_actions: Vec<ProductAction> = enabled
-            .iter()
-            .filter_map(|candidate| crate::Schedule::of(system, &candidate.identity).ok())
-            .map(ProductAction::Identity)
-            .collect();
-        match entry {
-            ProbabilisticSchedulerChoice::Deterministic(action) => {
-                if !enabled_actions.contains(action) {
-                    return Err(ProbabilityWitnessError::Refused);
-                }
-                let bytes = action
-                    .to_bytes()
-                    .map_err(|_| ProbabilityWitnessError::Refused)?;
-                bounded::retain(
-                    key.as_bytes().len().saturating_add(bytes.len()),
-                    &mut storage,
-                    limits,
-                )?;
+        if u64::try_from(witness.paths.len()).unwrap_or(u64::MAX) > limits.max_witness_paths {
+            return Err(ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
+                value: limits.max_witness_paths,
+            });
+        }
+        if witness.scheduler.len() > limits.model.limits.max_states {
+            return Err(ExactProbabilityGraphError::LimitReached.into());
+        }
+        let workload = match &claim.scheduler() {
+            ProbScheduler::Every => None,
+            ProbScheduler::Workload(name) => Some(
+                system
+                    .input()
+                    .probabilistic
+                    .workload(name)
+                    .ok_or(ProbabilityWitnessError::Refused)?,
+            ),
+        };
+        if workload.is_some() && !witness.scheduler.is_empty() {
+            return Err(ProbabilityWitnessError::Refused);
+        }
+        let mut scheduler = BTreeMap::new();
+        let mut previous = None;
+        for (key, entry) in &witness.scheduler {
+            poll_cancel(cancel)?;
+            if previous.is_some_and(|previous| previous >= key) || !graph.states.contains_key(key) {
+                return Err(ProbabilityWitnessError::Refused);
             }
-            ProbabilisticSchedulerChoice::Randomized(distribution) => {
-                // Randomized policies belong to claims with a fairness set (FR-202).
-                if claim.fairness().is_empty() {
-                    return Err(ProbabilityWitnessError::Refused);
-                }
-                validate_randomized_entry(
-                    distribution,
-                    &enabled_actions,
-                    limits.max_rational_bits,
-                    &mut meter,
-                    cancel,
-                )?;
-                for (action, _) in distribution {
+            previous = Some(key);
+            let state = model_states
+                .get(key)
+                .ok_or(ProbabilityWitnessError::Refused)?;
+            let enabled = system
+                .actions(state, &mut meter.ctx_mut())
+                .map_err(|stop| cancelled_expansion(stop, cancel))?
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            // An identity with no schedule is not an enabled choice; it never refuses the entry itself.
+            let enabled_actions: Vec<ProductAction> = enabled
+                .iter()
+                .filter_map(|candidate| crate::Schedule::of(system, &candidate.identity).ok())
+                .map(ProductAction::Identity)
+                .collect();
+            match entry {
+                ProbabilisticSchedulerChoice::Deterministic(action) => {
+                    if !enabled_actions.contains(action) {
+                        return Err(ProbabilityWitnessError::Refused);
+                    }
                     let bytes = action
                         .to_bytes()
                         .map_err(|_| ProbabilityWitnessError::Refused)?;
@@ -748,268 +933,303 @@ fn replay_probabilistic_witness_impl(
                         limits,
                     )?;
                 }
+                ProbabilisticSchedulerChoice::Randomized(distribution) => {
+                    // Randomized policies belong to claims with a fairness set (FR-202).
+                    if claim.fairness().is_empty() {
+                        return Err(ProbabilityWitnessError::Refused);
+                    }
+                    validate_randomized_entry(
+                        distribution,
+                        &enabled_actions,
+                        limits.max_rational_bits,
+                        meter,
+                        cancel,
+                    )?;
+                    for (action, _) in distribution {
+                        let bytes = action
+                            .to_bytes()
+                            .map_err(|_| ProbabilityWitnessError::Refused)?;
+                        bounded::retain(
+                            key.as_bytes().len().saturating_add(bytes.len()),
+                            &mut storage,
+                            limits,
+                        )?;
+                    }
+                }
             }
+            scheduler.insert(key, entry);
         }
-        scheduler.insert(key, entry);
-    }
-    if !claim.fairness().is_empty()
-        && !witness_is_fair(
-            system,
-            claim,
-            target,
-            reference,
-            &graph,
-            &model_states,
-            &scheduler,
-            &witness.initial_key,
-            limits,
-            cancel,
-            &mut meter,
-            &mut storage,
-        )?
-    {
-        // FR-202: an unfair witness settles `inconclusive`, `replay-parity`.
-        return Ok(ProbabilityWitnessReplay::Parity);
-    }
-    let mut transitions = 0usize;
-    let mut mass = rational(0);
-    let mut replayed: Vec<&ProbabilityWitnessPath> = Vec::new();
-    for path in &witness.paths {
-        poll_cancel(cancel)?;
-        let mut state = initial.clone();
-        let mut probability = rational(1);
-
-        for step in &path.steps {
-            poll_cancel(cancel)?;
-            transitions = transitions
-                .checked_add(1)
-                .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
-            if transitions > limits.model.limits.max_transitions {
-                return Err(ExactProbabilityGraphError::EdgeLimitReached.into());
-            }
-            let key = key_of(system, reference, &state, limits, cancel)?;
-            let terminal = graph
-                .states
-                .get(&key)
-                .ok_or(ProbabilityWitnessError::Refused)?
-                .choices
-                .is_empty();
-            if outcome(
+        if !claim.fairness().is_empty()
+            && !witness_is_fair(
                 system,
+                claim,
                 target,
                 reference,
-                &state,
-                terminal,
+                &graph,
+                &model_states,
+                &scheduler,
+                &witness.initial_key,
+                limits,
                 cancel,
-                #[cfg(feature = "test-support")]
-                observe,
+                meter,
+                &mut storage,
             )?
-            .is_some()
-            {
-                return Ok(ProbabilityWitnessReplay::Parity);
-            }
-            let ProductAction::Identity(schedule) = &step.choice else {
-                return Err(ProbabilityWitnessError::Refused);
-            };
-            let (Some(step_action), Some(step_transition), Some(step_draw)) =
-                (&step.action, &step.transition, &step.draw)
-            else {
-                return Err(ProbabilityWitnessError::Refused);
-            };
-            let scheduler_weight = match scheduler.get(&key) {
-                Some(ProbabilisticSchedulerChoice::Deterministic(action))
-                    if action == &step.choice =>
-                {
-                    Some(rational(1))
-                }
-                Some(ProbabilisticSchedulerChoice::Randomized(distribution)) => distribution
-                    .iter()
-                    .find(|(action, _)| action == &step.choice)
-                    .map(|(_, weight)| weight.clone()),
-                Some(_) => None,
-                None if workload.is_some() => Some(rational(1)),
-                None => None,
-            };
-            if step.elapsed != rational(0)
-                || crate::Schedule::of(system, step_action).as_ref() != Ok(schedule)
-                || scheduler_weight.is_none()
-            {
-                return Err(ProbabilityWitnessError::Refused);
-            }
-            let mut found = None;
-            if let Some(workload) = workload {
-                #[cfg(feature = "test-support")]
-                observe(ProbabilityWitnessSemanticPhase::StepEntered);
-                let candidates = system.weighted_steps_with_cancel(&state, workload, cancel);
-                #[cfg(feature = "test-support")]
-                if cancel.tripped().is_none() {
-                    observe(ProbabilityWitnessSemanticPhase::StepReturned);
-                }
-                for candidate in candidates
-                    .map_err(|stop| cancelled_expansion(stop, cancel))?
-                    .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
-                {
-                    poll_cancel(cancel)?;
-                    if candidate.identity.as_ref() == Some(step_action)
-                        && candidate.transition == TransitionId::Operation(step_transition.clone())
-                        && same_values(&candidate.random, step_draw)
-                        && key_of(system, reference, &candidate.post, limits, cancel)?
-                            == step.post_key
-                    {
-                        found = Some((candidate.probability, candidate.post));
-                        break;
-                    }
-                }
-            } else {
-                #[cfg(feature = "test-support")]
-                observe(ProbabilityWitnessSemanticPhase::StepEntered);
-                let actions = system.actions_with_cancel(&state, cancel);
-                #[cfg(feature = "test-support")]
-                if cancel.tripped().is_none() {
-                    observe(ProbabilityWitnessSemanticPhase::StepReturned);
-                }
-                for action in actions
-                    .map_err(|stop| cancelled_expansion(stop, cancel))?
-                    .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
-                {
-                    poll_cancel(cancel)?;
-                    if action.identity != *step_action {
-                        continue;
-                    }
-                    for draw in action.draws {
-                        poll_cancel(cancel)?;
-                        if !same_values(&draw.random, step_draw) {
-                            continue;
-                        }
-                        if draw.successors.len() != 1 {
-                            return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
-                        }
-                        for (transition, post) in draw.successors {
-                            if transition == *step_transition
-                                && key_of(system, reference, &post, limits, cancel)?
-                                    == step.post_key
-                            {
-                                found = Some((draw.probability.clone(), post));
-                            }
-                        }
-                    }
-                }
-            }
-            let Some((step_mass, post)) = found else {
-                return Err(ProbabilityWitnessError::Refused);
-            };
-            if step_mass <= rational(0)
-                || key_of(system, reference, &step.post, limits, cancel)? != step.post_key
-                || post.anchor() != step.post.anchor()
-                || post.reached_by() != step.post.reached_by()
-            {
-                return Err(ProbabilityWitnessError::Refused);
-            }
-            check_bits(&step_mass, limits.max_rational_bits)?;
-            {
-                let weight = scheduler_weight
-                    .as_ref()
-                    .ok_or(ProbabilityWitnessError::Refused)?;
-                probability = bounded::arithmetic(
-                    filament_exact::RationalArithmetic::Multiply(&probability, weight),
-                    &mut meter,
-                    cancel,
-                )?;
-                check_bits(&probability, limits.max_rational_bits)?;
-            }
-            probability = bounded::arithmetic(
-                filament_exact::RationalArithmetic::Multiply(&probability, &step_mass),
-                &mut meter,
-                cancel,
-            )?;
-            check_bits(&probability, limits.max_rational_bits)?;
-
-            state = post;
+        {
+            // FR-202: an unfair witness settles `inconclusive`, `replay-parity`.
+            return Ok(ProbabilityWitnessReplay::Parity);
         }
-        let key = key_of(system, reference, &state, limits, cancel)?;
-        let terminal = graph
-            .states
-            .get(&key)
-            .ok_or(ProbabilityWitnessError::Refused)?
-            .choices
-            .is_empty();
-        let accepting = matches!(
-            (
-                bound,
-                outcome(
+        let mut transitions = 0usize;
+        let mut mass = meter.integer(0)?;
+        let mut replayed: Vec<&ProbabilityWitnessPath> = Vec::new();
+        for path in &witness.paths {
+            poll_cancel(cancel)?;
+            let mut state = system
+                .clone_state_within(
+                    initial,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    meter.bounds(),
+                    meter.storage(),
+                )
+                .map_err(|error| ProbabilityWitnessError::from(meter.key_refusal(error)))?;
+            let mut probability = meter.integer(1)?;
+
+            for step in &path.steps {
+                poll_cancel(cancel)?;
+                transitions = transitions
+                    .checked_add(1)
+                    .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
+                if transitions > limits.model.limits.max_transitions {
+                    return Err(ExactProbabilityGraphError::EdgeLimitReached.into());
+                }
+                let key = key_of(system, reference, &state, limits, cancel, meter)?;
+                let terminal = graph
+                    .states
+                    .get(&key)
+                    .ok_or(ProbabilityWitnessError::Refused)?
+                    .choices
+                    .is_empty();
+                if outcome(
                     system,
                     target,
                     reference,
                     &state,
                     terminal,
                     cancel,
+                    meter,
                     #[cfg(feature = "test-support")]
-                    observe
+                    observe,
                 )?
-            ),
-            (Bound::AtMost(_), Some(true)) | (Bound::AtLeast(_), Some(false))
-        );
-
-        if !accepting {
-            return Ok(ProbabilityWitnessReplay::Parity);
-        }
-        for previous in &replayed {
-            poll_cancel(cancel)?;
-            let mut prefix = true;
-            for (a, b) in previous.steps.iter().zip(&path.steps) {
-                bounded::visit(&mut meter, cancel)?;
-                if a.action != b.action
-                    || a.transition != b.transition
-                    || a.post_key != b.post_key
-                    || !same_draw(&a.draw, &b.draw)
+                .is_some()
                 {
-                    prefix = false;
-                    break;
+                    return Ok(ProbabilityWitnessReplay::Parity);
                 }
+                let ProductAction::Identity(schedule) = &step.choice else {
+                    return Err(ProbabilityWitnessError::Refused);
+                };
+                let (Some(step_action), Some(step_transition), Some(step_draw)) =
+                    (&step.action, &step.transition, &step.draw)
+                else {
+                    return Err(ProbabilityWitnessError::Refused);
+                };
+                let scheduler_weight = match scheduler.get(&key) {
+                    Some(ProbabilisticSchedulerChoice::Deterministic(action))
+                        if action == &step.choice =>
+                    {
+                        Some(meter.integer(1)?)
+                    }
+                    Some(ProbabilisticSchedulerChoice::Randomized(distribution)) => distribution
+                        .iter()
+                        .find(|(action, _)| action == &step.choice)
+                        .map(|(_, weight)| meter.copy(weight))
+                        .transpose()?,
+                    Some(_) => None,
+                    None if workload.is_some() => Some(meter.integer(1)?),
+                    None => None,
+                };
+                if !step.elapsed.is_zero()
+                    || crate::Schedule::of(system, step_action).as_ref() != Ok(schedule)
+                    || scheduler_weight.is_none()
+                {
+                    return Err(ProbabilityWitnessError::Refused);
+                }
+                let mut found = None;
+                if let Some(workload) = workload {
+                    #[cfg(feature = "test-support")]
+                    observe(ProbabilityWitnessSemanticPhase::StepEntered);
+                    let candidates = system.weighted_steps(&state, workload, &mut meter.ctx_mut());
+                    #[cfg(feature = "test-support")]
+                    if cancel.tripped().is_none() {
+                        observe(ProbabilityWitnessSemanticPhase::StepReturned);
+                    }
+                    for candidate in candidates
+                        .map_err(|stop| cancelled_expansion(stop, cancel))?
+                        .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
+                    {
+                        poll_cancel(cancel)?;
+                        if candidate.identity.as_ref() == Some(step_action)
+                            && candidate.transition
+                                == TransitionId::Operation(step_transition.clone())
+                            && same_values(&candidate.random, step_draw)
+                            && key_of(system, reference, &candidate.post, limits, cancel, meter)?
+                                == step.post_key
+                        {
+                            found = Some((candidate.probability, candidate.post));
+                            break;
+                        }
+                    }
+                } else {
+                    #[cfg(feature = "test-support")]
+                    observe(ProbabilityWitnessSemanticPhase::StepEntered);
+                    let actions = system.actions(&state, &mut meter.ctx_mut());
+                    #[cfg(feature = "test-support")]
+                    if cancel.tripped().is_none() {
+                        observe(ProbabilityWitnessSemanticPhase::StepReturned);
+                    }
+                    for action in actions
+                        .map_err(|stop| cancelled_expansion(stop, cancel))?
+                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
+                    {
+                        poll_cancel(cancel)?;
+                        if action.identity != *step_action {
+                            continue;
+                        }
+                        for draw in action.draws {
+                            poll_cancel(cancel)?;
+                            if !same_values(&draw.random, step_draw) {
+                                continue;
+                            }
+                            if draw.successors.len() != 1 {
+                                return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
+                            }
+                            for (transition, post) in draw.successors {
+                                if transition == *step_transition
+                                    && key_of(system, reference, &post, limits, cancel, meter)?
+                                        == step.post_key
+                                {
+                                    found = Some((meter.copy(&draw.probability)?, post));
+                                }
+                            }
+                        }
+                    }
+                }
+                let Some((step_mass, post)) = found else {
+                    return Err(ProbabilityWitnessError::Refused);
+                };
+                if meter.le(&step_mass, &meter.integer(0)?)?
+                    || key_of(system, reference, &step.post, limits, cancel, meter)?
+                        != step.post_key
+                    || post.anchor() != step.post.anchor()
+                    || post.reached_by() != step.post.reached_by()
+                {
+                    return Err(ProbabilityWitnessError::Refused);
+                }
+                check_bits(&step_mass, limits.max_rational_bits)?;
+                {
+                    let weight = scheduler_weight
+                        .as_ref()
+                        .ok_or(ProbabilityWitnessError::Refused)?;
+                    probability = bounded::arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(&probability, weight),
+                        meter,
+                        cancel,
+                    )?;
+                    check_bits(&probability, limits.max_rational_bits)?;
+                }
+                probability = bounded::arithmetic(
+                    filament_exact::RationalArithmetic::Multiply(&probability, &step_mass),
+                    meter,
+                    cancel,
+                )?;
+                check_bits(&probability, limits.max_rational_bits)?;
+
+                state = post;
             }
-            if prefix {
+            let key = key_of(system, reference, &state, limits, cancel, meter)?;
+            let terminal = graph
+                .states
+                .get(&key)
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .choices
+                .is_empty();
+            let accepting = matches!(
+                (
+                    bound,
+                    outcome(
+                        system,
+                        target,
+                        reference,
+                        &state,
+                        terminal,
+                        cancel,
+                        meter,
+                        #[cfg(feature = "test-support")]
+                        observe
+                    )?
+                ),
+                (Bound::AtMost(_), Some(true)) | (Bound::AtLeast(_), Some(false))
+            );
+
+            if !accepting {
                 return Ok(ProbabilityWitnessReplay::Parity);
             }
+            for previous in &replayed {
+                poll_cancel(cancel)?;
+                let mut prefix = true;
+                for (a, b) in previous.steps.iter().zip(&path.steps) {
+                    bounded::visit(meter, cancel)?;
+                    if a.action != b.action
+                        || a.transition != b.transition
+                        || a.post_key != b.post_key
+                        || !same_draw(&a.draw, &b.draw)
+                    {
+                        prefix = false;
+                        break;
+                    }
+                }
+                if prefix {
+                    return Ok(ProbabilityWitnessReplay::Parity);
+                }
+            }
+            bounded::retain(
+                std::mem::size_of::<&ProbabilityWitnessPath>(),
+                &mut storage,
+                limits,
+            )?;
+            replayed
+                .try_reserve(1)
+                .map_err(|_| ProbabilityWitnessError::Limit {
+                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                    value: limits.document.storage_bytes,
+                })?;
+            replayed.push(path);
+            mass = bounded::arithmetic(
+                filament_exact::RationalArithmetic::Add(&mass, &probability),
+                meter,
+                cancel,
+            )?;
+            check_bits(&mass, limits.max_rational_bits)?;
         }
-        bounded::retain(
-            std::mem::size_of::<&ProbabilityWitnessPath>(),
-            &mut storage,
-            limits,
-        )?;
-        replayed
-            .try_reserve(1)
-            .map_err(|_| ProbabilityWitnessError::Limit {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: limits.document.storage_bytes,
-            })?;
-        replayed.push(path);
-        mass = bounded::arithmetic(
-            filament_exact::RationalArithmetic::Add(&mass, &probability),
-            &mut meter,
-            cancel,
-        )?;
-        check_bits(&mass, limits.max_rational_bits)?;
-    }
-    let threshold = match bound {
-        Bound::AtMost(threshold) => threshold.clone(),
-        Bound::AtLeast(threshold) => bounded::arithmetic(
-            filament_exact::RationalArithmetic::Subtract(&rational(1), threshold),
-            &mut meter,
-            cancel,
-        )?,
-    };
-    if mass <= threshold {
-        return Ok(ProbabilityWitnessReplay::Parity);
-    }
-    let evidence = witness.clone();
-    poll_cancel(cancel)?;
-    Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
-        ReproducedProbabilityWitness {
-            evidence,
-            mass: Some(mass),
-            undefined: None,
-        },
-    )))
+        let threshold = match bound {
+            Bound::AtMost(threshold) => meter.copy(threshold)?,
+            Bound::AtLeast(threshold) => bounded::arithmetic(
+                filament_exact::RationalArithmetic::Subtract(&meter.integer(1)?, threshold),
+                meter,
+                cancel,
+            )?,
+        };
+        if meter.le(&mass, &threshold)? {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+        let evidence = copy_evidence(witness, system, meter)?;
+        poll_cancel(cancel)?;
+        Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
+            ReproducedProbabilityWitness {
+                evidence,
+                mass: Some(mass),
+                undefined: None,
+            },
+        )))
+    })
 }
 
 #[cfg(test)]
@@ -1181,7 +1401,7 @@ fn witness_is_fair(
     initial_key: &ProbabilityProductKey,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
     let is_leaf = |key: &ProbabilityProductKey| -> Result<bool, ProbabilityWitnessError> {
@@ -1201,6 +1421,7 @@ fn witness_is_fair(
             state,
             terminal,
             cancel,
+            meter,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?
@@ -1231,7 +1452,7 @@ fn witness_is_fair(
             .get(&key)
             .ok_or(ProbabilityWitnessError::Refused)?;
         let actions = system
-            .actions_with_cancel(state, cancel)
+            .actions(state, &mut meter.ctx_mut())
             .map_err(|stop| cancelled_expansion(stop, cancel))?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let support: Vec<crate::Schedule> = match entry {
@@ -1264,7 +1485,7 @@ fn witness_is_fair(
                 continue;
             }
             for draw in action.draws {
-                if draw.probability == rational(0) {
+                if draw.probability.is_zero() {
                     continue;
                 }
                 // A draw with several post-states needs the witness's PostState
@@ -1274,7 +1495,7 @@ fn witness_is_fair(
                     return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
                 }
                 for (_, post) in draw.successors {
-                    let post_key = key_of(system, reference, &post, limits, cancel)?;
+                    let post_key = key_of(system, reference, &post, limits, cancel, meter)?;
                     if is_leaf(&post_key)? {
                         node.escapes = true;
                         continue;
@@ -1407,10 +1628,11 @@ fn outcome(
     state: &ModelSimState,
     terminal: bool,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<Option<bool>, ProbabilityWitnessError> {
     if let ReachTarget::Eventually(predicate) = target {
-        if observes(system, predicate, binding, state, cancel)? {
+        if observes(system, predicate, binding, state, cancel, meter)? {
             return Ok(Some(true));
         }
     }
@@ -1423,6 +1645,7 @@ fn outcome(
             state,
             terminal,
             cancel,
+            meter,
             #[cfg(feature = "test-support")]
             observe,
         )
@@ -1444,13 +1667,22 @@ fn key_of(
     state: &ModelSimState,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
     let (bytes, _) = system
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &meter.ctx(),
         )
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+        .map_err(|error| match error {
+            fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+                ProbabilityWitnessError::from(meter.stop_error(stop))
+            }
+            fsl_eval::simulation::StateKeyError::Encoding(_) => {
+                ExactProbabilityGraphError::ExpansionRefused.into()
+            }
+        })?;
     model_product_key(binding, &bytes, None, limits.document, cancel)
         .map_err(bounded::document_error)
 }
@@ -1461,8 +1693,9 @@ fn observes(
     binding: Option<&ObjectReference>,
     state: &ModelSimState,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
-    let readings = system.state_predicates_with_cancel(state, &[(predicate, binding)], cancel);
+    let readings = system.state_predicates(state, &[(predicate, binding)], &mut meter.ctx_mut());
     poll_cancel(cancel)?;
     match readings.map_err(expansion)?.first() {
         Some(PredicateReading::True) => Ok(true),
@@ -1482,11 +1715,17 @@ fn cancelled_expansion(
         Ok(()) => expansion(stop),
     }
 }
-fn expansion(stop: fsl_eval::simulation::ExpansionStop) -> ProbabilityWitnessError {
-    ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+fn expansion(mut stop: fsl_eval::simulation::ExpansionStop) -> ProbabilityWitnessError {
+    // A kernel stop keeps its stop; only an expansion refusal is a build issue.
+    match stop.kernel.take() {
+        Some(kernel) => ProbabilityDocumentError::Kernel(kernel).into(),
+        None => {
+            ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+        }
+    }
 }
 fn check_bits(value: &Rational, max: u64) -> Result<(), ProbabilityWitnessError> {
-    if value.numerator().as_big().bits() > max || value.denominator().as_big().bits() > max {
+    if value.max_part_bits() > max {
         Err(ProbabilityWitnessError::Limit {
             limit: ModelCheckLimit::ExactProbMaxRationalBits,
             value: max,

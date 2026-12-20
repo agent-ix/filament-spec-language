@@ -593,7 +593,7 @@ fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
         "ParentOrder",
         violating_parent(),
         witness_source(),
-        |wire, _| wire.accounting_limits = default_accounting(),
+        |wire, _| wire.accounting_limits = default_accounting(0),
     ))
     .expect("the replay settles");
     let arm = witness_arm(&result);
@@ -1351,7 +1351,7 @@ fn a_range_violation_settles_even_when_the_clause_completes_no_value() {
             "VersionUnchanged",
             wrapping_debit,
             source,
-            |wire, _| wire.accounting_limits = default_accounting(),
+            |wire, _| wire.accounting_limits = default_accounting(0),
         ))
         .expect("the replay settles");
         let (category, value, reproduced) = match result.result() {

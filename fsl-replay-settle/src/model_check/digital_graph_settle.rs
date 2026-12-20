@@ -22,7 +22,7 @@ pub fn settle_digital_graph_completion<'r, 'p>(
     output: &mut OutputAdmission,
 ) -> Result<
     (StateGraphRecord, DigitalGraphHolding<'r, 'p>),
-    (DigitalGraphHolding<'r, 'p>, ReplayRefusal),
+    Box<(DigitalGraphHolding<'r, 'p>, ReplayRefusal)>,
 > {
     let request = completion.request();
     // Only the immutable native completion supplies the inexact search facts.
@@ -52,6 +52,6 @@ pub fn settle_digital_graph_completion<'r, 'p>(
         output,
     ) {
         Ok(()) => Ok((record, completion)),
-        Err(refusal) => Err((completion, refusal)),
+        Err(refusal) => Err(Box::new((completion, refusal))),
     }
 }

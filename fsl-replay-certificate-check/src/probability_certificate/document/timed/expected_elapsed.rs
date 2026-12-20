@@ -17,7 +17,7 @@ pub(super) fn check_expected_elapsed(
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Some((bound, predicate)) = mean_time_query(claim) else {
@@ -43,10 +43,10 @@ pub(super) fn check_expected_elapsed(
     if document.optimization != optimization {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let binding = claim_binding(system, claim)
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
-    let priced = |meter: &mut filament_exact::Meter, storage: &mut u64| {
+    let priced = |meter: &ProbabilityCheck<'_>, storage: &mut u64| {
         enumerate_region_mean_time(
             system,
             timed,
@@ -84,7 +84,7 @@ pub(super) fn check_expected_elapsed(
             binding.as_ref(),
             predicate,
             every.as_ref(),
-            &bound,
+            bound,
             limits,
             cancel,
             meter,
@@ -102,7 +102,7 @@ pub(super) fn check_expected_elapsed(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     if !some_policy_reaches_almost_surely(&graph, cancel, meter)?.contains(&graph.initial) {
-        return check_infinite_mean_time(graph.initial, bytes, &document, &bound);
+        return check_infinite_mean_time(graph.initial, bytes, &document, bound);
     }
     // Some policy reaches the target, so the expectation is not infinite and a
     // value-free infinity document is false. A finite value over a quiescent
@@ -115,7 +115,7 @@ pub(super) fn check_expected_elapsed(
         &costs,
         &document,
         optimization,
-        &bound,
+        bound,
         limits,
         cancel,
         meter,
@@ -148,7 +148,7 @@ fn check_workload_mean_time(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     if let Some(every) = every {

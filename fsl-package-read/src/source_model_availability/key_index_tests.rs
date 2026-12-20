@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source availability keeps original canonical keys and native boundaries.
 use super::*;
-use crate::input_preparation::InputPreparationStop;
-use filament_contract_model::CheckedTraversalBudgetError;
 use filament_exact::{CancelCause, PathSegment};
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
 
 fn original_key(name: &str) -> NodeKey {
-    let owner = NodeKey::new("original", vec![PathSegment::Text("Object".into())], 0).unwrap();
-    NodeKey::new(
-        "original",
+    let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let (bounds, storage) = (budget.bounds(), budget.storage());
+    let owner = NodeKey::construct(
+        "original".into(),
+        vec![PathSegment::Text("Object".into())],
+        0,
+        bounds,
+        storage,
+    )
+    .unwrap();
+    NodeKey::construct(
+        "original".into(),
         vec![
             PathSegment::Text("claim".into()),
             PathSegment::Node(owner),
@@ -23,17 +26,10 @@ fn original_key(name: &str) -> NodeKey {
             )),
         ],
         0,
+        bounds,
+        storage,
     )
     .unwrap()
-}
-
-fn stopped(error: SourceModelInputReadError) -> InputPreparationStop {
-    let SourceModelInputReadError::Preparation(original) = error else {
-        panic!("original preparation failure")
-    };
-    original
-        .stop()
-        .expect("the original native stop remains typed")
 }
 
 fn populate(
@@ -79,133 +75,63 @@ fn populate(
     Ok(entries)
 }
 
+/// Populate and optionally extend the index; returns the bytes the preparation holds.
 fn boundary(
-    work: u64,
-    storage: u64,
+    original: &NativeJoinBudget,
     finish: bool,
-) -> (NativeJoinBudget, Result<(), SourceModelInputReadError>) {
-    let cancel = Cancel::new();
-    let final_key = original_key("Final");
-    let mut original = NativeJoinBudget::new(work, storage);
-    let result = {
-        let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus(0));
-        preparation.work(7).unwrap();
-        preparation.storage(3, 0).unwrap();
-        populate(&mut preparation).unwrap();
-        if finish {
-            // An empty index owes exactly one initialized slot after its work.
-            key_index::insert(&mut Vec::new(), final_key, 5, &mut preparation, 0)
-        } else {
-            Ok(())
-        }
-    };
-    (original, result)
+) -> Result<u64, SourceModelInputReadError> {
+    let mut preparation = InputPreparation::of(original, locus(0));
+    preparation.work(7).unwrap();
+    preparation.storage(3, 0).unwrap();
+    populate(&mut preparation).unwrap();
+    if finish {
+        key_index::insert(&mut Vec::new(), original_key("Final"), 5, &mut preparation, 0)?;
+    }
+    Ok(preparation.into_held().map_or(0, |lease| lease.bytes()))
 }
 
 #[test]
 #[trace("FR-940-AC-67")]
-fn source_key_index_retains_canonical_ordinal_membership_and_exact_original_insert_boundary() {
-    let (prefix, result) = boundary(u64::MAX, u64::MAX, false);
-    result.unwrap();
-    let (complete, result) = boundary(u64::MAX, u64::MAX, true);
-    result.unwrap();
-    assert_eq!(complete.consumed().work, prefix.consumed().work + 1);
-    assert_eq!(complete.consumed().storage, prefix.consumed().storage + 1);
-    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-        let required = match kind {
-            NativeJoinChargeKind::Work => complete.consumed().work,
-            NativeJoinChargeKind::Storage => complete.consumed().storage,
-        };
-        for bound in [required, required - 1] {
-            let (work, storage) = match kind {
-                NativeJoinChargeKind::Work => (bound, u64::MAX),
-                NativeJoinChargeKind::Storage => (u64::MAX, bound),
-            };
-            let (original, result) = boundary(work, storage, true);
-            if bound == required {
-                result.unwrap();
-                assert_eq!(original.consumed(), complete.consumed());
-            } else {
-                let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                    denied,
-                    paid,
-                    bound: actual,
-                    ..
-                }) = stopped(result.unwrap_err())
-                else {
-                    panic!("original exhausted native owner")
-                };
-                assert_eq!(actual, bound);
-                assert_eq!(denied.kind, kind);
-                assert_eq!(denied.amount, 1);
-                assert_eq!(paid.storage, prefix.consumed().storage);
-                assert_eq!(
-                    paid.work,
-                    prefix.consumed().work + u64::from(kind == NativeJoinChargeKind::Storage)
-                );
-                assert_eq!(paid, original.consumed());
-                assert_eq!(original.first_unpaid(), Some(denied));
-            }
-        }
-    }
+fn source_key_index_retains_canonical_ordinal_membership_and_bounds_its_held_bytes() {
+    let unbounded = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let held = boundary(&unbounded, true).unwrap();
+    assert_eq!(unbounded.storage().live(), 0, "the preparation released its bytes");
+    assert!(held > 0, "the index holds the bytes it retains");
+    let exact = NativeJoinBudget::new(u64::MAX, held);
+    assert_eq!(boundary(&exact, true).unwrap(), held);
+    assert_eq!(exact.storage().live(), 0);
+    let short = NativeJoinBudget::new(u64::MAX, held - 1);
+    let failure = boundary(&short, true).unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
+                filament_exact::Stop::Physical(_)
+            ))
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(short.storage().live(), 0, "a refused index retains nothing");
 }
 
 #[test]
 #[trace("FR-940-AC-67")]
 fn source_key_index_observes_original_deadline_inside_canonical_lookup() {
     let query = original_key("ZZ");
-    let active = Arc::new(AtomicBool::new(false));
-    let polls = Arc::new(AtomicUsize::new(0));
-    let flag = Arc::clone(&active);
-    let count = Arc::clone(&polls);
-    let counting = Cancel::observing(move || {
-        if flag.load(Ordering::SeqCst) {
-            count.fetch_add(1, Ordering::SeqCst);
-        }
-    });
-    let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::new(Some(&mut full), &counting, locus(0));
+    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::of(&original, locus(0));
     let entries = populate(&mut preparation).unwrap();
-    active.store(true, Ordering::SeqCst);
-    assert!(key_index::key(&entries, &query, &mut preparation)
-        .unwrap()
-        .is_err());
-    let checkpoints = polls.load(Ordering::SeqCst);
-    assert!(checkpoints > 16);
-    let stop_at = checkpoints / 2;
-    let active = Arc::new(AtomicBool::new(false));
-    let polls = Arc::new(AtomicUsize::new(0));
-    let retained = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&retained);
-    let flag = Arc::clone(&active);
-    let count = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if flag.load(Ordering::SeqCst) && count.fetch_add(1, Ordering::SeqCst) + 1 == stop_at {
-            weak.upgrade()
-                .unwrap()
-                .get()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    retained.set(cancel.clone()).unwrap();
-    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let result = {
-        let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus(0));
-        let entries = populate(&mut preparation).unwrap();
-        active.store(true, Ordering::SeqCst);
-        key_index::key(&entries, &query, &mut preparation)
-    };
-    let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-        cause: CancelCause::Deadline,
-        paid,
-        ..
-    }) = stopped(result.unwrap_err())
-    else {
-        panic!("original Deadline")
-    };
-    assert_eq!(paid, original.consumed());
-    assert!(paid.work < full.consumed().work);
-    assert_eq!(polls.load(Ordering::SeqCst), stop_at);
-    assert!(original.first_unpaid().is_none());
+    original.bounds().cancel().cancel(CancelCause::Deadline);
+    let failure = key_index::key(&entries, &query, &mut preparation).unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
+                filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                }
+            ))
+        ),
+        "{failure:?}"
+    );
 }

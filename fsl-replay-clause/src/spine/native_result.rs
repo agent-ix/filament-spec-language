@@ -17,11 +17,23 @@ use fsl_replay_spine::spine::native_result::{
     temporal, wire, ClauseItemSource, ExtractionRecord, ItemRecord, NativeClauseRun,
     NativeRunResultError,
 };
-use fsl_semantics::value::environment_stage::membership_failure_cause;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 mod clause_report;
+
+/// The writer has no caller route: an occurrence locus is spelled under the
+/// fixed serde wire limits, and a stop is carried, never written as a locus.
+fn outcome_locus(locus: &Locus) -> Result<OutcomeLocus, NativeRunResultError> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    OutcomeLocus::of(locus, bounds, storage).map_err(NativeRunResultError::Stopped)
+}
+
+/// The writer's fixed wire limits: it has no caller route.
+fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::identity_text::WireLimits::new(bounds, storage)
+}
 
 trait ClauseDispositionWire: Sized {
     fn of(
@@ -80,9 +92,9 @@ impl ClauseDispositionWire for Disposition {
             }
             ClauseDisposition::Compile(refusal) => {
                 let mut record = RefusalRecord::new(refusal.code().as_str(), refusal.cause());
-                record.locus = refusal.region().map(|region| {
-                    RefusalLocus::from(OutcomeLocus::from(&Locus::Region(region.clone())))
-                });
+                record.locus = refusal
+                    .region()
+                    .map(|region| RefusalLocus::from(OutcomeLocus::of_region(region)));
                 let mut source: &CompileRefusal = refusal.as_ref();
                 while let CompileRefusal::Dependency { refusal, .. } = source {
                     source = refusal.as_ref();
@@ -93,7 +105,9 @@ impl ClauseDispositionWire for Disposition {
                 if let CompileRefusal::Limit(limit) = source {
                     record.locus = limit
                         .locus()
-                        .map(|locus| RefusalLocus::from(OutcomeLocus::from(locus)));
+                        .map(outcome_locus)
+                        .transpose()?
+                        .map(RefusalLocus::from);
                 }
                 result.refusal = Some(record);
             }
@@ -152,6 +166,14 @@ impl ClauseDispositionWire for Disposition {
                     result.internal_fault =
                         Some(InternalFault::new(fault.stage(), fault.invariant()));
                 }
+                // The routes carry a stopped admission as its stop record
+                // (`stopped_disposition`); one here is a broken invariant.
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(_) => {
+                    result.internal_fault = Some(InternalFault::new(
+                        "clause",
+                        "a-stopped-admission-is-carried-as-a-stop-record",
+                    ));
+                }
             },
             ClauseDisposition::SnapshotAdmission {
                 failure,
@@ -172,11 +194,24 @@ impl ClauseDispositionWire for Disposition {
                     result.internal_fault =
                         Some(InternalFault::new(fault.stage(), fault.invariant()));
                 }
+                // The routes carry a stopped admission as its stop record
+                // (`stopped_disposition`); one here is a broken invariant.
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(_) => {
+                    result.internal_fault = Some(InternalFault::new(
+                        "clause",
+                        "a-stopped-admission-is-carried-as-a-stop-record",
+                    ));
+                }
             },
             ClauseDisposition::ArgumentRefusal(refusal) => {
                 if let RunRefusal::Fault(fault) = refusal.as_ref() {
                     result.internal_fault =
                         Some(InternalFault::new(fault.stage(), fault.invariant()));
+                    return Ok(result);
+                }
+                // A carried stop is the run's outcome, never a refusal.
+                if let RunRefusal::Stopped(record) = refusal.as_ref() {
+                    result.outcome = Some(Outcome::stopped(record));
                     return Ok(result);
                 }
                 let cause = match refusal.as_ref() {
@@ -213,26 +248,23 @@ impl ClauseDispositionWire for Disposition {
                     | RunRefusal::UnsupportedHelper(_)
                     | RunRefusal::PrepareLimit(_)
                     | RunRefusal::RelationshipRequest { .. }
+                    | RunRefusal::Stopped(_)
                     | RunRefusal::Cancelled(_) => None,
                     RunRefusal::Unsupported(entry) => Some(entry.catalog_code().cause()),
                     RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
                     RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
                     RunRefusal::PopulationIncomplete { .. } => Some("insufficient-next-charge"),
-                    RunRefusal::Storage { failure, .. } => membership_failure_cause(failure),
+                    // A storage refusal is an environment failure, never a
+                    // stop: it names no allocation cause.
+                    RunRefusal::Storage { .. } => None,
                 };
                 let mut record = RefusalRecord::new(refusal.code().as_str(), cause);
                 match refusal.as_ref() {
                     RunRefusal::SourceEnum(error) => {
                         let fields: BTreeMap<&'static str, String> = match error.as_ref() {
                             fsl_package_base::SourceEnumCatalogError::Native(error) => {
-                                let mut fields = BTreeMap::new();
-                                if let Some(denied) = error.denied() {
-                                    fields.insert("kind", format!("{:?}", denied.kind));
-                                    fields.insert("amount", denied.amount.to_string());
-                                }
-                                if let Some(bound) = error.configured_bound() {
-                                    fields.insert("configured_bound", bound.to_string());
-                                }
+                                let mut fields =
+                                    BTreeMap::from([("code", error.code().as_str().to_owned())]);
                                 if let Some(locus) = error.locus() {
                                     fields.insert("locus", format!("{locus:?}"));
                                 }
@@ -268,14 +300,6 @@ impl ClauseDispositionWire for Disposition {
                             record = record.fields(fields);
                         }
                     }
-                    RunRefusal::ReferenceCatalog(error) => {
-                        if let fsl_package::ReferenceCatalogError::Denied(denial) = error.as_ref() {
-                            record = record.fields(BTreeMap::from([
-                                ("kind", format!("{:?}", denial.kind)),
-                                ("amount", denial.amount.to_string()),
-                            ]));
-                        }
-                    }
                     RunRefusal::Reference(error) => {
                         let fields = match error.as_ref() {
                             fsl_replay_base::reference_codec::ReferenceCodecError::Normalization {
@@ -294,7 +318,8 @@ impl ClauseDispositionWire for Disposition {
                                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(
                                     admission,
                                 ) => admission.fields.clone(),
-                                fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+                                fsl_semantics::model::observation::AdmissionFailure::Fault(_)
+                                | fsl_semantics::model::observation::AdmissionFailure::Stopped(_) => {
                                     BTreeMap::new()
                                 }
                             },
@@ -325,9 +350,9 @@ impl ClauseDispositionWire for Disposition {
                         record = record.fields(fields);
                     }
                     RunRefusal::Compile(compile) => {
-                        record.locus = compile.region().map(|region| {
-                            RefusalLocus::from(OutcomeLocus::from(&Locus::Region(region.clone())))
-                        });
+                        record.locus = compile
+                            .region()
+                            .map(|region| RefusalLocus::from(OutcomeLocus::of_region(region)));
                     }
                     RunRefusal::MissingDeclaration { function }
                     | RunRefusal::UnsupportedResult { function, .. } => {
@@ -383,14 +408,12 @@ impl ClauseDispositionWire for Disposition {
                                 fields.insert("type", format_declaration_key(type_name));
                             }
                             fsl_semantics::model::normalize::ModelRefusalCause::ForeignUniverse {
-                                actual,
-                                expected,
+                                required,
+                                supplied,
+                                ..
                             } => {
-                                fields.insert(
-                                    "required",
-                                    expected.root_type().to_string(),
-                                );
-                                fields.insert("supplied", actual.to_string());
+                                fields.insert("required", required.clone());
+                                fields.insert("supplied", supplied.clone());
                             }
                             _ => {}
                         }
@@ -424,13 +447,19 @@ impl ClauseDispositionWire for Disposition {
                     RunRefusal::RelationshipRequest { member } => {
                         record = record.fields(BTreeMap::from([("path", member.clone())]));
                     }
+                    // A stop returned above; a catalog refusal names no fields.
+                    RunRefusal::Stopped(_) | RunRefusal::ReferenceCatalog(_) => {}
                     RunRefusal::PackageProjection(view) => {
                         let mut fields = BTreeMap::from([
                             ("package", view.package().to_owned()),
                             ("reason", view.reason().name()),
                         ]);
                         if let Some(key) = view.locus().key() {
-                            fields.insert("node", key.to_string());
+                            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                            let text = key
+                                .to_identity_text(bounds, storage)
+                                .map_err(NativeRunResultError::Stopped)?;
+                            fields.insert("node", text.as_str().to_owned());
                         }
                         record = record.fields(fields);
                     }
@@ -473,9 +502,13 @@ impl ClauseDispositionWire for Disposition {
                     });
                 }
                 CallOutcome::Completed(CallValue::Integer(value)) => {
+                    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                    let decimal = value
+                        .to_decimal_text(bounds, storage)
+                        .map_err(NativeRunResultError::Stopped)?;
                     result.outcome = Some(Outcome::Completed {
                         value: OutcomeValue::Integer {
-                            decimal: value.to_string(),
+                            decimal: decimal.as_str().to_owned(),
                         },
                     });
                 }
@@ -516,7 +549,7 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::metered(&incomplete.record));
+                    result.outcome = Some(Outcome::stopped(&incomplete.stop));
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
                     let fields = cause
@@ -533,7 +566,11 @@ impl ClauseDispositionWire for Disposition {
                     let value_path = cause
                         .source_value_path()
                         .map(|path| {
-                            fsl_replay_base::result::runtime_value_path_json(path, output_owner.as_deref_mut())
+                            fsl_replay_base::result::runtime_value_path_json(
+                                path,
+                                output_owner.as_deref_mut(),
+                                &wire_limits(),
+                            )
                         })
                         .transpose()?;
                     result.outcome = Some(Outcome::FamilyIncomplete {
@@ -575,7 +612,7 @@ impl ClauseDispositionWire for Disposition {
             }
             ClauseDisposition::Temporal(verdict) => {
                 let (wire, outcome) =
-                    temporal::verdict_wire(verdict, counterexample, output_owner)?;
+                    temporal::verdict_wire(verdict, counterexample, output_owner, wire_limits())?;
                 // FR-267: an `Undefined` that is a violation does not hold.
                 if matches!(wire, TemporalWire::Undefined { .. }) {
                     result.truth = Some(false);
@@ -586,7 +623,12 @@ impl ClauseDispositionWire for Disposition {
             ClauseDisposition::TemporalRefusal(
                 fsl_replay_spine::spine::TemporalTraceRefusal::PopulationRefused { refusal, .. },
             ) => {
-                if let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(refusal, None) {
+                let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                let spelling = fsl_foundation::diagnostic::Spelling::new(bounds, storage);
+                if let Some(record) =
+                    fsl_foundation::diagnostic::kernel_refusal_record(refusal, None, &spelling)
+                        .map_err(NativeRunResultError::Stopped)?
+                {
                     result.outcome = Some(Outcome::refused(record.code().code(), record.code().cause(), Some(record.fields())));
                 } else {
                     result.internal_fault = Some(InternalFault::new("temporal", "population-refusal-has-a-catalog-record"));
@@ -683,9 +725,10 @@ impl ClauseDispositionWire for Disposition {
                     RefusalRecord::new(Code::InvalidRuntimeInput.as_str(), Some("invalid-value"));
                 record.fields = Some(fields);
                 record.message = Some(refusal.message.clone());
-                record.locus = refusal.locus.as_ref().map(|region| {
-                    RefusalLocus::from(OutcomeLocus::from(&Locus::Region(region.clone())))
-                });
+                record.locus = refusal
+                    .locus
+                    .as_ref()
+                    .map(|region| RefusalLocus::from(OutcomeLocus::of_region(region)));
                 result.refusal = Some(record);
             }
             ClauseDisposition::ProgressContradiction(refusal) => {

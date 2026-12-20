@@ -329,7 +329,7 @@ impl fmt::Display for ReplayTarget {
                 ..
             } => write!(f, "state_clause `{}`", name.render_dotted()),
             Self::FrameOperation(operation) => write!(f, "frame_operation `{operation}`"),
-            Self::ModelSubject(target) => write!(f, "model subject `{}`", target.model_root()),
+            Self::ModelSubject(target) => write!(f, "model subject `{:?}`", target.model_root()),
         }
     }
 }
@@ -430,7 +430,6 @@ impl ReplayTargetMembers {
             _ => Err(TargetSelectionRefusal::Conflicting { members }),
         }
     }
-
 }
 
 /// Internal operations on [`ReplayTargetMembers`] used by higher replay layers.
@@ -504,12 +503,11 @@ mod tests {
     #[trace("FR-071-AC-34")]
     #[test]
     fn model_subject_cannot_be_converted_to_external_target_members() {
-        let root = NodeKey::new(
+        let root: NodeKey = crate::test_support::fixture_key(
             "test/model",
             vec![filament_exact::PathSegment::Text("model_root".into())],
             0,
-        )
-        .expect("model root");
+        );
         let target = ReplayTarget::ModelSubject(ModelSubjectTarget { model_root: root });
         assert_eq!(
             ReplayTargetMembers::try_from(target.clone()),
@@ -524,12 +522,11 @@ mod tests {
     #[trace("FR-071-AC-34")]
     #[test]
     fn model_subject_member_returns_the_typed_conversion_refusal() {
-        let root = NodeKey::new(
+        let root: NodeKey = crate::test_support::fixture_key(
             "test/model",
             vec![filament_exact::PathSegment::Text("model_root".into())],
             0,
-        )
-        .expect("model root");
+        );
         let target = ReplayTarget::ModelSubject(ModelSubjectTarget { model_root: root });
         assert_eq!(
             target.member(),
@@ -640,6 +637,6 @@ impl TryFrom<ReplayTarget> for RequestTargetWire {
 pub fn test_key() -> OccurrenceKey {
     OccurrenceKey::new(
         crate::test_support::fixture_node(7),
-        filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+        crate::test_support::fixture_origin("declaration", 0),
     )
 }

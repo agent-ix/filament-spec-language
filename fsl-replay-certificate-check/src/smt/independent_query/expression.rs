@@ -16,7 +16,7 @@ use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
 use filament_checked::CheckedNode;
-use filament_exact::{Integer, OrderingOperator, Value, ValueType};
+use filament_exact::{Integer, IntegerInterval, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_walk::drop_children;
@@ -26,9 +26,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Not;
+use std::rc::Rc;
 
 use super::layout::{FieldSort, StateLayout, StateRef};
 use super::script::{Comparison, Term};
+use crate::certificate::exact_ops::{self, Route};
 use fsl_eval::simulation::model::SymbolicSubject;
 use fsl_eval::smt::ExpressionLocus;
 use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
@@ -207,13 +209,16 @@ pub(super) struct Reader<'r, 'a> {
     reads: Vec<(&'r Location, Observation)>,
     views: &'r Views,
     slots: Vec<Option<Sym>>,
+    /// The route the read's literals are copied and spelled under.
+    route: &'r dyn Route,
 }
 
 impl<'r, 'a> Reader<'r, 'a> {
     /// A reader of the body of the clause `clause`, whose model reads observe
-    /// `reads` and otherwise `default`, with `slots` bound in slot order.
+    /// `reads` and otherwise `default`, with `slots` bound in slot order,
+    /// over `layout` and under `route`.
     pub(super) fn new(
-        layout: &'r StateLayout,
+        (layout, route): (&'r StateLayout, &'r dyn Route),
         subject: &'r SymbolicSubject<'a>,
         clause: &'r str,
         default: Observation,
@@ -230,6 +235,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             reads,
             views,
             slots,
+            route,
         }
     }
 
@@ -309,8 +315,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         let sym =
             match value {
                 Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
-                Value::Integer(value) => Sym::Int(Term::Int(value.clone())),
-                Value::Enum(member) => Sym::Int(Term::Int(Integer::from(u64::from(member.rank())))),
+                Value::Integer(value) => Sym::Int(Term::Int(Rc::new(exact_ops::copy_integer(
+                    value, self.route,
+                )?))),
+                Value::Enum(member) => Sym::Int(Term::int(i64::from(member.rank()))),
                 Value::Reference(reference) => {
                     // A literal belongs to no model read, so under components it
                     // names an object only if every component's layout puts that
@@ -617,17 +625,21 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let (term, defined) = sorted(next()?)?;
                 let inside = match node.at(*operand).value_type() {
                     ValueType::Int(source) => {
-                        interval.contains(source.lower()) && interval.contains(source.upper())
+                        holds(interval, source.lower()) && holds(interval, source.upper())
                     }
                     _ => false,
                 };
                 let literal_inside = term
                     .as_literal()
-                    .is_some_and(|literal| interval.contains(literal));
+                    .is_some_and(|literal| holds(interval, literal));
                 let range = if inside || literal_inside {
                     Term::truth(true)
                 } else {
-                    term.clone().within(interval.lower(), interval.upper())
+                    let route = reader.route;
+                    term.clone().within(
+                        &Rc::new(exact_ops::copy_integer(interval.lower(), route)?),
+                        &Rc::new(exact_ops::copy_integer(interval.upper(), route)?),
+                    )
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
@@ -761,6 +773,11 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
 
 /// The term of an operand whose sort was checked when it was read, and its
 /// definedness.
+/// Whether `value` lies in the inclusive `interval`.
+fn holds(interval: &IntegerInterval, value: &Integer) -> bool {
+    interval.lower() <= value && value <= interval.upper()
+}
+
 fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
     match &mut encoded.sym {
         Sym::Bool(term) | Sym::Int(term) => Ok((term.take(), encoded.defined)),

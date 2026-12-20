@@ -2,6 +2,7 @@
 //! A temporal holds atom can read a selected foreign guard and body.
 
 use super::*;
+use crate::support::route;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
     evaluate_observed, evaluate_package_positions_decisive, PackagePositions, TemporalOutcome,
@@ -27,11 +28,21 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
     let key = source.identity();
     let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
     reader_dispatch::with_dispatch(&unit, |bare| {
-        let form = bare.temporal_clause_form(&claim).unwrap();
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let (clause, _) = fsl_semantics::source::package_clause(
             form,
-            bare.world().unwrap().types(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         let environments = [observations.current.unwrap().environment];
@@ -49,7 +60,7 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
             &environments,
             trace,
             &observations.self_object,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         let run = evaluate_package_positions_decisive(
             bare,
@@ -57,7 +68,7 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
             key,
             positions,
             trace,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         assert!(
             matches!(source.result, Ok(TemporalOutcome::Holds)),
@@ -122,10 +133,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         prefix: 0,
         loop_len: 1,
     };
-    let mut valuation_meter = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..UNLIMITED
-    });
+    let valuation_bounds = route::bounds();
+    let mut valuation_meter = route::root(&valuation_bounds);
     let valuation = fsl_eval::temporal::observed_valuation(
         &unit.package,
         source,
@@ -143,7 +152,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         lasso,
         over,
         TemporalPosition::new(0),
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     );
     for result in [
         valuation.map(|_| ()).map_err(|stop| match stop {
@@ -160,16 +169,22 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
             "{result:?}"
         );
     }
-    assert_eq!(
-        valuation_meter.consumed(filament_exact::LimitKind::WorkUnits),
-        0
-    );
     reader_dispatch::with_dispatch(&unit, |bare| {
-        let form = bare.temporal_clause_form(&claim).unwrap();
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let (clause, _) = fsl_semantics::source::package_clause(
             form,
-            bare.world().unwrap().types(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         for len in [1, 2] {
@@ -184,7 +199,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                 environments,
                 trace,
                 over,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             );
             let packed = evaluate_package_positions_decisive(
                 bare,
@@ -192,7 +207,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                 key,
                 PackagePositions::Objects { environments, over },
                 trace,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             );
             for run in [sourced, packed] {
                 if len == 1 {
@@ -213,9 +228,11 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                     };
                     assert_eq!(at.index(), 1);
                     assert!(
-                        matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Refused(
-                        filament_exact::Refusal::CardinalityOutOfBound { bound, count: 2, .. },
-                    )) if bound == expected_bound)
+                        matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Stopped(
+                            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+                                filament_exact::Refusal::CardinalityOutOfBound { bound, count: 2, .. },
+                            )),
+                        )) if bound == expected_bound)
                     );
                 }
             }
@@ -224,9 +241,18 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         let key = earlier.identity();
         let claim = OccurrenceKey::new(key.clone(), earlier.claim().clone());
         let (package_clause, _) = fsl_semantics::source::package_clause(
-            bare.temporal_clause_form(&claim).unwrap(),
-            bare.world().unwrap().types(),
+            bare.temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         let trace = TemporalTrace::Lasso {
@@ -239,7 +265,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
             &environments,
             trace,
             over,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         let packed = evaluate_package_positions_decisive(
             bare,
@@ -250,7 +276,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                 over,
             },
             trace,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         for run in [sourced, packed] {
             assert!(
@@ -265,7 +291,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         }
     });
 
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let mut stream = ClauseStream::open(source.clause(), &mut meter)
         .unwrap()
         .unwrap();
@@ -317,7 +344,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
 
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel);
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let mut meter = route::root(&meter_bounds);
     let cancelled = evaluate_observed(
         &unit.package,
         source,
@@ -419,9 +447,18 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
     let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
     reader_dispatch::with_dispatch(&unit, |bare| {
         let (clause, _) = fsl_semantics::source::package_clause(
-            bare.temporal_clause_form(&claim).unwrap(),
-            bare.world().unwrap().types(),
+            bare.temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         let trace = TemporalTrace::Lasso {
@@ -434,7 +471,7 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
             &environments,
             trace,
             &over,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         let package_result = evaluate_package_positions_decisive(
             bare,
@@ -445,7 +482,7 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
                 over: &over,
             },
             trace,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         );
         for run in [source_result, package_result] {
             assert!(

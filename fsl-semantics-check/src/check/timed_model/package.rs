@@ -67,7 +67,7 @@ pub fn package_urgency_operation(
 }
 
 /// A constraint read from an admitted package and the node it came from.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ConstraintEntry {
     /// The provider's constraint.
     pub(crate) constraint: CheckedClockConstraint,

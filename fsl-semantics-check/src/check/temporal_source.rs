@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored temporal members captured before normalization under their caller.
 
-use filament_contract_model::NativeJoinChargeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::implements;
 
@@ -121,7 +120,7 @@ impl PackageDeclarations {
         B::Error: std::fmt::Debug,
     {
         budget
-            .charge(NativeJoinChargeKind::Work, 0, SourceUseLocus::Root(0))
+            .visit(0, SourceUseLocus::Root(0))
             .map_err(|error| SourcePreparedCheckRefusal::Source(SourceUseRefusal::Budget(error)))?;
         if continue_protocols {
             self.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, cancel)

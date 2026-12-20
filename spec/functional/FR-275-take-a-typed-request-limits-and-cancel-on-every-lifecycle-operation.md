@@ -107,7 +107,7 @@ identity and the profile it runs under; its limits value; `&Cancel`.
 | FR-275-AC-2 | Passing raw source bytes to `check`, a `ParsedSource` to `package`, package bytes to `execute` or `analyze`, and a `ParsedSource` to `monitor`, each fails to compile (`compile_fail` doctests), and each has a compiling control with the correct type. | Test (TC-755) |
 | FR-275-AC-3 | Calling each of the twelve operations twice with equal requests and limits returns equal outcomes. | Test (TC-755) |
 | FR-275-AC-4 | A property test over arbitrary source bytes, arbitrary trace documents and arbitrary replay request bytes calls `parse`, `check`, `monitor` and `replay`; every call returns `Ok` or a typed `StageFailure`, and no call panics. | Test (TC-756) |
-| FR-275-AC-5 | With each stage's work counter exposed through the outcome's accounting, `check` over the `ParsedSource` of FR-275-AC-1 reports zero S1 and S2 work, and `package`, `execute` and `monitor` over its `CheckedPackage` each report zero work for S1 to S4. | Test (TC-755) |
+| FR-275-AC-5 | `check` over the `ParsedSource` of FR-275-AC-1 runs no S1 or S2 stage, and `package`, `execute` and `monitor` over its `CheckedPackage` run none of S1 to S4: with every limit of those stages set to zero, each call returns the outcome it returns under default limits, and no stop it returns names a setting of those stages. | Test (TC-755) |
 
 ## Dependencies
 

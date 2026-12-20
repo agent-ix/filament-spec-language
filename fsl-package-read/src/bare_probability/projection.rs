@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-decided exact forms read from admitted probability claim facts.
 
-use super::{ProbabilityReadFailure, ProjectedProbabilityForm};
+use super::{ProbabilityReadFailure, ProbabilityRoute, ProjectedProbabilityForm};
 use crate::bare_term::BareClauseRefusal;
 use crate::bare_timed::probability::TimedReadContext;
+use crate::probabilistic_read::ProbabilisticReadFault;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_checked::model::probabilistic::{
@@ -65,7 +66,8 @@ impl BarePackage<'_> {
             claim,
             read,
             row,
-            declaration_index: self.probability_declaration_index_in(claim, Some(context))?,
+            declaration_index: self
+                .probability_declaration_index_in(claim, ProbabilityRoute::Timed(context))?,
         };
         if !matches!(read.activation, ProbabilisticActivation::Origin) || read.confidence.is_some()
         {
@@ -218,6 +220,11 @@ impl Reader<'_, '_, '_, '_, '_> {
         })
     }
 
+    /// The timed read's bounds and storage owner.
+    fn limits(&self) -> (&filament_exact::Bounds, &filament_exact::StorageBudget) {
+        ProbabilityRoute::Timed(self.context).limits()
+    }
+
     #[implements("FR-940-AC-39")]
     fn predicate(&self, id: &CheckedNodeId) -> Result<CheckedPredicate, ProbabilityReadFailure> {
         let node = self.context.key(id)?;
@@ -269,15 +276,10 @@ impl Reader<'_, '_, '_, '_, '_> {
         numerator: &str,
         denominator: &str,
     ) -> Result<Rational, ProbabilityReadFailure> {
-        Rational::new(
-            numerator
-                .parse()
-                .map_err(|_| self.pending("probabilistic-exact-value"))?,
-            denominator
-                .parse()
-                .map_err(|_| self.pending("probabilistic-exact-value"))?,
-        )
-        .map_err(|_| self.pending("probabilistic-exact-value"))
+        let (bounds, storage) = self.limits();
+        super::spelled_ratio(numerator, denominator, bounds, storage)
+            .map_err(super::preparation_stop)?
+            .ok_or_else(|| self.pending("probabilistic-exact-value"))
     }
 
     #[implements("FR-940-AC-39")]
@@ -287,12 +289,13 @@ impl Reader<'_, '_, '_, '_, '_> {
         target: Option<&NodeKey>,
     ) -> Result<Rational, ProbabilityReadFailure> {
         match value {
-            ProbabilisticExact::Integer(value) if target.is_none() => Ok(Rational::from_integer(
-                value
-                    .to_string()
-                    .parse()
-                    .map_err(|_| self.pending("probabilistic-exact-value"))?,
-            )),
+            ProbabilisticExact::Integer(value) if target.is_none() => {
+                let (bounds, storage) = self.limits();
+                let value = crate::exact::integer(&value.to_string(), bounds, storage)
+                    .map_err(super::preparation_stop)?
+                    .ok_or_else(|| self.pending("probabilistic-exact-value"))?;
+                crate::exact::of_integer(&value, bounds, storage).map_err(super::preparation_stop)
+            }
             ProbabilisticExact::Rational(value) if target.is_none() => {
                 self.rational(&value.numerator, &value.denominator)
             }
@@ -303,9 +306,11 @@ impl Reader<'_, '_, '_, '_, '_> {
                 if &source == target {
                     return Ok(magnitude);
                 }
+                let (bounds, storage) = self.limits();
                 self.package
                     .units
-                    .probability_quantity_value(&magnitude, &source, target)
+                    .probability_quantity_value(&magnitude, &source, target, bounds, storage)
+                    .map_err(super::preparation_stop)?
                     .ok_or_else(|| self.pending("probabilistic-measure-unit"))
             }
             _ => Err(self.pending("probabilistic-measure-unit")),
@@ -353,17 +358,23 @@ impl Reader<'_, '_, '_, '_, '_> {
             selected_functions.insert(self.context.key(target)?);
         }
         let name = selected_name.ok_or_else(|| self.pending("probabilistic-reward"))?;
+        let (bounds, storage) = self.limits();
         let read = self
             .package
-            .probabilistic()
-            .map_err(|_| self.pending("probabilistic-reward"))?;
+            .probabilistic(bounds, storage)
+            .map_err(|fault| match fault {
+                ProbabilisticReadFault::Stopped(stop) => super::preparation_stop(stop),
+                ProbabilisticReadFault::Malformed(_) => self.pending("probabilistic-reward"),
+            })?;
         let mut result = None;
         for reward in read
             .rewards
             .iter()
             .filter(|reward| selected_functions.contains(&reward.function))
         {
-            let projection = self.package.project_clause_function(&reward.function)?;
+            let projection = self
+                .package
+                .project_clause_function(&reward.function, bounds, storage)?;
             let selected = projection
                 .selected_function()
                 .ok_or_else(|| self.pending("probabilistic-reward-unit"))?;
@@ -389,7 +400,9 @@ impl Reader<'_, '_, '_, '_, '_> {
             result = Some(unit);
         }
         let unit = result.ok_or_else(|| self.pending("probabilistic-reward-unit"))?;
-        let name = Identifier::new(name).map_err(|_| self.pending("probabilistic-reward"))?;
+        let name = crate::exact::identifier(&name, bounds, storage)
+            .map_err(super::preparation_stop)?
+            .ok_or_else(|| self.pending("probabilistic-reward"))?;
         Ok((name, unit))
     }
 

@@ -9,7 +9,6 @@
 //! nested-interval and Büchi alternatives, which no EN-1 phase certifies
 //! yet (Remaining work: QSL-878).
 
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, KeyRefusal,
@@ -22,7 +21,7 @@ use crate::temporal_trace::{fixture, EVENT, INFINITE};
 fn occurrence(ordinal: u64) -> OccurrenceKey {
     OccurrenceKey::new(
         crate::support::ids::node_key([0xab]),
-        Origin::new(Role::new("temporal"), ordinal),
+        crate::origin("temporal", ordinal),
     )
 }
 
@@ -455,14 +454,12 @@ fn an_each_key_has_a_clock_without_a_remaining_distance() {
 #[test]
 #[trace("FSpec-FR-803")]
 fn source_policy_keys_match_the_shared_canonical_translations() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{
         ContextBinding, PolicyContext, PolicyState, SafetyTranslation, StepPolicy,
     };
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     let root = crate::support::ids::node_key([0xab]);
     let parameter = crate::support::ids::node_key([0xcd]);
-    let claim = Origin::new(Role::new("temporal"), 0);
+    let claim = crate::origin("temporal", 0);
     let contexts = [PolicyContext {
         node: &root,
         claim: &claim,
@@ -481,8 +478,8 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
             vec![ContextBinding::instance(parameter.clone(), "c")],
         );
         for holds in [false, true] {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-            let state = policy.advance(None, holds, &mut meter).unwrap();
+            let meter = crate::ctx();
+            let state = policy.advance(None, holds, &meter).unwrap();
             let expected = match state {
                 PolicyState::Safety(state) => {
                     SafetyTranslation::reachable_invariant(&fixture.clause, &context)
@@ -500,23 +497,20 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
                     panic!("safety and bounded fixtures must not produce eventuality states")
                 }
             };
-            let bytes = policy.encode(&contexts, &[state], &mut meter).unwrap();
+            let bytes = policy.encode(&contexts, &[state], &meter).unwrap();
             assert_eq!(&bytes[16..], expected.as_bytes());
-            assert_eq!(
-                policy.admit(&contexts, &bytes, &mut meter).unwrap(),
-                [state]
-            );
+            assert_eq!(policy.admit(&contexts, &bytes, &meter).unwrap(), [state]);
             let foreign = [PolicyContext {
                 instance: "other",
                 ..contexts[0]
             }];
-            assert!(policy.admit(&foreign, &bytes, &mut meter).is_err());
+            assert!(policy.admit(&foreign, &bytes, &meter).is_err());
             let mut trailing = bytes.clone();
             trailing.push(0);
-            assert!(policy.admit(&contexts, &trailing, &mut meter).is_err());
+            assert!(policy.admit(&contexts, &trailing, &meter).is_err());
             let mut omitted = bytes.clone();
             omitted[0] = 0;
-            assert!(policy.admit(&contexts, &omitted, &mut meter).is_err());
+            assert!(policy.admit(&contexts, &omitted, &meter).is_err());
         }
     }
 }
@@ -527,10 +521,8 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
 #[trace("FSpec-FR-803")]
 fn source_policy_terminal_stutter_matches_the_batch_lasso() {
     use crate::temporal_trace::{counters, outcome};
-    use filament_exact::Meter;
     use fsl_eval::automaton::StepPolicy;
     use fsl_eval::temporal::{TemporalOutcome, TemporalTrace};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     for formula in [
         "always holds(c.level >= 1)",
         "eventually[0,4] holds(c.level >= 1)",
@@ -541,8 +533,8 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
         let policy = StepPolicy::new(&fixture.clause).unwrap();
         for value in [0, 1] {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-            let state = policy.advance(None, value >= 1, &mut meter).unwrap();
+            let meter = crate::ctx();
+            let state = policy.advance(None, value >= 1, &meter).unwrap();
             let expected = outcome(
                 &fixture,
                 TemporalTrace::Lasso {
@@ -552,7 +544,7 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
                 counters(&[value]),
             );
             assert_eq!(
-                policy.terminal(state, value >= 1, &mut meter).unwrap(),
+                policy.terminal(state, value >= 1, &meter).unwrap(),
                 matches!(expected, TemporalOutcome::Holds),
                 "{formula}, {value}: {expected:?}"
             );
@@ -560,14 +552,13 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
     }
 }
 
-/// Representation work and full capacity reservations use the caller's
-/// original scalar ledger; cancellation is distinct from ordinary shortage.
+/// A source policy key encodes and admits under the caller.s context, and a
+/// cancelled context reports its original cause on both.
 #[test]
 #[trace("FSpec-FR-803")]
-fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter, ScalarLimits};
+fn source_policy_key_encoding_reports_the_original_cancel_cause() {
+    use filament_exact::CancelCause;
     use fsl_eval::automaton::{PolicyContext, PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     let fixture = fixture(
         INFINITE,
         "c: Counter",
@@ -577,98 +568,49 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
     let policy = StepPolicy::new(&fixture.clause).unwrap();
     let root = crate::support::ids::node_key([0xab]);
     let parameter = root.clone();
-    let claim = Origin::new(Role::new("temporal"), 0);
+    let claim = crate::origin("temporal", 0);
     let contexts = [PolicyContext {
         node: &root,
         claim: &claim,
         parameter: &parameter,
         instance: "c",
     }];
-    let state = policy
-        .advance(None, true, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
-        .unwrap();
-    let mut ample = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let expected = policy.encode(&contexts, &[state], &mut ample).unwrap();
-    for counter in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
-        let exact = ample.consumed(counter);
-        for (limit, succeeds) in [(exact, true), (exact - 1, false)] {
-            let mut limits = SCALAR_LIMITS_UNLIMITED;
-            match counter {
-                LimitKind::WorkUnits => limits.work_units = limit,
-                LimitKind::ResultUnits => limits.result_units = limit,
-                LimitKind::ProjectionBytes => limits.projection_bytes = limit,
-                _ => unreachable!(),
-            }
-            let result = policy.encode(&contexts, &[state], &mut Meter::new(limits));
-            if succeeds {
-                assert_eq!(result.unwrap(), expected);
-            } else {
-                let PolicyStateError::Accounting(denial) = result.unwrap_err() else {
-                    panic!("original scalar denial");
-                };
-                assert_eq!(denial.limit_kind, counter);
-                assert_eq!(denial.limit, limit);
-                assert_eq!(denial.charge_point, ChargePoint::ModelCandidate);
-            }
-        }
-    }
+    let state = policy.advance(None, true, &crate::ctx()).unwrap();
+    let expected = policy.encode(&contexts, &[state], &crate::ctx()).unwrap();
+    assert_eq!(
+        policy.admit(&contexts, &expected, &crate::ctx()).unwrap(),
+        [state]
+    );
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
-        let mut meter = Meter::new(ScalarLimits {
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-            ..SCALAR_LIMITS_UNLIMITED
-        })
-        .with_cancel(cancel);
+        let bounds = crate::support::route::cancelled(cause);
+        let ctx = crate::support::route::root(&bounds);
         assert!(
-            matches!(policy.encode(&contexts, &[state], &mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(policy.encode(&contexts, &[state], &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
         );
         assert!(
-            matches!(policy.admit(&contexts, &expected, &mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(policy.admit(&contexts, &expected, &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
         );
     }
 }
 
 /// Trace: .
 #[test]
-fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation() {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter};
+fn source_policy_comparisons_order_by_prefix_and_report_the_original_cancellation() {
+    use filament_exact::CancelCause;
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     use std::cmp::Ordering;
     let left = [b"same-prefix-a".to_vec(), b"unvisited".to_vec()];
     let right = [b"same-prefix-b".to_vec(), b"unvisited-other".to_vec()];
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     assert_eq!(
-        StepPolicy::compare_states(&left, &right, &mut meter).unwrap(),
+        StepPolicy::compare_states(&left, &right, &crate::ctx()).unwrap(),
         Ordering::Less
     );
-    // One vector visit and precisely thirteen compared bytes. The later
-    // vectors and the length tie-breakers are not read after the difference.
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 14);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
-    let mut limits = SCALAR_LIMITS_UNLIMITED;
-    limits.work_units = 13;
-    let mut denied = Meter::new(limits);
-    let Err(PolicyStateError::Accounting(cause)) =
-        StepPolicy::compare_states(&left, &right, &mut denied)
-    else {
-        panic!("the differing byte requires its own admitted unit");
-    };
-    assert_eq!(cause.charge_point, ChargePoint::ModelCandidate);
-    assert_eq!(cause.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(cause.limit, 13);
-    assert_eq!(denied.consumed(LimitKind::WorkUnits), 13);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
-        let mut meter = Meter::new(limits).with_cancel(cancel);
+        let bounds = crate::support::route::cancelled(cause);
+        let ctx = crate::support::route::root(&bounds);
         assert!(
-            matches!(StepPolicy::compare_states(&left, &right, &mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(StepPolicy::compare_states(&left, &right, &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
         );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 }
 
@@ -677,9 +619,7 @@ fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation
 #[test]
 #[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
 fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let fixture = fixture(
         INFINITE,
@@ -692,10 +632,8 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
         PolicyState::Eventually(false),
         PolicyState::Eventually(true),
     ];
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let bytes = policy
-        .encode_source_monitor(2, &states, &mut meter)
-        .unwrap();
+    let meter = crate::ctx();
+    let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
     let header = b"fsl-eventual-monitor/v1";
     let mut expected = header.to_vec();
     expected.extend_from_slice(&2_u64.to_le_bytes());
@@ -703,7 +641,7 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     assert_eq!(bytes, expected);
     assert_eq!(
         policy
-            .admit_source_monitor(2, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .admit_source_monitor(2, &bytes, &crate::ctx())
             .unwrap(),
         states
     );
@@ -711,32 +649,32 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     let reversed = [states[1], states[0]];
     assert_ne!(
         policy
-            .encode_source_monitor(2, &reversed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .encode_source_monitor(2, &reversed, &crate::ctx())
             .unwrap(),
         bytes,
         "instance order contributes to monitor identity"
     );
     assert!(matches!(
-        policy.encode_source_monitor(1, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.encode_source_monitor(1, &states, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
 
     let mut malformed = bytes.clone();
     malformed[0] ^= 1;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.admit_source_monitor(2, &malformed, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
     let mut malformed = bytes.clone();
     malformed[header.len()] = 3;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.admit_source_monitor(2, &malformed, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
     let mut malformed = bytes;
     *malformed.last_mut().unwrap() = 2;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.admit_source_monitor(2, &malformed, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
 }
@@ -746,11 +684,9 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
 #[test]
 #[trace("FR-1012-AC-8", "FR-1012-AC-10")]
 fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{
         PolicyContext, PolicyState, PolicyStateError, SafetyState, StepPolicy,
     };
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let fixture = fixture(
         INFINITE,
@@ -760,15 +696,13 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
     );
     let policy = StepPolicy::new(&fixture.clause).unwrap();
     assert!(policy.uses_compact_source_monitor());
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let safe = policy.advance(None, true, &mut meter).unwrap();
-    let rejected = policy.advance(None, false, &mut meter).unwrap();
+    let meter = crate::ctx();
+    let safe = policy.advance(None, true, &meter).unwrap();
+    let rejected = policy.advance(None, false, &meter).unwrap();
     assert_eq!(safe, PolicyState::Safety(SafetyState::Carried));
     assert_eq!(rejected, PolicyState::Safety(SafetyState::Rejected));
     let states = [safe, rejected];
-    let bytes = policy
-        .encode_source_monitor(2, &states, &mut meter)
-        .unwrap();
+    let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
     let header = b"fsl-safety-monitor/v1";
     let mut expected = header.to_vec();
     expected.extend_from_slice(&2_u64.to_le_bytes());
@@ -776,55 +710,50 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
     assert_eq!(bytes, expected);
     let root = crate::support::ids::node_key([0xab]);
     let parameter = crate::support::ids::node_key([0xcd]);
-    let claim = Origin::new(Role::new("temporal"), 0);
+    let claim = crate::origin("temporal", 0);
     let contexts = ["b", "a"].map(|instance| PolicyContext {
         node: &root,
         claim: &claim,
         parameter: &parameter,
         instance,
     });
-    let mut full_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let full = policy.encode(&contexts, &states, &mut full_meter).unwrap();
-    let mut compact_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let full = policy.encode(&contexts, &states, &crate::ctx()).unwrap();
     assert_eq!(
         policy
-            .encode_source_monitor(2, &states, &mut compact_meter)
+            .encode_source_monitor(2, &states, &crate::ctx())
             .unwrap(),
         bytes
     );
-    assert!(
-        compact_meter.consumed(filament_exact::LimitKind::WorkUnits)
-            < full_meter.consumed(filament_exact::LimitKind::WorkUnits)
-    );
-    assert_eq!(policy.admit(&contexts, &full, &mut meter).unwrap(), states);
-    let resumed = policy.admit_source_monitor(2, &bytes, &mut meter).unwrap();
+    assert!(bytes.len() < full.len());
+    assert_eq!(policy.admit(&contexts, &full, &meter).unwrap(), states);
+    let resumed = policy.admit_source_monitor(2, &bytes, &meter).unwrap();
     assert_eq!(resumed, states);
     assert_eq!(
-        policy.advance(Some(resumed[0]), true, &mut meter).unwrap(),
+        policy.advance(Some(resumed[0]), true, &meter).unwrap(),
         safe
     );
-    let violation = policy.advance(Some(resumed[0]), false, &mut meter).unwrap();
+    let violation = policy.advance(Some(resumed[0]), false, &meter).unwrap();
     assert_eq!(violation, rejected);
     assert!(policy.rejects(violation));
     assert_eq!(
-        policy.advance(Some(resumed[1]), true, &mut meter).unwrap(),
+        policy.advance(Some(resumed[1]), true, &meter).unwrap(),
         rejected
     );
-    assert!(policy.terminal(safe, false, &mut meter).unwrap());
-    assert!(!policy.terminal(rejected, true, &mut meter).unwrap());
+    assert!(policy.terminal(safe, false, &meter).unwrap());
+    assert!(!policy.terminal(rejected, true, &meter).unwrap());
     assert_ne!(
         policy
-            .encode_source_monitor(2, &[rejected, safe], &mut meter)
+            .encode_source_monitor(2, &[rejected, safe], &meter)
             .unwrap(),
         bytes,
         "instance positions contribute to monitor identity"
     );
     assert!(matches!(
-        policy.encode_source_monitor(1, &states, &mut meter),
+        policy.encode_source_monitor(1, &states, &meter),
         Err(PolicyStateError::Invalid)
     ));
     assert!(matches!(
-        policy.encode_source_monitor(1, &[PolicyState::Eventually(false)], &mut meter),
+        policy.encode_source_monitor(1, &[PolicyState::Eventually(false)], &meter),
         Err(PolicyStateError::Invalid)
     ));
     let mut unknown_version = bytes.clone();
@@ -837,7 +766,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
         [&bytes[..], &[0]].concat(),
     ] {
         assert!(matches!(
-            policy.admit_source_monitor(2, &malformed, &mut meter),
+            policy.admit_source_monitor(2, &malformed, &meter),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -848,9 +777,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
 #[test]
 #[trace("FR-1012-AC-1", "FR-1012-AC-8")]
 fn compact_source_monitor_kinds_are_not_interchangeable() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, SafetyState, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let safety = fixture(INFINITE, "c: Counter", "on origin", "always holds(true)");
     let eventual = fixture(
@@ -861,19 +788,19 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     );
     let safety = StepPolicy::new(&safety.clause).unwrap();
     let eventual = StepPolicy::new(&eventual.clause).unwrap();
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let meter = crate::ctx();
     let safety_bytes = safety
-        .encode_source_monitor(1, &[PolicyState::Safety(SafetyState::Carried)], &mut meter)
+        .encode_source_monitor(1, &[PolicyState::Safety(SafetyState::Carried)], &meter)
         .unwrap();
     let eventual_bytes = eventual
-        .encode_source_monitor(1, &[PolicyState::Eventually(false)], &mut meter)
+        .encode_source_monitor(1, &[PolicyState::Eventually(false)], &meter)
         .unwrap();
     assert!(matches!(
-        safety.admit_source_monitor(1, &eventual_bytes, &mut meter),
+        safety.admit_source_monitor(1, &eventual_bytes, &meter),
         Err(PolicyStateError::Invalid)
     ));
     assert!(matches!(
-        eventual.admit_source_monitor(1, &safety_bytes, &mut meter),
+        eventual.admit_source_monitor(1, &safety_bytes, &meter),
         Err(PolicyStateError::Invalid)
     ));
     for formula in ["always[0,2] holds(true)", "eventually[0,2] holds(true)"] {
@@ -881,7 +808,7 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
         let bounded = StepPolicy::new(&bounded.clause).unwrap();
         assert!(bounded.uses_compact_source_monitor());
         assert!(matches!(
-            bounded.admit_source_monitor(1, &safety_bytes, &mut meter),
+            bounded.admit_source_monitor(1, &safety_bytes, &meter),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -899,28 +826,25 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     }
 }
 
-/// Both compact kinds pay for actual bytes and new capacity on encode and
-/// admission, with the original cancellation taking precedence over shortage.
+/// Both compact kinds encode and admit under the caller.s context and report
+/// the original cancellation on a cancelled one.
 #[test]
 #[trace("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
-fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter};
+fn compact_source_monitors_report_the_original_cancellation() {
+    use filament_exact::CancelCause;
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     for formula in ["always holds(true)", "eventually holds(true)"] {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
         let policy = StepPolicy::new(&fixture.clause).unwrap();
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let meter = crate::ctx();
         let states = [
-            policy.advance(None, true, &mut meter).unwrap(),
-            policy.advance(None, false, &mut meter).unwrap(),
+            policy.advance(None, true, &meter).unwrap(),
+            policy.advance(None, false, &meter).unwrap(),
         ];
-        let bytes = policy
-            .encode_source_monitor(2, &states, &mut meter)
-            .unwrap();
+        let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
         for admit in [false, true] {
-            let run = |meter: &mut Meter| {
+            let run = |meter: &mut fsl_eval::context::EvalContext<'_>| {
                 if admit {
                     policy
                         .admit_source_monitor(2, &bytes, meter)
@@ -931,44 +855,13 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
                         .map(|actual| assert_eq!(actual, bytes))
                 }
             };
-            let mut ample = Meter::new(SCALAR_LIMITS_UNLIMITED);
-            run(&mut ample).unwrap();
-            for counter in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
-                let exact = ample.consumed(counter);
-                assert!(exact > 0, "{formula}, admit={admit}, {counter:?}");
-                for (limit, succeeds) in [(exact, true), (exact - 1, false)] {
-                    let mut limits = SCALAR_LIMITS_UNLIMITED;
-                    match counter {
-                        LimitKind::WorkUnits => limits.work_units = limit,
-                        LimitKind::ResultUnits => limits.result_units = limit,
-                        LimitKind::ProjectionBytes => limits.projection_bytes = limit,
-                        _ => unreachable!(),
-                    }
-                    let result = run(&mut Meter::new(limits));
-                    if succeeds {
-                        result.unwrap();
-                    } else {
-                        let PolicyStateError::Accounting(denial) = result.unwrap_err() else {
-                            panic!("original scalar denial");
-                        };
-                        assert_eq!(denial.limit_kind, counter);
-                        assert_eq!(denial.limit, limit);
-                        assert_eq!(denial.charge_point, ChargePoint::ModelCandidate);
-                    }
-                }
-            }
+            run(&mut crate::ctx()).unwrap();
             for cause in [CancelCause::Requested, CancelCause::Deadline] {
-                let cancel = Cancel::new();
-                cancel.cancel(cause);
-                let mut limits = SCALAR_LIMITS_UNLIMITED;
-                limits.work_units = 0;
-                limits.result_units = 0;
-                let mut meter = Meter::new(limits).with_cancel(cancel);
+                let bounds = crate::support::route::cancelled(cause);
+                let mut ctx = crate::support::route::root(&bounds);
                 assert!(
-                    matches!(run(&mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+                    matches!(run(&mut ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
                 );
-                assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
-                assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
             }
         }
     }
@@ -980,9 +873,7 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
 #[test]
 #[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
 fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let fixture = fixture(
         INFINITE,
@@ -999,7 +890,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         PolicyState::Bounded(BoundedState::Open { remaining: 0 }),
     ];
     let bytes = policy
-        .encode_source_monitor(4, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+        .encode_source_monitor(4, &states, &crate::ctx())
         .unwrap();
     let header = b"fsl-bounded-monitor/v1";
     let mut expected = header.to_vec();
@@ -1008,7 +899,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
     assert_eq!(bytes, expected);
     assert_eq!(
         policy
-            .admit_source_monitor(4, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .admit_source_monitor(4, &bytes, &crate::ctx())
             .unwrap(),
         states
     );
@@ -1017,7 +908,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         let mut malformed = bytes.clone();
         *malformed.last_mut().unwrap() = tag;
         assert!(matches!(
-            policy.admit_source_monitor(4, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+            policy.admit_source_monitor(4, &malformed, &crate::ctx()),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -1025,7 +916,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         policy.encode_source_monitor(
             1,
             &[PolicyState::Bounded(BoundedState::Open { remaining: 3 })],
-            &mut Meter::new(SCALAR_LIMITS_UNLIMITED)
+            &crate::ctx()
         ),
         Err(PolicyStateError::Invalid)
     ));

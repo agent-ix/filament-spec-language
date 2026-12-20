@@ -10,8 +10,12 @@ use fsl_replay_base::model_check::bound::ProbabilisticBound;
 use fsl_replay_base::shared_wire::LocatedReason;
 
 /// Why a statistical result's claim bound could not be trusted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StatisticalBoundReadError {
+    /// The kernel stopped reading the checked claim's bound under the
+    /// caller's bounds.
+    #[error("reading the statistical result bound stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The result has no `bound` member.
     #[error("the statistical result has no bound")]
     Missing,
@@ -25,7 +29,7 @@ pub enum StatisticalBoundReadError {
 }
 
 /// The typed decision and checked claim bound read from one FR-410 verdict.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StatisticalVerdictRead {
     decision: Decision,
     bound: ProbabilisticBound,
@@ -107,8 +111,10 @@ impl StatisticalVerdictReadError {
 pub fn read_statistical_verdict(
     value: &Value,
     checked_claim: &VerdictBound,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<StatisticalVerdictRead, StatisticalVerdictReadError> {
-    verify_statistical_result_bound(value, checked_claim)
+    verify_statistical_result_bound(value, checked_claim, bounds, storage)
         .map_err(StatisticalVerdictReadError::Bound)?;
 
     let schema = statistical_verdict_schema()?;
@@ -211,6 +217,8 @@ fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, Schema
 pub fn verify_statistical_result_bound(
     result: &Value,
     checked_claim: &VerdictBound,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), StatisticalBoundReadError> {
     let bound = result
         .as_object()
@@ -223,7 +231,9 @@ pub fn verify_statistical_result_bound(
     }
     let written =
         ProbabilisticBound::read(bound).map_err(|_| StatisticalBoundReadError::Malformed)?;
-    if written != ProbabilisticBound::from(checked_claim) {
+    let checked = ProbabilisticBound::of_verdict(checked_claim, bounds, storage)
+        .map_err(StatisticalBoundReadError::Stopped)?;
+    if written != checked {
         return Err(StatisticalBoundReadError::Mismatch);
     }
     Ok(())

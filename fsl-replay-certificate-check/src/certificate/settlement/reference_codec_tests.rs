@@ -2,12 +2,13 @@
 //! The reference codec over certificate carriers.
 
 use crate::certificate::zone_certificate::ZoneCertificateWire;
-use crate::reference_codec::tests::Budget;
+use crate::exec_fixture::Root;
 use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
 use crate::spine::reference_codec_tests::with_carrier_codec;
 use crate::TaskTransitionTemplateWire;
-use filament_exact::{Cancel, Integer, IntegerDecimalBudget};
+use filament_exact::Integer;
 use fsl_eval::simulation::model::ModelKeyError;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 /// Trace: FSpec-FR-181, FSpec-FR-418-AC-11
@@ -79,10 +80,10 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
             parameter: "x".to_owned(),
             value: filament_exact::Value::Reference(native.clone()),
         }],
-        crate::spine::default_accounting(),
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
-    let cancel = Cancel::new();
+    let root = Root::new();
+    let exec = root.exec();
     let outcome = crate::spine::run_compiled(
         &compiled.checked,
         &compiled.models,
@@ -91,7 +92,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         &objects,
         &SuppliedBackends::default(),
         &PrepareLimits::default(),
-        &cancel,
+        &exec,
     )
     .map(|execution| execution.outcome)
     .expect("direct checked function execution");
@@ -100,24 +101,14 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         panic!("a reference-valued completed call");
     };
     assert_eq!(&result, native);
-    let mut join_budget = Budget::new(1_000_000, 1_000_000);
-    let catalog = ReferenceCatalog::from_checked_call(checked, models, &mut join_budget)
+    let catalog = ReferenceCatalog::from_checked_call(checked, models, &exec)
         .expect("genuine checked call catalog");
     assert!(catalog.package().is_none());
     assert!(catalog.model().is_none());
     let codec = ReferenceCodec::for_checked_call(&catalog, checked, models, &objects).unwrap();
-    let mut storage = Budget::new(1_000_000, 1_000_000);
-    // An erased core work/storage budget cannot be downcast to a model
-    // simulation/restoration budget. This is the actual call adapter API.
-    let budget: &mut dyn IntegerDecimalBudget = &mut storage;
-    let wire = codec
-        .encode_reference(&result, budget, &cancel, 64)
-        .unwrap();
+    let wire = codec.encode_reference(&result, &exec, 64).unwrap();
     assert_eq!(wire["identity"], "e99baa63616c6c");
-    assert_eq!(
-        codec.restore_reference(&wire, budget, &cancel, 64).unwrap(),
-        result
-    );
+    assert_eq!(codec.restore_reference(&wire, &exec, 64).unwrap(), result);
     // A genuine call-admitted reference also crosses both task-template
     // transition arms. This exercises the shared operation adapter and
     // nested refusal pointer rather than constructing catalog evidence.
@@ -143,13 +134,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         source_transition: Some(transition),
         priority: Some(1),
     };
-    let mut carrier_budget = Budget::new(10_000_000, 10_000_000);
-    let mut carrier = codec.scope(
-        &mut carrier_budget,
-        &cancel,
-        64,
-        filament_canonical::Limits::new(100000),
-    );
+    let mut carrier = codec.scope(&exec, 64, filament_canonical::Limits::new(100000));
     let mut task_wire = carrier.encode_task_template(&template).unwrap();
     assert_eq!(
         task_wire["release"]["operation"],
@@ -254,15 +239,16 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
             ..
         })
     ));
-    let mut denied = Budget::new(0, 1_000_000);
+    let starved = Root::new().with_retained_bytes(0);
+    let starved = starved.exec();
     assert!(matches!(
-        codec.encode_reference(native, &mut denied, &cancel, 64),
+        codec.encode_reference(native, &starved, 64),
         Err(ReferenceCodecError::Key {
-            source: ModelKeyError::Denied,
+            source: ModelKeyError::Stopped(record),
             ..
-        })
+        }) if record.cause == StopCause::StorageLimit
     ));
-    assert_eq!(denied.storage_used, 0);
+    assert_eq!(starved.storage().budget().live(), 0);
 }
 
 fn assert_complete_carrier_limit(
@@ -275,14 +261,9 @@ fn assert_complete_carrier_limit(
     let bytes = filament_canonical::to_vec(expected, filament_canonical::Limits::new(u64::MAX))
         .expect("independent complete wire oracle");
     let size = u64::try_from(bytes.len()).unwrap();
-    let cancel = Cancel::new();
-    let mut exact = Budget::new(10_000_000, 10_000_000);
-    let mut scope = codec.scope(
-        &mut exact,
-        &cancel,
-        64,
-        filament_canonical::Limits::new(size),
-    );
+    let root = Root::new();
+    let exec = root.exec();
+    let mut scope = codec.scope(&exec, 64, filament_canonical::Limits::new(size));
     for _ in 0..2 {
         let actual = encode(&mut scope).expect("the complete root fits exactly");
         assert_eq!(actual, *expected);
@@ -292,28 +273,7 @@ fn assert_complete_carrier_limit(
         );
     }
     drop(scope);
-    assert!(exact.storage_used > 0);
-    assert!(exact.work_left < 10_000_000);
-    let mut once = Budget::new(10_000_000, 10_000_000);
-    encode(&mut codec.scope(
-        &mut once,
-        &cancel,
-        64,
-        filament_canonical::Limits::new(size),
-    ))
-    .expect("one independently returned carrier");
-    assert_eq!(exact.storage_used, 2 * once.storage_used);
-    assert_eq!(
-        10_000_000 - exact.work_left,
-        2 * (10_000_000 - once.work_left)
-    );
-    let mut short = Budget::new(10_000_000, 10_000_000);
-    let mut scope = codec.scope(
-        &mut short,
-        &cancel,
-        64,
-        filament_canonical::Limits::new(size - 1),
-    );
+    let mut scope = codec.scope(&exec, 64, filament_canonical::Limits::new(size - 1));
     let error = encode(&mut scope).expect_err("whole-root bytes exceed N-1");
     let ReferenceCodecError::Key {
         source: ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)),

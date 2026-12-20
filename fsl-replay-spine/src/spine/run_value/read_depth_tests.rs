@@ -21,7 +21,9 @@ fn actual_native_reader_reaches_a_mixed_deep_leaf_on_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let types = TypeEnvironment::new([], []).unwrap();
-            let forms = Forms::new(&types, &[]);
+            let bounds = crate::route::test_bounds();
+            let exec = crate::route::route_exec(&bounds);
+            let forms = Forms::new(&types, &[], &exec);
             let mut ty = ValueType::Boolean;
             let mut input = Input(single("boolean", Json::Bool(true)));
             for level in 0..100_000 {

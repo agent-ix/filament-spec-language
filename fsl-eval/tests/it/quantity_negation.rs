@@ -5,17 +5,17 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    IllTypedCause, Integer, Meter, Outcome, Quantity as ExactQuantity, Rational, Value, ValueType,
+    IllTypedCause, Outcome, Quantity as ExactQuantity, Rational, Value, ValueType,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, Obligation, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use super::quantity_literals::{package_with, truth, UNLIMITED};
+use super::quantity_literals::{package_with, qualified, ratio, truth};
+use crate::support::route;
 
 /// FR-091-AC-44's units: `Time`, `Length` and a temperature scale with an
 /// affine unit.
@@ -53,10 +53,10 @@ fn assert_at(refusal: &SemanticCheckRefusal, path: &[usize]) {
 fn quantity(package: &CheckedPackage, name: &str) -> ExactQuantity {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &qualified(name),
             vec![],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap_or_else(|error| panic!("the {name} call runs: {error:?}"));
     match evaluation.outcome {
@@ -77,13 +77,13 @@ fn truth_at(package: &CheckedPackage, name: &str, magnitude: i64) -> bool {
     };
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &qualified(name),
             vec![Value::Quantity(ExactQuantity::new(
                 integer(magnitude),
                 unit.clone(),
             ))],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap_or_else(|error| panic!("the {name} call runs: {error:?}"));
     match evaluation.outcome {
@@ -93,7 +93,7 @@ fn truth_at(package: &CheckedPackage, name: &str, magnitude: i64) -> bool {
 }
 
 fn integer(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    ratio(value, 1)
 }
 
 /// FR-093-AC-49 a, b, c, c2, z, q, r, k, k2 and v2 (TC-1285 step 1): each
@@ -127,13 +127,12 @@ fn a_quantity_negation_evaluates_to_the_exact_negation_in_its_own_unit() {
     assert_eq!(quantity(&package, "b").magnitude(), &integer(-1));
     // In `ms`, not in the root unit.
     assert_eq!(quantity(&package, "c").magnitude(), &integer(-3));
-    let mut negation_meter = Meter::new(UNLIMITED);
     let negated = package
         .call(
-            &QualifiedName::unqualified("c").expect("an identifier"),
+            &qualified("c"),
             vec![],
             &ObjectEnvironment::default(),
-            &mut negation_meter,
+            &mut route::root(&route::bounds()),
         )
         .expect("negation runs");
     assert!(matches!(
@@ -141,11 +140,6 @@ fn a_quantity_negation_evaluates_to_the_exact_negation_in_its_own_unit() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(ref value)))
             if value.magnitude() == &integer(-3)
     ));
-    assert_eq!(
-        negation_meter.consumed(filament_exact::LimitKind::UnitEdges),
-        0,
-        "U39 unary negation traverses no unit edge"
-    );
     assert_eq!(quantity(&package, "c2"), quantity(&package, "c"));
     assert_eq!(quantity(&package, "z").magnitude(), &integer(0));
     for name in ["q", "v2", "v2_value"] {

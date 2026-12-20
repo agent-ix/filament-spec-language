@@ -17,7 +17,9 @@ fn late_refusal<'a>(system: ProtocolSystem<'a, Sc>, subject: &'a ProtocolSubject
     let source = system.protocol.is_some();
     system
         .model
-        .precheck_observation()
+        .precheck_observation(&crate::simulation::test_route::root(
+            &crate::simulation::test_route::bounds(),
+        ))
         .expect("original first-state generation succeeds")
         .expect("actual admitted first state");
     let model = system.model;
@@ -66,16 +68,28 @@ fn late_refusal<'a>(system: ProtocolSystem<'a, Sc>, subject: &'a ProtocolSubject
         assert!(matches!(model.prepared_precheck_state(), Some(Some(_))));
     };
     if source {
-        ProtocolSystem::new_with_preparation_recovery(model, subject, Sc, target, finish);
+        {
+            let bounds = crate::simulation::test_route::bounds();
+            let mut ctx = crate::simulation::test_route::root(&bounds);
+            ProtocolSystem::new_with_preparation_recovery(
+                model, subject, Sc, target, &mut ctx, finish,
+            );
+        }
     } else {
-        ProtocolSystem::new_package_with_preparation_recovery(model, subject, Sc, target, finish);
+        {
+            let bounds = crate::simulation::test_route::bounds();
+            let mut ctx = crate::simulation::test_route::root(&bounds);
+            ProtocolSystem::new_package_with_preparation_recovery(
+                model, subject, Sc, target, &mut ctx, finish,
+            );
+        }
     }
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
 #[test]
 fn actual_source_and_bare_constructor_keep_their_model_and_reached_program_together() {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

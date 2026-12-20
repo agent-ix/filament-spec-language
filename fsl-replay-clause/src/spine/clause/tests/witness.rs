@@ -304,7 +304,7 @@ fn tc_3121_run(
         ClauseRunSelection::Clause(selection),
     );
     request.snapshots = snapshots;
-    request.accounting = default_accounting();
+    request.accounting = default_accounting(1_000_000);
     let function_modes = BTreeMap::from([("z".to_owned(), CheckMode::Kernel)]);
     super::super::run_clause_with_function_modes(request, &[], &function_modes)
         .expect("a well-formed TC-3121 request always reports")
@@ -1577,7 +1577,7 @@ fn evaluate(
         ObservationLimits::default(),
     )
     .expect("the snapshot admits");
-    let mut meter = Meter::new(default_accounting());
+    let mut meter = Meter::new(default_accounting(work_units));
     let evaluation = unit
         .compiled
         .package
@@ -2359,7 +2359,7 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
         unavailable
     );
     let mut exhausted = parent_order_request("healthy-parent", healthy(), true);
-    exhausted.accounting = default_accounting();
+    exhausted.accounting = default_accounting(0);
     assert_eq!(basis_of(exhausted), unavailable);
 
     let same_identity = |b: &str| {
@@ -2988,7 +2988,7 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
     let envelope = envelope.expect("the envelope reconstructs");
     let is_reproduced = |work_units| {
         let mut wire = base_wire.clone();
-        wire.accounting_limits = default_accounting();
+        wire.accounting_limits = default_accounting(work_units);
         let result = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect("the limited replay settles");
         matches!(
@@ -3015,7 +3015,7 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
     }
 
     let mut one_short_wire = base_wire.clone();
-    one_short_wire.accounting_limits = default_accounting();
+    one_short_wire.accounting_limits = default_accounting(low);
     let one_short = replay_state_clause(one_short_wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the one-unit-short replay settles");
     let arm = witness_arm(&one_short);
@@ -3204,7 +3204,7 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
             (*kind == filament_exact::LimitKind::WorkUnits).then_some(*consumed)
         })
         .expect("evaluation reports its WorkUnits consumption");
-    wire.accounting_limits = default_accounting();
+    wire.accounting_limits = default_accounting(need.saturating_sub(1));
     let envelope = envelope.expect("the exhausted envelope reconstructs");
     let derive_exhausted = || {
         derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
@@ -3221,7 +3221,7 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     );
     assert_eq!(exhausted.to_string(), repeated_exhausted.to_string());
 
-    wire.accounting_limits = default_accounting();
+    wire.accounting_limits = default_accounting(need);
     assert!(
         derive_state_clause_witness(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).is_ok(),
         "the measured WorkUnits need itself completes"
@@ -3479,7 +3479,7 @@ fn check(
         },
     );
     let (observations, _, _) = evaluate(unit, clause, Snapshot::High, "mid", 1_000_000);
-    let mut meter = Meter::new(default_accounting());
+    let mut meter = Meter::new(default_accounting(work_units));
     separate(
         &unit.compiled.package,
         clause,
@@ -3954,7 +3954,7 @@ fn record_key(unit: &Unit, fields: usize) -> filament_exact::NodeKey {
 fn text(payload: &str) -> Value {
     let text_type = filament_exact::TextType::new(0, 64, filament_exact::TextProfile::Nfc).unwrap();
     let payload = filament_exact::TextPayload::from_utf8(payload.as_bytes()).unwrap();
-    let mut meter = Meter::new(default_accounting());
+    let mut meter = Meter::new(default_accounting(1_000_000));
     match filament_exact::admit_text(&payload, &text_type, &mut meter) {
         Outcome::Completed(text) => Value::Text(text),
         other => panic!("the text admits: {other:?}"),
@@ -4503,7 +4503,7 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         )
         .unwrap();
         let payload = filament_exact::TextPayload::from_utf8(long.as_bytes()).unwrap();
-        let mut meter = Meter::new(default_accounting());
+        let mut meter = Meter::new(default_accounting(u64::MAX));
         match filament_exact::admit_text(&payload, &text_type, &mut meter) {
             Outcome::Completed(text) => Value::Text(text),
             other => panic!("the text admits: {other:?}"),
@@ -4926,7 +4926,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         ClauseRunSelection::Clause(selection),
     );
     request.snapshots = snapshots;
-    request.accounting = default_accounting();
+    request.accounting = default_accounting(1_000_000);
     let report = run_clause(request).expect("the comparison clause runs");
     let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

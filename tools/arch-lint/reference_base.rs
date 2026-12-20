@@ -215,6 +215,184 @@ pub(crate) fn scan(fsl_root: &Path) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
+const REFERENCE: &str = "fsl-definitional-reference";
+
+/// One manifest entry that makes the reference reachable outside test builds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ReachFinding {
+    /// Manifest, relative to the FSL root.
+    pub manifest: PathBuf,
+    /// Table that holds the entry, such as `dependencies` or
+    /// `target.'cfg(unix)'.build-dependencies`.
+    pub table: String,
+}
+
+fn entry_names_reference(key: &str, value: &toml::Value) -> bool {
+    key == REFERENCE
+        || value
+            .get("package")
+            .and_then(toml::Value::as_str)
+            .is_some_and(|package| package == REFERENCE)
+}
+
+fn feature_names_reference(entry: &str) -> bool {
+    let name = entry.strip_prefix("dep:").unwrap_or(entry);
+    let name = name.split('/').next().unwrap_or(name);
+    name.trim_end_matches('?') == REFERENCE
+}
+
+fn non_dev_tables(manifest: &toml::Table) -> Vec<(String, &toml::Table)> {
+    let mut tables = Vec::new();
+    for kind in ["dependencies", "build-dependencies"] {
+        if let Some(table) = manifest.get(kind).and_then(toml::Value::as_table) {
+            tables.push((kind.to_owned(), table));
+        }
+    }
+    if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
+        for (target, body) in targets {
+            for kind in ["dependencies", "build-dependencies"] {
+                if let Some(table) = body.get(kind).and_then(toml::Value::as_table) {
+                    tables.push((format!("target.'{target}'.{kind}"), table));
+                }
+            }
+        }
+    }
+    tables
+}
+
+fn manifest_findings(manifest: &toml::Table) -> Vec<String> {
+    let mut tables: Vec<String> = non_dev_tables(manifest)
+        .into_iter()
+        .filter(|(_, table)| {
+            table
+                .iter()
+                .any(|(key, value)| entry_names_reference(key, value))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if let Some(features) = manifest.get("features").and_then(toml::Value::as_table) {
+        let enabled = features.values().any(|members| {
+            members
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str)
+                .any(feature_names_reference)
+        });
+        if enabled {
+            tables.push("features".to_owned());
+        }
+    }
+    tables
+}
+
+fn member_manifests(fsl_root: &Path, root: &toml::Table) -> Result<Vec<PathBuf>> {
+    let mut manifests = vec![fsl_root.join("Cargo.toml")];
+    let members = root
+        .get("workspace")
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str);
+    for member in members {
+        let pattern = fsl_root.join(member).join("Cargo.toml");
+        let pattern = pattern.to_string_lossy().into_owned();
+        let paths = glob::glob(&pattern).map_err(|error| {
+            Error::new(Code::Usage, format!("workspace member `{member}`: {error}"))
+        })?;
+        for path in paths {
+            let path = path.map_err(|error| {
+                let at = error.path().to_path_buf();
+                Error::io(&at, std::io::Error::from(error))
+            })?;
+            manifests.push(path);
+        }
+    }
+    manifests.sort();
+    manifests.dedup();
+    Ok(manifests)
+}
+
+/// Find every workspace manifest that names the reference outside
+/// `[dev-dependencies]`: a dependency or build-dependency table (also
+/// target-specific, renamed, or `workspace = true`) or a feature entry.
+#[implements("FR-1051-AC-45")]
+pub(crate) fn scan_reach(fsl_root: &Path) -> Result<Vec<ReachFinding>> {
+    let read = |path: &Path| -> Result<toml::Table> {
+        let text = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
+        text.parse::<toml::Table>().map_err(|error| {
+            Error::new(
+                Code::Usage,
+                format!("{} is not valid TOML: {error}", path.display()),
+            )
+        })
+    };
+    let root = read(&fsl_root.join("Cargo.toml"))?;
+    let mut findings = Vec::new();
+    for path in member_manifests(fsl_root, &root)? {
+        let manifest = if path == fsl_root.join("Cargo.toml") {
+            root.clone()
+        } else {
+            read(&path)?
+        };
+        let relative = path.strip_prefix(fsl_root).unwrap_or(&path).to_path_buf();
+        findings.extend(
+            manifest_findings(&manifest)
+                .into_iter()
+                .map(|table| ReachFinding {
+                    manifest: relative.clone(),
+                    table,
+                }),
+        );
+    }
+    Ok(findings)
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::{manifest_findings, REFERENCE};
+    use ix_trace_rs::trace;
+
+    fn findings(text: &str) -> Vec<String> {
+        manifest_findings(&text.parse().expect("valid fixture manifest"))
+    }
+
+    #[trace("FR-1051-AC-45")]
+    #[test]
+    fn manifest_tables_other_than_dev_are_reported() {
+        let dep = format!("{REFERENCE} = {{ path = \"../x\" }}\n");
+        assert_eq!(
+            findings(&format!("[dependencies]\n{dep}")),
+            ["dependencies"]
+        );
+        assert_eq!(
+            findings(&format!("[build-dependencies]\n{dep}")),
+            ["build-dependencies"]
+        );
+        assert_eq!(
+            findings(&format!("[target.'cfg(unix)'.dependencies]\n{dep}")),
+            ["target.'cfg(unix)'.dependencies"]
+        );
+        assert_eq!(
+            findings(&format!("[dependencies]\n{REFERENCE}.workspace = true\n")),
+            ["dependencies"]
+        );
+        assert_eq!(
+            findings(&format!(
+                "[dependencies]\nalias = {{ package = \"{REFERENCE}\", path = \"x\" }}\n"
+            )),
+            ["dependencies"]
+        );
+        assert_eq!(
+            findings(&format!("[features]\nf = [\"dep:{REFERENCE}\"]\n")),
+            ["features"]
+        );
+        assert!(findings(&format!("[dev-dependencies]\n{dep}")).is_empty());
+        assert!(findings(&format!("[target.'cfg(unix)'.dev-dependencies]\n{dep}")).is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::scan;

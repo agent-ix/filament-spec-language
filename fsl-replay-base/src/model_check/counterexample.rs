@@ -34,7 +34,7 @@ pub use refinement::{MappingRowRef, ObjectKey, RefinementFailure, StepArgument, 
 /// model subject, ADR-027 TS-2's for a protocol subject) and its
 /// post-state's complete canonical state key, which selects the successor
 /// among the post-states of that identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelStep<T = ModelTransition> {
     /// The step's transition identity.
     pub transition: T,
@@ -104,7 +104,7 @@ pub struct MappingSite {
 }
 
 /// FSpec FR-364's `where` of an undefined evaluation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct UndefinedSite {
     /// The trace position: the prefix's last position.
     pub position: u64,
@@ -121,7 +121,7 @@ pub struct UndefinedSite {
 
 /// A position's time over a timed subject: its time stamp and the exact
 /// value of each present clock place, in the subject's place order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedPoint {
     /// The time stamp.
     pub stamp: Rational,
@@ -130,7 +130,7 @@ pub struct TimedPoint {
 }
 
 /// ADR-018 UE-2: where an evaluation was undefined, and why.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct UndefinedEvaluation {
     /// Where.
     pub site: UndefinedSite,
@@ -208,7 +208,7 @@ pub struct LoopProofCounterexample {
 }
 
 /// What a counterexample refutes (ADR-018 DL-4).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum CounterexampleKind {
     /// An authored clause on which the evaluator returns false.
     Formula,
@@ -240,7 +240,7 @@ pub enum CounterexampleKind {
 /// A loop that is the one closure stutter (FSpec FR-364 "Closure stutter")
 /// likewise has no model step: `entry` is the prefix's length and
 /// [`TemporalCounterexample::closure_stutters`] lists the step.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Lasso {
     /// The position the loop re-enters, in `0..=prefix.len()`.
     pub entry: usize,
@@ -282,7 +282,7 @@ impl StepSite {
 /// [`TemporalCounterexample::closure_loop`]: its lasso's `entry` is the
 /// prefix's length, so the loop's state is the prefix's last state. Any other
 /// listed step is refused before replay, by its site.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ClosureStutter {
     /// Where the step stands on the wire.
     pub site: StepSite,
@@ -297,7 +297,7 @@ pub struct ClosureStutter {
 /// A counterexample over a model subject, or over a protocol subject with
 /// protocol transition identities (ADR-027 PX-1): a finite prefix, or with
 /// a [`Lasso`] the stem and loop of a liveness refutation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TemporalCounterexample<T: SubjectTransition = ModelTransition> {
     /// The index of the behaviour's initial state in the subject's ordered
     /// list of initial states.
@@ -546,7 +546,7 @@ pub struct ObservedTemporalCounterexample {
 }
 
 /// A clause run's refutation, retaining the trace arm it actually evaluated.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClauseRunCounterexample {
     /// A supplied snapshot or record-sample trace.
     Observed(ObservedTemporalCounterexample),
@@ -563,7 +563,7 @@ impl From<ObservedTemporalCounterexample> for ClauseRunCounterexample {
 /// FSpec FR-364's existing model payload beside the native clause report's
 /// actual activation position and interval. No reconstructed state becomes
 /// an observed document.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelClauseCounterexample {
     /// The model behaviour already re-executed by the owning replay engine.
     pub behaviour: TemporalCounterexample,
@@ -701,11 +701,8 @@ mod tests {
         .measured_bytes();
         assert!(one > none, "{one} > {none}");
         assert_eq!(two - one, one - none);
-        let zero = Rational::new(
-            filament_exact::Integer::from(0_i64),
-            filament_exact::Integer::from(1_i64),
-        )
-        .expect("a nonzero denominator");
+        let zero = crate::shared_wire::whole_rational(&filament_exact::Integer::from(0_i64))
+            .expect("an integer is a rational");
         let delayed = payload(vec![step(StepSite::Loop(0), Some(zero))]).measured_bytes();
         assert!(delayed > one, "{delayed} > {one}");
     }
@@ -805,5 +802,212 @@ mod tests {
             }
         }
         assert!(compared >= 32);
+    }
+}
+
+/// A bounded copy of a counterexample: every exact value is copied under the
+/// caller's value limits and storage, and every list is reserved before it
+/// grows. The copy is the payload the caller edits (a recomputed kind or a
+/// bound instance) while the original stays as written.
+pub mod copy {
+    use super::{
+        ClosureStutter, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
+        UndefinedEvaluation, UndefinedSite,
+    };
+    use filament_exact::{Bounds, Needed, PhysicalStop, Rational, Stop, StorageBudget};
+    use fsl_eval::simulation::SubjectTransition;
+
+    fn reserved<T>(len: usize) -> Result<Vec<T>, Stop> {
+        let mut list = Vec::new();
+        list.try_reserve_exact(len).map_err(|_| {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::from_size(
+                    (len as u128).saturating_mul(std::mem::size_of::<T>() as u128),
+                ),
+            })
+        })?;
+        Ok(list)
+    }
+
+    fn rational(
+        value: Option<&Rational>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Rational>, Stop> {
+        value
+            .map(|value| value.checked_copy(bounds, storage))
+            .transpose()
+    }
+
+    fn list<T, U>(
+        items: &[T],
+        bounds: &Bounds,
+        mut copy: impl FnMut(&T) -> Result<U, Stop>,
+    ) -> Result<Vec<U>, Stop> {
+        let mut copied = reserved(items.len())?;
+        for item in items {
+            bounds.poll()?;
+            copied.push(copy(item)?);
+        }
+        Ok(copied)
+    }
+
+    impl UndefinedEvaluation {
+        /// A bounded copy of the evaluation and its site.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a value copy or a reservation.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            let time = match self.site.time.as_deref() {
+                Some(point) => Some(Box::new(TimedPoint {
+                    stamp: point.stamp.checked_copy(bounds, storage)?,
+                    clocks: list(&point.clocks, bounds, |clock| {
+                        clock.checked_copy(bounds, storage)
+                    })?,
+                })),
+                None => None,
+            };
+            Ok(Self {
+                site: UndefinedSite {
+                    position: self.site.position,
+                    state_key: self.site.state_key.clone(),
+                    locus: self.site.locus.clone(),
+                    transition: self.site.transition.clone(),
+                    time,
+                },
+                cause: self.cause.clone(),
+            })
+        }
+    }
+
+    impl CounterexampleKind {
+        /// A bounded copy of the kind.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a value copy or a reservation.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(match self {
+                Self::Formula => Self::Formula,
+                Self::Deadlock => Self::Deadlock,
+                Self::Race(race) => Self::Race(race.clone()),
+                Self::UndefinedEvaluation(undefined) => {
+                    Self::UndefinedEvaluation(undefined.copy_within(bounds, storage)?)
+                }
+                Self::TimeLock => Self::TimeLock,
+                Self::LoopProof(proof) => Self::LoopProof(*proof),
+            })
+        }
+    }
+
+    impl Lasso {
+        /// A bounded copy of the lasso.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the stutter delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                entry: self.entry,
+                terminal_stutter: self.terminal_stutter,
+                terminal_stutter_delay: rational(
+                    self.terminal_stutter_delay.as_ref(),
+                    bounds,
+                    storage,
+                )?,
+            })
+        }
+    }
+
+    impl<T: Clone> ModelStep<T> {
+        /// A bounded copy of the step.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                transition: self.transition.clone(),
+                post_state: self.post_state.clone(),
+                delay: rational(self.delay.as_ref(), bounds, storage)?,
+            })
+        }
+    }
+
+    impl crate::model_check::state_graph::ModelPath {
+        /// A bounded copy of the path: its steps are reserved before they are
+        /// copied, and each step's delay is copied under `bounds`.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a reservation or a delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                initial: self.initial,
+                steps: list(&self.steps, bounds, |step| {
+                    step.copy_within(bounds, storage)
+                })?,
+            })
+        }
+    }
+
+    impl crate::model_check::state_graph::ModelLasso {
+        /// A bounded copy of the lasso and its path.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the path's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                path: self.path.copy_within(bounds, storage)?,
+                loop_entry: self.loop_entry,
+            })
+        }
+    }
+
+    impl ClosureStutter {
+        /// A bounded copy of the closure stutter.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                site: self.site,
+                post_state: self.post_state.clone(),
+                delay: rational(self.delay.as_ref(), bounds, storage)?,
+            })
+        }
+    }
+
+    impl<T: SubjectTransition> TemporalCounterexample<T> {
+        /// A bounded copy of the counterexample.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a value copy or a reservation.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                initial_state: self.initial_state,
+                prefix: list(&self.prefix, bounds, |step| {
+                    step.copy_within(bounds, storage)
+                })?,
+                over_binding: self.over_binding.clone(),
+                fairness: list(&self.fairness, bounds, |member| Ok(member.clone()))?,
+                kind: self.kind.copy_within(bounds, storage)?,
+                lasso: self
+                    .lasso
+                    .as_ref()
+                    .map(|lasso| lasso.copy_within(bounds, storage))
+                    .transpose()?,
+                blocked: list(&self.blocked, bounds, |thread| Ok(thread.clone()))?,
+                refinement: self.refinement.clone(),
+                final_delay: rational(self.final_delay.as_ref(), bounds, storage)?,
+                closure_stutters: list(&self.closure_stutters, bounds, |step| {
+                    step.copy_within(bounds, storage)
+                })?,
+            })
+        }
     }
 }

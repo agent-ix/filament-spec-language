@@ -2,7 +2,7 @@
 //! TC-193 IEEE exceptional and rounding profiles over the real `value` boundary.
 //!
 //! Vectors F01–F31 exercise the closed IEEE profile's rounding directions,
-//! exceptional cases and accounting. The generated class matrix uses an
+//! exceptional cases and limits. The generated class matrix uses an
 //! independent oracle: exact `BigInt` rationals and a binary search over the
 //! ordered bit patterns of each width, with rounding, overflow and
 //! tininess-after-rounding decided by rational comparisons. No host
@@ -10,20 +10,20 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::num::NonZeroU64;
 
 use filament_exact::RationalDomain;
 use filament_exact::{
     compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_intrinsic_identities,
-    ieee_to_exact, Decimal, ExactScalar, IeeeComparison, IeeeExact, IeeeExactLoss, IeeeFlag,
+    ieee_to_exact, ExactScalar, IeeeComparison, IeeeExact, IeeeExactLoss, IeeeFlag,
     IeeeFlags, IeeeOperand, IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTyped,
     IllTypedCause, Rational, RoundingMode, IEEE_DEFINITION,
 };
 use filament_exact::{
-    ChargePoint, Incomplete, InjectedDenial, Integer, IntegerInterval, LimitKind, Meter, Outcome,
-    Refusal, ScalarLimits, Undefined,
+    Bounds, Cancel, CancelCause, Integer, LimitKind, Needed, Outcome, Refusal,
+    SemanticStop, Stop, StorageBudget, StorageClass, Undefined, ValueLimits,
 };
 use filament_semantic_value::definition::{PackageCause, PackageRefusalCode};
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::value::{
     admit_ieee_profile, admit_selection, always_roles, DefinitionReference, DefinitionRole,
 };
@@ -31,7 +31,7 @@ use ix_trace_rs::trace;
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -40,40 +40,31 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
-/// The F17/F18 tuple.
-const F17: ScalarLimits = ScalarLimits {
-    integer_bits: 32,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 2,
-    work_units: 2,
-    result_units: 1,
-    projection_bytes: 1,
-};
+/// Bounds and storage for operations under a named value limit.
+struct Limited {
+    bounds: Bounds,
+    storage: StorageBudget,
+}
 
-/// The F19 tuple.
-const F19: ScalarLimits = ScalarLimits {
-    value_occurrences: 1,
-    work_units: 4,
-    ..F17
-};
+impl Limited {
+    fn new(limits: ValueLimits) -> Self {
+        Self {
+            bounds: Bounds::new(limits, Cancel::new()),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 30),
+        }
+    }
 
-/// The binary64 F10 tuple.
-const F10: ScalarLimits = ScalarLimits {
-    integer_bits: 64,
-    value_occurrences: 2,
-    work_units: 4,
-    ..F17
-};
+    fn cancelled() -> Self {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        Self {
+            bounds: Bounds::new(UNLIMITED, cancel),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 30),
+        }
+    }
+}
 
 const DIRECTIONS: [RoundingMode; 5] = [
     RoundingMode::NearestEven,
@@ -83,32 +74,17 @@ const DIRECTIONS: [RoundingMode; 5] = [
     RoundingMode::TowardNegative,
 ];
 
-const FINITE_CHARGES: [ChargePoint; 4] = [
-    ChargePoint::IeeeOperands,
-    ChargePoint::IeeeExactIntermediate,
-    ChargePoint::IeeeRound,
-    ChargePoint::IeeeResultRetain,
-];
-
-const CLASSIFIED_CHARGES: [ChargePoint; 2] =
-    [ChargePoint::IeeeOperands, ChargePoint::IeeeResultRetain];
-
-/// A finite IEEE-to-exact conversion's charges.
-const TO_EXACT_CHARGES: [ChargePoint; 3] = [
-    ChargePoint::IeeeOperands,
-    ChargePoint::IeeeExactIntermediate,
-    ChargePoint::IeeeResultRetain,
-];
-
 fn big(value: &BigInt) -> Integer {
-    value.to_string().parse().unwrap()
+    crate::kernel::parse_integer(&value.to_string())
 }
 
 /// `Rational[lo, hi; dmin, dmax]`.
 fn rational_type(lo: &BigInt, hi: &BigInt, dmin: &BigInt, dmax: &BigInt) -> RationalDomain {
-    RationalDomain::new(
-        IntegerInterval::new(big(lo), big(hi)).unwrap(),
-        IntegerInterval::new(big(dmin), big(dmax)).unwrap(),
+    RationalDomain::construct(
+        crate::kernel::interval(big(lo), big(hi)).unwrap(),
+        crate::kernel::interval(big(dmin), big(dmax)).unwrap(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap()
 }
@@ -124,14 +100,12 @@ fn every_finite_ieee() -> RationalDomain {
     )
 }
 
-fn to_rational(value: IeeeValue, domain: &RationalDomain, meter: &mut Meter) -> Outcome<IeeeExact> {
-    ieee_to_exact(value, domain, meter)
+fn to_rational(value: IeeeValue, domain: &RationalDomain, env: &Limited) -> Outcome<IeeeExact> {
+    ieee_to_exact(value, domain, &env.bounds, &env.storage)
 }
 
-use crate::admitted_charge_points as admitted_points;
-
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).unwrap()
 }
 
 /// The [`DefinitionReference`] for the IEEE profile role: the catalog
@@ -152,16 +126,13 @@ fn flags(list: &[IeeeFlag]) -> IeeeFlags {
     list.iter().copied().collect()
 }
 
-fn eval_with(
-    operation: IeeeOperation,
-    mode: RoundingMode,
-    meter: &mut Meter,
-) -> Outcome<IeeeResult> {
-    evaluate_ieee(operation, mode, meter).expect("same-width operands")
+fn eval_with(operation: IeeeOperation, mode: RoundingMode, env: &Limited) -> Outcome<IeeeResult> {
+    evaluate_ieee(operation, mode, &env.bounds, &env.storage).expect("same-width operands")
 }
 
 fn eval(operation: IeeeOperation, mode: RoundingMode) -> Outcome<IeeeResult> {
-    eval_with(operation, mode, &mut Meter::new(UNLIMITED))
+    let exec = TestExec::roomy();
+    evaluate_ieee(operation, mode, exec.bounds(), exec.storage()).expect("same-width operands")
 }
 
 fn done(outcome: Outcome<IeeeResult>) -> IeeeResult {
@@ -177,31 +148,46 @@ fn bits_flags(outcome: Outcome<IeeeResult>) -> (u64, IeeeFlags) {
 }
 
 fn compare(comparison: IeeeComparison, left: IeeeValue, right: IeeeValue) -> bool {
-    match compare_ieee(comparison, left, right, &mut Meter::new(UNLIMITED)) {
+    let exec = TestExec::roomy();
+    match compare_ieee(comparison, left, right, exec.bounds(), exec.storage()) {
         Ok(Outcome::Completed(value)) => value,
         other => panic!("{comparison:?}: {other:?}"),
     }
 }
 
-fn injected(point: ChargePoint) -> Meter {
-    Meter::new(UNLIMITED).with_injected_denial(InjectedDenial {
-        point,
-        occurrence: NonZeroU64::MIN,
-    })
+/// Whether `outcome` stopped because the shared cancellation handle was set.
+fn stopped_cancelled<T>(outcome: &Outcome<T>) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    )
 }
 
-fn assert_denied<T: std::fmt::Debug>(outcome: Outcome<T>, point: ChargePoint, consumed: u64) {
+/// Whether `outcome` stopped on an undefined IEEE-to-exact conversion.
+fn stopped_not_finite<T>(outcome: &Outcome<T>) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::IeeeNotFinite
+        )))
+    )
+}
+
+/// The refusal an outcome stopped with, if any.
+fn refusal_of<T>(outcome: Outcome<T>) -> Option<Refusal> {
     match outcome {
-        Outcome::Incomplete(record) => {
-            assert_eq!(record.charge_point, point);
-            assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(
-                (record.consumed, record.next_charge),
-                (consumed, Integer::from(1_u64))
-            );
-        }
-        other => panic!("{point:?}: expected incomplete, got {other:?}"),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => Some(refusal),
+        _ => None,
     }
+}
+
+/// A strict-exact refusal outcome.
+fn not_exact<T>(target: IeeeWidth, would_be: IeeeFlags) -> Outcome<T> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+        Refusal::IeeeNotExact { target, would_be },
+    )))
 }
 
 // ---- comparison vectors ------------------------------------------------------------
@@ -272,30 +258,29 @@ fn f06_cross_width_comparison_is_ill_typed_until_an_explicit_conversion() {
     let ill_typed = IllTyped {
         cause: IllTypedCause::DistinctIeeeWidths,
     };
+    let exec = TestExec::roomy();
     for comparison in IeeeComparison::ALL {
-        let mut meter = Meter::new(UNLIMITED);
         assert_eq!(
-            compare_ieee(comparison, narrow, wide, &mut meter),
+            compare_ieee(comparison, narrow, wide, exec.bounds(), exec.storage()),
             Err(ill_typed)
         );
-        assert!(admitted_points(&meter).as_slice().is_empty());
     }
-    let mut meter = Meter::new(UNLIMITED);
     assert_eq!(
         evaluate_ieee(
             IeeeOperation::Add(narrow, wide),
             RoundingMode::NearestEven,
-            &mut meter
+            exec.bounds(),
+            exec.storage()
         ),
         Err(ill_typed)
     );
-    assert!(admitted_points(&meter).as_slice().is_empty());
 
     let converted = done(convert_ieee_width(
         narrow,
         IeeeWidth::Binary64,
         RoundingMode::Exact,
-        &mut Meter::new(UNLIMITED),
+        exec.bounds(),
+        exec.storage(),
     ));
     assert_eq!(converted.value(), wide);
     assert!(converted.flags().is_empty());
@@ -429,10 +414,7 @@ fn f09_f14_strict_exact_refuses_with_would_be_flags_and_no_bits() {
             IeeeOperation::Add(f32v(0x3f80_0000), f32v(0x3380_0000)),
             RoundingMode::Exact
         ),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: flags(&[IeeeFlag::Inexact])
-        })
+        not_exact(IeeeWidth::Binary32, flags(&[IeeeFlag::Inexact]))
     );
     let exact = done(eval(
         IeeeOperation::Add(f32v(0x3f80_0000), f32v(0x3400_0000)),
@@ -452,10 +434,7 @@ fn f09_f14_strict_exact_refuses_with_would_be_flags_and_no_bits() {
     );
     assert_eq!(
         eval(overflow, RoundingMode::Exact),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: overflow_flags
-        })
+        not_exact(IeeeWidth::Binary32, overflow_flags)
     );
 }
 
@@ -499,21 +478,21 @@ fn f12_f13_invalid_and_divide_by_zero_under_every_policy_are_operation_local() {
             (0xbf80_0000, 0x0000_0000, 0xff80_0000),
             (0xbf80_0000, 0x8000_0000, 0x7f80_0000),
         ] {
-            let mut meter = Meter::new(UNLIMITED);
+            let env = limits(u64::MAX);
             assert_eq!(
                 bits_flags(eval_with(
                     IeeeOperation::Divide(f32v(dividend), f32v(divisor)),
                     mode,
-                    &mut meter
+                    &env
                 )),
                 (expected, divide),
                 "{mode:?}"
             );
-            // The next operation on the same meter starts from a fresh set.
+            // The next operation on the same limits starts from a fresh flag set.
             let next = done(eval_with(
                 IeeeOperation::Add(f32v(0x3f80_0000), f32v(0x3400_0000)),
                 RoundingMode::Exact,
-                &mut meter,
+                &env,
             ));
             assert_eq!(
                 (next.value().bits(), next.flags()),
@@ -553,165 +532,63 @@ fn f15_f16_exact_subnormals_raise_nothing_and_tiny_inexact_underflows() {
     );
 }
 
-// ---- accounting -------------------------------------------------------------------
+// ---- classified paths, early stops and limit tuples ---------------------------------
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-7")]
 #[test]
-fn f17_f18_classified_paths_charge_only_operands_and_retention() {
-    let nan_equal = |meter: &mut Meter| {
+fn f17_f18_classified_paths_complete_and_stop_on_cancellation() {
+    let nan_equal = |env: &Limited| {
         compare_ieee(
             IeeeComparison::NumericEqual,
             f32v(0x7fc0_0001),
             f32v(0x3f80_0000),
-            meter,
+            &env.bounds,
+            &env.storage,
         )
         .unwrap()
     };
-    let mut meter = Meter::new(F17);
-    assert_eq!(nan_equal(&mut meter), Outcome::Completed(false));
-    assert_eq!(admitted_points(&meter).as_slice(), CLASSIFIED_CHARGES);
-    assert_eq!(meter.consumed(LimitKind::IntegerBits), 32);
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 2);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 1);
-    for (index, point) in CLASSIFIED_CHARGES.into_iter().enumerate() {
-        let mut denied = Meter::new(F17).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::MIN,
-        });
-        assert_denied(nan_equal(&mut denied), point, index as u64);
-    }
-    assert!(matches!(
-        nan_equal(&mut Meter::new(ScalarLimits {
-            work_units: 1,
-            ..F17
-        })),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            charge_point: ChargePoint::IeeeResultRetain,
-            ..
-        })
-    ));
+    let env = limits(32);
+    assert_eq!(nan_equal(&env), Outcome::Completed(false));
+    assert!(stopped_cancelled(&nan_equal(&Limited::cancelled())));
 
     let invalid = IeeeOperation::Multiply(f32v(0x0000_0000), f32v(0x7f80_0000));
-    let mut meter = Meter::new(F17);
     assert_eq!(
-        bits_flags(eval_with(invalid, RoundingMode::NearestEven, &mut meter)),
+        bits_flags(eval_with(invalid, RoundingMode::NearestEven, &env)),
         (0x7fc0_0000, flags(&[IeeeFlag::Invalid]))
     );
-    assert_eq!(admitted_points(&meter).as_slice(), CLASSIFIED_CHARGES);
-    let mut denied = Meter::new(F17).with_injected_denial(InjectedDenial {
-        point: ChargePoint::IeeeResultRetain,
-        occurrence: NonZeroU64::MIN,
-    });
-    assert_denied(
-        eval_with(invalid, RoundingMode::NearestEven, &mut denied),
-        ChargePoint::IeeeResultRetain,
-        1,
-    );
-    assert_eq!(
-        eval_with(
-            invalid,
-            RoundingMode::NearestEven,
-            &mut Meter::new(ScalarLimits {
-                result_units: 0,
-                projection_bytes: 0,
-                ..F17
-            })
-        ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::ResultUnits,
-            limit: 0,
-            consumed: 0,
-            next_charge: Integer::from(1_u64),
-            charge_point: ChargePoint::IeeeResultRetain,
-        })
-    );
+    assert!(stopped_cancelled(&eval_with(
+        invalid,
+        RoundingMode::NearestEven,
+        &Limited::cancelled()
+    )));
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-7")]
 #[test]
-fn f19_irrational_square_root_charges_the_fixed_width_allowance() {
+fn f19_irrational_square_root_rounds_under_the_fixed_width_bound() {
     let root = IeeeOperation::SquareRoot(f32v(0x4000_0000));
-    let mut meter = Meter::new(F19);
     assert_eq!(
-        bits_flags(eval_with(root, RoundingMode::NearestEven, &mut meter)),
+        bits_flags(eval_with(root, RoundingMode::NearestEven, &limits(32))),
         (0x3fb5_04f3, flags(&[IeeeFlag::Inexact]))
     );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    assert_eq!(consumed, [32, 0, 0, 0, 0, 0, 0, 1, 4, 1, 0]);
-    for (index, point) in FINITE_CHARGES.into_iter().enumerate() {
-        let mut denied = Meter::new(F19).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::MIN,
-        });
-        assert_denied(
-            eval_with(root, RoundingMode::NearestEven, &mut denied),
-            point,
-            index as u64,
-        );
-        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-    }
+    assert!(stopped_cancelled(&eval_with(
+        root,
+        RoundingMode::NearestEven,
+        &Limited::cancelled()
+    )));
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-7")]
 #[test]
-fn f10_binary64_limit_tuple_succeeds_and_its_final_charge_denial_is_incomplete() {
+fn f10_binary64_limit_tuple_succeeds_and_one_bit_less_stops() {
     let f10 = IeeeOperation::Add(f64v(0x3ff0_0000_0000_0000), f64v(0x3ca0_0000_0000_0000));
-    let mut meter = Meter::new(F10);
     assert_eq!(
-        bits_flags(eval_with(f10, RoundingMode::NearestEven, &mut meter)),
+        bits_flags(eval_with(f10, RoundingMode::NearestEven, &limits(64))),
         (0x3ff0_0000_0000_0000, flags(&[IeeeFlag::Inexact]))
     );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    assert_eq!(consumed, [64, 0, 0, 0, 0, 0, 0, 2, 4, 1, 0]);
-
-    let mut denied = Meter::new(F10).with_injected_denial(InjectedDenial {
-        point: ChargePoint::IeeeResultRetain,
-        occurrence: NonZeroU64::MIN,
-    });
-    assert_denied(
-        eval_with(f10, RoundingMode::NearestEven, &mut denied),
-        ChargePoint::IeeeResultRetain,
-        3,
-    );
-    assert_eq!(
-        eval_with(
-            f10,
-            RoundingMode::NearestEven,
-            &mut Meter::new(ScalarLimits {
-                work_units: 3,
-                ..F10
-            })
-        ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 3,
-            consumed: 3,
-            next_charge: Integer::from(1_u64),
-            charge_point: ChargePoint::IeeeResultRetain,
-        })
-    );
-    assert_eq!(
-        eval_with(
-            f10,
-            RoundingMode::NearestEven,
-            &mut Meter::new(ScalarLimits {
-                integer_bits: 63,
-                ..F10
-            })
-        ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 63,
-            consumed: 0,
-            next_charge: Integer::from(64_u64),
-            charge_point: ChargePoint::IeeeOperands,
-        })
-    );
-    // An independently metered sibling keeps its own bits and flags.
+    let tight = eval_with(f10, RoundingMode::NearestEven, &limits(63));
+    assert!(stopped_on_bits(&tight, 63, 64), "{tight:?}");
+    // An independent run keeps its own bits and flags.
     assert_eq!(
         bits_flags(eval(f10, RoundingMode::TowardPositive)),
         (0x3ff0_0000_0000_0001, flags(&[IeeeFlag::Inexact]))
@@ -786,8 +663,10 @@ fn semantic_admission_refuses_missing_repeated_mismatched_or_reserved_bindings()
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-6")]
 #[test]
 fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
-    let convert =
-        |value, target, mode| convert_ieee_width(value, target, mode, &mut Meter::new(UNLIMITED));
+    let convert = |value, target, mode| {
+        let exec = TestExec::roomy();
+        convert_ieee_width(value, target, mode, exec.bounds(), exec.storage())
+    };
     let even = RoundingMode::NearestEven;
     assert_eq!(
         bits_flags(convert(
@@ -803,10 +682,7 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
             IeeeWidth::Binary32,
             RoundingMode::Exact
         ),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: flags(&[IeeeFlag::Inexact])
-        })
+        not_exact(IeeeWidth::Binary32, flags(&[IeeeFlag::Inexact]))
     );
     let overflow = flags(&[IeeeFlag::Overflow, IeeeFlag::Inexact]);
     assert_eq!(
@@ -857,39 +733,42 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
         (0xffc0_0005, IeeeFlags::EMPTY)
     );
     assert!(matches!(
-        convert(f64v(0x7ff8_0100_0000_0000), IeeeWidth::Binary32, even),
-        Outcome::Refused(Refusal::IeeeNanPayloadNotRepresentable { .. })
+        refusal_of(convert(
+            f64v(0x7ff8_0100_0000_0000),
+            IeeeWidth::Binary32,
+            even
+        )),
+        Some(Refusal::IeeeNanPayloadNotRepresentable { .. })
     ));
 
     let every = every_finite_ieee();
-    let to_exact = |value| to_rational(value, &every, &mut Meter::new(UNLIMITED));
+    let roomy = limits(u64::MAX);
+    let to_exact = |value| to_rational(value, &every, &roomy);
     let half = to_exact(f32v(0xbf00_0000)).completed().unwrap();
     assert_eq!(
         half.value(),
-        &Rational::new(Integer::from(-1_i64), Integer::from(2_i64)).unwrap()
+        &crate::kernel::rational(Integer::from(-1_i64), Integer::from(2_i64)).unwrap()
     );
     assert_eq!(half.loss(), None);
     let zero = to_exact(f64v(0x8000_0000_0000_0000)).completed().unwrap();
-    assert_eq!(zero.value(), &Rational::from_integer(Integer::from(0_i64)));
+    assert_eq!(zero.value(), &crate::kernel::whole(Integer::from(0_i64)));
     assert_eq!(zero.loss(), Some(IeeeExactLoss::NegativeZeroSign));
     for undefined in [
         f32v(0x7f80_0000),
         f32v(0x7fc0_0000),
         f64v(0xfff0_0000_0000_0001),
     ] {
-        assert_eq!(
-            to_exact(undefined),
-            Outcome::Undefined(Undefined::IeeeNotFinite)
-        );
+        assert!(stopped_not_finite(&to_exact(undefined)));
     }
 
     let from_exact = |numerator: BigInt, denominator: BigInt, width, mode| {
-        let value = Rational::new(
-            numerator.to_string().parse().unwrap(),
-            denominator.to_string().parse().unwrap(),
+        let value = crate::kernel::rational(
+            crate::kernel::parse_integer(&numerator.to_string()),
+            crate::kernel::parse_integer(&denominator.to_string()),
         )
         .unwrap();
-        exact_to_ieee(&value, width, mode, &mut Meter::new(UNLIMITED))
+        let exec = TestExec::roomy();
+        exact_to_ieee(&value, width, mode, exec.bounds(), exec.storage())
     };
     let int = BigInt::from;
     assert_eq!(
@@ -898,10 +777,7 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
     );
     assert_eq!(
         from_exact(int(1), int(3), IeeeWidth::Binary32, RoundingMode::Exact),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: flags(&[IeeeFlag::Inexact])
-        })
+        not_exact(IeeeWidth::Binary32, flags(&[IeeeFlag::Inexact]))
     );
     assert_eq!(
         bits_flags(from_exact(
@@ -943,16 +819,17 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
         )
     );
 
-    // Every finite class round-trips exactly, and each conversion's charges
-    // are generated and denied one at a time.
+    // Every finite class round-trips exactly, and a cancelled run stops each
+    // conversion before it produces a value.
+    let roomy = limits(u64::MAX);
+    let cancelled = Limited::cancelled();
     for width in IeeeWidth::ALL {
         let spec = Spec::of(width);
         for bits in spec.classes() {
             let value = spec.value(bits);
-            let mut meter = Meter::new(UNLIMITED);
-            let exact = match to_rational(value, &every, &mut meter) {
+            let exact = match to_rational(value, &every, &roomy) {
                 Outcome::Completed(exact) => exact,
-                Outcome::Undefined(Undefined::IeeeNotFinite) => {
+                outcome if stopped_not_finite(&outcome) => {
                     assert!(matches!(
                         spec.decode(bits),
                         OClass::Nan { .. } | OClass::Inf(_)
@@ -961,20 +838,12 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
                 }
                 other => panic!("{bits:#x}: {other:?}"),
             };
-            assert_eq!(admitted_points(&meter).as_slice(), TO_EXACT_CHARGES);
-            // The exact-intermediate is sized analytically as the result's
-            // `maxparts`; consumption records the largest charge.
-            assert_eq!(
-                meter.consumed(LimitKind::IntegerBits),
-                u64::from(width.bits()).max(exact.value().max_part_bits()),
-                "{bits:#x}"
-            );
-            let mut meter = Meter::new(UNLIMITED);
             let back = done(exact_to_ieee(
                 exact.value(),
                 width,
                 RoundingMode::Exact,
-                &mut meter,
+                &roomy.bounds,
+                &roomy.storage,
             ));
             let expected = if exact.loss() == Some(IeeeExactLoss::NegativeZeroSign) {
                 0
@@ -985,24 +854,21 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
                 (back.value().bits(), back.flags()),
                 (expected, IeeeFlags::EMPTY)
             );
-            assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-            for (index, point) in FINITE_CHARGES.into_iter().enumerate() {
-                assert_denied(
-                    exact_to_ieee(exact.value(), width, even, &mut injected(point)),
-                    point,
-                    index as u64,
-                );
-                let widened =
-                    convert_ieee_width(value, IeeeWidth::Binary64, even, &mut injected(point));
-                assert_denied(widened, point, index as u64);
-            }
-            for (index, point) in TO_EXACT_CHARGES.into_iter().enumerate() {
-                assert_denied(
-                    to_rational(value, &every, &mut injected(point)),
-                    point,
-                    index as u64,
-                );
-            }
+            assert!(stopped_cancelled(&exact_to_ieee(
+                exact.value(),
+                width,
+                even,
+                &cancelled.bounds,
+                &cancelled.storage
+            )));
+            assert!(stopped_cancelled(&convert_ieee_width(
+                value,
+                IeeeWidth::Binary64,
+                even,
+                &cancelled.bounds,
+                &cancelled.storage
+            )));
+            assert!(stopped_cancelled(&to_rational(value, &every, &cancelled)));
         }
     }
 }
@@ -1289,11 +1155,7 @@ enum OOp {
 
 #[derive(Debug, PartialEq)]
 enum Expected {
-    Done {
-        bits: u64,
-        flags: IeeeFlags,
-        finite_path: bool,
-    },
+    Done { bits: u64, flags: IeeeFlags },
     NotExact(IeeeFlags),
 }
 
@@ -1330,7 +1192,6 @@ fn oracle(spec: Spec, operation: OOp, operands: &[u64], mode: RoundingMode) -> E
     let special = |bits, raised: &[IeeeFlag]| Expected::Done {
         bits,
         flags: flags(raised),
-        finite_path: false,
     };
     let invalid = special(spec.exponent_mask() | spec.quiet(), &[IeeeFlag::Invalid]);
     let classes: Vec<OClass> = operands.iter().map(|bits| spec.decode(*bits)).collect();
@@ -1459,7 +1320,6 @@ fn oracle(spec: Spec, operation: OOp, operands: &[u64], mode: RoundingMode) -> E
         Expected::Done {
             bits,
             flags: raised,
-            finite_path: true,
         }
     }
 }
@@ -1476,21 +1336,13 @@ fn to_operation(spec: Spec, operation: OOp, operands: &[u64]) -> IeeeOperation {
     }
 }
 
-fn check_vector(spec: Spec, operation: OOp, operands: &[u64], mode: RoundingMode, deny: bool) {
+fn check_vector(spec: Spec, operation: OOp, operands: &[u64], mode: RoundingMode, cancel: bool) {
     let expected = oracle(spec, operation, operands, mode);
     let request = to_operation(spec, operation, operands);
-    let mut meter = Meter::new(UNLIMITED);
-    let outcome = eval_with(request, mode, &mut meter);
+    let outcome = eval(request, mode);
     let context = format!("{:?} {operation:?} {operands:#x?} {mode:?}", spec.width);
-    let charges: &[ChargePoint] = match (&expected, outcome) {
-        (
-            Expected::Done {
-                bits,
-                flags,
-                finite_path,
-            },
-            Outcome::Completed(result),
-        ) => {
+    match (&expected, outcome) {
+        (Expected::Done { bits, flags }, Outcome::Completed(result)) => {
             assert_eq!(
                 (result.value().bits(), result.flags()),
                 (*bits, *flags),
@@ -1498,28 +1350,20 @@ fn check_vector(spec: Spec, operation: OOp, operands: &[u64], mode: RoundingMode
             );
             assert_eq!(result.value().width(), spec.width, "{context}");
             assert_eq!(result.provenance().rounding(), mode, "{context}");
-            if *finite_path {
-                &FINITE_CHARGES
-            } else {
-                &CLASSIFIED_CHARGES
+        }
+        (Expected::NotExact(would_be), outcome) => match refusal_of(outcome) {
+            Some(Refusal::IeeeNotExact { would_be: got, .. }) => {
+                assert_eq!(*would_be, got, "{context}");
             }
-        }
-        (
-            Expected::NotExact(would_be),
-            Outcome::Refused(Refusal::IeeeNotExact { would_be: got, .. }),
-        ) => {
-            assert_eq!(*would_be, got, "{context}");
-            &FINITE_CHARGES[..3]
-        }
+            other => panic!("{context}: expected not-exact refusal, got {other:?}"),
+        },
         (expected, outcome) => panic!("{context}: expected {expected:?}, got {outcome:?}"),
-    };
-    assert_eq!(admitted_points(&meter).as_slice(), charges, "{context}");
-    if deny {
-        for (index, point) in charges.iter().enumerate() {
-            let mut denied = injected(*point);
-            assert_denied(eval_with(request, mode, &mut denied), *point, index as u64);
-            assert_eq!(denied.consumed(LimitKind::ResultUnits), 0, "{context}");
-        }
+    }
+    if cancel {
+        assert!(
+            stopped_cancelled(&eval_with(request, mode, &Limited::cancelled())),
+            "{context}"
+        );
     }
 }
 
@@ -1629,82 +1473,61 @@ fn generated_signed_zero_and_directed_overflow_rules_hold_for_every_direction() 
     }
 }
 
-// ---- charge-position, signed-zero and conversion vectors ---------------------------------
+// ---- limit, signed-zero and conversion vectors ---------------------------------
 
-/// `I(i,o,w,r)` from TC-193 F20-F31.
-fn limits(
-    integer_bits: u64,
-    value_occurrences: u64,
-    work_units: u64,
-    result_units: u64,
-) -> ScalarLimits {
-    ScalarLimits {
+/// An unlimited tuple except for the integer-part bit limit.
+fn limits(integer_bits: u64) -> Limited {
+    Limited::new(ValueLimits {
         integer_bits,
-        value_occurrences,
-        work_units,
-        result_units,
-        ..F17
-    }
+        ..UNLIMITED
+    })
 }
 
-fn incomplete(
-    limit_kind: LimitKind,
-    limit: u64,
-    consumed: u64,
-    next_charge: u64,
-    charge_point: ChargePoint,
-) -> Incomplete {
-    Incomplete {
-        limit_kind,
-        limit,
-        consumed,
-        next_charge: next_charge.into(),
-        charge_point,
-    }
+/// Whether `outcome` stopped on the integer-bits limit `bound`, needing more.
+fn stopped_on_bits<T>(outcome: &Outcome<T>, bound: u64, needed_bits: u64) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: max,
+            needed: Needed::Exact(n) | Needed::AtLeast(n),
+        }) if *max == bound && *n >= needed_bits
+    )
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-7")]
 #[test]
 fn a_largest_scale_decimal_source_is_sized_without_materializing_its_power() {
     // bits(10^4294967295) = floor(4294967295 × log2(10)) + 1.
-    let source = Decimal::new(Integer::from(1_i64), u32::MAX);
-    let mut meter = Meter::new(limits(64, 1, 4, 1));
-    assert_eq!(
-        exact_to_ieee(
-            &source,
-            IeeeWidth::Binary64,
-            RoundingMode::NearestEven,
-            &mut meter
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::IntegerBits,
-            64,
-            0,
-            14_267_572_524,
-            ChargePoint::IeeeOperands
-        ))
+    let source = crate::kernel::decimal(Integer::from(1_i64), u32::MAX);
+    let env = limits(64);
+    let outcome = exact_to_ieee(
+        &source,
+        IeeeWidth::Binary64,
+        RoundingMode::NearestEven,
+        &env.bounds,
+        &env.storage,
     );
-    assert!(admitted_points(&meter).as_slice().is_empty());
+    assert!(stopped_on_bits(&outcome, 64, 14_267_572_524), "{outcome:?}");
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-8")]
 #[test]
-fn f20_cross_width_comparisons_refuse_ill_typed_before_any_charge() {
+fn f20_cross_width_comparisons_refuse_ill_typed_before_any_limit_check() {
+    let env = limits(0);
     for comparison in IeeeComparison::ALL {
-        let mut meter = Meter::new(limits(0, 0, 0, 0));
         assert_eq!(
             compare_ieee(
                 comparison,
                 f32v(0x3f80_0000),
                 f64v(0x3ff0_0000_0000_0000),
-                &mut meter
+                &env.bounds,
+                &env.storage
             ),
             Err(IllTyped {
                 cause: IllTypedCause::DistinctIeeeWidths
             })
         );
-        assert!(admitted_points(&meter).as_slice().is_empty());
-        assert!(LimitKind::ALL.iter().all(|kind| meter.consumed(*kind) == 0));
     }
 
     let one = Integer::from(1_i64);
@@ -1714,7 +1537,8 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_charge() {
             evaluate_ieee(
                 IeeeOperation::Add(f32v(0x3f80_0000), wide),
                 RoundingMode::NearestEven,
-                &mut Meter::new(limits(0, 0, 0, 0)),
+                &env.bounds,
+                &env.storage,
             )
             .map(|_| ()),
             IllTypedCause::DistinctIeeeWidths,
@@ -1726,7 +1550,8 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_charge() {
                     IeeeOperand::Exact(ExactScalar::from(&one)),
                 ),
                 RoundingMode::NearestEven,
-                &mut Meter::new(limits(0, 0, 0, 0)),
+                &env.bounds,
+                &env.storage,
             )
             .map(|_| ()),
             IllTypedCause::IeeeWithExactOperand,
@@ -1736,7 +1561,8 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_charge() {
                 IeeeComparison::NumericEqual,
                 f32v(0x3f80_0000),
                 ExactScalar::from(&one),
-                &mut Meter::new(limits(0, 0, 0, 0)),
+                &env.bounds,
+                &env.storage,
             )
             .map(|_| ()),
             IllTypedCause::IeeeWithExactOperand,
@@ -1748,7 +1574,7 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_charge() {
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-8")]
 #[test]
-fn f21_zero_operands_take_all_four_finite_charges() {
+fn f21_zero_operands_keep_their_signs() {
     let even = RoundingMode::NearestEven;
     for (operation, expected) in [
         (
@@ -1760,65 +1586,20 @@ fn f21_zero_operands_take_all_four_finite_charges() {
             0x8000_0000,
         ),
     ] {
-        let mut meter = Meter::new(limits(32, 2, 4, 1));
         assert_eq!(
-            bits_flags(eval_with(operation, even, &mut meter)),
+            bits_flags(eval_with(operation, even, &limits(32))),
             (expected, IeeeFlags::EMPTY)
-        );
-        assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-        assert_eq!(
-            eval_with(operation, even, &mut Meter::new(limits(32, 2, 3, 1))),
-            Outcome::Incomplete(incomplete(
-                LimitKind::WorkUnits,
-                3,
-                3,
-                1,
-                ChargePoint::IeeeResultRetain
-            ))
         );
     }
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-8")]
 #[test]
-fn f22_strict_exact_refuses_after_round_and_before_retention() {
+fn f22_strict_exact_refuses_an_inexact_sum() {
     let f09 = IeeeOperation::Add(f32v(0x3f80_0000), f32v(0x3380_0000));
-    let mut meter = Meter::new(limits(32, 2, 3, 1));
     assert_eq!(
-        eval_with(f09, RoundingMode::Exact, &mut meter),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: flags(&[IeeeFlag::Inexact])
-        })
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), &FINITE_CHARGES[..3]);
-    assert_eq!(
-        eval_with(
-            f09,
-            RoundingMode::NearestEven,
-            &mut Meter::new(limits(32, 2, 3, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            3,
-            3,
-            1,
-            ChargePoint::IeeeResultRetain
-        ))
-    );
-    assert_eq!(
-        eval_with(
-            f09,
-            RoundingMode::Exact,
-            &mut Meter::new(limits(32, 2, 2, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            2,
-            2,
-            1,
-            ChargePoint::IeeeRound
-        ))
+        eval_with(f09, RoundingMode::Exact, &limits(32)),
+        not_exact(IeeeWidth::Binary32, flags(&[IeeeFlag::Inexact]))
     );
 }
 
@@ -1836,100 +1617,76 @@ fn f23_strict_exact_would_be_flags_follow_nearest_even() {
     );
     assert_eq!(
         eval(f23, RoundingMode::Exact),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: flags(&[IeeeFlag::Overflow, IeeeFlag::Inexact])
-        })
+        not_exact(
+            IeeeWidth::Binary32,
+            flags(&[IeeeFlag::Overflow, IeeeFlag::Inexact])
+        )
     );
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-9")]
 #[test]
-fn f24_conversions_charge_at_their_stated_widths_and_positions() {
+fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
     let even = RoundingMode::NearestEven;
-    let mut meter = Meter::new(limits(64, 1, 4, 1));
+    let env = limits(64);
     assert_eq!(
         bits_flags(convert_ieee_width(
             f32v(0x3f80_0000),
             IeeeWidth::Binary64,
             even,
-            &mut meter
+            &env.bounds,
+            &env.storage
         )),
         (0x3ff0_0000_0000_0000, IeeeFlags::EMPTY)
     );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    assert_eq!(
-        convert_ieee_width(
-            f32v(0x3f80_0000),
-            IeeeWidth::Binary64,
-            even,
-            &mut Meter::new(limits(32, 1, 4, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::IntegerBits,
-            32,
-            32,
-            64,
-            ChargePoint::IeeeExactIntermediate
-        ))
+    let env = limits(32);
+    let widened = convert_ieee_width(
+        f32v(0x3f80_0000),
+        IeeeWidth::Binary64,
+        even,
+        &env.bounds,
+        &env.storage,
     );
-    assert_eq!(
-        convert_ieee_width(
-            f64v(0x3ff0_0000_0000_0000),
-            IeeeWidth::Binary32,
-            even,
-            &mut Meter::new(limits(32, 1, 4, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::IntegerBits,
-            32,
-            0,
-            64,
-            ChargePoint::IeeeOperands
-        ))
+    assert!(stopped_on_bits(&widened, 32, 64), "{widened:?}");
+    let narrowed = convert_ieee_width(
+        f64v(0x3ff0_0000_0000_0000),
+        IeeeWidth::Binary32,
+        even,
+        &env.bounds,
+        &env.storage,
     );
+    assert!(stopped_on_bits(&narrowed, 32, 64), "{narrowed:?}");
 
-    let third = Rational::new(Integer::from(1_i64), Integer::from(3_i64)).unwrap();
-    let mut meter = Meter::new(limits(32, 1, 4, 1));
+    let third = crate::kernel::rational(Integer::from(1_i64), Integer::from(3_i64)).unwrap();
     assert_eq!(
-        bits_flags(exact_to_ieee(&third, IeeeWidth::Binary32, even, &mut meter)),
-        (0x3eaa_aaab, flags(&[IeeeFlag::Inexact]))
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    assert_eq!(
-        exact_to_ieee(
+        bits_flags(exact_to_ieee(
             &third,
             IeeeWidth::Binary32,
             even,
-            &mut Meter::new(limits(2, 1, 4, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::IntegerBits,
-            2,
-            2,
-            32,
-            ChargePoint::IeeeExactIntermediate
-        ))
+            &env.bounds,
+            &env.storage
+        )),
+        (0x3eaa_aaab, flags(&[IeeeFlag::Inexact]))
     );
+    let tight = limits(2);
+    let third_stopped = exact_to_ieee(
+        &third,
+        IeeeWidth::Binary32,
+        even,
+        &tight.bounds,
+        &tight.storage,
+    );
+    assert!(stopped_on_bits(&third_stopped, 2, 32), "{third_stopped:?}");
 
     let int = BigInt::from;
     let unit_halves = rational_type(&int(0), &int(1), &int(1), &int(2));
-    let mut meter = Meter::new(limits(32, 1, 3, 1));
-    let half = to_rational(f32v(0x3f00_0000), &unit_halves, &mut meter)
+    let half = to_rational(f32v(0x3f00_0000), &unit_halves, &env)
         .completed()
         .unwrap();
     assert_eq!(half.value(), &ratio(1, 2));
-    assert_eq!(admitted_points(&meter).as_slice(), TO_EXACT_CHARGES);
     assert_eq!(half.value().max_part_bits(), 2);
-    let mut meter = Meter::new(limits(32, 1, 2, 1));
-    assert_eq!(
-        to_rational(f32v(0x7fc0_0000), &unit_halves, &mut meter),
-        Outcome::Undefined(Undefined::IeeeNotFinite)
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::IeeeOperands]
-    );
+    let not_finite = to_rational(f32v(0x7fc0_0000), &unit_halves, &env);
+    assert!(stopped_not_finite(&not_finite), "{not_finite:?}");
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-9")]
@@ -1959,38 +1716,30 @@ fn f25_nan_width_conversion_keeps_sign_and_payload_or_refuses() {
             IeeeFlags::EMPTY,
         ),
     ] {
-        let mut meter = Meter::new(limits(limit_bits, 1, 2, 1));
-        let result = done(convert_ieee_width(source, target, even, &mut meter));
+        let env = limits(limit_bits);
+        let result = done(convert_ieee_width(
+            source,
+            target,
+            even,
+            &env.bounds,
+            &env.storage,
+        ));
         assert_eq!((result.value().bits(), result.flags()), (expected, raised));
         assert_eq!(result.value().width(), target);
-        assert_eq!(admitted_points(&meter).as_slice(), CLASSIFIED_CHARGES);
     }
 
     let wide_payload = f64v(0x7ff8_0000_0040_0000);
-    let mut meter = Meter::new(limits(64, 1, 1, 0));
+    let env = limits(64);
     assert!(matches!(
-        convert_ieee_width(wide_payload, IeeeWidth::Binary32, even, &mut meter),
-        Outcome::Refused(Refusal::IeeeNanPayloadNotRepresentable { .. })
-    ));
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::IeeeOperands]
-    );
-    assert_eq!(
-        convert_ieee_width(
+        refusal_of(convert_ieee_width(
             wide_payload,
             IeeeWidth::Binary32,
             even,
-            &mut Meter::new(limits(64, 1, 0, 0))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            0,
-            0,
-            1,
-            ChargePoint::IeeeOperands
-        ))
-    );
+            &env.bounds,
+            &env.storage
+        )),
+        Some(Refusal::IeeeNanPayloadNotRepresentable { .. })
+    ));
     assert_eq!(
         Refusal::IeeeNanPayloadNotRepresentable {
             target: IeeeWidth::Binary32,
@@ -2002,51 +1751,32 @@ fn f25_nan_width_conversion_keeps_sign_and_payload_or_refuses() {
 
     // A signaling source is refused before the NaN is consumed, so no
     // `invalid` flag exists to report.
-    let mut meter = Meter::new(limits(64, 1, 1, 0));
     assert!(matches!(
-        convert_ieee_width(
+        refusal_of(convert_ieee_width(
             f64v(0x7ff0_0000_0040_0000),
             IeeeWidth::Binary32,
             even,
-            &mut meter
-        ),
-        Outcome::Refused(Refusal::IeeeNanPayloadNotRepresentable { .. })
+            &env.bounds,
+            &env.storage
+        )),
+        Some(Refusal::IeeeNanPayloadNotRepresentable { .. })
     ));
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::IeeeOperands]
-    );
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-8", "FSpec-FR-148-AC-9")]
 #[test]
 fn f26_zero_signs_survive_width_conversion_sums_and_differences() {
     let even = RoundingMode::NearestEven;
-    let mut meter = Meter::new(limits(64, 1, 4, 1));
+    let env = limits(64);
     assert_eq!(
         bits_flags(convert_ieee_width(
             f32v(0x8000_0000),
             IeeeWidth::Binary64,
             even,
-            &mut meter
+            &env.bounds,
+            &env.storage
         )),
         (0x8000_0000_0000_0000, IeeeFlags::EMPTY)
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    assert_eq!(
-        convert_ieee_width(
-            f32v(0x8000_0000),
-            IeeeWidth::Binary64,
-            even,
-            &mut Meter::new(limits(64, 1, 3, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            3,
-            3,
-            1,
-            ChargePoint::IeeeResultRetain
-        ))
     );
 
     let (negative_zero, positive_zero) = (f32v(0x8000_0000), f32v(0x0000_0000));
@@ -2120,135 +1850,65 @@ fn f27_ieee_to_rational_sizes_maxparts_and_admits_membership_before_retention() 
     let int = BigInt::from;
     let smallest = BigInt::one() << 1074_u32;
     let tiny_type = rational_type(&int(0), &int(1), &int(1), &smallest);
-    let mut meter = Meter::new(limits(1075, 1, 3, 1));
-    let tiny = to_rational(f64v(0x0000_0000_0000_0001), &tiny_type, &mut meter)
+    let tiny = to_rational(f64v(0x0000_0000_0000_0001), &tiny_type, &limits(1075))
         .completed()
         .unwrap();
     assert_eq!(
         tiny.value(),
-        &Rational::new(Integer::from(1_i64), big(&smallest)).unwrap()
+        &crate::kernel::rational(Integer::from(1_i64), big(&smallest)).unwrap()
     );
-    assert_eq!(admitted_points(&meter).as_slice(), TO_EXACT_CHARGES);
-    assert_eq!(
-        to_rational(
-            f64v(0x0000_0000_0000_0001),
-            &tiny_type,
-            &mut Meter::new(limits(1074, 1, 3, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::IntegerBits,
-            1074,
-            64,
-            1075,
-            ChargePoint::IeeeExactIntermediate
-        ))
+    let tiny_stopped = to_rational(f64v(0x0000_0000_0000_0001), &tiny_type, &limits(1074));
+    assert!(
+        stopped_on_bits(&tiny_stopped, 1074, 1075),
+        "{tiny_stopped:?}"
     );
 
     let zero_type = rational_type(&int(0), &int(0), &int(1), &int(1));
-    let mut meter = Meter::new(limits(32, 1, 3, 1));
-    let zero = to_rational(f32v(0x8000_0000), &zero_type, &mut meter)
+    let zero = to_rational(f32v(0x8000_0000), &zero_type, &limits(32))
         .completed()
         .unwrap();
     assert_eq!(zero.value(), &ratio(0, 1));
     assert_eq!(zero.loss(), Some(IeeeExactLoss::NegativeZeroSign));
-    assert_eq!(admitted_points(&meter).as_slice(), TO_EXACT_CHARGES);
-    assert_eq!(
-        to_rational(
-            f32v(0x8000_0000),
-            &zero_type,
-            &mut Meter::new(limits(32, 1, 2, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            2,
-            2,
-            1,
-            ChargePoint::IeeeResultRetain
-        ))
-    );
 
     let unit_halves = rational_type(&int(0), &int(1), &int(1), &int(2));
-    let mut meter = Meter::new(limits(32, 1, 1, 0));
-    assert_eq!(
-        to_rational(f32v(0x7f80_0000), &unit_halves, &mut meter),
-        Outcome::Undefined(Undefined::IeeeNotFinite)
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::IeeeOperands]
-    );
-    assert_eq!(
-        to_rational(
-            f32v(0x7f80_0000),
-            &unit_halves,
-            &mut Meter::new(limits(32, 1, 0, 0))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            0,
-            0,
-            1,
-            ChargePoint::IeeeOperands
-        ))
-    );
+    let infinite = to_rational(f32v(0x7f80_0000), &unit_halves, &limits(32));
+    assert!(stopped_not_finite(&infinite), "{infinite:?}");
 
     let integers = rational_type(&int(0), &int(1), &int(1), &int(1));
-    let mut meter = Meter::new(limits(32, 1, 2, 0));
-    let Outcome::Refused(refusal) = to_rational(f32v(0x3f00_0000), &integers, &mut meter) else {
+    let Some(refusal) = refusal_of(to_rational(f32v(0x3f00_0000), &integers, &limits(32))) else {
         panic!("a half is outside Rational[0, 1; 1, 1]");
     };
     assert!(
         matches!(&refusal, Refusal::IeeeRationalOutOfDomain { target } if **target == integers)
     );
-    assert_eq!(admitted_points(&meter).as_slice(), &TO_EXACT_CHARGES[..2]);
     assert_eq!(refusal.code(), Some("ieee_rational_out_of_domain"));
-    assert_eq!(
-        to_rational(
-            f32v(0x3f00_0000),
-            &integers,
-            &mut Meter::new(limits(32, 1, 1, 0))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            1,
-            1,
-            1,
-            ChargePoint::IeeeExactIntermediate
-        ))
-    );
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-9")]
 #[test]
 fn f28_decimal_source_is_sized_by_its_retained_representation() {
-    let decimal = Decimal::new(Integer::from(100_i64), 2);
+    let decimal = crate::kernel::decimal(Integer::from(100_i64), 2);
     let even = RoundingMode::NearestEven;
-    let mut meter = Meter::new(limits(32, 1, 4, 1));
+    let env = limits(32);
     assert_eq!(
         bits_flags(exact_to_ieee(
             &decimal,
             IeeeWidth::Binary32,
             even,
-            &mut meter
+            &env.bounds,
+            &env.storage
         )),
         (0x3f80_0000, IeeeFlags::EMPTY)
     );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    assert_eq!(
-        exact_to_ieee(
-            &decimal,
-            IeeeWidth::Binary32,
-            even,
-            &mut Meter::new(limits(6, 1, 4, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::IntegerBits,
-            6,
-            0,
-            7,
-            ChargePoint::IeeeOperands
-        ))
+    let tight = limits(6);
+    let stopped = exact_to_ieee(
+        &decimal,
+        IeeeWidth::Binary32,
+        even,
+        &tight.bounds,
+        &tight.storage,
     );
+    assert!(stopped_on_bits(&stopped, 6, 7), "{stopped:?}");
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-8")]
@@ -2272,10 +1932,7 @@ fn f29_strict_exact_near_extremes_reports_only_inexact() {
         );
         assert_eq!(
             eval(operation, RoundingMode::Exact),
-            Outcome::Refused(Refusal::IeeeNotExact {
-                target: IeeeWidth::Binary32,
-                would_be: inexact,
-            }),
+            not_exact(IeeeWidth::Binary32, inexact),
             "{operation:?}"
         );
     }
@@ -2285,125 +1942,60 @@ fn f29_strict_exact_near_extremes_reports_only_inexact() {
 #[test]
 fn f30_square_root_of_negative_zero_is_negative_zero() {
     let root = IeeeOperation::SquareRoot(f32v(0x8000_0000));
-    let even = RoundingMode::NearestEven;
-    let mut meter = Meter::new(limits(32, 1, 4, 1));
     assert_eq!(
-        bits_flags(eval_with(root, even, &mut meter)),
+        bits_flags(eval_with(root, RoundingMode::NearestEven, &limits(32))),
         (0x8000_0000, IeeeFlags::EMPTY)
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    assert_eq!(
-        eval_with(root, even, &mut Meter::new(limits(32, 1, 3, 1))),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            3,
-            3,
-            1,
-            ChargePoint::IeeeResultRetain
-        ))
     );
 }
 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-9")]
 #[test]
 fn f31_narrowing_conversion_rounds_overflows_and_underflows_once() {
-    let narrow = |bits, mode, meter: &mut Meter| {
-        convert_ieee_width(f64v(bits), IeeeWidth::Binary32, mode, meter)
+    let narrow = |bits, mode| {
+        let env = limits(64);
+        convert_ieee_width(
+            f64v(bits),
+            IeeeWidth::Binary32,
+            mode,
+            &env.bounds,
+            &env.storage,
+        )
     };
     let even = RoundingMode::NearestEven;
-    let retain_denied = |work| {
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            work,
-            work,
-            1,
-            ChargePoint::IeeeResultRetain,
-        ))
-    };
 
-    let mut meter = Meter::new(limits(64, 1, 2, 1));
     assert_eq!(
-        bits_flags(narrow(0xfff0_0000_0000_0000, even, &mut meter)),
+        bits_flags(narrow(0xfff0_0000_0000_0000, even)),
         (0xff80_0000, IeeeFlags::EMPTY)
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), CLASSIFIED_CHARGES);
-    assert_eq!(
-        narrow(
-            0xfff0_0000_0000_0000,
-            even,
-            &mut Meter::new(limits(64, 1, 1, 1))
-        ),
-        retain_denied(1)
     );
 
     let inexact = flags(&[IeeeFlag::Inexact]);
     let tenth = 0x3fb9_9999_9999_999a;
-    let mut meter = Meter::new(limits(64, 1, 4, 1));
+    assert_eq!(bits_flags(narrow(tenth, even)), (0x3dcc_cccd, inexact));
     assert_eq!(
-        bits_flags(narrow(tenth, even, &mut meter)),
-        (0x3dcc_cccd, inexact)
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
-    let mut meter = Meter::new(limits(64, 1, 3, 1));
-    assert_eq!(
-        narrow(tenth, RoundingMode::Exact, &mut meter),
-        Outcome::Refused(Refusal::IeeeNotExact {
-            target: IeeeWidth::Binary32,
-            would_be: inexact,
-        })
-    );
-    assert_eq!(admitted_points(&meter).as_slice(), &FINITE_CHARGES[..3]);
-    assert_eq!(
-        narrow(
-            tenth,
-            RoundingMode::Exact,
-            &mut Meter::new(limits(64, 1, 2, 1))
-        ),
-        Outcome::Incomplete(incomplete(
-            LimitKind::WorkUnits,
-            2,
-            2,
-            1,
-            ChargePoint::IeeeRound
-        ))
+        narrow(tenth, RoundingMode::Exact),
+        not_exact(IeeeWidth::Binary32, inexact)
     );
 
     assert_eq!(
-        bits_flags(narrow(
-            0x47ef_ffff_e000_0000,
-            even,
-            &mut Meter::new(limits(64, 1, 4, 1))
-        )),
+        bits_flags(narrow(0x47ef_ffff_e000_0000, even)),
         (0x7f7f_ffff, IeeeFlags::EMPTY)
     );
     let halfway = 0x47ef_ffff_f000_0000;
     assert_eq!(
-        bits_flags(narrow(halfway, even, &mut Meter::new(limits(64, 1, 4, 1)))),
+        bits_flags(narrow(halfway, even)),
         (0x7f80_0000, flags(&[IeeeFlag::Overflow, IeeeFlag::Inexact]))
     );
     assert_eq!(
-        narrow(halfway, even, &mut Meter::new(limits(64, 1, 3, 1))),
-        retain_denied(3)
-    );
-    assert_eq!(
-        bits_flags(narrow(
-            halfway,
-            RoundingMode::TowardZero,
-            &mut Meter::new(limits(64, 1, 4, 1))
-        )),
+        bits_flags(narrow(halfway, RoundingMode::TowardZero)),
         (0x7f7f_ffff, inexact)
     );
 
     let smallest = 0x0000_0000_0000_0001;
     assert_eq!(
-        bits_flags(narrow(smallest, even, &mut Meter::new(limits(64, 1, 4, 1)))),
+        bits_flags(narrow(smallest, even)),
         (
             0x0000_0000,
             flags(&[IeeeFlag::Underflow, IeeeFlag::Inexact])
         )
-    );
-    assert_eq!(
-        narrow(smallest, even, &mut Meter::new(limits(64, 1, 3, 1))),
-        retain_denied(3)
     );
 }

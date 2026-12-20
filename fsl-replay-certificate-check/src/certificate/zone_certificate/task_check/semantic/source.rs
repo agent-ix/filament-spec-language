@@ -7,7 +7,7 @@ use super::funding::{self, Checked};
 
 use filament_checked::model::task::Arrival;
 use filament_checked::model::task::ClockOp;
-use filament_exact::Rational;
+use filament_exact::{Rational, StorageBox};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     ClockAtom, ClockCarry, ClockReset, CriticalityMode, EdgeKind, JobPhase, LiveJob, LocationInfo,
@@ -17,46 +17,57 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::task_transition::TaskTransitionAction;
 
 use super::guard;
-use super::kernel::{zero, TaskKernel};
+use super::kernel::TaskKernel;
 
-fn place_atoms(constraint: &PlaceConstraint) -> Vec<ClockAtom> {
+fn place_atoms(kernel: &TaskKernel<'_, '_, '_>, constraint: &PlaceConstraint) -> Checked<Vec<ClockAtom>> {
     let clock = constraint.place() + 1;
-    let upper = |strict| ClockAtom {
-        left: clock,
-        right: 0,
-        strict,
-        bound: constraint.bound().clone(),
+    let upper = |strict| -> Checked<ClockAtom> {
+        Ok(ClockAtom {
+            left: clock,
+            right: 0,
+            strict,
+            bound: kernel.boxed_copy(constraint.bound())?,
+        })
     };
-    let lower = |strict| ClockAtom {
-        left: 0,
-        right: clock,
-        strict,
-        bound: constraint.bound().neg(),
+    let lower = |strict| -> Checked<ClockAtom> {
+        Ok(ClockAtom {
+            left: 0,
+            right: clock,
+            strict,
+            bound: kernel.boxed_negated(constraint.bound())?,
+        })
     };
+    let mut atoms = Vec::new();
+    funding::reserve(kernel.funding, &mut atoms, 2)?;
     match constraint.op() {
-        ClockOp::Less => vec![upper(true)],
-        ClockOp::LessOrEqual => vec![upper(false)],
-        ClockOp::Equal => vec![upper(false), lower(false)],
-        ClockOp::GreaterOrEqual => vec![lower(false)],
-        ClockOp::Greater => vec![lower(true)],
+        ClockOp::Less => atoms.push(upper(true)?),
+        ClockOp::LessOrEqual => atoms.push(upper(false)?),
+        ClockOp::Equal => {
+            atoms.push(upper(false)?);
+            atoms.push(lower(false)?);
+        }
+        ClockOp::GreaterOrEqual => atoms.push(lower(false)?),
+        ClockOp::Greater => atoms.push(lower(true)?),
     }
+    Ok(atoms)
 }
 
 impl TaskKernel<'_, '_, '_> {
     #[implements("FR-249-AC-1")]
-    pub(in super::super) fn initial(&self) -> Checked<Vec<(TaskLocation, Vec<Rational>)>> {
+    pub(in super::super) fn initial(
+        &self,
+    ) -> Checked<Vec<(TaskLocation, Vec<StorageBox<Rational>>)>> {
         funding::spend(self.funding, 1)?;
         let mut result = Vec::new();
-        for state in self
-            .source
-            .initial()
+        for state in funding::eval(self.funding, |ctx| self.source.initial(ctx))
             .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?
         {
             funding::spend(self.funding, 1)?;
-            let (_, source_key) = self
-                .source
-                .system()
-                .state_key(state.discrete(), IdentityLimits::default())?;
+            let (_, source_key) = funding::eval(self.funding, |ctx| {
+                self.source
+                    .system()
+                    .state_key(state.discrete(), IdentityLimits::default(), ctx)
+            })?;
             let location = TaskLocation {
                 source: state.discrete().clone(),
                 source_key,
@@ -67,20 +78,24 @@ impl TaskKernel<'_, '_, '_> {
                     missed: false,
                 },
             };
-            let mut valuation = funding::filled(self.funding, self.clocks().len() + 1, zero())?;
+            let mut valuation =
+                funding::filled(self.funding, self.clocks().len() + 1, self.boxed_zero()?)?;
             for (index, value) in state.clocks().values().iter().enumerate() {
                 funding::spend(self.funding, 1)?;
                 let target = valuation
                     .get_mut(index + 1)
                     .ok_or(TaskAutomatonRefusal::Layout)?;
-                if self.source.live(
-                    self.source
-                        .places()
-                        .get(index)
-                        .ok_or(TaskAutomatonRefusal::Layout)?,
-                    location.source(),
-                ) {
-                    *target = value.clone();
+                let place = self
+                    .source
+                    .places()
+                    .get(index)
+                    .ok_or(TaskAutomatonRefusal::Layout)?;
+                let live = funding::eval(self.funding, |ctx| {
+                    self.source.live(place, location.source(), ctx)
+                })
+                .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
+                if live {
+                    *target = self.boxed_copy(value)?;
                 }
             }
             funding::push(self.funding, &mut result, (location, valuation))?;
@@ -92,13 +107,11 @@ impl TaskKernel<'_, '_, '_> {
     fn clock_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
         funding::spend(self.funding, 1)?;
         let mut invariant = Vec::new();
-        for constraint in self
-            .source
-            .invariants(at.source())
+        for constraint in funding::eval(self.funding, |ctx| self.source.invariants(at.source(), ctx))
             .map_err(TaskAutomatonRefusal::Source)?
         {
             funding::spend(self.funding, 1)?;
-            let atoms = place_atoms(&constraint);
+            let atoms = place_atoms(self, &constraint)?;
             funding::reserve(self.funding, &mut invariant, atoms.len())?;
             invariant.extend(atoms);
         }
@@ -106,7 +119,8 @@ impl TaskKernel<'_, '_, '_> {
         live[0] = true;
         for (index, place) in self.source.places().iter().enumerate() {
             funding::spend(self.funding, 1)?;
-            live[index + 1] = self.source.live(place, at.source());
+            live[index + 1] = funding::eval(self.funding, |ctx| self.source.live(place, at.source(), ctx))
+                .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
         }
         for (task_index, started) in at.control().arrival_started.iter().enumerate() {
             funding::spend(self.funding, 1)?;
@@ -131,7 +145,7 @@ impl TaskKernel<'_, '_, '_> {
                         left: clock,
                         right: 0,
                         strict: false,
-                        bound: period.clone(),
+                        bound: self.boxed_copy(period)?,
                     },
                 )?;
             }
@@ -153,7 +167,7 @@ impl TaskKernel<'_, '_, '_> {
                     left: slot.deadline,
                     right: 0,
                     strict: false,
-                    bound: task.deadline().clone(),
+                    bound: self.boxed_copy(task.deadline())?,
                 },
             )?;
             if job.phase == JobPhase::Pending {
@@ -166,7 +180,7 @@ impl TaskKernel<'_, '_, '_> {
                             left: clock,
                             right: 0,
                             strict: false,
-                            bound: task.jitter().clone(),
+                            bound: self.boxed_copy(task.jitter())?,
                         },
                     )?;
                 }
@@ -182,7 +196,7 @@ impl TaskKernel<'_, '_, '_> {
                         left: slot.service,
                         right: 0,
                         strict: false,
-                        bound: self.work(job.task_index)?.clone(),
+                        bound: self.boxed_copy(self.work(job.task_index)?)?,
                     },
                 )?;
             }
@@ -217,9 +231,7 @@ impl TaskKernel<'_, '_, '_> {
                 }
             }
         }
-        info.time_stopped = self
-            .source
-            .is_urgent(at.source())
+        info.time_stopped = funding::eval(self.funding, |ctx| self.source.is_urgent(at.source(), ctx))
             .map_err(TaskAutomatonRefusal::Source)?;
         Ok(())
     }
@@ -255,9 +267,7 @@ impl TaskKernel<'_, '_, '_> {
             edges: Vec::new(),
             overflows: Vec::new(),
         };
-        for step in self
-            .source
-            .guarded_steps(at.source())
+        for step in funding::eval(self.funding, |ctx| self.source.guarded_steps(at.source(), ctx))
             .map_err(TaskAutomatonRefusal::Source)?
         {
             funding::spend(self.funding, 1)?;
@@ -270,7 +280,7 @@ impl TaskKernel<'_, '_, '_> {
                 let mut row = Vec::new();
                 for constraint in part {
                     funding::spend(self.funding, 1)?;
-                    let atoms = place_atoms(constraint);
+                    let atoms = place_atoms(self, constraint)?;
                     funding::reserve(self.funding, &mut row, atoms.len())?;
                     row.extend(atoms);
                 }
@@ -278,11 +288,14 @@ impl TaskKernel<'_, '_, '_> {
             }
             let mut condition = fsl_eval::simulation::model::Guard { alternatives };
             let mut target = funding::control(self.funding, at.control())?;
-            let mut resets =
-                funding::map(self.funding, step.resets(), |(place, value)| ClockReset {
+            let mut resets = Vec::new();
+            funding::reserve(self.funding, &mut resets, step.resets().len())?;
+            for (place, value) in step.resets() {
+                resets.push(ClockReset {
                     clock: place + 1,
-                    value: value.clone(),
-                })?;
+                    value: self.boxed_copy(value)?,
+                });
+            }
             let carries = funding::map(self.funding, step.carries(), |(to, from)| ClockCarry {
                 to: to + 1,
                 from: from + 1,
@@ -337,7 +350,7 @@ impl TaskKernel<'_, '_, '_> {
                         left: 0,
                         right: arrival,
                         strict: false,
-                        bound: spacing.neg(),
+                        bound: self.boxed_negated(spacing)?,
                     }];
                     if matches!(release.task.arrival(), Arrival::Periodic { .. }) {
                         funding::push(
@@ -347,7 +360,7 @@ impl TaskKernel<'_, '_, '_> {
                                 left: arrival,
                                 right: 0,
                                 strict: false,
-                                bound: spacing.clone(),
+                                bound: self.boxed_copy(spacing)?,
                             },
                         )?;
                     }
@@ -395,7 +408,7 @@ impl TaskKernel<'_, '_, '_> {
                         &mut resets,
                         ClockReset {
                             clock,
-                            value: zero(),
+                            value: self.boxed_zero()?,
                         },
                     )?;
                 }
@@ -481,10 +494,11 @@ impl TaskKernel<'_, '_, '_> {
                 )?;
                 Ok(left.task.cmp(&right.task))
             })?;
-            let (_, source_key) = self
-                .source
-                .system()
-                .state_key(step.post(), IdentityLimits::default())?;
+            let (_, source_key) = funding::eval(self.funding, |ctx| {
+                self.source
+                    .system()
+                    .state_key(step.post(), IdentityLimits::default(), ctx)
+            })?;
             funding::transition_clone_work(self.funding, step.transition())?;
             funding::push(
                 self.funding,

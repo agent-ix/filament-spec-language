@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::{Cancel, Meter, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
@@ -50,9 +50,9 @@ mod temporal;
 mod trace_refusal;
 mod trace_subject;
 pub use clause_state::{
-    assertion_json, assertion_of, incomplete_json, incomplete_of, pending_report, AdmittedPosition,
-    AdmittedValue, Advance, CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
-    ClauseRefusal, ClauseState, ClauseTraceKind, CLAUSE_STATE_FORMAT,
+    assertion_json, assertion_of, pending_report, AdmittedPosition, AdmittedValue, Advance,
+    CarriedClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal, ClauseState,
+    ClauseTraceKind, CLAUSE_STATE_FORMAT,
 };
 pub(crate) use correction::run_correction;
 pub use correction::{settle_correction, settle_run_correction, CorrectionRecord};
@@ -86,6 +86,7 @@ pub use trace_subject::{
     TraceSubjectClauseRequest,
 };
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::ProgressLedger;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
@@ -316,7 +317,9 @@ impl TemporalValuation {
         graph: &SourceCheckedGraph,
         positions: Option<fsl_replay_spine::spine_eval_api::SpineEvalObservedValuation>,
         behaviours: Option<fsl_replay_certificate_check::model_check::replay::BehaviourValuations>,
-    ) -> Self {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let clause = node.clause();
         let mut checked_conditions = Vec::new();
         let mut atom_identities = BTreeMap::new();
@@ -331,7 +334,7 @@ impl TemporalValuation {
                 continue;
             }
             if let Some((body, _)) = node.conditions().get(&atom.index()) {
-                checked_conditions.push((atom, body.clone()));
+                checked_conditions.push((atom, body.checked_copy(bounds, storage)?));
             }
             if let Some(key) = node.formula_nodes().get(atom.index()) {
                 atom_identities.insert(atom, key.clone());
@@ -356,12 +359,12 @@ impl TemporalValuation {
                 roots.push(parts.threshold.0);
             }
         }
-        let canonical_declarations = canonical_condition_declarations(graph, &roots);
-        let canonical_functions = canonical_condition_functions(graph, &roots);
-        let canonical_record_fields = canonical_condition_record_fields(graph, &roots);
-        let canonical_union_members = canonical_condition_union_members(graph, &roots);
-        Self {
-            clause: clause.clone(),
+        let canonical_declarations = canonical_condition_declarations(graph, &roots, ctx)?;
+        let canonical_functions = canonical_condition_functions(graph, &roots, ctx)?;
+        let canonical_record_fields = canonical_condition_record_fields(graph, &roots, ctx)?;
+        let canonical_union_members = canonical_condition_union_members(graph, &roots, ctx)?;
+        Ok(Self {
+            clause: clause.checked_copy(bounds, storage)?,
             atom_identities,
             checked_conditions,
             canonical_declarations,
@@ -371,14 +374,15 @@ impl TemporalValuation {
             source_facts: graph.source_facts().clone(),
             positions,
             behaviours,
-        }
+        })
     }
 }
 
 fn canonical_condition_record_fields(
     graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
-) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
+    ctx: &EvalContext<'_>,
+) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, filament_exact::Stop> {
     let mut records = BTreeMap::new();
     for root in conditions {
         let mut pending = vec![*root];
@@ -388,7 +392,12 @@ fn canonical_condition_record_fields(
                 continue;
             }
             if let NodeKind::Record { declaration, .. } = node.kind() {
-                if let Some(composite) = graph.scope().types().composite(declaration.clone()) {
+                if let Some(composite) =
+                    graph
+                        .scope()
+                        .types()
+                        .composite(declaration, ctx.bounds(), ctx.builder())?
+                {
                     if let filament_semantic_value::declaration::CompositeShape::Record(fields) =
                         composite.shape()
                     {
@@ -400,22 +409,25 @@ fn canonical_condition_record_fields(
                 }
             }
             let mut children = Vec::new();
-            let _ = node.kind().map_ref(
+            node.kind().map_ref(
                 |child| {
                     children.push(*child);
                 },
-                Clone::clone,
-            );
+                |_| (),
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             pending.extend(children.into_iter().map(|child| node.at(child)));
         }
     }
-    records
+    Ok(records)
 }
 
 fn canonical_condition_union_members(
     graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
-) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
+    ctx: &EvalContext<'_>,
+) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, filament_exact::Stop> {
     let mut unions = BTreeMap::new();
     for root in conditions {
         let mut pending = vec![*root];
@@ -427,7 +439,12 @@ fn canonical_condition_union_members(
             if let NodeKind::Case { declaration, .. } | NodeKind::UnionValue { declaration, .. } =
                 node.kind()
             {
-                if let Some(composite) = graph.scope().types().composite(declaration.clone()) {
+                if let Some(composite) =
+                    graph
+                        .scope()
+                        .types()
+                        .composite(declaration, ctx.bounds(), ctx.builder())?
+                {
                     if let filament_semantic_value::declaration::CompositeShape::Union(members) =
                         composite.shape()
                     {
@@ -442,22 +459,25 @@ fn canonical_condition_union_members(
                 }
             }
             let mut children = Vec::new();
-            let _ = node.kind().map_ref(
+            node.kind().map_ref(
                 |child| {
                     children.push(*child);
                 },
-                Clone::clone,
-            );
+                |_| (),
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             pending.extend(children.into_iter().map(|child| node.at(child)));
         }
     }
-    unions
+    Ok(unions)
 }
 
 fn canonical_condition_functions(
     graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
-) -> BTreeMap<usize, String> {
+    ctx: &EvalContext<'_>,
+) -> Result<BTreeMap<usize, String>, filament_exact::Stop> {
     let mut functions = BTreeMap::new();
     for root in conditions {
         let mut pending = vec![*root];
@@ -474,22 +494,25 @@ fn canonical_condition_functions(
                 }
             }
             let mut children = Vec::new();
-            let _ = node.kind().map_ref(
+            node.kind().map_ref(
                 |child| {
                     children.push(*child);
                 },
-                Clone::clone,
-            );
+                |_| (),
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             pending.extend(children.into_iter().map(|child| node.at(child)));
         }
     }
-    functions
+    Ok(functions)
 }
 
 fn canonical_condition_declarations(
     graph: &SourceCheckedGraph,
     conditions: &[filament_checked::CheckedNode<'_>],
-) -> BTreeMap<filament_exact::NodeKey, String> {
+    ctx: &EvalContext<'_>,
+) -> Result<BTreeMap<filament_exact::NodeKey, String>, filament_exact::Stop> {
     let mut declarations = BTreeMap::new();
     for (key, declaration) in graph.semantic_graph().source_enum_declarations() {
         declarations.insert(
@@ -553,16 +576,18 @@ fn canonical_condition_declarations(
                 }
             }
             let mut children = Vec::new();
-            let _ = node.kind().map_ref(
+            node.kind().map_ref(
                 |child| {
                     children.push(*child);
                 },
-                Clone::clone,
-            );
+                |_| (),
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             pending.extend(children.into_iter().map(|child| node.at(child)));
         }
     }
-    declarations
+    Ok(declarations)
 }
 
 /// The source declaration identity carried by a checked function key. Its
@@ -656,6 +681,35 @@ impl ClauseDisposition {
             }
             _ => None,
         }
+    }
+
+    /// Move a carried stop out as its portable record: a cancellation, or a
+    /// value, storage or deadline stop, the run carried as its refusal.
+    /// `None` for any other disposition, which is left in place.
+    pub(crate) fn take_stop(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
+        let Self::ArgumentRefusal(refusal) = self else {
+            return None;
+        };
+        if !matches!(
+            refusal.as_ref(),
+            RunRefusal::Cancelled(_) | RunRefusal::Stopped(_)
+        ) {
+            return None;
+        }
+        let taken = core::mem::replace(
+            refusal.as_mut(),
+            RunRefusal::Fault(InternalFault::new("clause", "taken-disposition")),
+        );
+        Some(match taken {
+            RunRefusal::Stopped(record) => Ok(record),
+            RunRefusal::Cancelled(cause) => ctx
+                .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+                .map_err(|_| InternalFault::new("clause", "a-cancellation-is-portable")),
+            _ => Err(InternalFault::new("clause", "taken-disposition")),
+        })
     }
 
     /// Move an evaluation fault out before discarding this disposition.
@@ -833,6 +887,18 @@ impl ClauseDisposition {
             Self::Admit(AdmissionFailure::Fault(_)) | Self::EvaluateFault(_) => {
                 Category::InternalFailure
             }
+            // A stopped admission carries the route's stop, as a stopped run
+            // refusal does: a cancellation or a reached bound.
+            Self::Admit(AdmissionFailure::Stopped(stop))
+            | Self::SnapshotAdmission {
+                failure: AdmissionFailure::Stopped(stop),
+                ..
+            } => match stop {
+                filament_exact::Stop::Cancelled { .. } => {
+                    fsl_foundation::diagnostic::Code::Cancelled.category()
+                }
+                _ => fsl_foundation::diagnostic::Code::ResourceExhausted.category(),
+            },
             Self::FrameViolation(_) | Self::OperationContractViolation(_) => Category::Violation,
             // A valuation is a completed read of the trace, not a verdict.
             Self::TemporalValuation(_) => Category::Success,
@@ -1230,21 +1296,30 @@ fn admitted_documents(
 pub(crate) fn admit_clause_observations(
     graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    model_limits: ModelNormalizationLimits,
-    provisions: &Provisions<'_>,
+    sources: ObservationSources<'_>,
     selection: &ClauseSelection,
-    observation_limits: ObservationLimits,
+    ctx: &EvalContext<'_>,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
+    let ObservationSources {
+        packages,
+        model_limits,
+        provisions,
+        observation_limits,
+    } = sources;
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let operation = match clause.operation() {
+        Some(operation) => Some(OperationFacts {
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().checked_copy(bounds, storage)?,
+        }),
+        None => None,
+    };
     let clause_facts = ClauseFacts {
         identity: clause.identity().clone(),
         kind: clause.kind(),
         context: clause.context().clone(),
-        operation: clause.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
-        }),
-        operations: graph.scope().operations().clone(),
+        operation,
+        operations: graph.scope().operations().checked_copy(bounds, storage)?,
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     admit_observations(
@@ -1256,7 +1331,17 @@ pub(crate) fn admit_clause_observations(
         provisions,
         selection,
         observation_limits,
+        ctx.bounds(),
+        ctx.builder(),
     )
+}
+
+/// The packages, documents and limits a clause's observations are admitted from.
+pub(crate) struct ObservationSources<'a> {
+    pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    pub(crate) model_limits: ModelNormalizationLimits,
+    pub(crate) provisions: &'a Provisions<'a>,
+    pub(crate) observation_limits: ObservationLimits,
 }
 
 /// What one [`run_clause`] asks for.
@@ -1331,12 +1416,12 @@ fn run_clause_under(
             false,
             None,
             None,
-            cancel,
             ClauseObservers {
                 retain_source_map: source_map
                     .is_some()
                     .then_some(&mut retain_map as &mut dyn FnMut(&fsl_package_base::Emission)),
                 consequent_limits,
+                cancel_override: cancel,
             },
             &mut binding,
         )?;
@@ -1433,10 +1518,10 @@ fn run_clause_reading(
         valuation,
         function_modes,
         behaviours,
-        cancel,
         ClauseObservers {
             retain_source_map: None,
             consequent_limits: None,
+            cancel_override: cancel,
         },
         &mut binding,
     )?;
@@ -1457,6 +1542,8 @@ fn compiled_sources(checked: &front_end::CheckedUnit) -> Vec<Source> {
 struct ClauseObservers<'capture> {
     retain_source_map: Option<&'capture mut dyn FnMut(&fsl_package_base::Emission)>,
     consequent_limits: Option<ConsequentObservationLimits>,
+    /// The cancel that replaces the request's own, when the caller holds one.
+    cancel_override: Option<&'capture Cancel>,
 }
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
@@ -1472,13 +1559,13 @@ fn run_compiling(
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
-    cancel_override: Option<&Cancel>,
     observers: ClauseObservers<'_>,
     binding: &mut Option<Box<RunBinding>>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let ClauseObservers {
         mut retain_source_map,
         consequent_limits,
+        cancel_override,
     } = observers;
     let unit = request.source.unit();
     if unit.bytes.is_empty() {
@@ -1510,17 +1597,12 @@ fn run_compiling(
         }
     }
 
-    let cancel = cancel_override
-        .cloned()
-        .unwrap_or_else(|| match &request.selection {
-            ClauseRunSelection::CanonicalFunction { cancel, .. } => cancel.clone(),
-            ClauseRunSelection::Clause(_)
-            | ClauseRunSelection::ClauseWithPath { .. }
-            | ClauseRunSelection::Function { .. }
-            | ClauseRunSelection::Frame { .. }
-            | ClauseRunSelection::Temporal { .. }
-            | ClauseRunSelection::SampledTemporal { .. } => Cancel::new(),
-        });
+    // The route root: the request's value limits and the caller's cancel
+    // bound every stage, and one evaluation context carries them.
+    let cancel = cancel_override.unwrap_or(&request.cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
@@ -1530,15 +1612,21 @@ fn run_compiling(
                 bytes: unit.bytes,
             },
             request.limits.source,
-            &cancel,
+            cancel,
             &parser_context,
         )?
         .into_value();
         if let Some(actual) = extracted_clause_count(&unit, &parsed).filter(|n| *n > 1) {
             return Ok(Err(actual));
         }
-        let models = front_end::select(&parsed, &request.packages, request.limits.model, &cancel)?
-            .into_value();
+        let models = front_end::select(
+            &parsed,
+            &request.packages,
+            request.limits.model,
+            &bounds,
+            ctx.builder(),
+        )?
+        .into_value();
         let by_name = temporal_selections.is_empty();
         let check_selections = if by_name {
             fsl_replay_engine::spine::request_check_selections(&request.clocks, &parsed)
@@ -1555,7 +1643,8 @@ fn run_compiling(
                     &models,
                     &request.dependencies,
                     request.limits,
-                    &cancel,
+                    &bounds,
+                    ctx.builder(),
                 )
             },
             function_modes,
@@ -1575,7 +1664,7 @@ fn run_compiling(
             &checked,
             &package_selections,
             request.limits.package,
-            &cancel,
+            cancel,
         )?
         .into_value();
         Ok(Ok((models, checked, emitted)))
@@ -1610,7 +1699,7 @@ fn run_compiling(
     let sources = compiled_sources(&checked);
 
     let run = CompiledRun {
-        cancel: Some(&cancel),
+        bounds: &bounds,
         consequent_limits,
         packages: &request.packages,
         model_limits: request.limits.model,
@@ -1619,7 +1708,6 @@ fn run_compiling(
             invocations: &request.invocations,
         },
         observation_limits: request.observation_limits,
-        accounting: request.accounting,
         package,
         package_name: &request.package_name,
         sources: &sources,
@@ -1663,7 +1751,7 @@ fn run_compiling(
         return Ok(run.report(match &request.selection {
             ClauseRunSelection::Temporal { name, .. }
             | ClauseRunSelection::SampledTemporal { name, .. } => {
-                model_trace::run_behaviours(&run, name, initial, max_steps)
+                model_trace::run_behaviours(&run, name, initial, max_steps, &mut ctx)
             }
             _ => ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -1680,7 +1768,7 @@ fn run_compiling(
                     name: selection.name.clone(),
                 }));
             };
-            Ok(check_clause(&run, clause, selection))
+            Ok(check_clause(&run, clause, selection, &mut ctx))
         }
         ClauseRunSelection::ClauseWithPath {
             ref selection,
@@ -1696,6 +1784,7 @@ fn run_compiling(
                 clause,
                 selection,
                 snapshot_path.as_deref(),
+                &mut ctx,
             ))
         }
         ClauseRunSelection::Function {
@@ -1710,20 +1799,20 @@ fn run_compiling(
             arguments,
             snapshot,
             snapshot_path.as_deref(),
+            &mut ctx,
         ),
         ClauseRunSelection::CanonicalFunction {
             ref name,
             ref arguments,
             ref snapshot,
             supplied,
-            cancel: _,
         } => Ok(run_canonical_function(
-            &run, &models, name, arguments, snapshot, supplied, &cancel,
+            &run, &models, name, arguments, snapshot, supplied, &mut ctx,
         )),
         ClauseRunSelection::Frame {
             ref operation,
             ref invocation,
-        } => Ok(run_frame(&run, operation, invocation)),
+        } => Ok(run_frame(&run, operation, invocation, &mut ctx)),
         ClauseRunSelection::SampledTemporal {
             ref name,
             ref trace,
@@ -1749,10 +1838,10 @@ fn run_compiling(
                         clock_rows: emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: Some(&cancel),
                     valuation,
                     tape: None,
                 },
+                &mut ctx,
             ))
         }
         ClauseRunSelection::Temporal {
@@ -1781,10 +1870,10 @@ fn run_compiling(
                         clock_rows: emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: Some(&cancel),
                     valuation,
                     tape: None,
                 },
+                &mut ctx,
             ))
         }
     }
@@ -1806,6 +1895,8 @@ pub struct ProgramCompilationRequest {
     pub source: SourceIdentity,
     /// The program's display path.
     pub path: String,
+    /// The value limits the shared compile runs under.
+    pub value_limits: filament_exact::ValueLimits,
     /// The exact admitted source bytes.
     pub bytes: Vec<u8>,
     /// The package identity the compiler assigns to the program.
@@ -1849,8 +1940,8 @@ pub struct ValueInvariantsBatchRequest {
     pub invocation: Option<DocumentRef>,
     /// FR-106 observation limits for this item.
     pub observation_limits: ObservationLimits,
-    /// This item's independent evaluation accounting.
-    pub accounting: ScalarLimits,
+    /// This item's own value limits.
+    pub accounting: filament_exact::ValueLimits,
     /// The request's cancellation handle, which reaches the invariant walk.
     pub cancel: Cancel,
 }
@@ -1898,6 +1989,9 @@ pub struct ValueInvariantsBatchOutcome {
 pub enum ValueInvariantsBatchFailure {
     /// FR-106 admission refused or was incomplete.
     Admission(fsl_semantics::model::observation::AdmissionFailure),
+    /// The item's value limits, storage or cancel stopped the evaluation;
+    /// the stop is carried, never a verdict.
+    Stopped(filament_exact::Stop),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
     /// Exact typed value-path ordering could not complete under this item's
@@ -2036,7 +2130,6 @@ struct CompiledProgramContext {
 pub fn run_clause_batch(
     requests: Vec<ClauseRunRequest>,
 ) -> Result<ClauseRunBatchOutcome, ClauseRunBatchRefusal> {
-    let cancel = Cancel::new();
     let Some(first) = requests.first() else {
         return Ok(ClauseRunBatchOutcome::Reports(Vec::new()));
     };
@@ -2056,13 +2149,15 @@ pub fn run_clause_batch(
             ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
         )
     });
-    let compiled = match compile_clause_program(first, needs_temporal, &cancel) {
+    // The shared compile runs under the first request's cancel; each item
+    // runs under its own.
+    let compiled = match compile_clause_program(first, needs_temporal, &first.cancel) {
         Ok(compiled) => compiled,
         Err(report) => return Ok(ClauseRunBatchOutcome::CompileRefusal(report)),
     };
     let reports = requests
         .iter()
-        .map(|request| run_compiled_clause_selection(&compiled, request, &cancel))
+        .map(|request| run_compiled_clause_selection(&compiled, request, &request.cancel))
         .collect();
     Ok(ClauseRunBatchOutcome::Reports(reports))
 }
@@ -2086,15 +2181,20 @@ fn compile_clause_program(
     needs_temporal: bool,
     cancel: &Cancel,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
+    // The shared compile's route root: the first request's value limits.
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     compile_program_parts(
-        request.source.unit(),
-        request.package_name.clone(),
-        &request.packages,
-        &request.dependencies,
-        request.limits,
-        &request.clocks,
+        ProgramSource {
+            unit: request.source.unit(),
+            package_name: request.package_name.clone(),
+            packages: &request.packages,
+            dependencies: &request.dependencies,
+            limits: request.limits,
+            clocks: &request.clocks,
+        },
         needs_temporal,
-        cancel,
+        &ctx,
     )
 }
 
@@ -2103,6 +2203,9 @@ fn compile_program_context(
     needs_temporal: bool,
     cancel: &Cancel,
 ) -> Result<CompiledProgramContext, Box<ClauseRunReport>> {
+    // The shared compile's route root: the program's value limits.
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let unit = Unit {
         identity: &request.source,
         path: &request.path,
@@ -2110,14 +2213,16 @@ fn compile_program_context(
         language: None,
     };
     let program = compile_program_parts(
-        unit,
-        request.package_name.clone(),
-        &request.packages,
-        &request.dependencies,
-        request.limits,
-        &request.clocks,
+        ProgramSource {
+            unit,
+            package_name: request.package_name.clone(),
+            packages: &request.packages,
+            dependencies: &request.dependencies,
+            limits: request.limits,
+            clocks: &request.clocks,
+        },
         needs_temporal,
-        cancel,
+        &ctx,
     )?;
     Ok(CompiledProgramContext {
         program,
@@ -2129,15 +2234,8 @@ fn compile_program_context(
 }
 
 /// Compile the shared program once, then run every FR-651 item through the
-/// same checked package while retaining each item's own inputs and budgets.
-pub fn run_program_batch(
-    compilation: ProgramCompilationRequest,
-    selections: Vec<ProgramBatchSelection>,
-) -> Result<ProgramBatchOutcome, ProgramBatchRefusal> {
-    run_program_batch_with_cancel(compilation, selections, &Cancel::new())
-}
-
-/// Execute one batch under the cancellation handle inherited from its owner.
+/// same checked package while retaining each item's own inputs and value
+/// limits, under the cancellation handle inherited from its owner.
 #[implements("FR-276-AC-7")]
 pub fn run_program_batch_with_cancel(
     compilation: ProgramCompilationRequest,
@@ -2196,6 +2294,10 @@ fn run_program_batch_with_compile(
                 call,
                 include_requirements,
             } => {
+                // The call item's route root: its own value and storage
+                // limits under the batch's cancel.
+                let bounds = fsl_replay_spine::route::route_bounds(call.accounting, cancel);
+                let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, call.storage);
                 let result = run_call_compiled(
                     &compiled.program.checked,
                     &compiled.program.models,
@@ -2204,7 +2306,7 @@ fn run_program_batch_with_compile(
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                     &fsl_eval::execution::SuppliedBackends::default(),
                     &fsl_eval::execution::PrepareLimits::default(),
-                    cancel,
+                    &mut ctx,
                 )
                 .and_then(|outcome| {
                     let requirements = if include_requirements {
@@ -2212,6 +2314,7 @@ fn run_program_batch_with_compile(
                             fsl_replay_spine::spine::call_requirements::call_requirements_for(
                                 &compiled.program.checked,
                                 &call,
+                                ctx.route(),
                             )?
                             .with_temporal_selections(compiled.program.temporal_selections.clone()),
                         )
@@ -2263,9 +2366,7 @@ fn run_compiled_value_invariants(
     compiled: &CompiledProgramContext,
     request: ValueInvariantsBatchRequest,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_package_base::internal::output_admission_limits(&compiled.emit),
-    );
+    let mut output_owner = output_owner(&compiled.emit);
     let package = compiled.program.checked.package();
     // The program's emission is complete (an emission that is not stops the
     // whole batch at compilation), so its strict read-back is the item's
@@ -2275,12 +2376,12 @@ fn run_compiled_value_invariants(
         .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
     let read = fsl_package::read_evaluation_emission(
         package,
-        compiled.program.emitted.emission(),
+        compiled.program.emitted.shared_emission(),
         identity,
         &compiled.packages,
         compiled.read,
         compiled.emit,
-        fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.emission()),
+        fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.shared_emission()),
     )
     .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
     let mut budget = compiled.read.native_join_budget();
@@ -2289,14 +2390,12 @@ fn run_compiled_value_invariants(
     let bare = supply
         .bare(&read, &mut budget)
         .map_err(ValueInvariantsBatchFailure::Join)?;
-    let cancel = request.cancel.clone();
     run_bare_value_invariants(
         &bare,
         &compiled.packages,
         compiled.model_limits,
         request,
         &mut budget,
-        &cancel,
         &mut output_owner,
     )
 }
@@ -2305,7 +2404,7 @@ fn run_compiled_value_invariants(
 /// facts. The admission and accounting are [`run_value_invariants`]'s; only
 /// the invariant bodies' evaluator is the package's, and the funded read of
 /// its invariant table continues `budget`, the caller's one native ledger,
-/// under `cancel`.
+/// under the request's own cancel.
 ///
 /// # Errors
 ///
@@ -2318,15 +2417,13 @@ pub fn run_bare_value_invariants(
     model_limits: ModelNormalizationLimits,
     request: ValueInvariantsBatchRequest,
     budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(
         bare,
         packages,
         model_limits,
-        cancel,
-        Some(&mut *budget),
+        &mut *budget,
     )
     .map_err(ValueInvariantsBatchFailure::from_model_input)?;
     let input = model.input();
@@ -2337,14 +2434,13 @@ pub fn run_bare_value_invariants(
         packages,
         model_limits,
         request,
-        |observations, meter| {
+        |observations, ctx| {
             fsl_eval::value::evaluate_bare_value_invariant_selection(
                 bare,
                 model.refinement_world(),
                 observations,
-                meter,
+                ctx,
                 budget,
-                cancel,
                 output_owner,
             )
             .map_err(|failure| match failure {
@@ -2360,13 +2456,17 @@ pub fn run_bare_value_invariants(
                 fsl_eval::value::BareValueInvariantFailure::PathComparison(failure) => {
                     ValueInvariantsBatchFailure::PathComparison(failure)
                 }
+                fsl_eval::value::BareValueInvariantFailure::Stopped(stop) => {
+                    ValueInvariantsBatchFailure::Stopped(stop)
+                }
             })
         },
     )
 }
 
 /// FR-652, FR-940: admit one no-clause value-invariant selection against a
-/// model's types and operations, then evaluate it under the item's own meter.
+/// model's types and operations, then evaluate it under the item's own
+/// value limits and cancel: the item is its own route root.
 /// The checked-source and admitted-package routes share this selection,
 /// admission and accounting; only `evaluate` differs, the one place a route
 /// chooses the invariant bodies' evaluator.
@@ -2375,7 +2475,6 @@ pub fn run_bare_value_invariants(
 ///
 /// [`ValueInvariantsBatchFailure::Admission`] when FR-106 admission refuses
 /// or is incomplete, otherwise whatever `evaluate` refuses with.
-#[allow(clippy::too_many_arguments)]
 pub fn run_value_invariants<'m>(
     model_selections: impl Into<fsl_semantics::model::observation::ModelSelections<'m>>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -2385,12 +2484,15 @@ pub fn run_value_invariants<'m>(
     request: ValueInvariantsBatchRequest,
     evaluate: impl FnOnce(
         &fsl_semantics::model::observation::ValueInvariantObservations,
-        &mut Meter,
+        &mut EvalContext<'_>,
     ) -> Result<
         fsl_replay_spine::spine_eval_api::SpineEvalValueInvariantEvaluation,
         ValueInvariantsBatchFailure,
     >,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &request.cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (observations, admission_usage) =
         fsl_semantics::model::observation::admit_value_invariant_selection(
             model_selections,
@@ -2405,10 +2507,11 @@ pub fn run_value_invariants<'m>(
             &request.snapshot,
             request.invocation.as_ref(),
             request.observation_limits,
+            ctx.bounds(),
+            ctx.builder(),
         )
         .map_err(ValueInvariantsBatchFailure::Admission)?;
-    let mut meter = Meter::new(request.accounting);
-    let evaluation = evaluate(&observations, &mut meter)?;
+    let evaluation = evaluate(&observations, &mut ctx)?;
     Ok(ValueInvariantsBatchOutcome {
         evaluation,
         admission_usage,
@@ -2420,16 +2523,30 @@ pub fn run_value_invariants<'m>(
 #[implements("FR-255-AC-16")]
 #[implements("FR-096-AC-10")]
 #[implements("FR-105-AC-21")]
-fn compile_program_parts(
-    unit: Unit<'_>,
+/// What one program compiles from: its unit, package and the imports it reads.
+struct ProgramSource<'a> {
+    unit: Unit<'a>,
     package_name: String,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: &'a DependencyInput,
     limits: SpineLimits,
-    clocks: &RequestClocks,
+    clocks: &'a RequestClocks,
+}
+
+fn compile_program_parts(
+    source: ProgramSource<'_>,
     needs_temporal: bool,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
+    let ProgramSource {
+        unit,
+        package_name,
+        packages,
+        dependencies,
+        limits,
+        clocks,
+    } = source;
+    let cancel = ctx.bounds().cancel();
     let report = |disposition: ClauseDisposition| ClauseRunReport {
         binding: None,
         basis: undecided_basis(&disposition),
@@ -2462,14 +2579,16 @@ fn compile_program_parts(
                 bytes: unit.bytes,
             },
             limits.source,
-            &cancel,
+            cancel,
             &parser_context,
         )?
         .into_value();
         if let Some(actual) = extracted_clause_count(&unit, &parsed).filter(|n| *n > 1) {
             return Ok(Err(actual));
         }
-        let models = front_end::select(&parsed, packages, limits.model, &cancel)?.into_value();
+        let models =
+            front_end::select(&parsed, packages, limits.model, ctx.bounds(), ctx.builder())?
+                .into_value();
         let check_selections = fsl_replay_engine::spine::request_check_selections(clocks, &parsed);
         let checked = fsl_replay_engine::spine::check(
             &parsed,
@@ -2481,7 +2600,8 @@ fn compile_program_parts(
                     &models,
                     dependencies,
                     limits,
-                    &cancel,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
             },
         )?
@@ -2493,7 +2613,7 @@ fn compile_program_parts(
             &checked,
             &package_selections,
             limits.package,
-            &cancel,
+            cancel,
         )?
         .into_value();
         Ok(Ok((models, checked, emitted, package_selections.into())))
@@ -2580,6 +2700,10 @@ fn evaluate_compiled_selection(
     request: &ClauseRunRequest,
     cancel: &Cancel,
 ) -> ClauseRunReport {
+    // The item's route root: its value limits and the batch's cancel.
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let report = |disposition: ClauseDisposition| ClauseRunReport {
         binding: None,
         basis: undecided_basis(&disposition),
@@ -2598,7 +2722,7 @@ fn evaluate_compiled_selection(
     };
     let package = compiled.checked.package();
     let run = CompiledRun {
-        cancel: Some(cancel),
+        bounds: &bounds,
         consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
@@ -2607,7 +2731,6 @@ fn evaluate_compiled_selection(
             invocations: &request.invocations,
         },
         observation_limits: request.observation_limits,
-        accounting: request.accounting,
         package,
         package_name: &request.package_name,
         sources: &compiled.sources,
@@ -2621,7 +2744,7 @@ fn evaluate_compiled_selection(
                     name: selection.name.clone(),
                 });
             };
-            check_clause(&run, clause, selection)
+            check_clause(&run, clause, selection, &mut ctx)
         }
         ClauseRunSelection::ClauseWithPath {
             selection,
@@ -2632,7 +2755,7 @@ fn evaluate_compiled_selection(
                     name: selection.name.clone(),
                 });
             };
-            check_clause_with_path(&run, clause, selection, snapshot_path.as_deref())
+            check_clause_with_path(&run, clause, selection, snapshot_path.as_deref(), &mut ctx)
         }
         ClauseRunSelection::Function {
             name,
@@ -2646,6 +2769,7 @@ fn evaluate_compiled_selection(
             arguments,
             snapshot,
             snapshot_path.as_deref(),
+            &mut ctx,
         )
         .unwrap_or_else(|_| {
             report(ClauseDisposition::EvaluateFault(
@@ -2660,7 +2784,6 @@ fn evaluate_compiled_selection(
             arguments,
             snapshot,
             supplied,
-            cancel: _,
         } => run_canonical_function(
             &run,
             &compiled.models,
@@ -2668,12 +2791,12 @@ fn evaluate_compiled_selection(
             arguments,
             snapshot,
             *supplied,
-            cancel,
+            &mut ctx,
         ),
         ClauseRunSelection::Frame {
             operation,
             invocation,
-        } => run_frame(&run, operation, invocation),
+        } => run_frame(&run, operation, invocation, &mut ctx),
         ClauseRunSelection::SampledTemporal {
             name,
             trace,
@@ -2699,10 +2822,10 @@ fn evaluate_compiled_selection(
                         clock_rows: compiled.emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: Some(cancel),
                     valuation: false,
                     tape: None,
                 },
+                &mut ctx,
             )
         }
         ClauseRunSelection::Temporal {
@@ -2731,10 +2854,10 @@ fn evaluate_compiled_selection(
                         clock_rows: compiled.emitted.temporal_binding_rows(),
                         admitted_package,
                     }),
-                    cancel: Some(cancel),
                     valuation: false,
                     tape: None,
                 },
+                &mut ctx,
             )
         }
     }
@@ -2745,8 +2868,10 @@ fn evaluate_compiled_selection(
 /// FR-122's state-clause replay (`crate::execute`) from the recompiled
 /// package and byte provision.
 pub(crate) struct CompiledRun<'a> {
-    /// The route's existing cancellation handle when one is supplied.
-    pub(crate) cancel: Option<&'a Cancel>,
+    /// The route's bounds: its value limits and the caller's cancel, the
+    /// same bounds the route's [`EvalContext`]
+    /// holds.
+    pub(crate) bounds: &'a filament_exact::Bounds,
     pub(crate) consequent_limits: Option<ConsequentObservationLimits>,
     /// FR-056's package input.
     pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
@@ -2757,8 +2882,6 @@ pub(crate) struct CompiledRun<'a> {
     pub(crate) provisions: Provisions<'a>,
     /// FR-106's observation limits.
     pub(crate) observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub(crate) accounting: ScalarLimits,
     /// The compiled package.
     pub(crate) package: &'a fsl_package::CheckedPackage,
     /// The package name the program was compiled as: the owner of its
@@ -2794,9 +2917,6 @@ fn undecided_report(disposition: ClauseDisposition) -> ClauseRunReport {
 }
 
 impl CompiledRun<'_> {
-    fn cancellation(&self) -> Cancel {
-        self.cancel.cloned().unwrap_or_default()
-    }
     fn report(&self, disposition: ClauseDisposition) -> ClauseRunReport {
         undecided_report(disposition)
     }
@@ -2804,15 +2924,16 @@ impl CompiledRun<'_> {
 
 /// FR-109's clause run over a resolved state clause: admit `selection` for
 /// `clause` by FR-106, then evaluate the clause once through S6a (FR-107)
-/// under a fresh meter built from `run.accounting`. `clause` is
+/// under the route's context `ctx`. `clause` is
 /// `run.package`'s own state clause of `selection.name`. FR-122's replay
 /// (`crate::execute`) runs this same evaluation.
 pub(crate) fn check_clause(
     run: &CompiledRun<'_>,
     clause: &CheckedStateClause,
     selection: &ClauseSelection,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
-    check_clause_with_path(run, clause, selection, None)
+    check_clause_with_path(run, clause, selection, None, ctx)
 }
 
 fn check_clause_with_path(
@@ -2820,8 +2941,9 @@ fn check_clause_with_path(
     clause: &CheckedStateClause,
     selection: &ClauseSelection,
     snapshot_path: Option<&str>,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
-    let mut checked = check_clause_admitted(run, clause, selection);
+    let mut checked = check_clause_admitted(run, clause, selection, ctx);
     if matches!(&checked.report.disposition, ClauseDisposition::Admit(_)) {
         let failure = checked
             .report
@@ -3053,9 +3175,6 @@ fn observed_source_events(
     };
     let mut events = Vec::new();
     for event in native {
-        if let Err(failure) = observation.admit_output(0, 1) {
-            return refusal(failure);
-        }
         let implication = observed_region(graph, &event.implication, &mut observation);
         let consequent = observed_region(graph, &event.consequent, &mut observation);
         let (implication, consequent) = match (implication, consequent) {
@@ -3095,13 +3214,11 @@ fn observed_region(
     Option<fsl_foundation::source::provenance::SourceRegion>,
     fsl_eval::value::ConsequentObservationRefusal,
 > {
-    observation.admit_output(0, 1)?;
     let mut pending = Vec::new();
     observation.reserve_output(&mut pending)?;
     pending.push(graph);
     let mut selected = None;
     while let Some(owner) = pending.pop() {
-        observation.admit_output(0, 1)?;
         if owner.checked().package_name() == occurrence.node().package() {
             let mut failure = None;
             let region = owner.occurrence_region_ref_with(
@@ -3129,7 +3246,6 @@ fn observed_region(
             }
         }
         for imported in owner.imported_graphs() {
-            observation.admit_output(0, 1)?;
             observation.reserve_output(&mut pending)?;
             pending.push(imported);
         }
@@ -3145,12 +3261,9 @@ fn observed_span(
     location: &filament_semantic_value::location::ExpressionLocation,
     observation: &mut fsl_eval::value::ConsequentObservation,
 ) -> Result<Option<fsl_foundation::Span>, fsl_eval::value::ConsequentObservationRefusal> {
-    use fsl_eval::value::ConsequentObservationRefusal;
-    observation.admit_output(0, 1)?;
     let mut path = Vec::new();
     let mut ancestry = location.ancestry();
     for _ in 0..location.depth() {
-        observation.admit_output(0, 1)?;
         let Some((_, index)) = ancestry.next() else {
             return Ok(None);
         };
@@ -3158,11 +3271,6 @@ fn observed_span(
         path.push(index);
     }
     path.reverse();
-    let work = u64::try_from(path.len())
-        .ok()
-        .and_then(|length| length.checked_add(1))
-        .ok_or(ConsequentObservationRefusal::Limit)?;
-    observation.admit_output(0, work)?;
     Ok(spans.at(&path))
 }
 
@@ -3176,8 +3284,6 @@ pub(crate) struct ClauseCheck {
     pub(crate) documents: Vec<DocumentRef>,
     /// The admitted observations; `None` when admission failed.
     pub(crate) observations: Option<AdmittedObservations>,
-    /// The evaluation meter, after the clause's evaluation.
-    pub(crate) meter: Meter,
     /// FR-269 (TC-3121): the clause-side location of the call inside whose
     /// body the evaluation stopped; `None` when it completed or stopped on
     /// the clause's own frame.
@@ -3193,9 +3299,6 @@ pub(crate) struct FrameCheck<'a> {
     pub(crate) documents: Vec<DocumentRef>,
     /// The admitted invocation, when observation admission succeeded.
     pub(crate) admitted: Option<AdmittedInvocation<'a>>,
-    /// The meter used by the frame check, retained for ordered contract
-    /// evaluation by `run_frame`.
-    pub(crate) meter: Option<Meter>,
 }
 
 /// [`check_clause`], keeping the admitted observations and the meter.
@@ -3212,43 +3315,60 @@ pub(crate) fn check_clause_admitted(
     run: &CompiledRun<'_>,
     clause: &CheckedStateClause,
     selection: &ClauseSelection,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseCheck {
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
+    use fsl_replay_engine::model_check::derivation::DerivationError;
 
     let graph = run.package.checker_record();
     let observations = match admit_clause_observations(
         graph,
         clause,
-        run.packages,
-        run.model_limits,
-        &run.provisions,
+        ObservationSources {
+            packages: run.packages,
+            model_limits: run.model_limits,
+            provisions: &run.provisions,
+            observation_limits: run.observation_limits,
+        },
         selection,
-        run.observation_limits,
+        ctx,
     ) {
         Ok(observations) => observations,
         Err(failure) => {
             return ClauseCheck {
-                report: run.report(ClauseDisposition::Admit(failure)),
+                report: run.report(admission_disposition(
+                    ctx,
+                    failure,
+                    ClauseDisposition::Admit,
+                )),
                 documents: vec![clause_input_document(&selection.input).clone()],
                 observations: None,
-                meter: Meter::new(run.accounting).with_cancel(run.cancellation()),
                 stopped_call: None,
             };
         }
     };
     let documents = admitted_documents(&selection.input, &observations);
-    let mut meter = Meter::new(run.accounting).with_cancel(run.cancellation());
-    let Ok(qualified) = QualifiedName::unqualified(&selection.name) else {
-        return ClauseCheck {
-            report: run.report(ClauseDisposition::MissingName {
-                name: selection.name.clone(),
-            }),
-            documents,
-            observations: Some(observations),
-            meter,
-            stopped_call: None,
-        };
+    let qualified = match QualifiedName::unqualified(&selection.name, ctx.bounds(), ctx.builder()) {
+        Ok(qualified) => qualified,
+        Err(failure) => {
+            let disposition = match failure {
+                fsl_foundation::qualified_name::QualifiedNameError::Stopped(stop) => {
+                    stopped_disposition(ctx, stop)
+                }
+                fsl_foundation::qualified_name::QualifiedNameError::Invalid(_) => {
+                    ClauseDisposition::MissingName {
+                        name: selection.name.clone(),
+                    }
+                }
+            };
+            return ClauseCheck {
+                report: run.report(disposition),
+                documents,
+                observations: Some(observations),
+                stopped_call: None,
+            };
+        }
     };
     let mut derived = None;
     let mut stopped_call = None;
@@ -3256,7 +3376,7 @@ pub(crate) fn check_clause_admitted(
     let disposition = match run.package.evaluate_clause_with_observation(
         &qualified,
         &observations,
-        &mut meter,
+        ctx,
         run.consequent_limits,
     ) {
         Ok(mut evaluation) => {
@@ -3276,11 +3396,18 @@ pub(crate) fn check_clause_admitted(
                     };
                 }
             }
-            match derive_separating_witness(graph, clause, &evaluation) {
-                Err(fault) => ClauseDisposition::EvaluateFault(fault),
+            match derive_separating_witness(
+                graph,
+                clause,
+                &mut evaluation,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Err(DerivationError::Fault(fault)) => ClauseDisposition::EvaluateFault(fault),
+                Err(DerivationError::Stopped(stop)) => stopped_disposition(ctx, stop),
                 Ok(witness) => {
                     derived = witness;
-                    match convert_outcome(evaluation.evaluation, graph, run.sources) {
+                    match convert_outcome(evaluation.evaluation, graph, run.sources, ctx.route()) {
                         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
                         Err(refusal) => match *refusal {
                             RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -3290,7 +3417,7 @@ pub(crate) fn check_clause_admitted(
                 }
             }
         }
-        Err(failure) => state_clause_failure(failure),
+        Err(failure) => state_clause_failure(failure, ctx),
     };
     let report = settle_state_clause_report(
         run.report(disposition),
@@ -3298,22 +3425,71 @@ pub(crate) fn check_clause_admitted(
             derived,
             consequent_source_events,
             selection,
-            meter: &meter,
             admission: observations.usage,
         },
+        ctx,
     );
     ClauseCheck {
         report,
         documents,
         observations: Some(observations),
-        meter,
         stopped_call,
+    }
+}
+
+/// An admission failure as the run's disposition: a stop is carried as its
+/// stop record ([`stopped_disposition`]), any other failure by `refused`.
+pub(crate) fn admission_disposition(
+    ctx: &EvalContext<'_>,
+    failure: AdmissionFailure,
+    refused: impl FnOnce(AdmissionFailure) -> ClauseDisposition,
+) -> ClauseDisposition {
+    match failure {
+        AdmissionFailure::Stopped(stop) => stopped_disposition(ctx, stop),
+        failure => refused(failure),
+    }
+}
+
+/// The output owner of a route whose request carries no output work limit:
+/// the route's bounds and cancel stop the work itself, and the owner holds
+/// retained output to the run's `emit.output_bytes`.
+pub(crate) fn output_owner(
+    emit: &fsl_package_base::EmitLimits,
+) -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: fsl_package_base::internal::emit_limit_values(emit).0,
+    })
+}
+
+/// A kernel stop met outside an evaluation outcome, as the run's disposition:
+/// a cancellation is [`RunRefusal::Cancelled`], any other stop its portable
+/// stop record. The stop is carried, never a verdict; a semantic stop here
+/// is a broken invariant.
+pub(crate) fn stopped_disposition(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> ClauseDisposition {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        }
+        other => match ctx.portable_stop(other, None) {
+            Ok(record) => ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(record))),
+            Err(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
+                "clause",
+                "a-stop-outside-evaluation-is-portable",
+            )),
+        },
     }
 }
 
 /// The disposition of a state-clause evaluation the evaluator refused, shared
 /// by the source route and the package route (FR-1039).
-fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDisposition {
+fn state_clause_failure(
+    failure: filament_eval::CallFailure,
+    ctx: &EvalContext<'_>,
+) -> ClauseDisposition {
     use filament_eval::CallFailure;
     use filament_semantic_value::call::InputRefusal;
 
@@ -3348,7 +3524,7 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
         storage @ (CallFailure::Storage { .. }
         | CallFailure::Supplied(_)
         | CallFailure::UnsupportedHelper(_)) => {
-            ClauseDisposition::ArgumentRefusal(convert_call_failure(storage))
+            ClauseDisposition::ArgumentRefusal(convert_call_failure(storage, ctx.route()))
         }
         CallFailure::Cancelled(cause) => {
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
@@ -3366,7 +3542,6 @@ struct StateClauseSettlement<'a> {
     derived: Option<fsl_replay_engine::model_check::derivation::Derived>,
     consequent_source_events: ConsequentSourceEvents,
     selection: &'a ClauseSelection,
-    meter: &'a Meter,
     admission: fsl_semantics::model::observation::AdmissionUsage,
 }
 
@@ -3376,18 +3551,18 @@ struct StateClauseSettlement<'a> {
 fn settle_state_clause_report(
     mut report: ClauseRunReport,
     settlement: StateClauseSettlement<'_>,
+    ctx: &EvalContext<'_>,
 ) -> ClauseRunReport {
     let StateClauseSettlement {
         derived,
         consequent_source_events,
         selection,
-        meter,
         admission,
     } = settlement;
     if report.disposition.truth().is_some() {
         report.consequent_source_events = consequent_source_events;
     }
-    report.usage = ClauseRunUsage::from_meter(meter, admission);
+    report.usage = ClauseRunUsage::from_admission(admission);
     // FR-266: a `Clause` run that completed a Boolean takes FR-265's basis
     // and record; every other disposition keeps `unavailable`.
     if let (Some(derived), ClauseRunStage::Evaluate) = (derived, report.disposition.stage()) {
@@ -3398,11 +3573,29 @@ fn settle_state_clause_report(
         }
     }
     if report.disposition.truth() == Some(false) {
-        report.state_clause_counterexample =
-            Some(fsl_replay_base::result::StateClauseCounterexample {
-                observation: selection.input.clone(),
-                witness: report.witness.clone(),
-            });
+        let witness = report
+            .witness
+            .as_ref()
+            .map(|record| {
+                fsl_replay_engine::execute::copy_witness(record, ctx.bounds(), ctx.builder())
+            })
+            .transpose();
+        match witness {
+            Ok(witness) => {
+                report.state_clause_counterexample =
+                    Some(fsl_replay_base::result::StateClauseCounterexample {
+                        observation: selection.input.clone(),
+                        witness,
+                    });
+            }
+            // The stop is the run's outcome: no verdict is reported over a
+            // counterexample that could not be kept.
+            Err(stop) => {
+                report.disposition = stopped_disposition(ctx, stop);
+                report.basis = undecided_basis(&report.disposition);
+                report.witness = None;
+            }
+        }
     }
     report
 }
@@ -3414,33 +3607,40 @@ fn run_frame(
     run: &CompiledRun<'_>,
     operation: &OperationName,
     invocation: &DocumentRef,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
-    let Some((context, operation_frame)) = resolve_frame(run.package.checker_record(), operation)
-    else {
+    let resolved = match resolve_frame(run.package.checker_record(), operation, ctx) {
+        Ok(resolved) => resolved,
+        Err(stop) => return run.report(stopped_disposition(ctx, stop)),
+    };
+    let Some((context, operation_frame)) = resolved else {
         return run.report(ClauseDisposition::MissingName {
             name: operation.to_string(),
         });
     };
-    let mut checked = check_frame(run, context, operation_frame, invocation);
+    let mut checked = check_frame(run, context, operation_frame, invocation, ctx);
     if matches!(
         checked.report.disposition,
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)))
     ) {
-        if let (Some(admitted), Some(meter)) = (checked.admitted.as_ref(), checked.meter.as_mut()) {
+        if let Some(admitted) = checked.admitted.as_ref() {
             if let Some(disposition) =
-                evaluate_operation_contracts(run, operation_frame, admitted, meter)
+                evaluate_operation_contracts(run, operation_frame, admitted, ctx)
             {
                 checked.report.disposition = disposition;
             }
-            checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
         }
     }
-    settle_frame_report(&mut checked.report, checked.admitted.as_ref());
+    settle_frame_report(&mut checked.report, checked.admitted.as_ref(), ctx);
     checked.report
 }
 
 #[implements("FR-1039-AC-19")]
-fn settle_frame_report(report: &mut ClauseRunReport, admitted: Option<&AdmittedInvocation<'_>>) {
+fn settle_frame_report(
+    report: &mut ClauseRunReport,
+    admitted: Option<&AdmittedInvocation<'_>>,
+    ctx: &EvalContext<'_>,
+) {
     report.basis = undecided_basis(&report.disposition);
     if let (ClauseDisposition::FrameViolation(witness), Some(admitted)) =
         (&report.disposition, admitted)
@@ -3458,26 +3658,43 @@ fn settle_frame_report(report: &mut ClauseRunReport, admitted: Option<&AdmittedI
                     .find(|(reference, _)| reference.object().as_str() == object)
                     .and_then(|(reference, _)| observation.environment.objects().object(reference))
                     .and_then(|attributes| attributes.get(field))
-                    .map(frame_field_value_text)
+                    .map(|value| frame_field_value_text(value, ctx))
             };
-            report.frame_field_values = slot(&observations.pre).zip(slot(&observations.post));
+            match slot(&observations.pre)
+                .transpose()
+                .and_then(|pre| Ok(pre.zip(slot(&observations.post).transpose()?)))
+            {
+                Ok(values) => report.frame_field_values = values,
+                // The violation stands; the spelling of its values stopped,
+                // and that stop is the run's outcome.
+                Err(stop) => {
+                    report.disposition = stopped_disposition(ctx, stop);
+                    report.basis = undecided_basis(&report.disposition);
+                }
+            }
         }
     }
 }
 
-fn frame_field_value_text(value: &filament_exact::FieldValue) -> String {
+fn frame_field_value_text(
+    value: &filament_exact::FieldValue,
+    ctx: &EvalContext<'_>,
+) -> Result<String, filament_exact::Stop> {
     use filament_exact::{FieldValue, Value};
 
-    match value {
+    Ok(match value {
         FieldValue::Absent => "absent".to_owned(),
         FieldValue::Null => "null".to_owned(),
         FieldValue::Present(Value::Boolean(value)) => value.to_string(),
-        FieldValue::Present(Value::Integer(value)) => value.to_string(),
+        FieldValue::Present(Value::Integer(value)) => value
+            .to_decimal_text(ctx.bounds(), ctx.builder())?
+            .as_str()
+            .to_owned(),
         FieldValue::Present(Value::Reference(reference)) => reference.object().to_string(),
-        FieldValue::Present(Value::String(value)) => value.clone(),
+        FieldValue::Present(Value::String(value)) => value.as_str().to_owned(),
         FieldValue::Present(Value::Text(value)) => value.retained().to_owned(),
         other => format!("{other:?}"),
-    }
+    })
 }
 
 /// FR-104's Resolution of a `Frame` selection: `M` and `T` resolve to a
@@ -3485,17 +3702,24 @@ fn frame_field_value_text(value: &filament_exact::FieldValue) -> String {
 /// process or a state machine), `op` names an operation of
 /// that type's effective view, and the package holds its frame node only
 /// when a clause or attempt names it (FR-105). `None` when any step
-/// resolves nothing.
+/// resolves nothing; a stop while reading the frame is carried.
 pub(crate) fn resolve_frame<'g>(
     graph: &'g SourceCheckedGraph,
     operation: &OperationName,
-) -> Option<(
-    filament_exact::EffectiveId,
-    &'g filament_checked::model::operation::CheckedOperationFrame,
-)> {
-    let selection =
-        graph.resolve_operation(&operation.model, &operation.object, &operation.operation)?;
-    graph.operation_frame(&selection)
+    ctx: &EvalContext<'_>,
+) -> Result<
+    Option<(
+        filament_exact::EffectiveId,
+        &'g filament_checked::model::operation::CheckedOperationFrame,
+    )>,
+    filament_exact::Stop,
+> {
+    let Some(selection) =
+        graph.resolve_operation(&operation.model, &operation.object, &operation.operation)
+    else {
+        return Ok(None);
+    };
+    graph.operation_frame(&selection, ctx.bounds(), ctx.builder())
 }
 
 /// FR-115 over a resolved operation frame: admit `invocation` by FR-106's
@@ -3507,17 +3731,32 @@ pub(crate) fn check_frame<'a>(
     context: filament_exact::EffectiveId,
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     invocation: &DocumentRef,
+    ctx: &mut EvalContext<'_>,
 ) -> FrameCheck<'a> {
     use fsl_eval::value::CheckedPackageEvaluation;
 
     let graph = run.package.checker_record();
     let frame = operation_frame.frame();
+    let declaration = match operation_frame
+        .operation()
+        .declaration()
+        .checked_copy(ctx.bounds(), ctx.builder())
+    {
+        Ok(declaration) => declaration,
+        Err(stop) => {
+            return FrameCheck {
+                report: run.report(stopped_disposition(ctx, stop)),
+                documents: vec![invocation.clone()],
+                admitted: None,
+            };
+        }
+    };
     let facts = FrameFacts {
         context,
         frame: frame.clone(),
         operation: OperationFacts {
             declaring: operation_frame.operation().declaring().clone(),
-            declaration: operation_frame.operation().declaration().clone(),
+            declaration,
         },
     };
     let admitted = match admit_frame_invocation(
@@ -3529,14 +3768,19 @@ pub(crate) fn check_frame<'a>(
         &run.provisions,
         invocation,
         run.observation_limits,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(admitted) => admitted,
         Err(failure) => {
             return FrameCheck {
-                report: run.report(ClauseDisposition::Admit(failure)),
+                report: run.report(admission_disposition(
+                    ctx,
+                    failure,
+                    ClauseDisposition::Admit,
+                )),
                 documents: vec![invocation.clone()],
                 admitted: None,
-                meter: None,
             };
         }
     };
@@ -3546,23 +3790,22 @@ pub(crate) fn check_frame<'a>(
         admitted.post.clone(),
     ];
 
-    let mut meter = Meter::new(run.accounting).with_cancel(run.cancellation());
-    let disposition = frame_disposition(
-        run.package.evaluate_frame(frame, &admitted, &mut meter),
-        |evaluation| convert_outcome(evaluation, graph, run.sources),
-    );
+    let evaluation = run.package.evaluate_frame(frame, &admitted, ctx);
+    let disposition = frame_disposition(evaluation, ctx, |evaluation| {
+        convert_outcome(evaluation, graph, run.sources, ctx.route())
+    });
     let mut report = run.report(disposition);
-    report.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
+    report.usage = ClauseRunUsage::from_admission(admitted.usage);
     FrameCheck {
         report,
         documents,
         admitted: Some(admitted),
-        meter: Some(meter),
     }
 }
 
 fn frame_disposition(
     evaluation: Result<fsl_eval::value::FrameEvaluation, filament_eval::CallFailure>,
+    ctx: &EvalContext<'_>,
     convert: impl FnOnce(filament_eval::Evaluation) -> Result<CallOutcome, Box<RunRefusal>>,
 ) -> ClauseDisposition {
     use filament_eval::{CallFailure, FamilyOutcome};
@@ -3628,7 +3871,7 @@ fn frame_disposition(
             storage @ (CallFailure::Storage { .. }
             | CallFailure::Supplied(_)
             | CallFailure::UnsupportedHelper(_)),
-        ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
+        ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage, ctx.route())),
         Err(CallFailure::Cancelled(cause)) => {
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
         }
@@ -3650,22 +3893,23 @@ fn convert_operation_outcome(
     graph: &SourceCheckedGraph,
     clause: &filament_checked::model::operation_clause::CheckedOperationClause,
     sources: &[Source],
+    exec: &fsl_foundation::exec::Exec,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     use filament_semantic_value::location::ExpressionOwner;
     let Some(location) = evaluation.location.as_ref() else {
-        return convert_outcome(evaluation, graph, sources);
+        return convert_outcome(evaluation, graph, sources, exec);
     };
     if !matches!(
         location.origin,
         ExpressionOwner::ModelOperationClause { .. }
     ) {
-        return convert_outcome(evaluation, graph, sources);
+        return convert_outcome(evaluation, graph, sources, exec);
     }
     if location.origin != fsl_semantics::source::operation_clause_origin(clause) {
-        return convert_outcome(evaluation, graph, &[]);
+        return convert_outcome(evaluation, graph, &[], exec);
     }
     let Some((reference, text)) = graph.operation_clause_source(clause) else {
-        return convert_outcome(evaluation, graph, &[]);
+        return convert_outcome(evaluation, graph, &[], exec);
     };
     let source = fsl_cst::diagnostic::read_source(
         SourceIdentity::new(reference.authority(), reference.identity()),
@@ -3678,7 +3922,7 @@ fn convert_operation_outcome(
             diagnostic,
         ))))
     })?;
-    convert_outcome(evaluation, graph, &[source])
+    convert_outcome(evaluation, graph, &[source], exec)
 }
 
 /// FR-702: after the frame holds, evaluate each kept requires clause and
@@ -3689,7 +3933,7 @@ fn evaluate_operation_contracts(
     run: &CompiledRun<'_>,
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     admitted: &AdmittedInvocation<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Option<ClauseDisposition> {
     use filament_eval::FamilyOutcome;
 
@@ -3716,7 +3960,7 @@ fn evaluate_operation_contracts(
             run.package,
             clause,
             admitted.operation_contract_observations(),
-            meter,
+            ctx,
         ) {
             Ok(evaluation) => evaluation,
             Err(fault) => return Some(ClauseDisposition::EvaluateFault(fault)),
@@ -3738,7 +3982,7 @@ fn evaluate_operation_contracts(
                 },
             ));
         }
-        match convert_operation_outcome(evaluation, graph, clause, run.sources) {
+        match convert_operation_outcome(evaluation, graph, clause, run.sources, ctx.route()) {
             Ok(CallOutcome::Completed(CallValue::Boolean(true))) => {}
             Ok(outcome) => return Some(ClauseDisposition::Evaluate(outcome)),
             Err(refusal) => {
@@ -3754,48 +3998,56 @@ fn evaluate_operation_contracts(
 
 /// FR-867's function-claim policy, selected against the actual checked
 /// package and the sources retained by that compilation, before admission.
+/// A stop while spelling a declared result type is carried as the run's
+/// disposition.
 fn select_function_claim<'checked>(
     run: &CompiledRun<'checked>,
     name: &str,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_replay_spine::spine::call::Selected<'checked>, Box<ClauseDisposition>> {
     let package = run.package;
     let sources = run.sources;
-    let selected = select(package, name).map_err(|refusal| {
-        Box::new(match *refusal {
-            RunRefusal::MissingDeclaration { function } => {
-                ClauseDisposition::MissingName { name: function }
-            }
-            RunRefusal::UnsupportedResult { function, .. } => {
-                let callable = package.checked().functions().callable(&function);
-                let declared = callable
-                    .as_ref()
-                    .and_then(|_| function_result_type_locus(sources, &function));
-                ClauseDisposition::NotAPredicate {
-                    actual: declared.as_ref().map_or_else(
-                        || {
-                            callable.as_ref().map_or_else(
-                                || "unknown".to_owned(),
-                                |callable| checker_type_spelling(callable.result()),
-                            )
-                        },
-                        |(_, _, spelling)| spelling.clone(),
-                    ),
-                    result_type_locus: declared.map(|(file, span, _)| (file, span)),
-                    name: function,
+    let spelling = |value_type: &ValueType| {
+        checker_type_spelling(value_type, ctx)
+            .map_err(|stop| Box::new(stopped_disposition(ctx, stop)))
+    };
+    let selected = match select(package, name, ctx.route()) {
+        Ok(selected) => selected,
+        Err(refusal) => {
+            return Err(match *refusal {
+                RunRefusal::MissingDeclaration { function } => {
+                    Box::new(ClauseDisposition::MissingName { name: function })
                 }
-            }
-            other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
-        })
-    })?;
+                RunRefusal::UnsupportedResult { function, .. } => {
+                    let callable = package.checked().functions().callable(&function);
+                    let declared = callable
+                        .as_ref()
+                        .and_then(|_| function_result_type_locus(sources, &function));
+                    let actual = match (&declared, &callable) {
+                        (Some((_, _, spelling)), _) => spelling.clone(),
+                        (None, Some(callable)) => spelling(callable.result())?,
+                        (None, None) => "unknown".to_owned(),
+                    };
+                    Box::new(ClauseDisposition::NotAPredicate {
+                        actual,
+                        result_type_locus: declared.map(|(file, span, _)| (file, span)),
+                        name: function,
+                    })
+                }
+                other => Box::new(ClauseDisposition::ArgumentRefusal(Box::new(other))),
+            });
+        }
+    };
     if let Some(callable) = package.checked().functions().callable(name) {
         if !matches!(callable.result(), ValueType::Boolean) {
             let declared = function_result_type_locus(sources, name);
+            let actual = match &declared {
+                Some((_, _, spelling)) => spelling.clone(),
+                None => spelling(callable.result())?,
+            };
             return Err(Box::new(ClauseDisposition::NotAPredicate {
                 name: name.to_owned(),
-                actual: declared.as_ref().map_or_else(
-                    || checker_type_spelling(callable.result()),
-                    |(_, _, spelling)| spelling.clone(),
-                ),
+                actual,
                 result_type_locus: declared.map(|(file, span, _)| (file, span)),
             }));
         }
@@ -3803,7 +4055,6 @@ fn select_function_claim<'checked>(
     Ok(selected)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_canonical_function(
     run: &CompiledRun<'_>,
     models: &fsl_replay_spine::spine::AdmittedModels,
@@ -3811,9 +4062,9 @@ fn run_canonical_function(
     arguments: &[fsl_replay_spine::spine::WireArgument],
     snapshot: &fsl_replay_spine::spine::SuppliedObservation,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
-    if let Err(disposition) = select_function_claim(run, name) {
+    if let Err(disposition) = select_function_claim(run, name, ctx) {
         return run.report(*disposition);
     }
     let (environment, admission_usage) = match admit_current_snapshot(
@@ -3824,18 +4075,26 @@ fn run_canonical_function(
         run.provisions.snapshots,
         &snapshot.reference,
         run.observation_limits,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(admitted) => admitted,
         Err(failure) => {
-            return run.report(ClauseDisposition::SnapshotAdmission {
-                failure,
-                document: snapshot.reference.clone(),
-                path: snapshot.path.clone(),
-            });
+            return run.report(admission_disposition(ctx, failure, |failure| {
+                ClauseDisposition::SnapshotAdmission {
+                    failure,
+                    document: snapshot.reference.clone(),
+                    path: snapshot.path.clone(),
+                }
+            }));
         }
     };
-    let mut call =
-        fsl_replay_spine::spine::Call::new(name.to_owned(), Vec::new(), run.accounting, supplied);
+    let mut call = fsl_replay_spine::spine::Call::new(
+        name.to_owned(),
+        Vec::new(),
+        *run.bounds.limits(),
+        supplied,
+    );
     call.canonical_values = true;
     call.wire_arguments = arguments.to_vec();
     call.snapshot = Some(fsl_replay_spine::spine::CallSnapshot {
@@ -3846,15 +4105,13 @@ fn run_canonical_function(
         relationship_extents: None,
         relationship_navigation: None,
     });
-    let mut meter = Meter::new(run.accounting).with_cancel(cancel.clone());
     let outcome = fsl_replay_spine::spine::call::evaluate_snapshot_call(
         run.package,
         models,
         &call,
         &environment,
         run.sources,
-        &mut meter,
-        cancel,
+        ctx,
     );
     let disposition = match outcome {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
@@ -3864,7 +4121,7 @@ fn run_canonical_function(
         },
     };
     let mut report = run.report(disposition);
-    report.usage = ClauseRunUsage::from_meter(&meter, admission_usage);
+    report.usage = ClauseRunUsage::from_admission(admission_usage);
     report
 }
 
@@ -3876,13 +4133,13 @@ fn run_function(
     arguments: &[ClauseArgument],
     snapshot: &DocumentRef,
     snapshot_path: Option<&str>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     use fsl_eval::value::CheckedPackageEvaluation;
     let packages = run.packages;
     let model_limits = run.model_limits;
     let snapshots = run.provisions.snapshots;
     let observation_limits = run.observation_limits;
-    let accounting = run.accounting;
     let package = run.package;
     let package_name = run.package_name;
     let sources = run.sources;
@@ -3903,7 +4160,7 @@ fn run_function(
         refused_at: None,
     };
 
-    let selected = match select_function_claim(run, name) {
+    let selected = match select_function_claim(run, name, ctx) {
         Ok(selected) => selected,
         Err(disposition) => return Ok(report(*disposition)),
     };
@@ -3916,14 +4173,18 @@ fn run_function(
         snapshots,
         snapshot,
         observation_limits,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(admitted) => admitted,
         Err(failure) => {
-            return Ok(report(ClauseDisposition::SnapshotAdmission {
-                failure,
-                document: snapshot.clone(),
-                path: snapshot_path.map(str::to_owned),
-            }));
+            return Ok(report(admission_disposition(ctx, failure, |failure| {
+                ClauseDisposition::SnapshotAdmission {
+                    failure,
+                    document: snapshot.clone(),
+                    path: snapshot_path.map(str::to_owned),
+                }
+            })));
         }
     };
 
@@ -3980,6 +4241,7 @@ fn run_function(
                     population,
                     *maximum,
                     position,
+                    ctx.route(),
                 ) {
                     Ok(environment) => environment,
                     Err(refusal) => {
@@ -4003,10 +4265,16 @@ fn run_function(
                     packages,
                     model_limits,
                     type_identity.clone(),
+                    ctx.bounds(),
+                    ctx.builder(),
                 ) {
                     Ok(universe) => universe,
                     Err(failure) => {
-                        return Ok(report(ClauseDisposition::Admit(failure)));
+                        return Ok(report(admission_disposition(
+                            ctx,
+                            failure,
+                            ClauseDisposition::Admit,
+                        )));
                     }
                 };
                 let Some(reference) = environment.objects().find(universe, key) else {
@@ -4028,15 +4296,25 @@ fn run_function(
                 Value::Reference(reference.clone())
             }
             (ClauseArgumentValue::Form(form), value_type) => {
-                let universe_of = |declared: &filament_exact::EffectiveId| {
-                    population_universe_for(
+                // A stop while deriving a universe is carried, never read
+                // as an unknown population.
+                let universe_stop = std::cell::RefCell::new(None);
+                let universe_of =
+                    |declared: &filament_exact::EffectiveId| match population_universe_for(
                         package.checker_record().model_inputs(),
                         packages,
                         model_limits,
                         declared.clone(),
-                    )
-                    .ok()
-                };
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ) {
+                        Ok(universe) => Some(universe),
+                        Err(AdmissionFailure::Stopped(stop)) => {
+                            universe_stop.borrow_mut().get_or_insert(stop);
+                            None
+                        }
+                        Err(_) => None,
+                    };
                 let world = fsl_replay_spine::spine::run_value::World {
                     objects: &environment,
                     universe_of: &universe_of,
@@ -4045,10 +4323,23 @@ fn run_function(
                 let forms = fsl_replay_spine::spine::run_value::Forms::new(
                     package.checked().scope().types(),
                     package.checked().scope().enums(),
+                    ctx.route(),
                 )
                 .in_world(package_name, Some(&world));
-                match forms.read(form, value_type) {
+                let read = forms.read(form, value_type);
+                if let Some(stop) = universe_stop.borrow_mut().take() {
+                    return Ok(report(stopped_disposition(ctx, stop)));
+                }
+                match read {
                     Ok(value) => value,
+                    Err(fsl_replay_spine::spine::run_value::ReadStop::Refusal(refusal))
+                        if matches!(
+                            *refusal,
+                            RunRefusal::Stopped(_) | RunRefusal::Cancelled(_)
+                        ) =>
+                    {
+                        return Ok(report(ClauseDisposition::ArgumentRefusal(refusal)));
+                    }
                     Err(fsl_replay_spine::spine::run_value::ReadStop::Defect(defect)) => {
                         return Ok(report(ClauseDisposition::ArgumentRefusal(Box::new(
                             RunRefusal::Argument { position, defect },
@@ -4070,31 +4361,41 @@ fn run_function(
         bound.push(converted);
     }
 
+    let composite = match fsl_semantics::model::state::CompositeBounds::of(
+        models.iter().map(|model| &model.view),
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Ok(composite) => composite,
+        Err(stop) => return Ok(report(stopped_disposition(ctx, stop))),
+    };
     if let Err(refusal) = fsl_replay_spine::spine::call::admit_evaluated_unit_bounds(
-        &fsl_semantics::model::state::CompositeBounds::of(models.iter().map(|model| &model.view)),
+        &composite,
         package.checked().scope().types(),
         selected.parameters,
         &bound,
+        ctx.route(),
     ) {
         return Ok(report(ClauseDisposition::ArgumentRefusal(refusal)));
     }
 
-    let mut meter = Meter::new(accounting).with_cancel(run.cancellation());
-    let disposition = match package.call(&selected.name, bound, &environment, &mut meter) {
-        Ok(evaluation) => match convert_outcome(evaluation, package.checker_record(), sources) {
-            Ok(outcome) => ClauseDisposition::Evaluate(outcome),
-            Err(refusal) => match *refusal {
-                RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
-                other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
-            },
-        },
-        Err(failure) => match *convert_call_failure(failure) {
+    let disposition = match package.call(&selected.name, bound, &environment, ctx) {
+        Ok(evaluation) => {
+            match convert_outcome(evaluation, package.checker_record(), sources, ctx.route()) {
+                Ok(outcome) => ClauseDisposition::Evaluate(outcome),
+                Err(refusal) => match *refusal {
+                    RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
+                    other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
+                },
+            }
+        }
+        Err(failure) => match *convert_call_failure(failure, ctx.route()) {
             RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
             other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
         },
     };
     let mut result = report(disposition);
-    result.usage = ClauseRunUsage::from_meter(&meter, admission_usage);
+    result.usage = ClauseRunUsage::from_admission(admission_usage);
     Ok(result)
 }
 

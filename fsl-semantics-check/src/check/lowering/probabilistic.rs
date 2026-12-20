@@ -37,7 +37,9 @@ use crate::check::probabilistic::{
 };
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::check::timed_model::{clock_fields, ClockFieldDraft};
-use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use crate::check::{
+    clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
+};
 use filament_checked::model::probabilistic::{Bound, Weighting};
 use filament_checked::model::task::ClockOp;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -45,7 +47,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 /// What lowering wrote for one reward: the node of the object type that
 /// declares its operation, its clause function, and the operand that names the
 /// function's content.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct LoweredReward {
     pub(crate) declaring: NodeKey,
     pub(crate) function: NodeKey,
@@ -67,17 +69,17 @@ impl Lowering<'_> {
     ) -> Result<Vec<Option<LoweredReward>>, SemanticCheckRefusal> {
         for random in model.random_parameters() {
             let at = crate::check::probabilistic::declaration_location(random.declared());
-            self.charge(1, &at)?;
+            self.poll(&at)?;
             if let Some(declaring) = random.operation().declaring_key() {
                 self.rooted_model_node(declaring, &at)?;
             }
             if let NodeRef::Admitted(key) = self.type_ref(random.value_type(), &at)? {
-                self.record_generated(key, &at);
+                self.record_generated(key, &at)?;
             }
         }
         for workload in model.workloads() {
             let at = crate::check::probabilistic::declaration_location(workload.declared());
-            self.charge(1, &at)?;
+            self.poll(&at)?;
             for (operation, _) in workload.operations() {
                 if let Some(declaring) = operation.declaring_key() {
                     self.rooted_model_node(declaring, &at)?;
@@ -89,7 +91,7 @@ impl Lowering<'_> {
         }
         for delay in model.delays() {
             let at = crate::check::probabilistic::declaration_location(delay.declared());
-            self.charge(1, &at)?;
+            self.poll(&at)?;
             if let Some(declaring) = delay.operation().declaring_key() {
                 self.rooted_model_node(declaring, &at)?;
             }
@@ -104,7 +106,9 @@ impl Lowering<'_> {
             (rewards[left].operation().key(), rewards[left].name())
                 .cmp(&(rewards[right].operation().key(), rewards[right].name()))
         });
-        let mut keys: Vec<Option<LoweredReward>> = vec![None; rewards.len()];
+        let mut keys: Vec<Option<LoweredReward>> = std::iter::repeat_with(|| None)
+            .take(rewards.len())
+            .collect();
         for at in order {
             keys[at] = self.reward_function(&rewards[at])?;
         }
@@ -119,16 +123,21 @@ impl Lowering<'_> {
         at: &crate::check::Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let key = self.model_node(declaration, at)?;
-        self.record_generated(key, at);
+        self.record_generated(key, at)?;
         Ok(())
     }
 
     /// Give `key` a `generated` occurrence at `at` when nothing else recorded
     /// one, which places the nodes it brings with it at the declaration.
-    fn record_generated(&mut self, key: NodeKey, at: &Location) {
+    fn record_generated(
+        &mut self,
+        key: NodeKey,
+        at: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
         if !self.occurrences.has(key.clone()) {
-            self.record(key, OccurrenceRole::Generated, at.clone());
+            self.record(key, OccurrenceRole::Generated, at.clone())?;
         }
+        Ok(())
     }
 
     /// Key and add the node of each of `claims`, recording its one `claim`
@@ -142,16 +151,23 @@ impl Lowering<'_> {
         rewards: &[Option<LoweredReward>],
     ) -> Result<Vec<(NodeKey, Option<NodeKey>, Statement)>, SemanticCheckRefusal> {
         let claims = model.claims();
-        let reward_keys: Vec<Option<NodeKey>> = model
-            .rewards()
-            .iter()
-            .zip(rewards)
-            .map(|(reward, lowered)| {
-                lowered.as_ref().and_then(|lowered| {
-                    reward.node_key_over(&self.package_name, &lowered.declaring, &lowered.operand)
-                })
-            })
-            .collect();
+        let exact = self.exact();
+        let mut reward_keys: Vec<Option<NodeKey>> = Vec::with_capacity(rewards.len());
+        for (reward, lowered) in model.rewards().iter().zip(rewards) {
+            reward_keys.push(match lowered {
+                None => None,
+                Some(lowered) => Some(
+                    reward
+                        .node_key_over(
+                            &self.package_name,
+                            &lowered.declaring,
+                            &lowered.operand,
+                            exact,
+                        )
+                        .map_err(super::stopped(&reward.declaration_location()))?,
+                ),
+            });
+        }
         let reward_units: Vec<Option<NodeKey>> = rewards
             .iter()
             .map(|lowered| {
@@ -165,7 +181,8 @@ impl Lowering<'_> {
             Vec::with_capacity(claims.len());
         for claim in claims {
             let mut path = claim
-                .reads(&self.package_name, model, &reward_keys)
+                .reads(&self.package_name, model, &reward_keys, self.exact())
+                .map_err(super::stopped(&claim.declaration_location()))?
                 .operands();
             let (over, scope) = self.claim_scope(claim)?;
             let reward_unit = claim.reward_read().and_then(|name| {
@@ -195,10 +212,10 @@ impl Lowering<'_> {
                 .cmp(&(&right.name, &paths[*right_at]))
                 .then_with(|| left.content.cmp(&right.content))
         });
-        let mut keys = Vec::with_capacity(claims.len());
+        let mut ordinals = Vec::with_capacity(ranked.len());
         let mut ordinal = 0_u64;
         let mut previous: Option<(&str, &[PathSegment])> = None;
-        for (index, claim) in ranked {
+        for &(index, claim) in &ranked {
             let path = (claim.name.as_str(), paths[index].as_slice());
             if previous == Some(path) {
                 ordinal += 1;
@@ -206,7 +223,12 @@ impl Lowering<'_> {
                 ordinal = 0;
             }
             previous = Some(path);
-            let (key, claim_record) = self.probabilistic_claim(claim, &paths[index], ordinal)?;
+            ordinals.push(ordinal);
+        }
+        let mut keys = Vec::with_capacity(claims.len());
+        for ((index, claim), ordinal) in ranked.into_iter().zip(ordinals) {
+            let operands = std::mem::take(&mut paths[index]);
+            let (key, claim_record) = self.probabilistic_claim(claim, operands, ordinal)?;
             let (over, statement, uses) = lowered[index].clone();
             self.capture_owner(
                 claim_record,
@@ -227,17 +249,25 @@ impl Lowering<'_> {
     fn probabilistic_claim(
         &mut self,
         claim: &ClaimDraft,
-        operands: &[PathSegment],
+        operands: Vec<PathSegment>,
         ordinal: u64,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let at = claim.declaration_location();
-        self.charge(1, &at)?;
+        self.poll(&at)?;
         let mut path = Vec::with_capacity(operands.len() + 1);
         path.push(PathSegment::Text(claim.name.clone()));
-        path.extend(operands.iter().cloned());
-        let key =
-            super::super::derived_node_key(&self.package_name, NodeTag::Claim, FORM, path, ordinal)
-                .map_err(|_| stage_fault(&at, "probabilistic-claim-key-is-well-formed"))?;
+        path.extend(operands);
+        let exact = self.exact();
+        let key = super::super::derived_node_key(
+            &self.package_name,
+            NodeTag::Claim,
+            FORM,
+            path,
+            ordinal,
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(super::stopped(&at))?;
         match self.graph.nodes.entry(key.clone()) {
             hash_map::Entry::Vacant(slot) => {
                 slot.insert(SemanticNode {
@@ -282,13 +312,13 @@ impl Lowering<'_> {
         reward: &RewardDraft,
     ) -> Result<Option<LoweredReward>, SemanticCheckRefusal> {
         let at = reward.declaration_location();
-        self.charge(1, &at)?;
+        self.poll(&at)?;
         let operation = reward.operation();
         let Some(declaring) = operation.declaring_key() else {
             return Ok(None);
         };
         let declaring_node = self.model_node(declaring, &at)?;
-        self.record_generated(declaring_node.clone(), &at);
+        self.record_generated(declaring_node.clone(), &at)?;
         let source_declaration = if operation.model().is_empty() {
             let type_name =
                 crate::model::intake::type_identity_segment(&declaring.package, &declaring.node)
@@ -331,6 +361,7 @@ impl Lowering<'_> {
         };
         let operand = self
             .function_body_operand(&function)
+            .map_err(super::stopped(&at))?
             .ok_or_else(|| stage_fault(&at, "reward-function-has-a-body"))?;
         Ok(Some(LoweredReward {
             declaring: declaring_node,
@@ -345,27 +376,36 @@ impl Lowering<'_> {
     /// was lowered once, under the lowering's own charge, so this reads one
     /// binding and walks nothing.
     #[ix_trace_rs::string_edge]
-    fn function_body_operand(&self, function: &NodeKey) -> Option<PathSegment> {
-        let BodyTerm::Aggregate(aggregate) = self.graph.nodes.get(function)?.body() else {
-            return None;
+    fn function_body_operand(
+        &self,
+        function: &NodeKey,
+    ) -> Result<Option<PathSegment>, filament_exact::Stop> {
+        let Some(BodyTerm::Aggregate(aggregate)) =
+            self.graph.nodes.get(function).map(|node| node.body())
+        else {
+            return Ok(None);
         };
-        aggregate.members.iter().find_map(|member| {
-            let MemberTerm::Binding(Binding { name, value, .. }) = member else {
-                return None;
-            };
-            if name != FUNCTION_BODY {
-                return None;
-            }
-            match value {
-                BindingValue::Leaf(LeafTerm::Reference {
-                    target: NodeRef::Admitted(key),
-                }) => Some(PathSegment::Node(key.clone())),
-                BindingValue::Leaf(LeafTerm::Literal { value, .. }) => {
-                    Some(PathSegment::Text(literal_operand_text(value)))
+        aggregate
+            .members
+            .iter()
+            .find_map(|member| {
+                let MemberTerm::Binding(Binding { name, value, .. }) = member else {
+                    return None;
+                };
+                if name != FUNCTION_BODY {
+                    return None;
                 }
-                _ => None,
-            }
-        })
+                match value {
+                    BindingValue::Leaf(LeafTerm::Reference {
+                        target: NodeRef::Admitted(key),
+                    }) => Some(Ok(PathSegment::Node(key.clone()))),
+                    BindingValue::Leaf(LeafTerm::Literal { value, .. }) => {
+                        Some(literal_operand_text(value, self.exact()).map(PathSegment::Text))
+                    }
+                    _ => None,
+                }
+            })
+            .transpose()
     }
 }
 
@@ -402,7 +442,7 @@ impl Lowering<'_> {
         at: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let key = self.scalar(form, at)?;
-        self.record_generated(key.clone(), at);
+        self.record_generated(key.clone(), at)?;
         Ok(key)
     }
 
@@ -419,7 +459,7 @@ impl Lowering<'_> {
                 let at = claim.over_location();
                 let semantic_type = self.binder_type(&over.value_type, None, &at)?;
                 let parameter = self.parameter(&over.name, 0, semantic_type.clone(), &at)?;
-                self.record(semantic_type.clone(), OccurrenceRole::Type, at);
+                self.record(semantic_type.clone(), OccurrenceRole::Type, at)?;
                 scope.push(Binder {
                     slot: 0,
                     parameter: parameter.clone().into(),
@@ -488,7 +528,7 @@ impl Lowering<'_> {
                 let level = scope.len();
                 let parameter =
                     self.parameter(binder, level, semantic_type.clone(), &trigger_at)?;
-                self.record(semantic_type.clone(), OccurrenceRole::Type, trigger_at);
+                self.record(semantic_type.clone(), OccurrenceRole::Type, trigger_at)?;
                 scope.push(Binder {
                     slot: level,
                     parameter: parameter.clone().into(),
@@ -543,19 +583,15 @@ impl Lowering<'_> {
             None => Statement::Aggregate(Vec::new()),
             Some(confidence) => {
                 let rational = self.claim_scalar("rational", &at)?;
+                let exact = self.exact();
+                let spell = |value| {
+                    Statement::rational(rational.clone(), value, exact.bounds(), exact.storage())
+                        .map_err(super::stopped(&at))
+                };
                 Statement::Aggregate(vec![
-                    (
-                        "alpha",
-                        Statement::rational(rational.clone(), confidence.alpha()),
-                    ),
-                    (
-                        "beta",
-                        Statement::rational(rational.clone(), confidence.beta()),
-                    ),
-                    (
-                        "indifference",
-                        Statement::rational(rational, confidence.indifference()),
-                    ),
+                    ("alpha", spell(confidence.alpha())?),
+                    ("beta", spell(confidence.beta())?),
+                    ("indifference", spell(confidence.indifference())?),
                 ])
             }
         };
@@ -580,7 +616,7 @@ impl Lowering<'_> {
             None,
             BodyTerm::literal(cx.boolean.clone(), LiteralValue::Boolean(true)),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
         Ok(Statement::Ref(key))
     }
 
@@ -606,7 +642,7 @@ impl Lowering<'_> {
             None,
             BodyTerm::Leaf(term),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
         Ok(Statement::Ref(key))
     }
 
@@ -648,14 +684,24 @@ impl Lowering<'_> {
         };
         let value = match threshold {
             Threshold::Rational => {
-                Statement::rational(self.claim_scalar("rational", cx.at)?, value)
+                let ty = self.claim_scalar("rational", cx.at)?;
+                let exact = self.exact();
+                Statement::rational(ty, value, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?
             }
             Threshold::Integer => Statement::Exact {
                 kind: "integer",
                 ty: self.claim_scalar("integer", cx.at)?,
-                text: value.numerator().to_string(),
+                text: self
+                    .exact()
+                    .text(value.numerator())
+                    .map_err(super::stopped(cx.at))?,
             },
-            Threshold::Quantity(unit) => Statement::quantity(unit.clone(), value),
+            Threshold::Quantity(unit) => {
+                let exact = self.exact();
+                Statement::quantity(unit.clone(), value, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?
+            }
         };
         Ok(Statement::Aggregate(vec![
             ("direction", Statement::Text(direction.into())),
@@ -671,7 +717,11 @@ impl Lowering<'_> {
         cx: &StatementCx<'_>,
     ) -> Result<Statement, SemanticCheckRefusal> {
         match (timed, cx.claim.time_unit.clone()) {
-            (Some(timed), Some(unit)) => Ok(Statement::quantity(unit, timed)),
+            (Some(timed), Some(unit)) => {
+                let exact = self.exact();
+                Statement::quantity(unit, timed, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))
+            }
             // FSpec FR-640 rule 7.3: a window over a timed subject is a time
             // quantity, so a step count there has no spelling.
             (None, Some(_)) => Err(stage_fault(cx.at, "step-window-on-a-timed-subject")),
@@ -770,11 +820,14 @@ impl Lowering<'_> {
             } => {
                 let from = self.predicate_statement(from, cx)?;
                 let until = self.predicate_statement(until, cx)?;
+                let exact = self.exact();
+                let within = Statement::quantity(time()?, within, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?;
                 Statement::Aggregate(vec![
                     ("kind", Statement::Text("elapsed".into())),
                     ("from", from),
                     ("until", until),
-                    ("within", Statement::quantity(time()?, within)),
+                    ("within", within),
                 ])
             }
             MeasureDraft::Fraction(fraction) => self.fraction_statement(fraction, cx)?,
@@ -827,7 +880,10 @@ impl Lowering<'_> {
                 measure,
                 threshold,
             } => {
-                let level = Statement::rational(self.claim_scalar("rational", cx.at)?, q);
+                let ty = self.claim_scalar("rational", cx.at)?;
+                let exact = self.exact();
+                let level = Statement::rational(ty, q, exact.bounds(), exact.storage())
+                    .map_err(super::stopped(cx.at))?;
                 let (measure, kind_of) = self.measure_statement(measure, cx)?;
                 let bound = self.bound_statement(threshold, &kind_of, cx)?;
                 Statement::Aggregate(vec![
@@ -985,22 +1041,26 @@ const fn clock_comparison_rank(op: ClockOp) -> u64 {
 
 /// A place step as the constraint order key reads it: a field named by a
 /// position is a tuple step, as the `clock_place` node writes it.
-fn place_step_order(step: &ClockPlaceStep) -> ClockStepOrder {
-    let count = |value: u64| Rational::from_integer(filament_exact::Integer::from(value));
-    match step {
+fn place_step_order(
+    step: &ClockPlaceStep,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<ClockStepOrder, filament_exact::Stop> {
+    let count = |value: u64| exact.of_integer(&filament_exact::Integer::from(value));
+    Ok(match step {
         ClockPlaceStep::Field(name) => match name.parse::<u64>() {
-            Ok(position) => ClockStepOrder::Tuple(count(position)),
+            Ok(position) => ClockStepOrder::Tuple(count(position)?),
             Err(_) => ClockStepOrder::Field(name.as_str().into()),
         },
         ClockPlaceStep::Union(case) => ClockStepOrder::Union(case.as_str().into()),
         ClockPlaceStep::Slot(shape) => ClockStepOrder::Slot {
             collection: collection_kind(*shape).into(),
-            minimum: count((*shape).min()),
-            maximum: (*shape).max().map_or(SlotMaximum::Unbounded, |maximum| {
-                SlotMaximum::Bounded(count(maximum))
-            }),
+            minimum: count((*shape).min())?,
+            maximum: match (*shape).max() {
+                None => SlotMaximum::Unbounded,
+                Some(maximum) => SlotMaximum::Bounded(count(maximum)?),
+            },
         },
-    }
+    })
 }
 
 /// A node of the walk of [`Lowering::predicate_statement`]: a claim
@@ -1129,14 +1189,23 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
                     .source_span()
                     .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
             };
+            let exact = self.lowering.exact();
+            let stopped = super::stopped(cx.at);
             let order = ClockConstraintOrder::new(
-                field.path().iter().map(place_step_order).collect(),
+                field
+                    .path()
+                    .iter()
+                    .map(|step| place_step_order(step, exact))
+                    .collect::<Result<_, _>>()
+                    .map_err(&stopped)?,
                 clock_comparison_rank(constraint.op()),
-                constraint.bound().clone(),
+                exact.copy_rational(constraint.bound()).map_err(&stopped)?,
             );
             constraints.push((order, self.lowering.claim_constraint(&input, cx.at)?));
         }
-        constraints.sort();
+        let exact = self.lowering.exact();
+        sort_clock_constraints(&mut constraints, exact.bounds(), exact.storage())
+            .map_err(super::stopped(cx.at))?;
         constraints.dedup_by(|left, right| left.1 == right.1);
         open.lowered.push((
             data.clone(),
@@ -1187,7 +1256,7 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
             )]),
         )?;
         self.lowering
-            .record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+            .record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
         Ok(Statement::Ref(key))
     }
 }
@@ -1213,7 +1282,6 @@ mod stack_safe_tests {
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_checked::model::probabilistic::{ModelSubjectRef, ProbScheduler};
     use filament_checked::model::timed::ClockId;
-    use filament_exact::{Meter, Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
@@ -1294,14 +1362,27 @@ mod stack_safe_tests {
                             .source_span()
                             .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
                     };
+                    let exact = crate::check::test_exact::exact();
                     let order = ClockConstraintOrder::new(
-                        field.path().iter().map(place_step_order).collect(),
+                        field
+                            .path()
+                            .iter()
+                            .map(|step| place_step_order(step, exact))
+                            .collect::<Result<_, _>>()
+                            .expect("within the fixture limits"),
                         clock_comparison_rank(constraint.op()),
-                        constraint.bound().clone(),
+                        exact
+                            .copy_rational(constraint.bound())
+                            .expect("within the fixture limits"),
                     );
                     constraints.push((order, self.claim_constraint(&input, cx.at)?));
                 }
-                constraints.sort();
+                sort_clock_constraints(
+                    &mut constraints,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                )
+                .expect("within the fixture limits");
                 constraints.dedup_by(|left, right| left.1 == right.1);
                 lowered.push((data, constraints.into_iter().map(|(_, key)| key).collect()));
             }
@@ -1337,7 +1418,7 @@ mod stack_safe_tests {
                     BindingValue::Tuple(TupleTerm::new(members)),
                 )]),
             )?;
-            self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+            self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone())?;
             Ok(Statement::Ref(key))
         }
     }
@@ -1362,7 +1443,10 @@ mod stack_safe_tests {
     }
 
     fn occurrence() -> OccurrenceKey {
-        OccurrenceKey::new(fixture_key("claim"), Origin::new(Role::new("claim"), 0))
+        OccurrenceKey::new(
+            fixture_key("claim"),
+            crate::check::test_exact::origin("claim", 0),
+        )
     }
 
     fn constraint(
@@ -1374,47 +1458,22 @@ mod stack_safe_tests {
             Vec::new(),
             None,
             op,
-            Rational::from_integer(filament_exact::Integer::from(bound)),
+            crate::check::test_exact::exact()
+                .of_integer(&filament_exact::Integer::from(bound))
+                .expect("within the fixture limits"),
             None,
         )
     }
 
-    /// The checked body of a closed Boolean function, the body of every
-    /// data predicate (built once for each test thread).
+    /// The checked body of a closed Boolean expression, the body of every
+    /// data predicate. The provider's body no longer clones, so each
+    /// predicate gets a fixture body of its own.
     fn data_body() -> filament_checked::CheckedBody {
-        thread_local! {
-            static BODY: filament_checked::CheckedBody = {
-                let parser = fsl_cst::ParserContext::new();
-                let text = "language \"ix:native\" edition \"1-draft\";\n\
-                     profile v = \"filament.value.complete/v1\";\n\
-                     function f using v(): Boolean pure { true and false }";
-                let parsed = fsl_cst::parse(
-                    &parser,
-                    fsl_foundation::SourceIdentity::new("predicate", "unit"),
-                    "unit.native",
-                    text.as_bytes(),
-                    fsl_cst::SyntaxLimits::default(),
-                )
-                .expect("the source parses");
-                let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-                let graph = crate::check::PackageDeclarations::assemble(
-                    parsed.source().reference().clone(),
-                    "fixture".to_owned(),
-                    unit,
-                    crate::model::intake::SelectedModels::default(),
-                    Vec::new(),
-                )
-                .expect("the source assembles")
-                .check(
-                    filament_semantic_value::checking::CheckMode::Linked,
-                    filament_semantic_value::checking::CheckingLimits::default(),
-                    &crate::check::test_support::ZeroRewardEvaluator,
-                )
-                .expect("the source checks");
-                graph.checked().functions().function_state(0).expect("f").body().body().clone()
-            };
-        }
-        BODY.with(Clone::clone)
+        filament_checked::CheckedBody::fixture(
+            vec![ValueType::Boolean],
+            |ids| filament_checked::node::NodeKind::Not(ids[0]),
+            ValueType::Boolean,
+        )
     }
 
     fn predicate(shape: &Shape) -> PredicateDraft {
@@ -1561,14 +1620,22 @@ mod stack_safe_tests {
             },
             records,
         );
-        let NormalizeOutcome::Completed(view) =
-            normalize(&package, ModelNormalizationLimits::UNLIMITED)
-        else {
+        let NormalizeOutcome::Completed(view) = normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        ) else {
             panic!("the package normalizes");
         };
-        AdmittedModel::new(&package, &view)
-            .expect("the view is the package's own")
-            .with_alias("m")
+        AdmittedModel::new(
+            &package,
+            &view,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("the view is the package's own")
+        .with_alias("m")
     }
 
     fn claim(context: Context) -> ClaimDraft {
@@ -1595,7 +1662,11 @@ mod stack_safe_tests {
             form: PackageProbabilityClaimBody::MeanTime {
                 until: fixture_key("until"),
                 slots: 0,
-                bound: Bound::AtLeast(Rational::from_integer(filament_exact::Integer::from(1_i64))),
+                bound: Bound::AtLeast(
+                    crate::check::test_exact::exact()
+                        .of_integer(&filament_exact::Integer::from(1_i64))
+                        .expect("within the fixture limits"),
+                ),
             },
         });
         if context.over {
@@ -1628,18 +1699,22 @@ mod stack_safe_tests {
             Vec::new()
         };
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut lowering = Lowering::new_with_source_owners(
             &scope,
             &owner,
             &std::collections::BTreeMap::new(),
             &models,
             &[],
-            scope.types().units().clone(),
+            scope
+                .types()
+                .units()
+                .checked_copy(exec.bounds(), exec.storage())
+                .expect("within the fixture limits"),
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &mut exec,
             "test-package",
         );
         let at = root_location();

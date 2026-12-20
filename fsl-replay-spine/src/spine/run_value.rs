@@ -14,12 +14,13 @@ use super::identity_form;
 use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{
     CollectionKind, CollectionType, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue,
-    IeeeWidth, Integer, JsonObject, MapType, Meter, NodeKey, ObjectId, ObjectReference,
+    IeeeWidth, Integer, JsonObject, MapType, NodeKey, Outcome, Stop, ObjectId, ObjectReference,
     OptionValue, Presence, Quantity, Rational, TextPayload, UnitId, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::SourceEnumCatalogError;
 use fsl_package_read::source_enum_catalog::{EnumScope, SourceEnumCatalog};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -47,7 +48,7 @@ pub use crate::reference_codec::refusal::{
 };
 pub(crate) use crate::NormalizationReferenceBudget;
 pub(crate) use references::{
-    catalog_refusal, reference_helper_details, reference_refusal, take_normalization_refusal,
+    catalog_refusal, reference_helper_details, reference_refusal,
     write_run_value, SuppliedReferenceAdmission,
 };
 
@@ -98,8 +99,9 @@ pub fn admit_canonical_value_form(
     types: &TypeEnvironment,
     enums: &[CheckedEnumBinding],
     run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
+    exec: &Exec,
 ) -> Result<Json, CanonicalValueReadError> {
-    let forms = Forms::new(types, enums);
+    let forms = Forms::new(types, enums, exec);
     forms
         .read_canonical_with_form(form, declared, 0, run)
         .map(|(_, normalized)| normalized)
@@ -137,13 +139,21 @@ pub(crate) enum WriteStop {
 type CanonicalValueWriter<'a> = dyn Fn(&Value) -> Result<Json, WriteStop> + 'a;
 type ReferenceRestorer<'a> = dyn Fn(&Json, usize, u64) -> Result<ObjectReference, ReadStop> + 'a;
 
-/// The kernel `ValueType::Enum` shape of a checked enum binding (ADR-013
-/// O-14): its members are already in FR-141 canonical order.
-fn enum_shape(binding: &CheckedEnumBinding) -> filament_exact::EnumShape {
-    filament_exact::EnumShape::new(
-        binding.ordered(),
-        binding.members().iter().map(|member| member.variant()),
-    )
+/// Whether a checked enum binding admits exactly the kernel `ValueType::Enum`
+/// `shape` (ADR-013 O-14): its members are already in FR-141 canonical order.
+fn binding_has_shape(binding: &CheckedEnumBinding, shape: &filament_exact::EnumShape) -> bool {
+    if binding.ordered() != shape.is_ordered() {
+        return false;
+    }
+    let mut members = binding.members().iter();
+    let mut variants = shape.variants();
+    loop {
+        match (members.next(), variants.next()) {
+            (None, None) => return true,
+            (Some(member), Some(variant)) if member.variant() == *variant => {}
+            _ => return false,
+        }
+    }
 }
 
 /// The declarations of one checked package a value form names.
@@ -157,6 +167,9 @@ pub struct Forms<'a> {
     /// The call's object world, when the call names a snapshot.
     world: Option<&'a World<'a>>,
     canonical_writer: Option<&'a CanonicalValueWriter<'a>>,
+    /// The route's context: every value the forms build is admitted under its
+    /// bounds and storage, and its cancellation is polled.
+    exec: &'a Exec<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -164,7 +177,9 @@ enum EnumBacking<'a> {
     Checked(&'a [CheckedEnumBinding]),
     Admitted {
         catalog: &'a SourceEnumCatalog,
-        budget: &'a std::cell::RefCell<Option<&'a mut filament_contract_model::NativeJoinBudget>>,
+        /// Whether the caller granted native enum lookups; each lookup is a
+        /// native phase over the route's bounds and storage.
+        permitted: bool,
     },
 }
 
@@ -336,13 +351,31 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                                 self.path,
                                 "absent",
                             )?;
-                            let value = OptionValue::none(payload.as_ref().clone());
+                            let payload_type = payload
+                                .payload()
+                                .checked_copy(self.forms.bounds(), self.forms.storage())
+                                .map_err(|stop| self.forms.read_stop(stop, self.path))?;
+                            let value = match OptionValue::construct_admitted(
+                                payload_type,
+                                None,
+                                self.forms.bounds(),
+                                self.forms.storage(),
+                            ) {
+                                Outcome::Completed(value) => value,
+                                Outcome::Stopped(stop) => {
+                                    return Err(self.forms.read_stop(stop, self.path))
+                                }
+                            };
                             self.path.0.truncate(base);
                             return Ok(Entered::Done(ReadOut::Value(value)));
                         }
                         let present = tagged(object, "present", self.path)?;
-                        kids.push(ReadNode::Value(present, payload, ReadEdge::Name("present")));
-                        ReadBuild::Option(payload)
+                        kids.push(ReadNode::Value(
+                            present,
+                            payload.payload(),
+                            ReadEdge::Name("present"),
+                        ));
+                        ReadBuild::Option(payload.payload())
                     }
                     ValueType::Collection(collection) => {
                         let tag = tag_of(object).ok_or_else(|| wrong_kind(self.path))?;
@@ -395,7 +428,8 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                         let declaration = self
                             .forms
                             .types
-                            .composite(declared.clone())
+                            .composite(declared, self.forms.bounds(), self.forms.storage())
+                            .map_err(|stop| self.forms.read_stop(stop, self.path))?
                             .ok_or(ReadStop::Fault("composite-declaration"))?;
                         let wanted = match declaration.shape() {
                             CompositeShape::Record(_) => "record",
@@ -416,7 +450,8 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                         let shape = self
                             .forms
                             .types
-                            .composite(own.clone())
+                            .composite(&own, self.forms.bounds(), self.forms.storage())
+                            .map_err(|stop| self.forms.read_stop(stop, self.path))?
                             .ok_or(ReadStop::Fault("composite-declaration"))?
                             .shape();
                         match shape {
@@ -500,7 +535,13 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                                 let (_, member) = self
                                     .forms
                                     .types
-                                    .union_member_named(own.clone(), case)
+                                    .union_member_named(
+                                        &own,
+                                        case,
+                                        self.forms.bounds(),
+                                        self.forms.storage(),
+                                    )
+                                    .map_err(|stop| self.forms.read_stop(stop, self.path))?
                                     .ok_or_else(|| invalid_at2(self.path, "variant", "case"))?;
                                 let positions = member.positions();
                                 let variant = member
@@ -586,14 +627,29 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                 }
             }
             ReadBuild::Option(payload) => {
-                OptionValue::from_admitted(payload.clone(), Some(kids[0].value()))
+                let (bounds, storage) = (self.forms.bounds(), self.forms.storage());
+                let payload_type = payload
+                    .checked_copy(bounds, storage)
+                    .map_err(|stop| self.forms.read_stop(stop, self.path))?;
+                match OptionValue::construct_admitted(
+                    payload_type,
+                    Some(kids[0].value()),
+                    bounds,
+                    storage,
+                ) {
+                    Outcome::Completed(value) => value,
+                    Outcome::Stopped(stop) => return Err(self.forms.read_stop(stop, self.path)),
+                }
             }
             ReadBuild::Collection(collection, tag) => {
                 let values: Vec<_> = kids.iter_mut().map(ReadOut::value).collect();
                 // Collection membership errors name the parent, unlike map errors.
                 self.path.pop();
                 if collection.kind().is_unique() {
-                    if let Some(later) = first_duplicate(&values) {
+                    let duplicate =
+                        first_duplicate(&values, self.forms.bounds(), self.forms.storage())
+                            .map_err(|stop| self.forms.read_stop(stop, self.path))?;
+                    if let Some(later) = duplicate {
                         return Err(defect_below(
                             Code::InvalidRuntimeInput,
                             "duplicate-member",
@@ -604,15 +660,31 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                 }
                 match collection.kind() {
                     CollectionKind::Sequence | CollectionKind::OrderedSet => {
-                        filament_exact::from_admitted(collection.clone(), values)
+                        match filament_exact::form_collection(
+                            collection,
+                            values,
+                            self.forms.exec.bounds(),
+                            self.forms.exec.storage().budget(),
+                        ) {
+                            Outcome::Completed(value) => value,
+                            Outcome::Stopped(stop) => {
+                                return Err(self.forms.read_stop(stop, self.path))
+                            }
+                        }
                     }
-                    CollectionKind::Set | CollectionKind::Bag => filament_exact::form_grouped(
-                        collection,
-                        values,
-                        &mut Meter::new(unbounded()),
-                    )
-                    .completed()
-                    .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+                    CollectionKind::Set | CollectionKind::Bag => {
+                        match filament_exact::form_grouped(
+                            collection,
+                            values,
+                            self.forms.exec.bounds(),
+                            self.forms.exec.storage().budget(),
+                        ) {
+                            Outcome::Completed(value) => value,
+                            Outcome::Stopped(stop) => {
+                                return Err(self.forms.read_stop(stop, self.path))
+                            }
+                        }
+                    }
                 }
             }
             ReadBuild::Map(map) => {
@@ -623,20 +695,32 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                         _ => unreachable!("map entry"),
                     })
                     .collect();
-                filament_exact::from_admitted_map(map.clone(), entries).map_err(
-                    |refusal| match (refusal.component, refusal.cause) {
-                        (
-                            filament_exact::Component::Element(index),
-                            filament_exact::ConstructionCause::DuplicateMember,
-                        ) => defect_below(
-                            Code::InvalidRuntimeInput,
-                            "duplicate-member",
-                            self.path,
-                            &[&index.to_string(), "key"],
-                        ),
-                        _ => defect(Code::InvalidRuntimeInput, "invalid-value", self.path),
-                    },
-                )?
+                let map_type = map
+                    .checked_copy(self.forms.bounds(), self.forms.storage())
+                    .map_err(|stop| self.forms.read_stop(stop, self.path))?;
+                filament_exact::from_admitted_map(
+                    map_type,
+                    entries,
+                    self.forms.exec.bounds(),
+                    self.forms.exec.storage().budget(),
+                )
+                .map_err(|stop| match stop {
+                    Stop::Semantic(filament_exact::SemanticStop::Construction(refusal)) => {
+                        match (refusal.component, refusal.cause) {
+                            (
+                                filament_exact::Component::Element(index),
+                                filament_exact::ConstructionCause::DuplicateMember,
+                            ) => defect_below(
+                                Code::InvalidRuntimeInput,
+                                "duplicate-member",
+                                self.path,
+                                &[&index.to_string(), "key"],
+                            ),
+                            _ => defect(Code::InvalidRuntimeInput, "invalid-value", self.path),
+                        }
+                    }
+                    other => self.forms.read_stop(other, self.path),
+                })?
             }
             ReadBuild::Record(own, fields) => {
                 let slots = fields
@@ -649,19 +733,30 @@ impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
                     .collect::<Vec<_>>();
                 self.forms
                     .types
-                    .record(own, slots)
-                    .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?
+                    .record(own, slots, self.forms.bounds(), self.forms.storage())
+                    .map_err(|error| self.forms.construction_stop(error, self.path))?
             }
             ReadBuild::Tuple(own) => self
                 .forms
                 .types
-                .tuple(own, kids.iter_mut().map(ReadOut::value).collect())
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+                .tuple(
+                    own,
+                    kids.iter_mut().map(ReadOut::value).collect(),
+                    self.forms.bounds(),
+                    self.forms.storage(),
+                )
+                .map_err(|error| self.forms.construction_stop(error, self.path))?,
             ReadBuild::Union(own, variant) => self
                 .forms
                 .types
-                .union(own, variant, kids.iter_mut().map(ReadOut::value).collect())
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+                .union(
+                    own,
+                    variant,
+                    kids.iter_mut().map(ReadOut::value).collect(),
+                    self.forms.bounds(),
+                    self.forms.storage(),
+                )
+                .map_err(|error| self.forms.construction_stop(error, self.path))?,
         };
         self.path.0.truncate(frame.base);
         Ok(ReadOut::Value(value))
@@ -691,27 +786,113 @@ impl<'a> Forms<'a> {
         )
     }
     #[doc(hidden)]
-    pub fn new(types: &'a TypeEnvironment, enums: &'a [CheckedEnumBinding]) -> Self {
+    pub fn new(
+        types: &'a TypeEnvironment,
+        enums: &'a [CheckedEnumBinding],
+        exec: &'a Exec<'a>,
+    ) -> Self {
         Self {
             types,
             enums: EnumBacking::Checked(enums),
             own_package: "",
             world: None,
             canonical_writer: None,
+            exec,
         }
+    }
+
+    /// A kernel stop met while reading the value at `path`: a semantic refusal
+    /// is the argument's own defect; a cancellation, deadline, bound or
+    /// storage stop stops the read and is never a defect of the argument.
+    pub(crate) fn read_stop(&self, stop: Stop, path: &Path) -> ReadStop {
+        read_stop(self.exec, stop, path)
+    }
+
+    /// The route's value bounds.
+    fn bounds(&self) -> &'a filament_exact::Bounds {
+        self.exec.bounds()
+    }
+
+    /// The route's live storage owner.
+    fn storage(&self) -> &'a filament_exact::StorageBudget {
+        self.exec.storage().budget()
+    }
+
+    /// A composite construction refusal is an argument defect; its stop is
+    /// the route's stop.
+    fn construction_stop(
+        &self,
+        error: filament_semantic_value::declaration::ConstructionError,
+        path: &Path,
+    ) -> ReadStop {
+        match error {
+            filament_semantic_value::declaration::ConstructionError::Refused(_) => {
+                defect(Code::InvalidRuntimeInput, "invalid-value", path)
+            }
+            filament_semantic_value::declaration::ConstructionError::Stopped(stop) => {
+                self.read_stop(stop, path)
+            }
+        }
+    }
+
+    /// Kernel membership of `value` in `value_type`; an environment failure
+    /// is a non-member, a stop is the route's stop.
+    fn admits(&self, value_type: &ValueType, value: &Value, path: &Path) -> Result<bool, ReadStop> {
+        match self.types.admits(value_type, value, self.bounds(), self.storage()) {
+            Ok(admitted) => Ok(admitted),
+            Err(filament_semantic_value::declaration::EnvironmentError::Failure(_)) => Ok(false),
+            Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => {
+                Err(self.read_stop(stop, path))
+            }
+        }
+    }
+
+    /// The decimal spelling of `integer`, under the route's bounds and storage.
+    fn integer_text(&self, integer: &Integer) -> Result<String, WriteStop> {
+        integer
+            .to_decimal_text(self.bounds(), self.storage())
+            .map(|text| text.as_str().to_owned())
+            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))
+    }
+
+    /// A source enum catalog failure as its run refusal; a stop it carries
+    /// stays the route's stop.
+    fn source_enum_failure(&self, error: SourceEnumCatalogError) -> Box<super::RunRefusal> {
+        if let SourceEnumCatalogError::Native(native) = &error {
+            if let Some(stop) = native.stop() {
+                return self.refusal_of(stop.clone());
+            }
+        }
+        source_enum_refusal(error)
+    }
+
+    /// A stop met outside a value read, as the run refusal that carries it.
+    fn refusal_of(&self, stop: Stop) -> Box<super::RunRefusal> {
+        Box::new(match stop {
+            Stop::Cancelled { cause } => super::RunRefusal::Cancelled(cause),
+            other => match self.exec.stop_record(other) {
+                Ok(record) => super::RunRefusal::Stopped(record),
+                Err(_) => super::RunRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "run-value",
+                    "declaration-lookup-stop",
+                )),
+            },
+        })
     }
 
     pub(crate) fn from_admitted(
         types: &'a TypeEnvironment,
         catalog: &'a SourceEnumCatalog,
-        budget: &'a std::cell::RefCell<Option<&'a mut filament_contract_model::NativeJoinBudget>>,
+        permitted: bool,
+        exec: &'a Exec<'a>,
     ) -> Self {
         Self {
             types,
-            enums: EnumBacking::Admitted { catalog, budget },
+            enums: EnumBacking::Admitted { catalog, permitted },
             own_package: "",
             world: None,
             canonical_writer: None,
+            exec,
         }
     }
 
@@ -732,10 +913,10 @@ impl<'a> Forms<'a> {
         self
     }
 
-    /// Whether a value of `value_type` has a run value form.
-    pub(crate) fn has_form(&self, value_type: &ValueType) -> bool {
+    /// Whether a value of `value_type` has a run value form. A declaration
+    /// lookup that stops returns the stop as the run refusal that carries it.
+    pub(crate) fn has_form(&self, value_type: &ValueType) -> Result<bool, Box<super::RunRefusal>> {
         self.has_form_visiting(value_type, true, &mut BTreeSet::new(), false)
-            .expect("form inspection without enum admission cannot refuse")
     }
 
     pub(crate) fn has_form_scoped(
@@ -781,7 +962,7 @@ impl<'a> Forms<'a> {
                         self.source_enum_name(EnumQuery::Shape(shape))?;
                     }
                 }
-                ValueType::Option(payload) => pending.push((payload, false)),
+                ValueType::Option(payload) => pending.push((payload.payload(), false)),
                 ValueType::Collection(collection) => pending.push((collection.element(), false)),
                 ValueType::Map(map) => {
                     pending.push((map.values(), false));
@@ -791,7 +972,11 @@ impl<'a> Forms<'a> {
                     if !seen.insert(key.clone()) {
                         continue;
                     }
-                    let Some(declaration) = self.types.composite(key.clone()) else {
+                    let Some(declaration) = self
+                        .types
+                        .composite(key, self.bounds(), self.storage())
+                        .map_err(|stop| self.refusal_of(stop))?
+                    else {
                         return Ok(false);
                     };
                     let mut children: Vec<&'c ValueType> = Vec::new();
@@ -892,15 +1077,15 @@ impl<'a> Forms<'a> {
             }
             ValueType::Integer | ValueType::Int(_) => {
                 let payload = tagged(object, "integer", path)?;
-                let integer = integer_text(payload, path, "integer")?;
+                let integer = integer_text(payload, path, "integer", self.exec)?;
                 self.leaf(Value::Integer(integer), value_type, path)
             }
             ValueType::Rational(_) => {
-                let rational = rational_object(object, path)?;
+                let rational = rational_object(object, path, self.exec)?;
                 self.leaf(Value::Rational(rational), value_type, path)
             }
             ValueType::Decimal(_) => {
-                let decimal = decimal_object(object, path)?;
+                let decimal = decimal_object(object, path, self.exec)?;
                 self.leaf(Value::Decimal(decimal), value_type, path)
             }
             ValueType::Float(float) => {
@@ -929,38 +1114,36 @@ impl<'a> Forms<'a> {
             }
             ValueType::String => {
                 native(object, "string", &["text"], path)?;
-                Ok(Value::String(
-                    string_member(object, "text", path)?.to_owned(),
-                ))
+                let text = string_member(object, "text", path)?;
+                Value::string(text, self.bounds(), self.storage())
+                    .map_err(|stop| self.read_stop(stop, path))
             }
             ValueType::Bytes => {
                 native(object, "bytes", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
                 let bytes = read_bytes(text)
                     .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
-                self.leaf(Value::Bytes(bytes), value_type, path)
+                let value = Value::bytes(&bytes, self.bounds(), self.storage())
+                    .map_err(|stop| self.read_stop(stop, path))?;
+                self.leaf(value, value_type, path)
             }
             ValueType::JsonObject => {
                 native(object, "json_object", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
-                let json = JsonObject::from_json_text(text)
+                let json = JsonObject::from_json_text(text, self.bounds(), self.storage())
                     .map(Value::JsonObject)
-                    .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
+                    .map_err(|stop| self.read_stop(stop, path))?;
                 self.leaf(json, value_type, path)
             }
             ValueType::Text(declared) => {
                 native(object, "text", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
-                let mut meter = Meter::new(unbounded());
-                filament_exact::admit_text(
-                    &TextPayload::from_utf8(text.as_bytes())
-                        .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))?,
-                    declared,
-                    &mut meter,
-                )
-                .completed()
-                .map(Value::Text)
-                .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                let payload = TextPayload::construct(text, None, self.bounds(), self.storage())
+                    .map_err(|stop| self.read_stop(stop, path))?;
+                match filament_exact::admit_text(&payload, declared, self.bounds(), self.storage()) {
+                    Outcome::Completed(text) => Ok(Value::Text(text)),
+                    Outcome::Stopped(stop) => Err(self.read_stop(stop, path)),
+                }
             }
             ValueType::Option(_) => Err(ReadStop::Fault("compound-read-has-frame")),
             ValueType::Collection(_) => Err(ReadStop::Fault("compound-read-has-frame")),
@@ -974,13 +1157,10 @@ impl<'a> Forms<'a> {
             }
             ValueType::Timestamp => {
                 native(object, "timestamp", &["nanoseconds"], path)?;
-                filament_exact::Timestamp::from_canonical_text(string_member(
-                    object,
-                    "nanoseconds",
-                    path,
-                )?)
-                .map(Value::Timestamp)
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+                let text = string_member(object, "nanoseconds", path)?;
+                filament_exact::Timestamp::from_canonical_text(text, self.bounds(), self.storage())
+                    .map(Value::Timestamp)
+                    .map_err(|stop| self.read_stop(stop, path))
             }
             ValueType::Quantity(_)
             | ValueType::BoundedQuantity(_)
@@ -996,9 +1176,10 @@ impl<'a> Forms<'a> {
 
     /// A scalar the kernel's membership accepts, else `invalid-value`.
     fn leaf(&self, value: Value, value_type: &ValueType, path: &Path) -> Result<Value, ReadStop> {
-        match self.types.admits(value_type, &value) {
-            Ok(true) => Ok(value),
-            Ok(false) | Err(_) => Err(defect(Code::InvalidRuntimeInput, "invalid-value", path)),
+        if self.admits(value_type, &value, path)? {
+            Ok(value)
+        } else {
+            Err(defect(Code::InvalidRuntimeInput, "invalid-value", path))
         }
     }
 
@@ -1019,21 +1200,22 @@ impl<'a> Forms<'a> {
             _ => return Err(ReadStop::Fault("quantity-slot")),
         };
         let name = string_member(object, "unit", path)?;
-        if self.unit_named(name).as_ref() != Some(&unit) {
+        if self.unit_named(name, path)?.as_ref() != Some(&unit) {
             return Err(wrong_kind_at(path, "unit"));
         }
         path.push("magnitude");
         let magnitude = self.read_magnitude(&object["magnitude"], carried, path);
         path.pop();
         let value = Value::Quantity(Quantity::new(magnitude?, unit));
-        match self.types.admits(value_type, &value) {
-            Ok(true) => Ok(value),
-            Ok(false) | Err(_) => Err(defect_below(
+        if self.admits(value_type, &value, path)? {
+            Ok(value)
+        } else {
+            Err(defect_below(
                 Code::InvalidRuntimeInput,
                 "invalid-value",
                 path,
                 &["magnitude"],
-            )),
+            ))
         }
     }
 
@@ -1049,22 +1231,36 @@ impl<'a> Forms<'a> {
             return Err(wrong_kind(path));
         };
         match object.get("kind").and_then(Json::as_str) {
-            Some("rational") => rational_object(object, path),
-            Some("decimal") if !rational_only => {
-                decimal_object(object, path).map(|decimal| decimal.representation().to_rational())
-            }
+            Some("rational") => rational_object(object, path, self.exec),
+            Some("decimal") if !rational_only => decimal_object(object, path, self.exec)?
+                .representation()
+                .to_rational(self.bounds(), self.storage())
+                .map_err(|stop| self.read_stop(stop, path)),
             _ => Err(wrong_kind(path)),
         }
     }
 
     /// The unit `name` names, by the registry's one public pair.
-    fn unit_named(&self, name: &str) -> Option<UnitId> {
-        fsl_semantics::model::observation::unit_id_named(self.types, self.own_package, name)
+    fn unit_named(&self, name: &str, path: &Path) -> Result<Option<UnitId>, ReadStop> {
+        fsl_semantics::model::observation::unit_id_named(
+            self.types,
+            self.own_package,
+            name,
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.read_stop(stop, path))
     }
 
     /// The name of `unit`, by the registry's one public pair.
-    fn unit_name(&self, unit: &UnitId) -> Option<String> {
-        fsl_semantics::model::observation::unit_name_of(self.types, self.own_package, unit)
+    fn unit_name(&self, unit: &UnitId) -> Result<Option<String>, Stop> {
+        fsl_semantics::model::observation::unit_name_of(
+            self.types,
+            self.own_package,
+            unit,
+            self.bounds(),
+            self.storage(),
+        )
     }
 
     /// FR-650 "Identity reference": `{"population": P, "key": K}` or the
@@ -1122,25 +1318,29 @@ impl<'a> Forms<'a> {
         }
         identity_form::closed_object(payload, &["universe", "type", "object_identity"], path)?;
         path.push("universe");
-        let universe = identity_form::read_universe(&payload["universe"], path);
+        let universe =
+            identity_form::read_universe(&payload["universe"], path, self.bounds(), self.storage())
+                .map_err(|stop| self.read_stop(stop, path))?;
         path.pop();
         path.push("type");
-        let object_type = identity_form::read_effective(&payload["type"], path);
+        let object_type =
+            identity_form::read_effective(&payload["type"], path, self.bounds(), self.storage())
+                .map_err(|stop| self.read_stop(stop, path))?;
         path.pop();
         let identity = string_member(payload, "object_identity", path)?;
-        let object = ObjectId::new(identity).map_err(|_| {
-            defect_below(
-                Code::InvalidRuntimeInput,
-                "invalid-value",
-                path,
-                &["object_identity"],
-            )
-        })?;
-        Ok(Value::Reference(ObjectReference::new(
-            universe?,
-            object_type?,
-            object,
-        )))
+        let object = ObjectId::construct(identity.to_owned(), self.bounds(), self.storage())
+            .map_err(|stop| match stop {
+                Stop::Semantic(_) => defect_below(
+                    Code::InvalidRuntimeInput,
+                    "invalid-value",
+                    path,
+                    &["object_identity"],
+                ),
+                other => self.read_stop(other, path),
+            })?;
+        ObjectReference::construct(universe?, object_type?, object, self.bounds(), self.storage())
+            .map(Value::Reference)
+            .map_err(|stop| self.read_stop(stop, path))
     }
 
     /// FR-650 "Population argument": `{"population": P}` names a population
@@ -1197,7 +1397,9 @@ impl<'a> Forms<'a> {
             ));
         }
         let rank = u32::try_from(position).map_err(|_| ReadStop::Fault("enum-rank"))?;
-        Ok(Value::Enum(EnumMember::new(variant.clone(), rank)))
+        EnumMember::construct(variant.clone(), rank, self.bounds(), self.storage())
+            .map(Value::Enum)
+            .map_err(|stop| self.read_stop(stop, path))
     }
 
     /// The declared name and the variants, in rank order, of the enum `shape`:
@@ -1231,32 +1433,37 @@ impl<'a> Forms<'a> {
             EnumBacking::Checked(bindings) => Ok(bindings
                 .iter()
                 .find(|binding| match query {
-                    EnumQuery::Shape(shape) => enum_shape(binding) == *shape,
+                    EnumQuery::Shape(shape) => binding_has_shape(binding, shape),
                     EnumQuery::Variant(variant) => binding
                         .members()
                         .iter()
                         .any(|member| member.variant() == *variant),
                 })
                 .map(CheckedEnumBinding::name)),
-            EnumBacking::Admitted { catalog, budget } => {
-                let mut borrowed = budget.borrow_mut();
-                let budget = borrowed.as_deref_mut().ok_or_else(|| {
-                    source_enum_refusal(SourceEnumCatalogError::MissingNativePermission)
-                })?;
+            EnumBacking::Admitted { catalog, permitted } => {
+                if !permitted {
+                    return Err(source_enum_refusal(
+                        SourceEnumCatalogError::MissingNativePermission,
+                    ));
+                }
+                let mut ledger =
+                    fsl_package_base::NativeLedger::new(self.bounds(), self.storage())
+                        .map_err(|stop| self.refusal_of(stop))?;
+                let budget = &mut ledger;
                 let scope = match query {
                     EnumQuery::Shape(shape) => catalog.classify_shape(shape, budget),
                     EnumQuery::Variant(variant) => catalog.classify_variant(variant, budget),
                 }
-                .map_err(source_enum_refusal)?;
+                .map_err(|error| self.source_enum_failure(error))?;
                 match scope {
                     EnumScope::NamedSource { name } => Ok(Some(name)),
                     EnumScope::Model { name } => Ok(Some(name)),
                     EnumScope::Missing => Err(source_enum_refusal(
                         SourceEnumCatalogError::MissingIdentityWitness,
                     )),
-                    EnumScope::UnsupportedSourceScope { index, .. } => Err(source_enum_refusal(
-                        catalog.unsupported_scope_refusal(index, budget),
-                    )),
+                    EnumScope::UnsupportedSourceScope { index, .. } => Err(
+                        self.source_enum_failure(catalog.unsupported_scope_refusal(index, budget)),
+                    ),
                 }
             }
         }
@@ -1272,28 +1479,33 @@ impl<'a> Forms<'a> {
         tag: &'static str,
     ) -> Result<NodeKey, ReadStop> {
         let named = string_member_of(payload, "type", path, tag)?;
-        let own = self
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let routed = |stop| self.read_stop(stop, path);
+        let Some(candidate) = self
             .types
             .composites()
             .find(|candidate| declaration_name(candidate) == named)
-            .map(filament_semantic_value::declaration::CompositeDeclaration::key)
-            .filter(|own| {
-                // Composite conformance excludes unions even reflexively;
-                // exact identity still admits a value of its declared union.
-                let exact_union = own == declared
-                    && self
-                        .types
-                        .composite(own.clone())
-                        .is_some_and(|declaration| {
-                            matches!(
-                                declaration.shape(),
-                                filament_semantic_value::declaration::CompositeShape::Union(_)
-                            )
-                        });
-                exact_union || self.types.composite_conforms(own.clone(), declared.clone())
-            })
-            .ok_or_else(|| wrong_kind_at2(path, tag, "type"))?;
-        Ok(own)
+        else {
+            return Err(wrong_kind_at2(path, tag, "type"));
+        };
+        let own = candidate.key();
+        // Composite conformance excludes unions even reflexively; exact
+        // identity still admits a value of its declared union.
+        let exact_union = own == *declared
+            && matches!(
+                candidate.shape(),
+                filament_semantic_value::declaration::CompositeShape::Union(_)
+            );
+        if exact_union
+            || self
+                .types
+                .composite_conforms(&own, declared, bounds, storage)
+                .map_err(routed)?
+        {
+            Ok(own)
+        } else {
+            Err(wrong_kind_at2(path, tag, "type"))
+        }
     }
 
     /// The run value form of `value`.
@@ -1361,7 +1573,8 @@ impl<'a> Forms<'a> {
                         Value::Composite(composite) => {
                             let declaration = self
                                 .types
-                                .composite(composite.declaration().clone())
+                                .composite(composite.declaration(), self.bounds(), self.storage())
+                                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?
                                 .ok_or(WriteStop::Fault("composite-declaration"))?;
                             match declaration.shape() {
                                 CompositeShape::Record(fields) => {
@@ -1401,15 +1614,20 @@ impl<'a> Forms<'a> {
                             continue;
                         }
                         Value::Union(union) => {
-                            let key = union.declaration().clone();
-                            let declaration = self
-                                .types
-                                .composite(key.clone())
-                                .or_else(|| {
-                                    self.types
-                                        .union_handle(key)
-                                        .and_then(|handle| self.types.composite(handle))
-                                })
+                            let key = union.declaration();
+                            let (bounds, storage) = (self.bounds(), self.storage());
+                            let routed = |stop| WriteStop::Refusal(self.refusal_of(stop));
+                            let declaration =
+                                match self.types.composite(key, bounds, storage).map_err(routed)? {
+                                    Some(declaration) => Some(declaration),
+                                    None => match self.types.union_handle(key.clone()) {
+                                        Some(handle) => self
+                                            .types
+                                            .composite(&handle, bounds, storage)
+                                            .map_err(routed)?,
+                                        None => None,
+                                    },
+                                }
                                 .ok_or(WriteStop::Fault("union-declaration"))?;
                             let payload = union.payload();
                             tasks.push(Task::Union(
@@ -1516,15 +1734,15 @@ impl<'a> Forms<'a> {
     fn write_leaf(&self, value: &Value) -> Result<Json, WriteStop> {
         Ok(match value {
             Value::Boolean(held) => json!({"boolean": held}),
-            Value::Integer(held) => json!({"integer": held.to_string()}),
+            Value::Integer(held) => json!({"integer": self.integer_text(held)?}),
             Value::Rational(held) => json!({
                 "kind": "rational",
-                "numerator": held.numerator().to_string(),
-                "denominator": held.denominator().to_string(),
+                "numerator": self.integer_text(held.numerator())?,
+                "denominator": self.integer_text(held.denominator())?,
             }),
             Value::Decimal(held) => json!({
                 "kind": "decimal",
-                "coefficient": held.representation().coefficient().to_string(),
+                "coefficient": self.integer_text(held.representation().coefficient())?,
                 "scale": held.representation().scale().to_string(),
             }),
             Value::Float(held) => {
@@ -1534,9 +1752,9 @@ impl<'a> Forms<'a> {
                 };
                 json!({"kind": kind, "bits": format!("{:0digits$x}", held.bits())})
             }
-            Value::String(held) => json!({"kind": "string", "text": held}),
+            Value::String(held) => json!({"kind": "string", "text": held.as_str()}),
             Value::Text(held) => json!({"kind": "text", "text": held.retained()}),
-            Value::Bytes(held) => json!({"kind": "bytes", "text": bytes_text(held)}),
+            Value::Bytes(held) => json!({"kind": "bytes", "text": bytes_text(held.as_slice())}),
             Value::JsonObject(held) => {
                 json!({"kind": "json_object", "text": held.canonical_text()})
             }
@@ -1555,14 +1773,15 @@ impl<'a> Forms<'a> {
             Value::Quantity(held) => {
                 let name = self
                     .unit_name(held.unit())
+                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?
                     .ok_or(WriteStop::Fault("quantity-unit-has-a-name"))?;
                 json!({
                     "kind": "quantity",
                     "unit": name,
                     "magnitude": {
                         "kind": "rational",
-                        "numerator": held.magnitude().numerator().to_string(),
-                        "denominator": held.magnitude().denominator().to_string(),
+                        "numerator": self.integer_text(held.magnitude().numerator())?,
+                        "denominator": self.integer_text(held.magnitude().denominator())?,
                     },
                 })
             }
@@ -1578,13 +1797,18 @@ impl<'a> Forms<'a> {
                     .members()
                     .keys()
                     .map(|key| {
-                        let object = ObjectId::new(key.object.clone())
-                            .map_err(|_| WriteStop::Fault("population-member-has-an-identity"))?;
-                        Ok(reference_form(&ObjectReference::new(
+                        let object =
+                            ObjectId::construct(key.object.clone(), self.bounds(), self.storage())
+                                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
+                        let reference = ObjectReference::construct(
                             key.universe.clone(),
                             key.type_identity.clone(),
                             object,
-                        )))
+                            self.bounds(),
+                            self.storage(),
+                        )
+                        .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
+                        Ok(reference_form(&reference))
                     })
                     .collect::<Result<Vec<_>, WriteStop>>()?;
                 members.sort_by_key(order_key);
@@ -1826,10 +2050,19 @@ fn normalize_decimals(form: &mut Json) {
     }
 }
 
-/// `ScalarLimits` with every counter at its maximum: an argument's
-/// admission is bounded by its size, which the request's byte limits bound.
-fn unbounded() -> filament_exact::ScalarLimits {
-    crate::spine::default_accounting()
+/// A kernel stop met while reading the value at `path`; see
+/// [`Forms::read_stop`].
+fn read_stop(exec: &Exec, stop: Stop, path: &Path) -> ReadStop {
+    match stop {
+        Stop::Semantic(_) => defect(Code::InvalidRuntimeInput, "invalid-value", path),
+        Stop::Cancelled { cause } => {
+            ReadStop::Refusal(Box::new(super::RunRefusal::Cancelled(cause)))
+        }
+        other => match exec.stop_record(other) {
+            Ok(record) => ReadStop::Refusal(Box::new(super::RunRefusal::Stopped(record))),
+            Err(_) => ReadStop::Fault("physical-storage-failure"),
+        },
+    }
 }
 
 /// The collection kind the form tag `tag` names.
@@ -1844,18 +2077,21 @@ fn collection_tag(kind: CollectionKind) -> &'static str {
 /// The first element, in array order, that equals an earlier one by the
 /// canonical key FR-149 `=` agrees with. `None` when the elements are
 /// distinct.
-fn first_duplicate(elements: &[Value]) -> Option<usize> {
-    let mut seen: Vec<&Value> = Vec::with_capacity(elements.len());
+fn first_duplicate(
+    elements: &[Value],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<usize>, Stop> {
     for (index, element) in elements.iter().enumerate() {
-        let repeated = seen.iter().any(|earlier| {
-            filament_exact::compare_keys(earlier, element) == Some(std::cmp::Ordering::Equal)
-        });
-        if repeated {
-            return Some(index);
+        for earlier in &elements[..index] {
+            if filament_exact::compare_keys(earlier, element, bounds, storage)?
+                == Some(std::cmp::Ordering::Equal)
+            {
+                return Ok(Some(index));
+            }
         }
-        seen.push(element);
     }
-    None
+    Ok(None)
 }
 
 /// The JSON pointer of the position being read, as segments.
@@ -1904,39 +2140,79 @@ pub fn unit_bound_defect(
     types: &TypeEnvironment,
     value: &Value,
     supplied: Option<(&Forms<'_>, &Json, Option<&Json>)>,
-) -> Option<ArgumentDefect> {
-    let (bound, steps) = bounds.violation(value, types)?;
+    route: (&filament_exact::Bounds, &filament_exact::StorageBudget),
+) -> Result<Option<ArgumentDefect>, UnitBoundStop> {
+    let (value_bounds, storage) = route;
+    let Some((bound, steps)) = bounds
+        .violation(value, types, value_bounds, storage)
+        .map_err(UnitBoundStop::Stopped)?
+    else {
+        return Ok(None);
+    };
     let mut path = Path::new();
     let mut held = Some(value);
     let mut wire = supplied.map(|(_, wire, _)| wire);
+    // Whether the supplied `item` reads as `element`. A read that refuses is
+    // no match; a read that stops carries its stop.
+    let reads = |item: &Json,
+                 value_type: &ValueType,
+                 element: &Value|
+     -> Result<bool, UnitBoundStop> {
+        let Some((forms, _, _)) = supplied else {
+            return Ok(false);
+        };
+        let read = match forms.read(item, value_type) {
+            Ok(read) => read,
+            Err(ReadStop::Refusal(refusal))
+                if matches!(
+                    *refusal,
+                    super::RunRefusal::Stopped(_) | super::RunRefusal::Cancelled(_)
+                ) =>
+            {
+                return Err(UnitBoundStop::Refused(refusal))
+            }
+            Err(_) => return Ok(false),
+        };
+        match filament_exact::member_equal(&read, element, value_bounds, storage) {
+            Outcome::Completed(equal) => Ok(equal),
+            Outcome::Stopped(stop) => Err(UnitBoundStop::Stopped(stop)),
+        }
+    };
     // The position, among the `items` the caller supplied, of the first that
     // `matches` reads as the element the value holds at `index`; `index`
     // when no supplied form is at hand.
-    let position = |items: Option<&Json>, index: usize, matches: &dyn Fn(&Json) -> bool| {
-        items
-            .and_then(Json::as_array)
-            .and_then(|items| items.iter().position(matches))
-            .unwrap_or(index)
-    };
-    let reads = |item: &Json, value_type: &ValueType, element: &Value| {
-        supplied.is_some_and(|(forms, _, _)| {
-            forms.read(item, value_type).is_ok_and(|read| {
-                let mut meter = Meter::new(unbounded());
-                matches!(
-                    filament_exact::member_equal(&read, element, &mut meter),
-                    filament_exact::Outcome::Completed(true)
-                )
-            })
-        })
+    let position = |items: Option<&Json>,
+                    index: usize,
+                    matches: &dyn Fn(&Json) -> Result<bool, UnitBoundStop>|
+     -> Result<usize, UnitBoundStop> {
+        if let Some(items) = items.and_then(Json::as_array) {
+            for (at, item) in items.iter().enumerate() {
+                if matches(item)? {
+                    return Ok(at);
+                }
+            }
+        }
+        Ok(index)
     };
     for step in &steps {
         let mut optional = false;
-        let (segments, next): (Vec<String>, Option<&Value>) = match (held?, step) {
+        let Some(current) = held else {
+            return Ok(None);
+        };
+        let (segments, next): (Vec<String>, Option<&Value>) = match (current, step) {
             (Value::Composite(composite), step) => {
-                let shape = types.composite(composite.declaration().clone())?.shape();
-                let (segments, slot) = match (shape, step) {
+                let Some(declaration) = types
+                    .composite(composite.declaration(), value_bounds, storage)
+                    .map_err(UnitBoundStop::Stopped)?
+                else {
+                    return Ok(None);
+                };
+                let (segments, slot) = match (declaration.shape(), step) {
                     (CompositeShape::Record(fields), PathStep::Field(name)) => {
-                        let slot = fields.iter().position(|field| field.name() == name)?;
+                        let Some(slot) = fields.iter().position(|field| field.name() == name)
+                        else {
+                            return Ok(None);
+                        };
                         optional = fields[slot].presence() != Presence::Required;
                         (["record", "fields", name.as_str()].map(str::to_owned), slot)
                     }
@@ -1948,11 +2224,12 @@ pub fn unit_bound_defect(
                         ],
                         *index,
                     ),
-                    _ => return None,
+                    _ => return Ok(None),
                 };
-                let next = match composite.slots().get(slot)? {
-                    FieldValue::Present(inner) => Some(inner),
-                    _ => None,
+                let next = match composite.slots().get(slot) {
+                    Some(FieldValue::Present(inner)) => Some(inner),
+                    Some(_) => None,
+                    None => return Ok(None),
                 };
                 (segments.to_vec(), next)
             }
@@ -1969,30 +2246,35 @@ pub fn unit_bound_defect(
             }
             (Value::Collection(collection), PathStep::Index(index)) => {
                 let kind = collection.collection_type().kind();
-                let element = collection.elements().get(*index)?;
+                let Some(element) = collection.elements().get(*index) else {
+                    return Ok(None);
+                };
                 let tag = collection_tag(kind);
                 let at = if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
                     position(wire.and_then(|wire| wire.get(tag)), *index, &|item| {
                         reads(item, collection.collection_type().element(), element)
-                    })
+                    })?
                 } else {
                     *index
                 };
                 (vec![tag.to_owned(), at.to_string()], Some(element))
             }
             (Value::Map(map), PathStep::Index(index)) => {
-                let (key, element) = map.entries().get(*index)?;
+                let Some((key, element)) = map.entries().get(*index) else {
+                    return Ok(None);
+                };
                 let at = position(wire.and_then(|wire| wire.get("map")), *index, &|entry| {
-                    entry
-                        .get("key")
-                        .is_some_and(|item| reads(item, map.map_type().key(), key))
-                });
+                    match entry.get("key") {
+                        Some(item) => reads(item, map.map_type().key(), key),
+                        None => Ok(false),
+                    }
+                })?;
                 (
                     vec!["map".to_owned(), at.to_string(), "value".to_owned()],
                     Some(element),
                 )
             }
-            _ => return None,
+            _ => return Ok(None),
         };
         for segment in &segments {
             path.push(segment);
@@ -2013,16 +2295,29 @@ pub fn unit_bound_defect(
         }
         _ => path.pointer(),
     };
-    Some(ArgumentDefect {
+    let spelled = bound
+        .canonical_bound(value_bounds, storage)
+        .map_err(UnitBoundStop::Stopped)?;
+    Ok(Some(ArgumentDefect {
         code: Code::InvalidRuntimeInput,
         cause: "invalid-value",
         path,
         unit_bound: Some(Box::new(UnitBoundDefect {
             constraint: bound.constraint.node.clone(),
             keyword: bound.keyword(),
-            bound: bound.canonical_bound(),
+            bound: spelled,
         })),
-    })
+    }))
+}
+
+/// Why locating a unit bound defect did not finish.
+#[derive(Debug)]
+#[doc(hidden)]
+pub enum UnitBoundStop {
+    /// The route stopped.
+    Stopped(Stop),
+    /// Re-reading a supplied element stopped; the refusal carries the stop.
+    Refused(Box<super::RunRefusal>),
 }
 
 pub(crate) fn defect(code: Code, cause: &'static str, path: &Path) -> ReadStop {
@@ -2228,35 +2523,54 @@ fn no_snapshot() -> ReadStop {
 }
 
 /// A Rational object `{"kind": "rational", "numerator", "denominator"}`.
-fn rational_object(object: &Map<String, Json>, path: &Path) -> Result<Rational, ReadStop> {
+fn rational_object(
+    object: &Map<String, Json>,
+    path: &Path,
+    exec: &Exec,
+) -> Result<Rational, ReadStop> {
     native(object, "rational", &["numerator", "denominator"], path)?;
-    let numerator = integer_text(&object["numerator"], path, "numerator")?;
-    let denominator = integer_text(&object["denominator"], path, "denominator")?;
-    Rational::new(numerator, denominator)
-        .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+    let numerator = integer_text(&object["numerator"], path, "numerator", exec)?;
+    let denominator = integer_text(&object["denominator"], path, "denominator", exec)?;
+    if denominator.is_zero() {
+        return Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
+    }
+    Rational::from_parts(
+        &numerator,
+        &denominator,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|stop| read_stop(exec, stop, path))
 }
 
 /// A Decimal object `{"kind": "decimal", "coefficient", "scale"}`.
-fn decimal_object(object: &Map<String, Json>, path: &Path) -> Result<Decimal, ReadStop> {
+fn decimal_object(
+    object: &Map<String, Json>,
+    path: &Path,
+    exec: &Exec,
+) -> Result<Decimal, ReadStop> {
     native(object, "decimal", &["coefficient", "scale"], path)?;
-    let coefficient = integer_text(&object["coefficient"], path, "coefficient")?;
-    let scale = integer_text(&object["scale"], path, "scale")?
+    let coefficient = integer_text(&object["coefficient"], path, "coefficient", exec)?;
+    let scale = integer_text(&object["scale"], path, "scale", exec)?
         .to_u64()
         .and_then(|scale| u32::try_from(scale).ok())
         .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
-    Ok(Decimal::new(coefficient, scale))
+    Decimal::from_coefficient(coefficient, scale, exec.bounds(), exec.storage().budget())
+        .map_err(|stop| read_stop(exec, stop, path))
 }
 
-fn integer_text(payload: &Json, path: &Path, member: &str) -> Result<Integer, ReadStop> {
+fn integer_text(
+    payload: &Json,
+    path: &Path,
+    member: &str,
+    exec: &Exec,
+) -> Result<Integer, ReadStop> {
     let Json::String(text) = payload else {
         return Err(wrong_kind_at(path, member));
     };
-    let invalid = || defect(Code::InvalidRuntimeInput, "invalid-value", path);
-    let parsed = text.parse::<Integer>().map_err(|_| invalid())?;
-    if parsed.to_string() != *text {
-        return Err(invalid());
-    }
-    Ok(parsed)
+    // A non-canonical spelling is a semantic stop, which reads as `invalid-value`.
+    Integer::parse_canonical(text, exec.bounds(), exec.storage().budget())
+        .map_err(|stop| read_stop(exec, stop, path))
 }
 
 #[cfg(test)]
@@ -2270,7 +2584,11 @@ mod tests {
         let types = TYPES.get_or_init(|| {
             TypeEnvironment::new(Vec::new(), Vec::new()).expect("the empty environment is valid")
         });
-        Forms::new(types, &[])
+        // A test-only context that lives as long as the forms built over it.
+        let bounds: &'static filament_exact::Bounds =
+            Box::leak(Box::new(crate::route::test_bounds()));
+        let exec: &'static Exec<'static> = Box::leak(Box::new(crate::route::route_exec(bounds)));
+        Forms::new(types, &[], exec)
     }
 
     /// FR-650-AC-6: population has a top-level form, but not a nested one.
@@ -2281,16 +2599,16 @@ mod tests {
         // A population is a form only at the top: a collection or option
         // over one has none (a checked package can carry such a type though
         // source cannot).
-        assert!(forms.has_form(&ValueType::Population(Some(1))));
+        assert!(forms.has_form(&ValueType::Population(Some(1))).unwrap());
         let over_population = ValueType::option(ValueType::Population(Some(1)));
-        assert!(!forms.has_form(&over_population));
+        assert!(!forms.has_form(&over_population).unwrap());
         let sequence = ValueType::Collection(std::sync::Arc::new(CollectionType::new(
             CollectionKind::Sequence,
             ValueType::Population(Some(1)),
             None,
         )));
-        assert!(!forms.has_form(&sequence));
-        assert!(forms.has_form(&ValueType::option(ValueType::Boolean)));
+        assert!(!forms.has_form(&sequence).unwrap());
+        assert!(forms.has_form(&ValueType::option(ValueType::Boolean)).unwrap());
     }
 
     /// FR-650: run forms write Map entries in normalized run-key form order;
@@ -2303,7 +2621,7 @@ mod tests {
             filament_exact::MapType::new(ValueType::Integer, ValueType::Boolean, None)
                 .expect("a leaf key"),
         ));
-        assert!(forms.has_form(&map));
+        assert!(forms.has_form(&map).unwrap());
         let form = serde_json::json!({
             "map": [
                 {"key": {"integer": "10"}, "value": {"boolean": true}},
@@ -2366,7 +2684,7 @@ mod tests {
                         filament_exact::OptionValue::from_admitted(value_type.clone(), Some(value));
                     value_type = ValueType::option(value_type);
                 }
-                assert!(forms.has_form(&value_type));
+                assert!(forms.has_form(&value_type).unwrap());
                 let mut form = forms.write(&value).expect("the deep value is writable");
                 normalize_decimals(&mut form);
                 assert!(order_key(&form).len() > 100_000);

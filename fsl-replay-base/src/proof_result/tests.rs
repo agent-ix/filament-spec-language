@@ -264,7 +264,7 @@ pub fn source<A>(items: Vec<TerminalStorage<A>>) -> BackendProviderSource<A> {
 #[test]
 fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
     use filament_semantic_value::catalog::projection::{
-        incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        incomplete_fields, FieldFormatter, ProjectionFailure,
     };
     use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
@@ -295,8 +295,9 @@ fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
             output_bytes: 1_000_000,
         },
     );
-    let fields = incomplete_fields_with_funding(&Cause, &mut |request| {
-        projection_owner.admit_value_funding(request)
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let fields = incomplete_fields(&Cause, bounds, storage, &mut |bytes| {
+        projection_owner.admit_output_materialization(bytes)
     })
     .expect("the actual fixture owner admits projection")
     .expect("the cause supports projection")
@@ -347,16 +348,15 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
     use crate::statistical::{
         Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod, StatisticalProvenance,
     };
-    use filament_exact::{Integer, Rational};
     use filament_semantic_value::selection::DefinitionRef;
 
-    let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
+    let half = || crate::test_support::fixture_rational(1, 2);
     StatisticalVerdict {
         decision,
         bound: crate::statistical::VerdictBound {
             form: crate::statistical::ClaimForm::Probability,
             comparison: crate::statistical::BoundComparison::GreaterOrEqual,
-            threshold: half.clone(),
+            threshold: half(),
             level: None,
         },
         estimate: None,
@@ -365,13 +365,13 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
         basis: StatisticalBasis {
             method: StatisticalMethod::Okamoto,
             delay_grid_bits: None,
-            confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone())
+            confidence: StatisticalConfidence::new(half(), half(), half())
                 .unwrap(),
             samples: 0,
             draws: 0,
             tests: 0,
-            alpha_per_test: half.clone(),
-            beta_per_test: half,
+            alpha_per_test: half(),
+            beta_per_test: half(),
             coverage: Coverage::FiniteSample,
         },
         provenance: StatisticalProvenance {
@@ -400,11 +400,7 @@ fn a_spelled_witness_counts_toward_the_reader_bound() {
         test: 0,
         trace: 0,
         steps: Vec::new(),
-        path_probability: filament_exact::Rational::new(
-            filament_exact::Integer::one(),
-            filament_exact::Integer::one(),
-        )
-        .expect("one"),
+        path_probability: crate::shared_wire::whole_rational(&filament_exact::Integer::one()).expect("one"),
         value: WitnessValue::Event(false),
         end: None,
         wire: wire.map(Ok),
@@ -488,7 +484,7 @@ fn a_spelled_test_binding_counts_toward_the_reader_bound() {
 #[trace("TC-522", "FR-127-AC-2", "FR-127-AC-9")]
 #[test]
 fn proof_reader_preserves_every_basis_and_required_certification() {
-    let bases = [
+    let bases = || [
         (
             ProofBasis::Checks { success_checks: 0 },
             Category::Inconclusive,
@@ -506,10 +502,12 @@ fn proof_reader_preserves_every_basis_and_required_certification() {
         (Certification::Uncertified, "uncertified"),
         (Certification::Trusted, "trusted"),
     ];
-    for (basis, category) in bases {
-        for (certification, spelling) in certifications {
+    for (certification, spelling) in certifications {
+        for index in 0..bases().len() {
+            let pick = || bases().into_iter().nth(index).expect("in range");
+            let (basis, category) = pick();
             let value = TerminalValue::Proved {
-                basis: basis.clone(),
+                basis: pick().0,
                 certification,
             };
             let source = BackendProviderSource {
@@ -607,19 +605,6 @@ fn replay_verdict_disagreement_reads_as_replay_parity() {
         Some(EvaluatedValue::Boolean(true)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        filament_exact::ScalarLimits {
-            integer_bits: 0,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-        },
     );
     assert_eq!(replay.settlement(), WitnessSettlement::Inconclusive);
     assert!(matches!(
@@ -738,7 +723,6 @@ fn refuted_source_with_region(authority: &str, identity: String) -> BackendProvi
     let replay = ReplayResult::Witness(crate::WitnessArmResult::settle_range_violation(
         None,
         vec![region],
-        crate::limits::spine_limits::default_accounting(),
     ));
     source(vec![TerminalRecord::new(
         RequestIndex::new(0),
@@ -789,13 +773,13 @@ fn retained_replay_bytes_obey_exact_envelope_bound() {
 #[trace("TC-178", "FR-069-AC-4")]
 #[test]
 fn retained_witness_path_cannot_bypass_envelope_bound() {
-    use filament_exact::{Origin, Role, Value};
+    use filament_exact::Value;
     use filament_semantic_value::provenance::OccurrenceKey;
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
     let occurrence = OccurrenceKey::new(
         crate::test_support::fixture_node(7),
-        Origin::new(Role::new("expression"), 0),
+        crate::test_support::fixture_origin("expression", 0),
     );
     let record = crate::SeparatingWitnessRecord {
         quantifier: Some(occurrence.clone()),
@@ -822,7 +806,6 @@ fn retained_witness_path_cannot_bypass_envelope_bound() {
         Some(crate::EvaluatedValue::Boolean(false)),
         crate::WitnessCheck::Agrees(Some(Box::new(record))),
         Vec::new(),
-        crate::limits::spine_limits::default_accounting(),
     ));
     let provider = source(vec![TerminalRecord::new(
         RequestIndex::new(0),
@@ -840,20 +823,10 @@ fn retained_witness_path_cannot_bypass_envelope_bound() {
 /// the mathematical integer charge remains bounded by the proof reader.
 #[trace("TC-178", "FR-069-AC-4")]
 #[test]
-fn retained_replay_limit_charge_cannot_bypass_envelope_bound() {
+fn retained_replay_stop_frames_cannot_bypass_envelope_bound() {
     let replay = ReplayResult::Witness(
-        crate::WitnessArmResult::settle_range_violation(
-            None,
-            Vec::new(),
-            crate::limits::spine_limits::default_accounting(),
-        )
-        .with_limit(filament_exact::Incomplete {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
-            limit: 1,
-            consumed: 1,
-            next_charge: "99".parse().unwrap(),
-            charge_point: filament_exact::ChargePoint::TextInputBytes,
-        }),
+        crate::WitnessArmResult::settle_range_violation(None, Vec::new())
+            .with_stop(stop_with_frame(99)),
     );
     let provider = source(vec![TerminalRecord::new(
         RequestIndex::new(0),
@@ -870,24 +843,20 @@ fn retained_replay_limit_charge_cannot_bypass_envelope_bound() {
         read_backend_provider_envelope(&provider, limits).unwrap_err(),
         ProofResultRefusal::BoundExceeded(BoundExceeded {
             bound: (base + 1) as u64,
-            actual: (base + 2) as u128,
+            // The 99-byte call-frame callee is counted in full.
+            actual: (base + 99) as u128,
         })
     );
 
     let mut huge_limit = provider.items[0]
         .replay_result()
         .unwrap()
-        .limit()
+        .stop()
         .unwrap()
         .clone();
-    huge_limit.next_charge = filament_exact::Integer::power_of_ten(DEFAULT_INPUT_BYTES as u64);
+    huge_limit.call_stack[0].callee = "f".repeat(DEFAULT_INPUT_BYTES);
     let huge_replay = ReplayResult::Witness(
-        crate::WitnessArmResult::settle_range_violation(
-            None,
-            Vec::new(),
-            crate::limits::spine_limits::default_accounting(),
-        )
-        .with_limit(huge_limit),
+        crate::WitnessArmResult::settle_range_violation(None, Vec::new()).with_stop(huge_limit),
     );
     let huge_source = source(vec![TerminalRecord::new(
         RequestIndex::new(0),
@@ -907,7 +876,7 @@ fn retained_replay_limit_charge_cannot_bypass_envelope_bound() {
 #[trace("TC-191", "FR-072-AC-5")]
 #[test]
 fn retained_field_growth_increases_measured_size() {
-    use filament_exact::{Integer, Origin, Role, Value};
+    use filament_exact::{Integer, Value};
     use filament_semantic_value::provenance::OccurrenceKey;
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
@@ -929,14 +898,13 @@ fn retained_field_growth_increases_measured_size() {
             Some(crate::EvaluatedValue::Boolean(false)),
             crate::WitnessCheck::Agrees(Some(Box::new(record))),
             Vec::new(),
-            crate::limits::spine_limits::default_accounting(),
         )))
     }
 
     fn base_witness() -> crate::SeparatingWitnessRecord {
         let quantifier = OccurrenceKey::new(
             crate::test_support::fixture_node(7),
-            Origin::new(Role::new("q"), 0),
+            crate::test_support::fixture_origin("q", 0),
         );
         crate::SeparatingWitnessRecord {
             quantifier: Some(quantifier.clone()),
@@ -959,11 +927,7 @@ fn retained_field_growth_increases_measured_size() {
 
     let base_source = || {
         replay_source(ReplayResult::Witness(
-            crate::WitnessArmResult::settle_range_violation(
-                None,
-                Vec::new(),
-                crate::limits::spine_limits::default_accounting(),
-            ),
+            crate::WitnessArmResult::settle_range_violation(None, Vec::new()),
         ))
     };
     let base = base_source();
@@ -1058,7 +1022,7 @@ fn retained_field_growth_increases_measured_size() {
         ("quantifier role String", |record| {
             record.quantifier = Some(OccurrenceKey::new(
                 crate::test_support::fixture_node(7),
-                Origin::new(Role::new("qq"), 0),
+                crate::test_support::fixture_origin("qq", 0),
             ));
         }),
         ("deciding Integer", |record| {
@@ -1074,7 +1038,7 @@ fn retained_field_growth_increases_measured_size() {
         ("subject role String", |record| {
             record.value_path.subject = ValuePathSubject::Built(OccurrenceKey::new(
                 crate::test_support::fixture_node(7),
-                Origin::new(Role::new("qq"), 0),
+                crate::test_support::fixture_origin("qq", 0),
             ));
         }),
         ("value path Vec", |record| {
@@ -1098,13 +1062,8 @@ fn retained_field_growth_increases_measured_size() {
     }
 
     let region = SourceRegion::new(RawSourceRef::new("a", "i").unwrap(), 0, 1).unwrap();
-    let input = |regions| {
-        ReplayResult::Input(crate::InputArmResult::settle_range_violation(
-            None,
-            regions,
-            crate::limits::spine_limits::default_accounting(),
-        ))
-    };
+    let input =
+        |regions| ReplayResult::Input(crate::InputArmResult::settle_range_violation(None, regions));
     cases.push((
         "input resolved regions Vec",
         replay_size(&input(Vec::new())),
@@ -1133,7 +1092,6 @@ fn retained_field_growth_increases_measured_size() {
                 Some(crate::EvaluatedValue::Boolean(false)),
                 disagreement,
                 Vec::new(),
-                crate::limits::spine_limits::default_accounting(),
             ))
         } else {
             ReplayResult::Input(crate::InputArmResult::settle(
@@ -1143,7 +1101,6 @@ fn retained_field_growth_increases_measured_size() {
                 Some(crate::EvaluatedValue::Boolean(false)),
                 disagreement,
                 Vec::new(),
-                crate::limits::spine_limits::default_accounting(),
             ))
         }
     };
@@ -1163,30 +1120,16 @@ fn retained_field_growth_increases_measured_size() {
         ("input limit Integer", false),
     ] {
         let replay = |digits: &str| {
-            let limit = filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: digits.parse().unwrap(),
-                charge_point: filament_exact::ChargePoint::TextInputBytes,
-            };
+            let limit = stop_with_frame(digits.len());
             if is_witness {
                 ReplayResult::Witness(
-                    crate::WitnessArmResult::settle_range_violation(
-                        None,
-                        Vec::new(),
-                        crate::limits::spine_limits::default_accounting(),
-                    )
-                    .with_limit(limit),
+                    crate::WitnessArmResult::settle_range_violation(None, Vec::new())
+                        .with_stop(limit),
                 )
             } else {
                 ReplayResult::Input(
-                    crate::InputArmResult::settle_range_violation(
-                        None,
-                        Vec::new(),
-                        crate::limits::spine_limits::default_accounting(),
-                    )
-                    .with_limit(limit),
+                    crate::InputArmResult::settle_range_violation(None, Vec::new())
+                        .with_stop(limit),
                 )
             }
         };
@@ -1319,7 +1262,7 @@ fn to_source_refuses_envelopes_from_distinct_source_documents() {
 #[test]
 fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
     let json = serde_json::json!({
-        "lower": ExactRational::new(Rational::from_integer(1_i64.into())),
+        "lower": crate::test_support::fixture_exact(1),
         "upper": ExactBound::Infinity,
         "exploration": BoundsExploration::Partial,
     });
@@ -1331,10 +1274,10 @@ fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
 #[test]
 fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
     let reference = |identity| {
-        ObjectReference::new(
+        crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new(identity).unwrap(),
+            identity,
         )
     };
     let mut entry = ExactEntry {
@@ -1342,7 +1285,7 @@ fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
         binding: Some(reference("m")),
         instance: Some(reference("é")),
         value: ExactOrBounds::Bounds {
-            lower: ExactRational::new(Rational::from_integer(1_i64.into())),
+            lower: crate::test_support::fixture_exact(1),
             upper: ExactBound::Infinity,
         },
         extremum: Some(Extremum::Min),
@@ -1438,5 +1381,24 @@ fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
                 by_selection
             );
         }
+    }
+}
+
+/// A stop record whose call stack holds one frame of `bytes` bytes, the
+/// retained text a replay result's measured size counts.
+#[cfg(test)]
+fn stop_with_frame(bytes: usize) -> fsl_foundation::stop_record::StopRecord {
+    fsl_foundation::stop_record::StopRecord {
+        cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+        setting: Some("exact_prob.max_state_edge_visits"),
+        bound: Some(1),
+        needed: None,
+        location: None,
+        call_stack: vec![fsl_foundation::stop_record::CallFrame {
+            callee: "f".repeat(bytes),
+            location: None,
+        }],
+        position: None,
+        steps: None,
     }
 }

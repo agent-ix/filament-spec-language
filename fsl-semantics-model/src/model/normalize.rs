@@ -117,7 +117,7 @@ use crate::model::view_declarations::{Declarations, StoredDeclarations};
 use crate::model::view_rows::{Row, RowStore, Segment, StoredFact};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{length_amount, Cancel, Presence};
+use filament_exact::{length_amount, Bounds, Presence, Stop, StorageBudget};
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 
 /// Re-exported from [`crate::model::refusal`] (#141 finding 4): that module
@@ -335,6 +335,9 @@ pub enum NormalizeOutcome {
     Refused(Refusals),
     /// A `ModelNormalizationLimitsV1` counter was exhausted; no effective view.
     Incomplete(NormalizationIncomplete),
+    /// The caller's bounds or storage owner stopped normalization:
+    /// cancellation, a value limit or the storage bound. Never a verdict.
+    Stopped(Stop),
 }
 
 /// One entry of an [`EffectiveView`]: `{effective_id, preimage}`, plus this
@@ -681,23 +684,48 @@ impl EffectiveView {
 
     /// Whether `declarations` is correctly sorted ascending by effective
     /// identity — TC-195 N10's `unsorted-view` mutation, "refused by the
-    /// semantic check" over an already-constructed view (PR #140 F5).
-    pub fn validate_order(&self) -> Result<(), ModelRefusal> {
-        let mut previous: Option<EffectiveId> = None;
+    /// semantic check" over an already-constructed view (PR #140 F5). The
+    /// identities are compared in place; only the refusal's own is built,
+    /// under the caller's `bounds` and `storage`.
+    pub fn validate_order(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), ViewOrderFailure> {
+        let mut previous = None;
         for declaration in self.declarations() {
-            let at = declaration.effective_id();
-            if previous.as_ref().is_some_and(|previous| *previous > at) {
-                return Err(ModelRefusal {
+            let at = declaration.id_ref();
+            if previous.is_some_and(|previous| previous > at) {
+                let at = at.to_owned(bounds, storage)?;
+                let spelled = at.to_debug_text(bounds, storage)?;
+                return Err(ViewOrderFailure::Refused(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     detail: format!(
-                        "view declarations are not sorted ascending by effective identity at {at:?}"
+                        "view declarations are not sorted ascending by effective identity at {}",
+                        spelled.as_str()
                     ),
                     cause: ModelRefusalCause::UnsortedView { at },
-                });
+                }));
             }
             previous = Some(at);
         }
         Ok(())
+    }
+}
+
+/// Why [`EffectiveView::validate_order`] did not pass.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ViewOrderFailure {
+    /// The declarations are not ascending by effective identity.
+    Refused(ModelRefusal),
+    /// The caller's bounds or storage owner stopped building the refused
+    /// declaration's identity. Never a verdict.
+    Stopped(Stop),
+}
+
+impl From<Stop> for ViewOrderFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -722,12 +750,17 @@ impl ObjectUniverse {
     /// [`UniverseIdentityError::NoRootType`] for the empty universe of a
     /// package that declares no object type, and
     /// [`UniverseIdentityError::Key`] when the root type has no valid node
-    /// identity.
-    pub fn identity(&self) -> Result<filament_exact::UniverseId, UniverseIdentityError> {
-        self.identity_view()?
-            .to_node_key()
-            .map(filament_exact::UniverseId::new)
-            .map_err(UniverseIdentityError::Key)
+    /// identity, and [`UniverseIdentityError::Stopped`] when the caller's
+    /// bounds or storage owner stop the key's construction.
+    pub fn identity(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<filament_exact::UniverseId, UniverseIdentityError> {
+        let root = self.identity_view()?.to_node_key(bounds, storage)?;
+        Ok(filament_exact::UniverseId::construct(
+            root, bounds, storage,
+        )?)
     }
 
     /// Borrow this universe's structural node identity without constructing an
@@ -761,6 +794,14 @@ pub enum UniverseIdentityError {
     NoRootType,
     /// The root object type's node identity is not a valid structural key.
     Key(filament_exact::InvalidNodeKey),
+    /// The caller's bounds or storage owner stopped the key's construction.
+    Stopped(Stop),
+}
+
+impl From<Stop> for UniverseIdentityError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// Every declared object type's connected-component id in the undirected
@@ -1923,7 +1964,10 @@ pub(crate) fn malformed_at(
 fn origin_of(
     package: &DomainPackage,
     key: &DeclarationKey,
-) -> (Option<String>, Option<fsl_foundation::source::SourceCoordinates>) {
+) -> (
+    Option<String>,
+    Option<fsl_foundation::source::SourceCoordinates>,
+) {
     package.original(key).map_or((None, None), |original| {
         crate::model::intake::origin_locus(&original.origin)
     })
@@ -1950,7 +1994,9 @@ fn signature_type_refusal(
     operation: &DeclarationKey,
     parameter: Option<(usize, &DeclarationKey)>,
     value_type: &ValueTypeRef,
-) -> ModelRefusal {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelRefusal, Stop> {
     let forbidden_meaning = names_forbidden_value_meaning(index, value_type);
     let position = parameter.map_or_else(
         || "result".to_owned(),
@@ -1994,14 +2040,15 @@ fn signature_type_refusal(
             "is not a declared type",
         )
     };
-    ModelRefusal {
+    let value_type = value_type.identity(bounds, storage)?;
+    Ok(ModelRefusal {
         code,
         cause,
         detail: format!(
             "operation {} {position} names value type {value_type}, which {reason}",
             operation.node
         ),
-    }
+    })
 }
 
 /// FCD ClauseLanguage's closed vocabulary and namespaced-language pattern.
@@ -2053,7 +2100,9 @@ fn check_node<'a>(
     index: &RecordIndex,
     domain_package: &DomainPackage,
     seen_keys: &mut std::collections::HashSet<&'a DeclarationKey>,
-) -> Vec<ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<ModelRefusal>, Stop> {
     let key = record.key();
     // `model-complete.md`:81: within a node, the malformed-declaration
     // check is that node's own first check, ahead of any
@@ -2067,11 +2116,11 @@ fn check_node<'a>(
         // The unit `MalformedDeclaration` carries no node on purpose: a key
         // with an empty component names no IR node, and an empty `node` has
         // no identity to report (FR-056, node-less refusals).
-        return vec![ModelRefusal {
+        return Ok(vec![ModelRefusal {
             code: Code::InvalidModelBinding,
             cause: ModelRefusalCause::MalformedDeclaration,
             detail: format!("declaration key has an empty package or node: {key:?}"),
-        }];
+        }]);
     }
     let mut refusals = Vec::new();
     match record {
@@ -2149,6 +2198,7 @@ fn check_node<'a>(
                 });
             }
             if names_forbidden_value_meaning(index, &member.value_type) {
+                let value_type = member.value_type.identity(bounds, storage)?;
                 refusals.push(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     cause: malformed_at(
@@ -2157,8 +2207,8 @@ fn check_node<'a>(
                         MemberPath::new(MemberRoot::Field).name("typeRef"),
                     ),
                     detail: format!(
-                        "field member {} names value type {}, which has a meaning forbidden as a field type",
-                        member.key.node, member.value_type
+                        "field member {} names value type {value_type}, which has a meaning forbidden as a field type",
+                        member.key.node
                     ),
                 });
             }
@@ -2419,7 +2469,9 @@ fn check_node<'a>(
                             &op.key,
                             Some((position, &parameter.key)),
                             &parameter.value_type,
-                        ));
+                            bounds,
+                            storage,
+                        )?);
                     }
                 }
             }
@@ -2439,7 +2491,9 @@ fn check_node<'a>(
                             &op.key,
                             None,
                             &result.value_type,
-                        ));
+                            bounds,
+                            storage,
+                        )?);
                     }
                 }
             }
@@ -2674,7 +2728,7 @@ fn check_node<'a>(
             ),
         });
     }
-    refusals
+    Ok(refusals)
 }
 
 /// Every FR-154 refusal the domain package's own nodes expose, in node
@@ -2689,7 +2743,12 @@ fn check_node<'a>(
 /// checked by the record's whole [`DeclarationKey`] (`package`/`node`,
 /// #131): a reference matching some declared type's `node` but naming a
 /// different `package` is exactly as dangling as one matching nothing.
-fn validate_references(domain_package: &DomainPackage, index: &RecordIndex) -> Vec<ModelRefusal> {
+fn validate_references(
+    domain_package: &DomainPackage,
+    index: &RecordIndex,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<ModelRefusal>, Stop> {
     // `model-complete.md`:73: "Nodes are read ascending by declaration key."
     // Every following check -- the per-node malformed-key check, the
     // dangling-reference checks, and the collision check -- runs over this
@@ -2712,9 +2771,16 @@ fn validate_references(domain_package: &DomainPackage, index: &RecordIndex) -> V
         std::collections::HashSet::new();
     let mut refusals = Vec::new();
     for record in records {
-        refusals.extend(check_node(record, index, domain_package, &mut seen_keys));
+        refusals.extend(check_node(
+            record,
+            index,
+            domain_package,
+            &mut seen_keys,
+            bounds,
+            storage,
+        )?);
     }
-    refusals
+    Ok(refusals)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -3044,6 +3110,8 @@ impl<'t> Lineage<'t> {
 fn build(
     domain_package: &DomainPackage,
     meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(ViewBody, RecordIndex), Denial> {
     #[cfg(all(test, not(feature = "test-heavy")))]
     BUILD_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -3103,7 +3171,12 @@ fn build(
     // FSL #199: every `normalize.record` charge above is admitted before any
     // intake refusal is reported. `model-complete.md`:80: "Intake reports
     // every such refusal in node order, and then no later phase runs".
-    if let Ok(refusals) = Refusals::try_from(validate_references(domain_package, &index)) {
+    if let Ok(refusals) = Refusals::try_from(validate_references(
+        domain_package,
+        &index,
+        bounds,
+        storage,
+    )?) {
         return Err(Denial::Refused(refusals));
     }
     let limits = *meter.limits();
@@ -3227,8 +3300,8 @@ fn build(
     // key, so it is known before any member links to it.
     let type_ids: Vec<EffectiveId> = type_keys
         .iter()
-        .map(|key| effective_id_of(None, key))
-        .collect();
+        .map(|key| effective_id_of(None, key, bounds, storage))
+        .collect::<Result<_, Stop>>()?;
 
     // Phase 3, member level, in topological order: each type's directly
     // declared members (their qualify facts were charged in phase 2) and the
@@ -3423,7 +3496,9 @@ fn build(
         index.shared_keys(),
         type_rows,
         store.segments,
-    )));
+        bounds,
+        storage,
+    )?));
 
     // ADR-013 §8 OQ-E: one universe per connected component of the
     // object-type supertype graph, never one universe over every root type
@@ -4063,6 +4138,13 @@ fn resolve_redefinition_contest(
 enum Denial {
     Incomplete(NormalizationIncomplete),
     Refused(Refusals),
+    Stopped(Stop),
+}
+
+impl From<Stop> for Denial {
+    fn from(stop: Stop) -> Self {
+        Denial::Stopped(stop)
+    }
 }
 
 impl From<NormalizationIncomplete> for Denial {
@@ -4154,19 +4236,10 @@ impl<'m> Charges<'m> {
 pub fn normalize(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    normalize_with_cancel(domain_package, limits, &Cancel::new())
-}
-
-/// [`normalize`] under the caller's [`Cancel`] handle, polled at every meter
-/// charge (FR-276). A cancelled handle stops it as `Incomplete`; the caller
-/// that owns the handle reports the cancellation.
-pub fn normalize_with_cancel(
-    domain_package: &DomainPackage,
-    limits: ModelNormalizationLimits,
-    cancel: &Cancel,
-) -> NormalizeOutcome {
-    let (body, _meter) = normalize_body(domain_package, limits, cancel);
+    let (body, _meter) = normalize_body(domain_package, limits, bounds, storage);
     into_outcome(body, || Arc::new(domain_package.clone()))
 }
 
@@ -4175,8 +4248,10 @@ pub fn normalize_with_cancel(
 pub fn normalize_shared(
     domain_package: Arc<DomainPackage>,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    let (body, _meter) = normalize_body(&domain_package, limits, &Cancel::new());
+    let (body, _meter) = normalize_body(&domain_package, limits, bounds, storage);
     into_outcome(body, || domain_package)
 }
 
@@ -4189,23 +4264,27 @@ pub fn normalize_shared(
 pub fn normalize_with_meter(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> (NormalizeOutcome, NormalizationMeter) {
-    let (body, meter) = normalize_body(domain_package, limits, &Cancel::new());
+    let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
     (
         into_outcome(body, || Arc::new(domain_package.clone())),
         meter,
     )
 }
 
-/// [`build`] under a fresh meter: the completed view's body and the record
-/// index it was built through, or the denial that stopped it.
+/// [`build`] under a fresh meter polling the cancellation of `bounds`: the
+/// completed view's body and the record index it was built through, or the
+/// denial that stopped it.
 fn normalize_body(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> (Result<(ViewBody, RecordIndex), Denial>, NormalizationMeter) {
-    let mut meter = NormalizationMeter::new(limits).with_cancel(cancel.clone());
-    let body = build(domain_package, &mut meter);
+    let mut meter = NormalizationMeter::new(limits).with_cancel(bounds.cancel().clone());
+    let body = build(domain_package, &mut meter, bounds, storage);
     (body, meter)
 }
 
@@ -4222,7 +4301,7 @@ fn completed_view(
         .map(|declaration| {
             (
                 declaration.original().clone(),
-                length_amount(declaration.derivation().len()),
+                length_amount(declaration.facts().count()),
             )
         })
         .collect();
@@ -4238,8 +4317,10 @@ fn completed_view(
 pub fn normalize_on(
     domain_package: &DomainPackage,
     meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> NormalizeOutcome {
-    into_outcome(build(domain_package, meter), || {
+    into_outcome(build(domain_package, meter, bounds, storage), || {
         Arc::new(domain_package.clone())
     })
 }
@@ -4256,6 +4337,7 @@ fn into_outcome(
         // directly from an already-checked non-empty source, so there is
         // nothing left to convert, and nothing left to panic over, here.
         Err(Denial::Refused(refusals)) => NormalizeOutcome::Refused(refusals),
+        Err(Denial::Stopped(stop)) => NormalizeOutcome::Stopped(stop),
     }
 }
 

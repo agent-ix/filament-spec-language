@@ -304,7 +304,7 @@ fn reachabilities(graph: &SourceCheckedGraph) -> Vec<(ValueType, DeclarationKey,
             NodeKind::ReachesEnd {
                 relationship, role, ..
             } => Some((
-                node.value_type().clone(),
+                crate::type_copy(node.value_type()),
                 relationship.clone(),
                 role.clone(),
             )),

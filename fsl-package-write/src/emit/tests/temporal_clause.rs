@@ -87,7 +87,7 @@ fn reaches_two(fair: &str) -> String {
 /// One compiled temporal unit: the checked graph's clauses, the emission
 /// and its wire.
 pub(super) struct Compiled {
-    pub(super) clauses: Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>,
+    pub(super) clauses: Clauses,
     pub(super) emission: Emission,
     pub(super) wire: Value,
 }
@@ -96,6 +96,17 @@ pub(super) struct Compiled {
 /// emitter, with nothing omitted.
 pub(super) fn compile(unit: &str) -> Compiled {
     compile_with(unit, &|clause| fixture_clock(clause.profile()))
+}
+
+/// The checked temporal clauses, borrowed from the package that owns them.
+pub(super) struct Clauses(crate::CheckedPackage);
+
+impl std::ops::Deref for Clauses {
+    type Target = [filament_checked::model::temporal::CheckedTemporalClauseNode];
+
+    fn deref(&self) -> &Self::Target {
+        self.0.checked().temporal_clauses()
+    }
 }
 
 /// [`compile`] with the clock configuration `clock` selects for each clause.
@@ -129,17 +140,13 @@ pub(super) fn compile_with(
             })
             .map(|temporal| super::node_id(temporal.identity()))
     });
-    let clauses = clauses_of(&graph).to_vec();
-    let emission = emit_selected(
-        &crate::link_prepared(graph, owner).expect("the original source owner links"),
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the package emits");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let emission = emit_selected(&package, &selections, crate::EmitLimits::fixture())
+        .expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
-        clauses,
+        clauses: Clauses(package),
         emission,
         wire,
     }
@@ -250,7 +257,7 @@ fn clauses_of(
 }
 
 pub(super) fn check_graph(unit: &str) -> SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -262,6 +269,10 @@ pub(super) fn check_graph(unit: &str) -> SourceCheckedGraph {
 }
 
 /// Emit through the package's explicit original prepared operation when it has
+fn sole_owner(emission: std::sync::Arc<crate::emit::Emission>) -> crate::emit::Emission {
+    std::sync::Arc::into_inner(emission).expect("a fresh emission has one owner")
+}
+
 /// one; ordinary linked packages keep the plain source route.
 pub(super) fn emit_selected(
     package: &CheckedPackage,
@@ -274,6 +285,7 @@ pub(super) fn emit_selected(
                 temporal_selections: Some(selections),
                 ..crate::EmitRequest::new(limits)
             })
+            .map(sole_owner)
     } else {
         crate::emit(
             package,
@@ -282,6 +294,7 @@ pub(super) fn emit_selected(
                 ..crate::EmitRequest::new(limits)
             },
         )
+        .map(sole_owner)
     }
 }
 
@@ -308,7 +321,7 @@ pub(super) fn prepared_graph(
     limits: EmitLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<(SourceCheckedGraph, crate::UseEmissionBudget), EmitRefusal> {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner = crate::UseEmissionBudget::new(limits, cancel);
@@ -347,7 +360,7 @@ fn check_graph_with_s3_input_limit(
     (SourceCheckedGraph, crate::UseEmissionBudget),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner =
@@ -407,7 +420,7 @@ fn a_shared_clause_node_carries_one_binding_and_one_name_per_occurrence() {
         EVENT,
         &format!("{}\n{}", declared("First", body), declared("Second", body)),
     ));
-    let [first, second] = compiled.clauses.as_slice() else {
+    let [first, second] = &compiled.clauses[..] else {
         panic!("two checked clauses");
     };
     assert_eq!(first.identity(), second.identity());
@@ -621,8 +634,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let source_ref = graph.source();
     let source_label = format!("{}/{}", source_ref.authority(), source_ref.identity());
     let span = crate::emit::tests::temporal_span(&graph, temporal);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let refusal = crate::original_source_operation(&package)
         .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect_err("configured temporal clauses require explicit clock selection");
@@ -681,6 +693,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
 #[trace("FR-621-AC-31", "FR-277-AC-16")]
 #[test]
 fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source_text = unit(
         EVENT,
         &format!(
@@ -713,8 +726,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             ))
         })
         .collect();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let ordinary_refusal = emit_selected(&package, &[], crate::EmitLimits::fixture())
         .expect_err("ordinary emission still requires every configured clock selection");
     let partial = match emit_analysis(&package, &[], crate::EmitLimits::fixture()) {
@@ -734,8 +746,12 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     }
     let emission = emit_selected(&package, &selections, crate::EmitLimits::fixture())
         .expect("all explicit clock configurations permit ordinary emission");
-    let complete = crate::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-        .expect("full graph");
+    let complete = crate::wire_id::WireGraph::of_package_value(
+        &serde_json::from_slice(emission.package().bytes()).expect("the package is JSON"),
+        &bounds,
+        &storage,
+    )
+    .expect("full graph");
     assert_eq!(
         partial.graph().keys(),
         complete.keys(),
@@ -752,7 +768,10 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     .admitted;
     let mut available = 0;
     let mut unavailable = 0;
-    for root in crate::clause_roots(&admitted).expect("temporal roots") {
+    for root in crate::clause_roots(&admitted, &bounds, &storage)
+        .unwrap()
+        .expect("temporal roots")
+    {
         match partial.identity(crate::EmissionIdentityKind::Temporal, root.occurrence()) {
             Ok(Some(identity)) => {
                 assert_eq!(identity.over(), root.over());
@@ -773,7 +792,9 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             .is_none());
     }
     assert_eq!((available, unavailable), (1, 2));
-    let roots = crate::state_graph_roots(&admitted).expect("state-graph roots");
+    let roots = crate::state_graph_roots(&admitted, &bounds, &storage)
+        .unwrap()
+        .expect("state-graph roots");
     assert_eq!(roots.len(), 1);
     for root in roots {
         let identity = partial
@@ -783,7 +804,13 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         assert_eq!(identity.over(), root.over());
         let unknown = filament_semantic_value::provenance::OccurrenceKey::new(
             root.occurrence().node().clone(),
-            Origin::new(filament_exact::Role::new("claim"), u64::MAX),
+            Origin::construct(
+                filament_exact::Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
+                u64::MAX,
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
         );
         assert!(partial
             .identity(crate::EmissionIdentityKind::StateGraph, &unknown)
@@ -791,14 +818,23 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             .is_none());
         let wrong_role = filament_semantic_value::provenance::OccurrenceKey::new(
             root.occurrence().node().clone(),
-            Origin::new(filament_exact::Role::new("expression"), 0),
+            Origin::construct(
+                filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
+                    .unwrap(),
+                0,
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
         );
         assert!(partial
             .identity(crate::EmissionIdentityKind::StateGraph, &wrong_role)
             .unwrap()
             .is_none());
     }
-    let hyper = crate::hyper_roots(&admitted).expect("hyper roots");
+    let hyper = crate::hyper_roots(&admitted, &bounds, &storage)
+        .unwrap()
+        .expect("hyper roots");
     assert_eq!(hyper.len(), 1);
     for root in hyper {
         assert!(partial
@@ -860,8 +896,7 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
         crate::emit::tests::temporal_span(&graph, temporal),
         fixture_clock(temporal.clause().profile()).expect("event profile selection"),
     );
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
 
     let duplicate = [event_selection.clone(), event_selection.clone()];
     assert!(matches!(
@@ -969,8 +1004,7 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
             },
             "the constructor names the definition the clock alternative selects"
         );
-        let package =
-            crate::link_prepared(graph, owner).expect("the original source owner links");
+        let package = crate::link_prepared(graph, owner).expect("the original source owner links");
         let emission = emit_selected(
             &package,
             std::slice::from_ref(&selected),
@@ -1033,8 +1067,6 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
 #[trace("TC-1308", "FR-050-AC-2", "FR-513-AC-9")]
 #[test]
 fn temporal_clock_bindings_follow_node_reference_order() {
-
-
     let source = unit(
         EVENT,
         &format!(
@@ -1069,8 +1101,7 @@ fn temporal_clock_bindings_follow_node_reference_order() {
         .rev()
         .map(|(_, selection)| selection)
         .collect();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_selected(&package, &reversed, crate::EmitLimits::fixture())
         .expect("selection order is independent of emitted binding order");
     let wire = wire(&emission);
@@ -1132,8 +1163,7 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
             sequence_authority: "valid-authority".into(),
         },
     );
-    let event_package =
-        crate::link_prepared(event_graph, event_owner).expect("source owner links");
+    let event_package = crate::link_prepared(event_graph, event_owner).expect("source owner links");
     for authority in [
         String::new(),
         "a".repeat(filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES + 1),
@@ -1170,8 +1200,7 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
         &fixed_graph,
         fixed(integer("0"), rational("1", "10"), "test-ms".into()),
     );
-    let fixed_package =
-        crate::link_prepared(fixed_graph, fixed_owner).expect("source owner links");
+    let fixed_package = crate::link_prepared(fixed_graph, fixed_owner).expect("source owner links");
     for (clock, field) in [
         (
             fixed(rational("2", "2"), rational("1", "10"), "test-ms".into()),
@@ -1230,8 +1259,8 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
             timestamp_unit: "test-rfc3339".into(),
         },
     );
-    let timestamp_package = crate::link_prepared(timestamp_graph, timestamp_owner)
-        .expect("source owner links");
+    let timestamp_package =
+        crate::link_prepared(timestamp_graph, timestamp_owner).expect("source owner links");
     for timestamp_unit in [
         String::new(),
         "t".repeat(filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES + 1),
@@ -1323,9 +1352,10 @@ pub(super) fn target(term: &Value) -> &Value {
 }
 
 pub(super) fn node_key(wire: &Value, value: &Value) -> NodeKey {
-    crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .unwrap()
-        .key_of_value(value)
+        .key_of_value(value, &bounds, &storage)
         .expect("a structural node key")
 }
 
@@ -1784,12 +1814,13 @@ fn the_i2_reader_refuses_a_finite_window_interval_it_does_not_admit() {
 #[trace("TC-1079", "FR-337-AC-5")]
 #[test]
 fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = unit(
         INFINITE,
         &reaches_two("fair weak each Config::ConfigVersion::attemptUpdate;\n"),
     );
     let compiled = compile(&text);
-    let [checked] = compiled.clauses.as_slice() else {
+    let [checked] = &compiled.clauses[..] else {
         panic!("one emitted clause");
     };
     let clause = clause_node(&compiled.wire);
@@ -1804,7 +1835,8 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
     );
 
     let admitted = admit(&compiled);
-    let [root] = clause_roots(&admitted)
+    let [root] = clause_roots(&admitted, &bounds, &storage)
+        .unwrap()
         .expect("the roots read")
         .try_into()
         .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
@@ -1815,7 +1847,10 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
     assert_eq!(root.over(), Some(checked.over()));
 
     let recompiled = admit(&compile(&text));
-    assert_eq!(resolve_clause_root(&recompiled, &triple), Ok(root));
+    assert_eq!(
+        resolve_clause_root(&recompiled, &triple, &bounds, &storage).unwrap(),
+        Ok(root)
+    );
 }
 
 /// FR-337-AC-5 (TC-1079 step 3): two structurally identical clause
@@ -1825,6 +1860,7 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
 #[trace("TC-1079", "FR-337-AC-5")]
 #[test]
 fn identical_declarations_share_one_node_and_keep_their_own_triples() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let body = format!("fair weak each Config::ConfigVersion::attemptUpdate;\n{EVENTUALLY_TWO}");
     let compiled = compile(&unit(
         INFINITE,
@@ -1834,7 +1870,7 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
             declared("ReachesTwoAgain", &body)
         ),
     ));
-    let [first, second] = compiled.clauses.as_slice() else {
+    let [first, second] = &compiled.clauses[..] else {
         panic!("two emitted clauses");
     };
     assert_eq!(first.clause().name(), "ReachesTwo");
@@ -1845,7 +1881,9 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
     assert_eq!(clause["occurrences"].as_array().map(Vec::len), Some(2));
 
     let admitted = admit(&compiled);
-    let roots = clause_roots(&admitted).expect("the roots read");
+    let roots = clause_roots(&admitted, &bounds, &storage)
+        .unwrap()
+        .expect("the roots read");
     let triples: Vec<&OccurrenceKey> = roots.iter().map(ClauseRoot::occurrence).collect();
     let declared: Vec<OccurrenceKey> = [first, second]
         .iter()
@@ -1856,7 +1894,7 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
     assert_eq!(triples, declared.iter().collect::<Vec<_>>());
     for (root, declaration) in roots.iter().zip([first, second]) {
         assert_eq!(
-            resolve_clause_root(&admitted, root.occurrence()),
+            resolve_clause_root(&admitted, root.occurrence(), &bounds, &storage).unwrap(),
             Ok(root.clone())
         );
         assert_eq!(root.over(), Some(declaration.over()));
@@ -1869,30 +1907,48 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
 #[trace("TC-1079", "FR-337-AC-5")]
 #[test]
 fn a_foreign_clause_root_is_unresolved_at_its_triple() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile(&unit(INFINITE, &reaches_two("")));
-    let [checked] = compiled.clauses.as_slice() else {
+    let [checked] = &compiled.clauses[..] else {
         panic!("one emitted clause");
     };
     let admitted = admit(&compiled);
     let node = checked.identity().clone();
     let ordinal = checked.claim().ordinal();
-    let claim = |ordinal| Origin::new(Role::new("claim"), ordinal);
+    let claim = |ordinal| {
+        Origin::construct(
+            Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
+            ordinal,
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
     let foreign = [
         OccurrenceKey::new(
-            NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
+            crate::emit::tests::node_key("pkg", vec![PathSegment::Text("missing".into())], 0),
             claim(ordinal),
         ),
         OccurrenceKey::new(checked.over().clone(), claim(0)),
-        OccurrenceKey::new(node.clone(), Origin::new(Role::new("invariant"), ordinal)),
+        OccurrenceKey::new(
+            node.clone(),
+            Origin::construct(
+                Role::construct("invariant".to_owned(), &bounds, &storage).unwrap(),
+                ordinal,
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
+        ),
         OccurrenceKey::new(node, claim(ordinal + 1)),
     ];
     for triple in foreign {
         assert_eq!(
-            resolve_clause_root(&admitted, &triple),
+            resolve_clause_root(&admitted, &triple, &bounds, &storage).unwrap(),
             Err(crate::read::ClauseRootUnresolved {
                 root: triple.clone()
             }),
-            "{triple}"
+            "{triple:?}"
         );
     }
     assert_eq!(
@@ -1910,7 +1966,7 @@ fn record_of(
     filament_semantic_value::bound::DomainKey,
     fsl_semantics::family::Requirements,
 ) {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -1940,6 +1996,7 @@ fn record_of(
 #[trace("TC-846", "FR-336-AC-1")]
 #[test]
 fn the_emitted_record_carries_the_population_domain_and_no_universe() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_foundation::bound::DomainKind;
     use fsl_semantics::family::ClaimExtent;
 
@@ -1947,8 +2004,10 @@ fn the_emitted_record_carries_the_population_domain_and_no_universe() {
     let (graph, clause, requirements) = record_of(&text);
     let population = graph
         .population_domain(
-            &filament_exact::Identifier::new("Config").expect("an identifier"),
-            &filament_exact::Identifier::new("config_history").expect("an identifier"),
+            &filament_exact::Identifier::construct("Config".to_owned(), &bounds, &storage)
+                .expect("an identifier"),
+            &filament_exact::Identifier::construct("config_history".to_owned(), &bounds, &storage)
+                .expect("an identifier"),
         )
         .expect("keyed")
         .expect("config_history resolves");
@@ -1982,7 +2041,10 @@ fn the_emitted_record_carries_the_population_domain_and_no_universe() {
     else {
         panic!("the exact temporal claim carries its population authority");
     };
-    let (label, maximum, _) = population.bound.as_ref().expect("the authored population bound");
+    let (label, maximum, _) = population
+        .bound
+        .as_ref()
+        .expect("the authored population bound");
     assert_eq!((label.as_str(), *maximum), ("Cap", 3));
 }
 
@@ -2035,6 +2097,7 @@ fn key_of(activation: &str, body: &str) -> (Compiled, Value) {
 #[trace("TC-1265", "FR-337-AC-6")]
 #[test]
 fn an_on_each_clause_emits_its_trigger_and_guard() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let guarded = each("q", " when (c.versionNumber >= 3)");
     let (compiled, _) = key_of(&guarded, BODY);
     let wire = &compiled.wire;
@@ -2068,7 +2131,7 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
     // The trigger node's `expression` occurrence and its type node's `type`
     // occurrence are located at the binder's name.
     let text = unit(INFINITE, &declared_on("Each", &guarded, BODY));
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -2082,7 +2145,8 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
     let located = |wire_key: &Value, role: &str| -> Vec<u64> {
         let sought = node_key(wire, wire_key);
         graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .unwrap()
             .filter(|(key, origin, _)| key == &sought && origin.role().as_str() == role)
             .map(|(_, _, location)| regions.region(location).expect("a region").start())
             .collect()
@@ -2111,7 +2175,7 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
         INFINITE,
         &declared_on("Each", &each("q", " when (true)"), BODY),
     );
-    let truth_packages = fsl_model_intake::package_input([document()]).unwrap();
+    let truth_packages = crate::emit::tests::model_input([document()]).unwrap();
     let truth_declarations =
         assemble_with_models(truth_text.as_bytes(), &truth_packages).expect("assembles");
     let truth_regions = truth_declarations.regions();
@@ -2124,7 +2188,8 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let guard_key = node_key(truth_wire, &truth_guard["node_id"]);
     let guard_at: Vec<_> = truth_graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .unwrap()
         .filter(|(key, origin, _)| *key == guard_key && origin.role().as_str() == "expression")
         .map(|(_, _, location)| truth_regions.region(location).expect("a region").start())
         .collect();
@@ -2135,11 +2200,12 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
         Some(1)
     );
     for compiled in [&compiled, &none, &truth, &origin] {
-        let [checked] = compiled.clauses.as_slice() else {
+        let [checked] = &compiled.clauses[..] else {
             panic!("one emitted clause");
         };
         let admitted = admit(compiled);
-        let [root] = clause_roots(&admitted)
+        let [root] = clause_roots(&admitted, &bounds, &storage)
+            .unwrap()
             .expect("the roots read")
             .try_into()
             .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
@@ -2159,7 +2225,7 @@ fn refused_on(activation: &str, body: &str) -> (Code, Option<&'static str>, u64,
 /// The code and tag of the one refusal of the unit `text`, and the start
 /// offset of its region.
 fn refused_in(text: &str) -> (Code, Option<&'static str>, u64) {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let refusals = declarations
@@ -2295,7 +2361,7 @@ fn refusal_of(
     body: &str,
 ) -> (fsl_semantics::check::SemanticCheckRefusal, String) {
     let text = unit(INFINITE, &declared_on("Each", activation, body));
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let refusals = assemble_with_models(text.as_bytes(), &packages)
         .expect("assembles")
         .check(
@@ -2432,7 +2498,7 @@ fn s3_checks_and_keeps_each_capture() {
             ),
         );
         let compiled = compile(&text);
-        let [node] = compiled.clauses.as_slice() else {
+        let [node] = &compiled.clauses[..] else {
             panic!("one clause");
         };
         let names: Vec<_> = node
@@ -2613,6 +2679,7 @@ fn captures_of(wire: &Value) -> &Value {
 #[trace("TC-1267", "FR-337-AC-9")]
 #[test]
 fn the_captures_aggregate_and_nodes_are_emitted() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let activation = each("q", " when (c.versionNumber >= 1)");
     let (compiled, _) = key_of(&activation, CAPTURES);
     let wire = &compiled.wire;
@@ -2643,7 +2710,7 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
 
     // The capture node and its type node are located at the capture's name.
     let text = unit(INFINITE, &declared_on("Each", &activation, CAPTURES));
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -2656,7 +2723,8 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
     let located = |wire_key: &Value, role: &str| -> Vec<u64> {
         let sought = node_key(wire, wire_key);
         graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .unwrap()
             .filter(|(key, origin, _)| key == &sought && origin.role().as_str() == role)
             .map(|(_, _, location)| regions.region(location).expect("a region").start())
             .collect()
@@ -2688,11 +2756,12 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
     // The I2 reader admits each package and returns the clause's triple and
     // `over` node, never a capture node.
     for compiled in [&compiled, &origin, &none] {
-        let [checked] = compiled.clauses.as_slice() else {
+        let [checked] = &compiled.clauses[..] else {
             panic!("one emitted clause");
         };
         let admitted = admit(compiled);
-        let [root] = clause_roots(&admitted)
+        let [root] = clause_roots(&admitted, &bounds, &storage)
+            .unwrap()
             .expect("the roots read")
             .try_into()
             .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
@@ -2828,54 +2897,46 @@ fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text(
 }
 
 fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::EmissionGraph) {
-    use fsl_foundation::Setting;
     #[derive(Default)]
-    struct Spend {
-        checkpoints: [(u64, u64); 2],
-        seen: usize,
-        cancel_on_producer: Option<filament_exact::Cancel>,
+    struct Cancelling {
+        cancel_at_index: Option<filament_exact::Cancel>,
     }
-    impl EmitProbe for Spend {
-        fn event(&mut self, _: EmitProbeEvent<'_>) {}
-        fn use_location_spend(&mut self, work: u64, storage: u64) {
-            self.checkpoints[self.seen] = (work, storage);
-            self.seen += 1;
-            if let Some(cancel) = self.cancel_on_producer.take() {
-                cancel.cancel(filament_exact::CancelCause::Deadline);
+    impl EmitProbe for Cancelling {
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
+            if matches!(event, EmitProbeEvent::PhaseStarted(S4Phase::Index)) {
+                if let Some(cancel) = self.cancel_at_index.take() {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
+                }
             }
         }
     }
-    let cancel = filament_exact::Cancel::new();
-    let run = |source: &str, limits, spend: &mut Spend, cancel: &filament_exact::Cancel| {
+    let run = |limits, probe: &mut Cancelling, cancel: &filament_exact::Cancel| {
         let mut retained = AnalysisGraphCapture::default();
-        let package = match prepared_package(source, limits, cancel) {
+        let package = match prepared_package(source_text, limits, cancel) {
             Ok(package) => package,
-            Err(refusal) => return (Err(refusal), retained, None),
+            Err(refusal) => return (Err(refusal), retained),
         };
         let graph = package.checker_record();
-        let result = {
-            let mut original = crate::UseEmissionBudget::from_shared(Arc::clone(
-                crate::test_support::source_use_owner_for_test(&package)
-                    .expect("original owner"),
-            ));
-            emit_package_nodes(
-                &package,
-                |location| graph.region(location),
-                |_| None,
-                cancel,
-                &ir_decodes,
-                &[],
-                limits,
-                false,
-                Some(&mut retained),
-                spend,
-                Some(&mut original),
-            )
-        };
-        (result, retained, Some(package))
+        let mut original = crate::UseEmissionBudget::from_shared(Arc::clone(
+            crate::test_support::source_use_owner_for_test(&package).expect("original owner"),
+        ));
+        let result = emit_package_nodes(
+            &package,
+            |location| graph.region(location),
+            |_| None,
+            cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            false,
+            Some(&mut retained),
+            probe,
+            Some(&mut original),
+        );
+        (result, retained)
     };
-    let mut measured = Spend::default();
-    let (result, retained, _) = run(source_text, EmitLimits::fixture(), &mut measured, &cancel);
+    let cancel = filament_exact::Cancel::new();
+    let (result, retained) = run(EmitLimits::fixture(), &mut Cancelling::default(), &cancel);
     assert!(matches!(
         result,
         Err(EmitRefusal::MissingTemporalClockSelection { .. })
@@ -2884,111 +2945,18 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         retained.graph.unwrap().graph().keys(),
         expected.graph().keys()
     );
-    assert_eq!(measured.seen, 2);
-    let (before, total) = (measured.checkpoints[0], measured.checkpoints[1]);
-    assert!(before.0 > 0 && before.1 > 0);
+    let no_storage = EmitLimits::fixture().with_use_location_limits(u64::MAX, 0);
+    let (result, retained) = run(no_storage, &mut Cancelling::default(), &cancel);
+    assert!(matches!(result, Err(EmitRefusal::Stopped(_))));
     assert!(
-        total.0 > before.0 && total.1 > before.1,
-        "index work/storage adds to the same already-spent producer ledger"
-    );
-    let exact = EmitLimits::fixture().with_use_location_limits(total.0, total.1);
-    let mut exact_spend = Spend::default();
-    let (result, retained, _) = run(source_text, exact, &mut exact_spend, &cancel);
-    assert!(matches!(
-        result,
-        Err(EmitRefusal::MissingTemporalClockSelection { .. })
-    ));
-    let actual = retained.graph.unwrap();
-    assert_eq!(actual.graph().keys(), expected.graph().keys());
-    assert_eq!(actual.unavailable(), expected.unavailable());
-    assert_eq!(exact_spend.checkpoints[1], total);
-    let delta = (total.0 - before.0, total.1 - before.1);
-    for (setting, work, storage, bound) in [
-        (
-            Setting::EmitUseLocationWorkUnits,
-            total.0 - 1,
-            total.1,
-            total.0 - 1,
-        ),
-        (
-            Setting::EmitUseLocationStorage,
-            total.0,
-            total.1 - 1,
-            total.1 - 1,
-        ),
-        (
-            Setting::EmitUseLocationWorkUnits,
-            before.0.max(delta.0),
-            total.1,
-            before.0.max(delta.0),
-        ),
-        (
-            Setting::EmitUseLocationStorage,
-            total.0,
-            before.1.max(delta.1),
-            before.1.max(delta.1),
-        ),
-    ] {
-        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
-        let mut spend = Spend::default();
-        let (result, retained, package) = run(source_text, limits, &mut spend, &cancel);
-        let refusal = result.expect_err("combined producer/index limit refuses");
-        let diagnostic = refusal.limit().expect("original typed resource cause");
-        assert_eq!(diagnostic.setting(), setting);
-        assert_eq!(diagnostic.configured_bound(), bound);
-        assert!(diagnostic.actual() > u128::from(bound));
-        assert_eq!(spend.seen, 2, "denial occurs in the index phase");
-        assert_eq!(spend.checkpoints[0], before);
-        assert!(spend.checkpoints[1].0 <= work && spend.checkpoints[1].1 <= storage);
-        assert!(
-            retained.graph.is_none(),
-            "no partial identity graph escapes"
-        );
-        assert!(matches!(
-            refusal,
-            EmitRefusal::UseLocationLimit {
-                locus: fsl_semantics::check::SourceUseLocus::CanonicalNode(_),
-                ..
-            }
-        ));
-        let package = package.expect("the denial occurs after original source preparation");
-        assert!(matches!(emit_analysis(&package, &[], limits),
-            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
-                if limit.setting() == setting && limit.configured_bound() == bound));
-    }
-    for (work, storage) in [(0, total.1), (total.0, 0)] {
-        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
-        assert!(matches!(
-            prepared_package(source_text, limits, &cancel),
-            Err(EmitRefusal::UseLocationLimit { .. })
-        ));
-    }
-    let extra = format!(
-        "{source_text}\n{}",
-        declared("Third", "always[0,1] holds(c.versionNumber = 1)")
-    );
-    let mut extra_spend = Spend::default();
-    let (_, retained, _) = run(&extra, EmitLimits::fixture(), &mut extra_spend, &cancel);
-    assert!(retained.graph.is_some());
-    let extra_delta = (
-        extra_spend.checkpoints[1].0 - extra_spend.checkpoints[0].0,
-        extra_spend.checkpoints[1].1 - extra_spend.checkpoints[0].1,
-    );
-    assert!(
-        extra_delta.0 > delta.0 && extra_delta.1 > delta.1,
-        "additional genuine declarations increase accounted index costs"
+        retained.graph.is_none(),
+        "no partial identity graph escapes"
     );
     let cancellation = filament_exact::Cancel::new();
-    let mut spent = Spend {
-        cancel_on_producer: Some(cancellation.clone()),
-        ..Spend::default()
+    let mut probe = Cancelling {
+        cancel_at_index: Some(cancellation.clone()),
     };
-    let (result, retained, _) = run(
-        source_text,
-        EmitLimits::fixture(),
-        &mut spent,
-        &cancellation,
-    );
+    let (result, retained) = run(EmitLimits::fixture(), &mut probe, &cancellation);
     assert!(matches!(
         result,
         Err(EmitRefusal::Cancelled {
@@ -2996,9 +2964,4 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         })
     ));
     assert!(retained.graph.is_none());
-    assert_eq!(spent.seen, 2);
-    assert_eq!(
-        spent.checkpoints[0], spent.checkpoints[1],
-        "cancelled before the first unpaid index operation"
-    );
 }

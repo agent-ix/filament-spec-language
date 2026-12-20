@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
 use crate::TerminalRecord;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_eval::simulation::model::RegionCause;
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue, UnavailabilityCause};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -91,6 +91,7 @@ impl ExactProbBuildRecord {
 pub fn settle_exact_prob_build_issue(
     issue: ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
     let incomplete = |limit, value| ExactProbBuildRecord {
         value: TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -126,15 +127,27 @@ pub fn settle_exact_prob_build_issue(
             region: None,
             backend_transition: None,
         },
-        ExactProbBuildIssue::PrecisionBudget { lower, upper } => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-                lower: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(lower)),
-                upper: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(upper)),
-            }),
-            diagnostic: None,
-            region: None,
-            backend_transition: None,
-        },
+        ExactProbBuildIssue::PrecisionBudget { lower, upper } => {
+            let spell = |value| {
+                fsl_replay_base::result::terminal_data::ExactRational::new(
+                    value,
+                    exec.bounds(),
+                    exec.storage().budget(),
+                )
+            };
+            match spell(lower).and_then(|lower| Ok((lower, spell(upper)?))) {
+                Ok((lower, upper)) => ExactProbBuildRecord {
+                    value: TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
+                        lower: Box::new(lower),
+                        upper: Box::new(upper),
+                    }),
+                    diagnostic: None,
+                    region: None,
+                    backend_transition: None,
+                },
+                Err(stop) => kernel_stopped(exec, stop),
+            }
+        }
         ExactProbBuildIssue::NotMarkov(cause) => ExactProbBuildRecord {
             value: TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(cause)),
             diagnostic: None,
@@ -147,11 +160,19 @@ pub fn settle_exact_prob_build_issue(
             region: None,
             backend_transition: None,
         },
+        ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
+            kernel: Some(kernel),
+            ..
+        }) => kernel_stopped(exec, *kernel),
         ExactProbBuildIssue::Expansion(stop) => match stop.limit {
-            Some(ExpansionLimit::EvaluationMeter(counter)) => incomplete(
-                ModelCheckLimit::EvaluationMeter { counter },
-                meter_bound(subject.meter, counter),
-            ),
+            // A value or storage limit with no kernel stop beside it names
+            // no configured budget.
+            Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => ExactProbBuildRecord {
+                value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+                diagnostic: None,
+                region: None,
+                backend_transition: None,
+            },
             Some(ExpansionLimit::MaxCandidates) => incomplete(
                 ModelCheckLimit::MaxCandidates,
                 subject.expansion.max_candidates,
@@ -160,10 +181,10 @@ pub fn settle_exact_prob_build_issue(
             None => failed(stop.cause),
         },
         ExactProbBuildIssue::Predicate(outcome) => {
-            predicate(outcome, incomplete, failed).map_err(ExactProbBuildIssue::Predicate)?
+            predicate(outcome, failed, exec).map_err(ExactProbBuildIssue::Predicate)?
         }
         ExactProbBuildIssue::PredicateShared(outcome) => {
-            predicate_shared(outcome, incomplete, failed)?
+            predicate_shared(outcome, failed, exec)?
         }
         ExactProbBuildIssue::BrokenInvariant => failed(BROKEN),
         ExactProbBuildIssue::Failed(diagnostic) => failed(diagnostic),
@@ -186,12 +207,31 @@ pub fn settle_exact_prob_build_issue(
 
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
+/// A kernel stop, carried as [`crate::settling::stop_cause`] carries it; a
+/// semantic stop is a broken invariant.
+fn kernel_stopped(exec: &Exec<'_>, stop: filament_exact::Stop) -> ExactProbBuildRecord {
+    match crate::settling::stop_cause(exec, stop) {
+        Some(cause) => ExactProbBuildRecord {
+            value: TerminalValue::Incomplete(cause),
+            diagnostic: None,
+            region: None,
+            backend_transition: None,
+        },
+        None => ExactProbBuildRecord {
+            value: TerminalValue::Failed,
+            diagnostic: Some(BROKEN),
+            region: None,
+            backend_transition: None,
+        },
+    }
+}
+
 #[implements("FR-203-AC-2", "FR-090-AC-27")]
 #[allow(clippy::result_large_err)]
 fn predicate_shared(
     outcome: Arc<ClauseOutcome>,
-    incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
     failed: impl Fn(CatalogCode) -> ExactProbBuildRecord,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
     Ok(match outcome.as_ref() {
         ClauseOutcome::Allocation { .. } => {
@@ -202,12 +242,7 @@ fn predicate_shared(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
-        ClauseOutcome::Incomplete(value) => incomplete(
-            ModelCheckLimit::EvaluationMeter {
-                counter: value.limit_kind,
-            },
-            value.limit,
-        ),
+        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone()),
         ClauseOutcome::FamilyIncomplete(_) => {
             let cause = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
                 .map_err(ExactProbBuildIssue::PredicateShared)?;
@@ -230,8 +265,8 @@ fn predicate_shared(
 #[allow(clippy::result_large_err)]
 fn predicate(
     outcome: ClauseOutcome,
-    incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
     failed: impl Fn(CatalogCode) -> ExactProbBuildRecord,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbBuildRecord, ClauseOutcome> {
     Ok(match outcome {
         outcome @ ClauseOutcome::Allocation { .. } => return Err(outcome),
@@ -240,12 +275,7 @@ fn predicate(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(code),
-        ClauseOutcome::Incomplete(value) => incomplete(
-            ModelCheckLimit::EvaluationMeter {
-                counter: value.limit_kind,
-            },
-            value.limit,
-        ),
+        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             diagnostic: None,

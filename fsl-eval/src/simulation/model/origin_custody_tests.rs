@@ -6,8 +6,11 @@ use super::{
     Cell, ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest, ModelSystem,
     PackageModelInput, PopulationUniverse,
 };
+use crate::context::{EvalContext, StorageSettings};
+use crate::simulation::test_route;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ScalarLimits, Value};
+use filament_eval::StorageLimits;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, Value, ValueLimits};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
@@ -17,25 +20,22 @@ use fsl_semantics::model::observation::{DocumentRef, Observation, ObservationLim
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 100_000,
-    decimal_digits: 100_000,
-    scale_expansion: 100_000,
-    text_input_bytes: 100_000,
-    text_scalars: 100_000,
-    normalized_scalars: 100_000,
-    unit_edges: 100_000,
-    value_occurrences: 100_000,
-    work_units: 1_000_000,
-    result_units: 100_000,
-    projection_bytes: 0,
-};
+/// Route bounds and a builder roomy enough for the fixture's observations.
+fn owner() -> (Bounds, StorageBudget) {
+    (
+        test_route::bounds(),
+        StorageBudget::new(StorageClass::Builder, 1 << 30),
+    )
+}
 
 pub(super) fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../../../examples/config-version/model.semantic-ir.json"
+    let bounds = test_route::bounds();
+    let mut ctx = test_route::root(&bounds);
+    let models = fsl_model_intake::package_input(
+        [include_bytes!("../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        ctx.bounds(),
+        ctx.builder(),
     )
-    .as_slice()])
     .expect("original model");
     let parser = fsl_cst::ParserContext::new();
     let text = r#"language "ix:native" edition "1-draft";
@@ -62,6 +62,8 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         &unit.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("actual selected model");
     let source = CheckedPackage::link(
@@ -71,6 +73,8 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             unit,
             selected,
             Vec::new(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("actual declarations")
         .check(
@@ -114,12 +118,11 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             expansion: ExpansionLimits {
                 max_candidates: 100,
             },
-            meter: LIMITS,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
     let original_source =
-        ModelSystem::new(request.clone()).expect("actual original source initial reader");
+        ModelSystem::new(request.clone(), &mut ctx).expect("actual original source initial reader");
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("stored-over-domain").expect("library"),
@@ -149,13 +152,28 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("strict native Bare supply");
-    let input = PackageModelInput::of(&bare, &models, ModelNormalizationLimits::default())
-        .expect("actual package model context");
+    let input = PackageModelInput::of(
+        &bare,
+        &models,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual package model context");
     let mut package_request = request;
     package_request.input = input.input();
     let original_package =
-        ModelSystem::new(package_request).expect("actual strict Bare initial reader");
+        ModelSystem::new(package_request, &mut ctx).expect("actual strict Bare initial reader");
     run(original_source, original_package);
+}
+
+/// An owned copy of `value` for a cell write under `ctx`.
+fn boxed(value: &Value, ctx: &EvalContext<'_>) -> filament_exact::StorageBox<Value> {
+    filament_exact::StorageBox::admitted(
+        crate::test_support::copy(value),
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("the copy fits the route")
 }
 
 fn population() -> DeclarationKey {
@@ -165,12 +183,13 @@ fn population() -> DeclarationKey {
     }
 }
 pub(super) fn cell(system: &ModelSystem<'_>, name: &str) -> Cell {
+    let (bounds, storage) = owner();
     let population = population();
     let state = &system.initial_base[0];
     let object = &state.state().populations[&population]["c1"];
     let fields = system
         .reference_model()
-        .fields_shared(&object.type_identity)
+        .fields_shared(&object.type_identity, &bounds, &storage)
         .expect("real fields")
         .expect("type");
     let field = fields
@@ -189,18 +208,24 @@ pub(super) fn observe(system: &ModelSystem<'_>, state: &ModelSimState) -> Observ
         authority: "test".to_owned(),
         identity: "custody-read".to_owned(),
     };
+    let (bounds, storage) = owner();
     match state.origin_custody() {
-        Some((indices, writes)) => system.reference_model().observation_with_origins(
-            state.state(),
-            identity,
-            indices,
-            writes.map(|writes| writes.as_ref()),
-        ),
+        Some((indices, writes)) => system
+            .reference_model()
+            .observation_with_origins_with_budget(
+                state.state(),
+                identity,
+                indices,
+                writes.map(|writes| writes.as_ref()),
+                &bounds,
+                &storage,
+            )
+            .expect("same original observer"),
         None => system
             .reference_model()
-            .observation(state.state(), identity),
+            .observation(state.state(), identity, &bounds, &storage)
+            .expect("same original observer"),
     }
-    .expect("same original observer")
 }
 fn origins_for(
     system: &ModelSystem<'_>,
@@ -211,9 +236,10 @@ fn origins_for(
     name: &str,
 ) -> Option<fsl_semantics::model::object_environment::ReferenceOrigins> {
     let object = &state.state().populations[population][key];
+    let (bounds, storage) = owner();
     let fields = system
         .reference_model()
-        .fields_shared(&object.type_identity)
+        .fields_shared(&object.type_identity, &bounds, &storage)
         .expect("real fields")
         .expect("type");
     let field = fields
@@ -264,6 +290,8 @@ pub(super) fn parent_has_population(
 #[test]
 fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
     fixture(|source, bare| {
+        let bounds = test_route::bounds();
+        let ctx = test_route::root(&bounds);
         for system in [&source, &bare] {
             let state = &system.initial_base[0];
             assert!(
@@ -271,7 +299,7 @@ fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
                 "actual document/initial producer moved custody"
             );
             let before = system
-                .state_key_of(state.state())
+                .state_key_of(state.state(), &ctx)
                 .expect("native canonical key");
             let observation = observe(system, state);
             assert!(
@@ -280,11 +308,11 @@ fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
             );
             assert_eq!(
                 before,
-                system.state_key_of(state.state()).expect("same key")
+                system.state_key_of(state.state(), &ctx).expect("same key")
             );
             let generated = system
                 .generated_initial()
-                .next()
+                .pull(&ctx)
                 .expect("actual initial generator")
                 .expect("fixture native state generation succeeds");
             assert!(
@@ -299,6 +327,8 @@ fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
 #[test]
 fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
     fixture(|source, bare| {
+        let bounds = test_route::bounds();
+        let ctx = test_route::root(&bounds);
         for system in [&source, &bare] {
             let original = &system.initial_base[0];
             let parent = cell(system, "parent");
@@ -306,22 +336,24 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
             let mut unchanged = original.clone();
             unchanged.set_cell(
                 &scalar,
-                Some(unchanged.cell(&scalar).expect("scalar").clone()),
+                Some(boxed(unchanged.cell(&scalar).expect("scalar"), &ctx)),
             );
             assert!(
                 parent_has_population(system, &unchanged, &observe(system, &unchanged)),
                 "scalar write cannot erase unrelated genuine evidence"
             );
             let mut rewritten = original.clone();
-            let old_key = system.state_key_of(original.state()).expect("original key");
+            let old_key = system
+                .state_key_of(original.state(), &ctx)
+                .expect("original key");
             rewritten.set_cell(
                 &parent,
-                Some(rewritten.cell(&parent).expect("reference").clone()),
+                Some(boxed(rewritten.cell(&parent).expect("reference"), &ctx)),
             );
             assert_eq!(
                 old_key,
                 system
-                    .state_key_of(rewritten.state())
+                    .state_key_of(rewritten.state(), &ctx)
                     .expect("equal-valued native state key")
             );
             assert!(
@@ -351,15 +383,19 @@ fn actual_native_equal_scalar_and_absent_cell_writes_shadow_only_their_field() {
 #[test]
 fn arbitrary_equal_state_mutation_cannot_keep_original_admission_authority() {
     fixture(|source, bare| {
+        let bounds = test_route::bounds();
+        let ctx = test_route::root(&bounds);
         for system in [&source, &bare] {
             let mut state = system.initial_base[0].clone();
-            let before = system.state_key_of(state.state()).expect("original key");
+            let before = system
+                .state_key_of(state.state(), &ctx)
+                .expect("original key");
             let _arbitrary = state.state_mut();
             assert!(state.origin_custody().is_none());
             assert_eq!(
                 before,
                 system
-                    .state_key_of(state.state())
+                    .state_key_of(state.state(), &ctx)
                     .expect("unchanged semantic key")
             );
             let parent = cell(system, "parent");
@@ -374,147 +410,6 @@ fn arbitrary_equal_state_mutation_cannot_keep_original_admission_authority() {
     });
 }
 
-// This adapter owns NO counters or payload ledger. The control below qualifies
-// only the native outgoing-handle operation, not full backing registration/GC.
-struct Handles<'a> {
-    owner: &'a fsl_foundation::budget::DiagnosticBudget,
-    first: Option<fsl_foundation::budget::BudgetStop>,
-}
-impl Handles<'_> {
-    fn result(
-        &mut self,
-        result: Result<(), fsl_foundation::budget::BudgetStop>,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        match result {
-            Ok(()) => Ok(()),
-            Err(original) => {
-                if self.first.is_none() {
-                    self.first = Some(original);
-                }
-                Err(filament_exact::ReservationDenied)
-            }
-        }
-    }
-}
-impl filament_exact::Reservation for Handles<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        let bytes = u64::try_from(bytes).expect("actual native handle bytes fit u64");
-        self.result(self.owner.retain(bytes))
-    }
-}
-impl filament_exact::IntegerDecimalBudget for Handles<'_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.result(
-            self.owner.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(units)),
-            ),
-        )
-    }
-}
-
-#[trace("FR-226-AC-13")]
-#[test]
-fn original_custody_handles_keep_exact_zero_boundary_work_and_cancel_prefix() {
-    fixture(|source, bare| {
-        for system in [&source, &bare] {
-            use filament_exact::{Cancel, CancelCause, LimitKind};
-            use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-            let (indices, _) = system.initial_base[0]
-                .origin_custody()
-                .expect("real reader product");
-            // This actual reader installs field+population roots; the
-            // original product has no context or written delta. EACH real outgoing ref is8.
-            let exact = 16;
-            for retained in [0, exact - 1, exact, exact + 1] {
-                let request = Cancel::new();
-                let _counting = request.count_charges();
-                let owner = DiagnosticBudget::new(retained, LIMITS, &request);
-                let mut handles = Handles {
-                    owner: &owner,
-                    first: None,
-                };
-                let result = indices.try_clone_with_budget(&mut handles);
-                if retained >= exact {
-                    let copied = result.expect("exact actual outgoing roots fit");
-                    assert!(handles.first.is_none());
-                    assert_eq!(owner.usage().retained_bytes, exact);
-                    assert_eq!(owner.usage().work_units, 2);
-                    let expected = indices
-                        .population_node_with_work(&population(), &mut |_| {
-                            Ok::<_, std::convert::Infallible>(())
-                        })
-                        .expect("native lookup")
-                        .expect("original P");
-                    assert_eq!(
-                        copied
-                            .population_node_with_work(&population(), &mut |_| Ok::<
-                                _,
-                                std::convert::Infallible,
-                            >(
-                                ()
-                            ))
-                            .expect("same lookup"),
-                        Some(expected)
-                    );
-                } else {
-                    assert!(result.is_err());
-                    let Some(BudgetStop::Limit(original)) = handles.first.take() else {
-                        panic!("original retained stop")
-                    };
-                    assert_eq!(
-                        original.setting(),
-                        fsl_foundation::setting::Setting::AnalysisRetainedBytes
-                    );
-                    assert_eq!(original.configured_bound(), retained);
-                    assert_eq!(
-                        owner.usage().retained_bytes,
-                        if retained == 0 { 0 } else { 8 }
-                    );
-                }
-                assert_eq!(
-                    request.charges(),
-                    0,
-                    "diagnostic metadata must not poll the verdict"
-                );
-            }
-            let request = Cancel::new();
-            let mut limits = LIMITS;
-            limits.work_units = 1;
-            let owner = DiagnosticBudget::new(exact, limits, &request);
-            let mut handles = Handles {
-                owner: &owner,
-                first: None,
-            };
-            assert!(indices.try_clone_with_budget(&mut handles).is_err());
-            let Some(BudgetStop::Accounting(original)) = handles.first.take() else {
-                panic!("original work stop")
-            };
-            assert_eq!(original.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(original.consumed, 1);
-            assert_eq!(owner.usage().retained_bytes, 8);
-            owner.cancel(CancelCause::Requested);
-            assert_eq!(
-                original.limit, 1,
-                "later cancellation cannot rewrite the returned native prefix"
-            );
-            let owner = DiagnosticBudget::new(exact, LIMITS, &request);
-            owner.cancel(CancelCause::Requested);
-            let mut handles = Handles {
-                owner: &owner,
-                first: None,
-            };
-            assert!(indices.try_clone_with_budget(&mut handles).is_err());
-            assert!(matches!(
-                handles.first,
-                Some(BudgetStop::Cancelled(CancelCause::Requested))
-            ));
-            assert_eq!(owner.usage().work_units, 0);
-            assert_eq!(owner.usage().retained_bytes, 0);
-        }
-    });
-}
-
 #[trace("FR-226-AC-9", "FR-120-AC-37")]
 #[test]
 fn original_generated_reference_choice_shadows_an_equal_written_field() {
@@ -524,18 +419,21 @@ fn original_generated_reference_choice_shadows_an_equal_written_field() {
         let type_key = original.state().populations[&parent.population]["c1"]
             .type_identity
             .clone();
-        let value = original
-            .cell(&parent)
-            .expect("authentic original reference value")
-            .clone();
+        let value = crate::test_support::copy(
+            original
+                .cell(&parent)
+                .expect("authentic original reference value"),
+        );
         system.initial_stages.push(super::InitialStage {
             type_key,
             field: parent.field.clone(),
             values: super::domain::Domain::Listed(vec![value]),
         });
+        let bounds = test_route::bounds();
+        let ctx = test_route::root(&bounds);
         let generated = system
             .generated_initial()
-            .next()
+            .pull(&ctx)
             .expect("actual original staged generator")
             .expect("fixture native state generation succeeds");
         assert!(
@@ -561,19 +459,23 @@ fn original_generated_reference_choice_shadows_an_equal_written_field() {
 #[test]
 fn authentic_first_observation_cache_requires_its_exact_state_pointer() {
     fixture(|source, bare| {
+        let bounds = test_route::bounds();
+        let ctx = test_route::root(&bounds);
         for system in [&source, &bare] {
             let first = system
-                .precheck_observation()
+                .precheck_observation(&ctx)
                 .expect("actual retained first state")
                 .expect("fixture has a first state");
             let original = system
-                .native_precheck_observation(first)
+                .native_precheck_observation(first, ctx.bounds(), ctx.builder())
+                .expect("no stop")
                 .expect("actual retained state authorizes its O")
                 .as_ref()
                 .expect("native observation");
             assert!(parent_has_population(system, first, original));
             let second = system
-                .native_precheck_observation(first)
+                .native_precheck_observation(first, ctx.bounds(), ctx.builder())
+                .expect("no stop")
                 .expect("same original authority")
                 .as_ref()
                 .expect("same native O");
@@ -584,14 +486,17 @@ fn authentic_first_observation_cache_requires_its_exact_state_pointer() {
             let foreign = first.clone();
             assert_eq!(
                 system
-                    .state_key_of(first.state())
+                    .state_key_of(first.state(), &ctx)
                     .expect("original native key"),
                 system
-                    .state_key_of(foreign.state())
+                    .state_key_of(foreign.state(), &ctx)
                     .expect("equal native key")
             );
             assert!(
-                system.native_precheck_observation(&foreign).is_none(),
+                system
+                    .native_precheck_observation(&foreign, ctx.bounds(), ctx.builder())
+                    .expect("no stop")
+                    .is_none(),
                 "equal data/roots/key on another state pointer cannot borrow retained first-O"
             );
         }
@@ -616,7 +521,9 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
         initial: serde_json::json!({"peer":{"reference":{"population":"ix://test/origin-copy/cells","key":"a"}}}),
     });
     let request = world.request_input(ModelCheckInput::source(&world.package), 100);
-    let source = ModelSystem::new(request.clone()).expect("actual source setup");
+    let bounds = test_route::bounds();
+    let mut ctx = test_route::root(&bounds);
+    let source = ModelSystem::new(request.clone(), &mut ctx).expect("actual source setup");
     let read = fsl_package::read_evaluation_package(
         &world.package,
         fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
@@ -647,11 +554,16 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("strict Bare supply");
-    let input = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
-        .expect("actual native package context");
+    let input = PackageModelInput::of(
+        &bare,
+        request.packages,
+        ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("actual native package context");
     let mut bare_request = request;
     bare_request.input = input.input();
-    let package = ModelSystem::new(bare_request).expect("actual strict Bare setup");
+    let package = ModelSystem::new(bare_request, &mut ctx).expect("actual strict Bare setup");
     run(source, package);
 }
 
@@ -660,6 +572,30 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
 fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shadows_origins() {
     reference_operation_fixture(|source, bare| {
         let mut charges = Vec::new();
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 100_000,
+                decimal_digits: 100_000,
+                scale_expansion: 100_000,
+                text_input_bytes: 100_000,
+                text_scalars: 100_000,
+                normalized_scalars: 100_000,
+                unit_edges: 100_000,
+                value_occurrences: 100_000,
+            },
+            Cancel::new(),
+        );
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 24,
+                builder_bytes: 1 << 24,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for system in [&source, &bare] {
             let state = &system.initial_base[0];
             let population = DeclarationKey {
@@ -677,11 +613,13 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             .expect("raw field evidence")
             .population()
             .is_some());
-            let row = super::walk::rows_of(system, state.state())
-                .expect("original native row")
-                .into_iter()
-                .next()
-                .expect("actual receiver");
+            let row = super::key_purpose_tests::with_context(|ctx| {
+                super::walk::rows_of(system, state.state(), ctx)
+            })
+            .expect("original native row")
+            .into_iter()
+            .next()
+            .expect("actual receiver");
             let operation = super::application::OperationRef {
                 declaring: row.type_id().clone(),
                 name: "touch",
@@ -689,7 +627,7 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             };
             let mut zero = super::walk::CandidateCount::new(0);
             assert!(system
-                .apply_operation(state, &operation, &|_| true, &mut zero)
+                .apply_operation(state, &operation, &|_| true, &mut zero, &mut ctx)
                 .is_err());
             assert_eq!(
                 zero.used(),
@@ -698,7 +636,7 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             );
             let mut candidates = super::walk::CandidateCount::new(100);
             let result = system
-                .apply_operation(state, &operation, &|_| true, &mut candidates)
+                .apply_operation(state, &operation, &|_| true, &mut candidates, &mut ctx)
                 .expect("actual native application/clauses");
             assert!(result.findings.is_empty());
             assert_eq!(
@@ -708,8 +646,12 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             );
             let after = &result.successors[0].state;
             assert_eq!(
-                system.state_key_of(state.state()).expect("native pre key"),
-                system.state_key_of(after.state()).expect("native post key")
+                system
+                    .state_key_of(state.state(), &ctx)
+                    .expect("native pre key"),
+                system
+                    .state_key_of(after.state(), &ctx)
+                    .expect("native post key")
             );
             assert!(origins_for(
                 system,

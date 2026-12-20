@@ -2,81 +2,73 @@
 //! The same call site dispatches on the concrete receiver in either arena.
 
 use super::*;
+use crate::support::route;
 use filament_eval::{Evaluation, FamilyResult};
-use filament_exact::Cancel;
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
 use fsl_semantics::library::LibraryName;
 
-// Preparation funds the full admitted wire graph including structural-key
-// comparisons. Keep its work separate from the expression's fixture limits.
-fn preparation(retained: u64, work_units: u64) -> DiagnosticBudget {
-    DiagnosticBudget::new(
-        retained,
-        ScalarLimits {
-            work_units,
-            ..UNLIMITED
-        },
-        &Cancel::new(),
-    )
-}
-
+/// The ordinary and the funded state-clause routes of `name`, each inspected.
 fn both(
     bare: &BarePackage<'_>,
     name: &str,
     observations: &AdmittedObservations,
-    inspect: impl Fn(&fsl_package::BareStateClause, Evaluation, &mut Meter),
+    inspect: impl Fn(&fsl_package::BareStateClause, Evaluation),
 ) {
-    let mut ordinary = Meter::new(UNLIMITED);
-    ordinary.enable_charge_capture(256, 256);
+    let ordinary_bounds = route::bounds();
+    let mut ordinary = route::root(&ordinary_bounds);
     let result = bare
         .evaluate_clause(
-            &QualifiedName::unqualified(name).unwrap(),
+            &QualifiedName::unqualified(
+                name,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             observations,
             &mut ordinary,
         )
         .unwrap();
     let clause = bare
-        .project_state_clause(&observations.clause, name)
+        .project_state_clause(
+            &observations.clause,
+            name,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap();
-    inspect(&clause, result.evaluation, &mut ordinary);
-    let mut paid = Meter::new(UNLIMITED);
-    paid.enable_charge_capture(256, 256);
-    let owner = preparation(1 << 30, u64::MAX);
-    let (clause, result) =
-        fsl_eval::value::evaluate_funded_state_clause(bare, name, observations, &owner, &mut paid)
-            .unwrap();
-    inspect(&clause, result, &mut paid);
-    assert_eq!(
-        ordinary.consumed(filament_exact::LimitKind::WorkUnits),
-        paid.consumed(filament_exact::LimitKind::WorkUnits)
-    );
+    inspect(&clause, result.evaluation);
+    let paid_bounds = route::bounds();
+    let mut paid = route::root(&paid_bounds);
+    let preparation = (route::bounds(), route::builder(1 << 30));
+    let (clause, result) = fsl_eval::value::evaluate_funded_state_clause(
+        bare,
+        name,
+        observations,
+        (&preparation.0, &preparation.1),
+        &mut paid,
+    )
+    .unwrap();
+    inspect(&clause, result);
 }
 
-fn assert_truth_and_charges(
+fn assert_truth(
     unit: &Unit,
     bare: &BarePackage<'_>,
     observations: &AdmittedObservations,
     name: &str,
     expected: bool,
 ) {
-    let (outcome, charges) = unit.evaluate(name, observations);
+    let outcome = unit.evaluate(name, observations);
     assert!(
         matches!(outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected),
         "the source result should be {expected}: {outcome:?}"
     );
-    both(bare, name, observations, |_, result, meter| {
+    both(bare, name, observations, |_, result| {
         assert!(
             matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected),
             "the package result should be {expected}: {:?}",
             result.outcome
         );
-        let actual: Vec<_> = meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| format!("{charge:?}"))
-            .collect();
-        assert_eq!(actual, charges);
     });
 }
 
@@ -117,45 +109,40 @@ fn a_foreign_model_guard_runs_with_its_body_locations() {
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
         let observations = unit.current("V5", &current, "o1").unwrap();
-        assert_truth_and_charges(&unit, bare, &observations, "V5", false);
-        let owner = preparation(1 << 30, u64::MAX);
-        let run = |owner: &DiagnosticBudget| {
+        assert_truth(&unit, bare, &observations, "V5", false);
+        let run = |bounds: &filament_exact::Bounds, bytes: u64| {
             fsl_eval::value::evaluate_funded_state_clause(
                 bare,
                 "V5",
                 &observations,
-                owner,
-                &mut Meter::new(UNLIMITED),
+                (bounds, &route::builder(bytes)),
+                &mut route::root(&route::bounds()),
             )
         };
-        run(&owner).unwrap();
-        let required = owner.usage();
-        let exact = preparation(required.retained_bytes, required.work_units);
-        run(&exact).unwrap();
-        assert_eq!(exact.usage(), required);
-        let work_short = preparation(required.retained_bytes, required.work_units - 1);
-        let Err(BudgetStop::Accounting(original)) = run(&work_short) else {
-            panic!("the first unpaid preparation work charge must survive");
-        };
-        assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-        assert_eq!(original.limit, required.work_units - 1);
-        assert_eq!(original.consumed, work_short.usage().work_units);
-        assert_eq!(
-            original.next_charge,
-            filament_exact::Integer::from(required.work_units - original.consumed)
+        let live = route::bounds();
+        let (_, result) = run(&live, 1 << 30).expect("funded preparation completes");
+        assert!(!holds(&result.outcome));
+        // The smallest storage the preparation holds admits it; one byte
+        // less is a typed preparation stop, never a panic.
+        let (mut short, mut held) = (0_u64, 1_u64 << 30);
+        while short + 1 < held {
+            let middle = short + (held - short) / 2;
+            if run(&live, middle).is_ok() {
+                held = middle;
+            } else {
+                short = middle;
+            }
+        }
+        assert!(run(&live, held).is_ok());
+        assert!(
+            run(&live, held - 1).is_err(),
+            "one byte short stops preparation"
         );
-        let retained_bound = required.retained_bytes - 1;
-        let short = preparation(retained_bound, required.work_units);
-        let Err(BudgetStop::Limit(limit)) = run(&short) else {
-            panic!("a retention denial must survive preparation");
-        };
-        assert_eq!(
-            limit.setting(),
-            fsl_foundation::setting::Setting::AnalysisRetainedBytes
+        let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
+        assert!(
+            run(&cancelled, 1 << 30).is_err(),
+            "a cancelled handle stops preparation"
         );
-        assert_eq!(limit.configured_bound(), retained_bound);
-        assert_eq!(limit.actual(), u128::from(required.retained_bytes));
-        assert!(short.usage().retained_bytes <= retained_bound);
     });
 }
 
@@ -172,11 +159,11 @@ fn dispatch_uses_the_checked_location_of_the_selected_body() {
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
         let base = unit.current("Mixed", &current, "o1").unwrap();
-        both(bare, "Mixed", &base, |_, result, _| {
+        both(bare, "Mixed", &base, |_, result| {
             assert!(holds(&result.outcome))
         });
         let child = unit.current("Mixed", &current, "o2").unwrap();
-        assert_truth_and_charges(&unit, bare, &child, "Mixed", false);
+        assert_truth(&unit, bare, &child, "Mixed", false);
     });
 }
 
@@ -194,7 +181,7 @@ fn a_false_guard_prevents_entry_to_the_foreign_body() {
     let current = unguarded.snapshot("current", "current", &POPULATION);
     with_dispatch(&unguarded, |bare| {
         let order = unguarded.current("Mixed", &current, "o1").unwrap();
-        assert_truth_and_charges(&unguarded, bare, &order, "Mixed", false);
+        assert_truth(&unguarded, bare, &order, "Mixed", false);
     });
     let mut unit = Unit::new(
         Twin::Model,
@@ -203,7 +190,7 @@ fn a_false_guard_prevents_entry_to_the_foreign_body() {
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
         let order = unit.current("Mixed", &current, "o1").unwrap();
-        let (source, charges) = unit.evaluate("Mixed", &order);
+        let source = unit.evaluate("Mixed", &order);
         let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(source)) = source else {
             panic!("the source guard must stop the Order call");
         };
@@ -211,7 +198,7 @@ fn a_false_guard_prevents_entry_to_the_foreign_body() {
             source.undefined_record().reason,
             filament_semantic_value::catalog::UndefinedReason::PreconditionFalse
         );
-        both(bare, "Mixed", &order, |_, result, meter| {
+        both(bare, "Mixed", &order, |_, result| {
             let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome
             else {
                 panic!("false guard should stop dispatch: {:?}", result.outcome);
@@ -220,12 +207,6 @@ fn a_false_guard_prevents_entry_to_the_foreign_body() {
                 cause.undefined_record().reason,
                 filament_semantic_value::catalog::UndefinedReason::PreconditionFalse
             );
-            let actual: Vec<_> = meter
-                .admitted_charges()
-                .iter()
-                .map(|c| format!("{c:?}"))
-                .collect();
-            assert_eq!(actual, charges);
         });
     });
 }
@@ -248,7 +229,14 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             .state_clause("V5")
             .unwrap()
             .identity();
-        let clause = bare.project_state_clause(key, "V5").unwrap();
+        let clause = bare
+            .project_state_clause(
+                key,
+                "V5",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let projection = clause.projection();
         let attribute = (0..projection.nodes.len())
             .find(|&i| {
@@ -274,9 +262,9 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             ("Twice", "o1", false),
         ] {
             let observations = unit.current(clause, &current, key).unwrap();
-            let (source, charges) = unit.evaluate(clause, &observations);
+            let source = unit.evaluate(clause, &observations);
             assert_eq!(holds(&source), expected);
-            both(bare, clause, &observations, |prepared, result, meter| {
+            both(bare, clause, &observations, |prepared, result| {
                 let mut assigned = prepared
                     .projection()
                     .nodes
@@ -292,7 +280,14 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
                     .unwrap()
                     .iter()
                     .filter(|row| {
-                        bare.node_key(&row.root.declaration).as_ref() == Some(&observations.clause)
+                        bare.node_key(
+                            &row.root.declaration,
+                            &route::bounds(),
+                            &route::builder(route::STORAGE_BYTES),
+                        )
+                        .expect("the route bounds admit the node key")
+                        .as_ref()
+                            == Some(&observations.clause)
                             && data
                                 .dispatch_tables
                                 .iter()
@@ -304,12 +299,6 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
                 assert_eq!(expected_calls.len(), if clause == "Twice" { 2 } else { 1 });
                 assert_eq!(assigned, expected_calls);
                 assert_eq!(holds(&result.outcome), expected);
-                let actual: Vec<_> = meter
-                    .admitted_charges()
-                    .iter()
-                    .map(|c| format!("{c:?}"))
-                    .collect();
-                assert_eq!(actual, charges, "{clause} for {key}");
             });
         }
     });

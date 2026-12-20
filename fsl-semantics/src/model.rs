@@ -22,7 +22,7 @@ pub mod carried {
 pub mod clock_reference {
     pub use fsl_semantics_model::model::clock_reference::{
         clock_reference_target, clock_reference_type, encode_identity, encode_identity_text_with,
-        has_valid_selectors, is_clock_type, is_clock_type_with, is_declared_identity,
+        has_valid_selectors, is_clock_type, is_declared_identity,
         is_declared_owner_scope, is_declared_template, reference_type, DeclaredClockPlaces,
         PlaceRow,
     };
@@ -46,8 +46,6 @@ pub mod clock_reference {
     pub mod path {
         pub use fsl_semantics_model::model::clock_reference::path::normalize;
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub use fsl_semantics_model::model::clock_reference::is_declared_owner_scope_with_budget;
 }
 /// Field and operation redefinition, subsetting and conformance-axis checks.
 pub mod conformance {
@@ -102,7 +100,7 @@ pub mod footprint {
         derive_slot_reads, derive_slot_reads_over, location_equal_with_work, observed_reads,
         parameter_target, pre_observed_locations, pre_observed_locations_with_budget,
         reference_literals_of, reference_literals_of_with_budget, AtomForm, AtomNode, ClauseBody,
-        ClauseParameters, FootprintAdmission, FootprintBudget, FootprintDerivationError,
+        ClauseParameters, FootprintAdmission, FootprintDerivationError,
         FootprintGraph, FootprintObject, FootprintRefusal, GraphFootprint, Operation,
         PackageOperation, PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint,
         SymbolicLocation,
@@ -115,13 +113,13 @@ pub mod index {
 /// Semantic-IR model admission and reading of selected documents into domain-package records.
 pub mod intake {
     pub use fsl_semantics_model::model::intake::{
-        admit, admit_selections, admit_unit, admit_unit_with_cancel, admit_units_with_cancel,
+        admit, admit_selections, admit_unit, admit_units,
         is_native_budget_denial, is_source_identity_uri, member_identity_name,
         native_budget_setting, number_lexeme_inexactness, parse_neutral_document,
         read_domain_package, read_records, read_value_type,
         selected_exact_declaration_row_matches_node, selected_exact_field_row_matches_node,
         selected_exact_identities_from_rows, type_identity_segment, variant_case_identity,
-        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel,
+        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel, ReadFailure,
         OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels,
         SelectedModelsParts, TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
     };
@@ -165,10 +163,11 @@ pub mod model_query {
 /// Domain-package qualification, inheritance, redefinition and canonical effective views.
 pub mod normalize {
     pub use fsl_semantics_model::model::normalize::{
-        normalize, normalize_on, normalize_shared, normalize_with_cancel, normalize_with_meter,
+        normalize, normalize_on, normalize_shared, normalize_with_meter,
         EffectiveParameterType, EffectiveView, EmptyRefusals, IntakeLimit, MemberPath, MemberRoot,
         ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, OfferedSelection,
-        OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewPopulation,
+        OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewOrderFailure,
+        ViewPopulation,
     };
 }
 /// Admitted object/population environments and retained reference-origin observations.
@@ -193,7 +192,7 @@ pub mod observation {
         admit_observations, admit_protocol_reference_seeds, admit_record_sample,
         admit_trace_snapshot, admit_value_invariant_selection, admit_value_invariants_snapshot,
         admitted_population_document, allocation_failed_record, check_function_source_observation,
-        collection_kind_of_tag, collection_tag, composite_bounds, copy_preparation_text,
+        collection_kind_of_tag, collection_tag, composite_bounds,
         declared_type_universe_for, document_format, document_reference,
         function_source_pre_reference, normalization_limit_record, observation_admission,
         population_universe_for, unit_id_named, unit_name_of, write_environment_document,
@@ -207,19 +206,20 @@ pub mod observation {
         ObservationPreparationError, ObservationRole, OperationContractObservations,
         OperationFacts, OutOfRange, PathStep, PopulationEnumerationFailure, PopulationManifest,
         PostStateRange, Provisions, RawForm, RawItems, RawNative, RawNativeKind, RawRecord,
-        RawTuple, RawValue, RawVariant, RelationshipExtents, ResolveBundle, SelectedAnchor,
+        RawTuple, RawValue, RawVariant, RecordFailure, RelationshipExtents, ResolveBundle,
+        SelectedAnchor,
         SelectedObject, SelfKind, SnapshotValue, ValueEncoder, ValueInvariantObservations,
     };
     #[cfg(any(test, feature = "test-support"))]
     pub use fsl_semantics_model::model::observation::{
-        admit_leaf_for_test, admit_leaf_using_for_test, model_views_for_test,
+        admit_leaf_for_test, model_views_for_test,
         ObservationFixtureRefusal, RawObject, RawPopulation, RawTypeIdentity, References,
     };
     /// Observation-document admission helpers and unit-name/identity lookups.
     pub mod document {
         #[cfg(any(test, feature = "test-support"))]
         pub use fsl_semantics_model::model::observation::document::{
-            admit_leaf_for_test, admit_leaf_using_for_test, admit_parameters_for_test,
+            admit_leaf_for_test, admit_parameters_for_test,
             ObservationFixtureRefusal,
         };
         pub use fsl_semantics_model::model::observation::document::{
@@ -274,8 +274,8 @@ pub mod reward {
 /// Source names and bounded spellings retained independently of checked identities.
 pub mod spelling {
     pub use fsl_semantics_model::model::spelling::{
-        bounded_quantity_spelling, fsl_spelling, unit_spelling_by, AliasNode, AliasTree,
-        MemberSlot, SourceSpellings, TypeView,
+        bounded_quantity_spelling, fsl_spelling, resolved_fsl_spelling, unit_spelling_by, AliasNode,
+        AliasTree, MemberSlot, SourceSpellings, TypeView,
     };
 }
 /// Retained model views, state storage and snapshot admission for checked state-family execution.
@@ -302,7 +302,7 @@ pub mod type_invariant {
 /// Borrowed traversal of an effective view's declarations and members.
 pub mod view_declarations {
     pub use fsl_semantics_model::model::view_declarations::{
-        DeclarationIter, DeclarationRef, Declarations, MemberIter,
+        DeclarationIter, DeclarationRef, Declarations, FactRef, MemberIter,
     };
 }
 

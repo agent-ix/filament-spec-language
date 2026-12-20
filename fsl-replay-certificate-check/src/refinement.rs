@@ -27,7 +27,7 @@ pub use self::protocol_system::{
 };
 pub(crate) use clock_enabled::loop_segments;
 pub use clock_enabled::Segment;
-pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
+pub use clock_rows::{row_clock_step, InvariantReading, RowClockError, RowClockStep};
 // The values the base crate owns keep their `refinement` paths through the root.
 pub use failure::{
     CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict,

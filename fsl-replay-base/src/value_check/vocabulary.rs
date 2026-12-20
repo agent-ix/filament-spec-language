@@ -4,9 +4,9 @@
 //! module; the owned operations of `ParameterDomain` are in
 //! `value_check::domain_walk`.
 
+use crate::outcome::label::Stop;
 use filament_exact::{IntegerInterval, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::BudgetStop;
 
 /// What of a parameter's domain the arm cannot enumerate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,8 +73,9 @@ pub enum ValueCheckVerdict {
     /// `scalar-operation` assignment whose executed path did not reach the
     /// selected occurrence.
     NotDecisive,
-    /// The evaluation stopped.
-    Stopped(BudgetStop),
+    /// The evaluation stopped: a setting limit, a carried kernel stop or a
+    /// cancellation.
+    Stopped(Stop),
     /// A called function body is outside the checked package closure.
     CallNotEvaluable,
     /// A function body could not start within the remaining `max_cases`.

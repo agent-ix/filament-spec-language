@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    CollectionKind, EffectiveId, IeeeWidth, NodeKey, QuantityCarrier, UnitDomain, UnitId, ValueType,
+    Bounds, CollectionKind, EffectiveId, IeeeWidth, Integer, NodeKey, QuantityCarrier, Rational,
+    Stop, StorageBudget, UnitDomain, UnitId, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -101,31 +102,74 @@ impl SourceSpellings {
 
 /// The FSL spelling of a member type, retaining the aliases of `slot` when
 /// supplied. Domain member variants keep their existing identity spelling.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] when a part cannot be rendered under `bounds` and
+/// `storage`, or the work is cancelled.
 pub fn fsl_spelling(
     value_type: &ValueTypeRef,
     spellings: &SourceSpellings,
     slot: Option<&MemberSlot>,
-) -> String {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
     match value_type {
         ValueTypeRef::Resolved(value_type) => render(
             value_type,
             Some(spellings),
             slot.and_then(|slot| spellings.aliases.get(slot)),
+            Render { bounds, storage },
         ),
-        _ => value_type.to_string(),
+        _ => value_type.identity(bounds, storage),
     }
 }
 
 /// The source-facing FSL spelling of one checked value type, using retained
 /// selected-model names for nominal declarations and units.
+///
+/// # Errors
+///
+/// As [`fsl_spelling`].
 #[implements("FSpec-FR-450-AC-8")]
-pub fn resolved_fsl_spelling(value_type: &ValueType, spellings: &SourceSpellings) -> String {
-    render(value_type, Some(spellings), None)
+pub fn resolved_fsl_spelling(
+    value_type: &ValueType,
+    spellings: &SourceSpellings,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    render(
+        value_type,
+        Some(spellings),
+        None,
+        Render { bounds, storage },
+    )
 }
 
 /// A checked type's internal identity text. It is never a user-facing spelling.
-pub(crate) fn identity_spelling(value_type: &ValueType) -> String {
-    format!("resolved:{}", render(value_type, None, None))
+pub(crate) fn identity_spelling(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    Ok(format!(
+        "resolved:{}",
+        structural_spelling(value_type, bounds, storage)?
+    ))
+}
+
+/// A checked type's complete structural spelling, for a diagnostic that has
+/// no source spellings to name it by: every bound, unit, enum case and
+/// reference is written from the type's own parts, never from `Debug`.
+///
+/// # Errors
+/// The kernel stop when the cancel or a bound stops a rendered part.
+pub fn structural_spelling(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    render(value_type, None, None, Render { bounds, storage })
 }
 
 /// A borrowed value type or quantity carrier used by spelling traversal.
@@ -156,11 +200,37 @@ impl<'a> TypeView<'a> {
     }
 }
 
+/// The bounded renderer of the kernel parts a spelling names: integers and
+/// node keys are rendered under the caller's bounds and storage, and each
+/// rendered part polls cancellation.
+#[derive(Clone, Copy)]
+struct Render<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+
+impl Render<'_> {
+    fn integer(self, value: &Integer) -> Result<String, Stop> {
+        Ok(value
+            .to_decimal_text(self.bounds, self.storage)?
+            .as_str()
+            .to_owned())
+    }
+
+    fn node(self, key: &NodeKey) -> Result<String, Stop> {
+        Ok(key
+            .to_identity_text(self.bounds, self.storage)?
+            .as_str()
+            .to_owned())
+    }
+}
+
 fn render(
     value_type: &ValueType,
     spellings: Option<&SourceSpellings>,
     aliases: Option<&AliasTree>,
-) -> String {
+    with: Render<'_>,
+) -> Result<String, Stop> {
     enum Part<'a> {
         Type(TypeView<'a>, Option<usize>),
         Text(String),
@@ -168,6 +238,7 @@ fn render(
     let mut parts = vec![Part::Type(TypeView::Value(value_type), aliases.map(|_| 0))];
     let mut output = String::new();
     while let Some(part) = parts.pop() {
+        with.bounds.poll()?;
         let (view, alias) = match part {
             Part::Text(text) => {
                 output.push_str(&text);
@@ -183,7 +254,7 @@ fn render(
         let child = |position| alias.and_then(|node| node.children.get(position)).copied();
         let ty = match view {
             TypeView::Carrier(carrier) => {
-                output.push_str(&carrier_spelling(carrier));
+                output.push_str(&carrier_spelling(carrier, with)?);
                 continue;
             }
             TypeView::Value(value_type) => value_type,
@@ -196,11 +267,13 @@ fn render(
             ValueType::Timestamp => output.push_str("Timestamp"),
             ValueType::Bytes => output.push_str("Bytes"),
             ValueType::JsonObject => output.push_str("JsonObject"),
-            ValueType::Int(interval) => {
-                output.push_str(&format!("Int[{}, {}]", interval.lower(), interval.upper()))
-            }
-            ValueType::Rational(domain) => output.push_str(&rational_spelling(domain)),
-            ValueType::Decimal(decimal) => output.push_str(&decimal_spelling(decimal)),
+            ValueType::Int(interval) => output.push_str(&format!(
+                "Int[{}, {}]",
+                with.integer(interval.lower())?,
+                with.integer(interval.upper())?
+            )),
+            ValueType::Rational(domain) => output.push_str(&rational_spelling(domain, with)?),
+            ValueType::Decimal(decimal) => output.push_str(&decimal_spelling(decimal, with)?),
             ValueType::Float(float) => output.push_str(&format!(
                 "{}[{}]",
                 match float.width() {
@@ -222,7 +295,7 @@ fn render(
                     filament_exact::TextProfile::BinaryUtf8 => "binary-utf8",
                 }
             )),
-            ValueType::Composite(key) => output.push_str(&named_node(key, spellings)),
+            ValueType::Composite(key) => output.push_str(&named_node(key, spellings, with)?),
             ValueType::Enum(shape) => {
                 let name = shape
                     .variants()
@@ -236,10 +309,11 @@ fn render(
                     }
                     output.push_str("Enum<");
                     for (index, variant) in shape.variants().enumerate() {
+                        with.bounds.poll()?;
                         if index != 0 {
                             output.push_str(", ");
                         }
-                        output.push_str(&variant.owner().to_string());
+                        output.push_str(&with.node(variant.owner())?);
                         output.push_str("::");
                         output.push_str(variant.case());
                     }
@@ -259,24 +333,27 @@ fn render(
                 output.push('>');
             }
             ValueType::ClockReference => output.push_str("Reference<Clock>"),
-            ValueType::Quantity(unit) => {
-                output.push_str(&format!("Quantity<{}>", unit_spelling(unit, spellings)))
-            }
+            ValueType::Quantity(unit) => output.push_str(&format!(
+                "Quantity<{}>",
+                unit_spelling(unit, spellings, with)?
+            )),
             ValueType::CarriedQuantity(quantity) => {
                 output.push_str(&format!(
                     "Quantity<{}, ",
-                    unit_spelling(quantity.unit(), spellings)
+                    unit_spelling(quantity.unit(), spellings, with)?
                 ));
                 parts.push(Part::Text(">".to_owned()));
                 parts.push(Part::Type(TypeView::Carrier(quantity.carrier()), child(0)));
             }
             ValueType::BoundedQuantity(quantity) => {
-                let unit = unit_spelling(quantity.unit(), spellings);
+                let unit = unit_spelling(quantity.unit(), spellings, with)?;
                 output.push_str(&bounded_quantity_spelling(
                     &unit,
                     quantity.min().map(filament_exact::Quantity::magnitude),
                     quantity.max().map(filament_exact::Quantity::magnitude),
-                ));
+                    with.bounds,
+                    with.storage,
+                )?);
             }
             ValueType::Option(inner) => {
                 output.push_str("Option<");
@@ -291,12 +368,12 @@ fn render(
                     CollectionKind::OrderedSet => "OrderedSet",
                 });
                 output.push('<');
-                parts.push(Part::Text(format!(">{}", bounds(collection.bound()))));
+                parts.push(Part::Text(format!(">{}", cardinality(collection.bound()))));
                 parts.push(Part::Type(TypeView::Value(collection.element()), child(0)));
             }
             ValueType::Map(map) => {
                 output.push_str("Map<");
-                parts.push(Part::Text(format!(">{}", bounds(map.bound()))));
+                parts.push(Part::Text(format!(">{}", cardinality(map.bound()))));
                 parts.push(Part::Type(TypeView::Value(map.values()), child(1)));
                 parts.push(Part::Text(", ".to_owned()));
                 parts.push(Part::Type(TypeView::Value(map.key()), child(0)));
@@ -312,28 +389,25 @@ fn render(
             }
         }
     }
-    output
+    Ok(output)
 }
 
-fn bounds(bound: Option<filament_exact::CardinalityBound>) -> String {
+fn cardinality(bound: Option<filament_exact::CardinalityBound>) -> String {
     bound.map_or_else(String::new, |bound| {
         format!("[{}, {}]", bound.minimum(), bound.maximum())
     })
 }
 
-fn named_node(key: &NodeKey, spellings: Option<&SourceSpellings>) -> String {
-    spellings
-        .and_then(|names| names.node_name(key))
-        .map_or_else(
-            || {
-                if spellings.is_some() {
-                    format!("resolved:{key}")
-                } else {
-                    key.to_string()
-                }
-            },
-            str::to_owned,
-        )
+fn named_node(
+    key: &NodeKey,
+    spellings: Option<&SourceSpellings>,
+    with: Render<'_>,
+) -> Result<String, Stop> {
+    match spellings.and_then(|names| names.node_name(key)) {
+        Some(name) => Ok(name.to_owned()),
+        None if spellings.is_some() => Ok(format!("resolved:{}", with.node(key)?)),
+        None => with.node(key),
+    }
 }
 
 fn effective_identity(key: &EffectiveId) -> String {
@@ -345,70 +419,88 @@ fn effective_identity(key: &EffectiveId) -> String {
     serde_json::Value::Array(declarations).to_string()
 }
 
-fn unit_spelling(unit: &UnitId, spellings: Option<&SourceSpellings>) -> String {
-    unit_spelling_by(unit, &|key: &NodeKey| {
-        spellings
-            .and_then(|names| names.unit_name(key))
-            .map_or_else(
-                || {
-                    if spellings.is_some() {
-                        format!("resolved:{key}")
-                    } else {
-                        key.to_string()
-                    }
-                },
-                str::to_owned,
-            )
-    })
+fn unit_spelling(
+    unit: &UnitId,
+    spellings: Option<&SourceSpellings>,
+    with: Render<'_>,
+) -> Result<String, Stop> {
+    unit_spelling_by(
+        unit,
+        &|key: &NodeKey| match spellings.and_then(|names| names.unit_name(key)) {
+            Some(name) => Ok(name.to_owned()),
+            None if spellings.is_some() => Ok(format!("resolved:{}", with.node(key)?)),
+            None => with.node(key),
+        },
+        with.bounds,
+        with.storage,
+    )
 }
 
 /// The spelling of `unit`, a declared unit by its name and a compound one by
 /// its terms, `name` spelling each unit node: the one unit spelling every
 /// type spelling uses.
-pub fn unit_spelling_by(unit: &UnitId, name: &dyn Fn(&NodeKey) -> String) -> String {
+///
+/// # Errors
+///
+/// The first stop of `name` or of rendering an exponent under `bounds` and
+/// `storage`.
+pub fn unit_spelling_by(
+    unit: &UnitId,
+    name: &dyn Fn(&NodeKey) -> Result<String, Stop>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let with = Render { bounds, storage };
     match unit.domain() {
-        UnitDomain::Declared => unit.declared_key().map(name).unwrap_or_default(),
-        UnitDomain::Compound => unit
-            .compound_terms()
-            .unwrap_or_default()
-            .iter()
-            .map(|(key, exponent)| format!("{}^{exponent}", name(key)))
-            .collect::<Vec<_>>()
-            .join("*"),
+        UnitDomain::Declared => unit.declared_key().map_or_else(|| Ok(String::new()), name),
+        UnitDomain::Compound => {
+            let mut terms = Vec::new();
+            for (key, exponent) in unit.compound_terms().unwrap_or_default() {
+                bounds.poll()?;
+                terms.push(format!("{}^{}", name(key)?, with.integer(exponent)?));
+            }
+            Ok(terms.join("*"))
+        }
     }
 }
 
-fn decimal_spelling(decimal: &filament_exact::DecimalType) -> String {
-    format!(
+fn decimal_spelling(
+    decimal: &filament_exact::DecimalType,
+    with: Render<'_>,
+) -> Result<String, Stop> {
+    Ok(format!(
         "Decimal[{}, {}; {}, {}; {}]",
-        decimal.lower(),
-        decimal.upper(),
+        with.integer(decimal.lower())?,
+        with.integer(decimal.upper())?,
         decimal.min_scale(),
         decimal.max_scale(),
         decimal.rounding().as_str()
-    )
+    ))
 }
 
-fn rational_spelling(domain: &filament_exact::RationalDomain) -> String {
-    format!(
+fn rational_spelling(
+    domain: &filament_exact::RationalDomain,
+    with: Render<'_>,
+) -> Result<String, Stop> {
+    Ok(format!(
         "Rational[{}, {}; {}, {}]",
-        domain.numerator().lower(),
-        domain.numerator().upper(),
-        domain.denominator().lower(),
-        domain.denominator().upper()
-    )
+        with.integer(domain.numerator().lower())?,
+        with.integer(domain.numerator().upper())?,
+        with.integer(domain.denominator().lower())?,
+        with.integer(domain.denominator().upper())?
+    ))
 }
 
-fn carrier_spelling(carrier: &QuantityCarrier) -> String {
+fn carrier_spelling(carrier: &QuantityCarrier, with: Render<'_>) -> Result<String, Stop> {
     match carrier {
-        QuantityCarrier::Decimal(decimal) => decimal_spelling(decimal),
-        QuantityCarrier::Rational(rational) => rational_spelling(rational),
-        QuantityCarrier::Integer { domain, rounding } => format!(
+        QuantityCarrier::Decimal(decimal) => decimal_spelling(decimal, with),
+        QuantityCarrier::Rational(rational) => rational_spelling(rational, with),
+        QuantityCarrier::Integer { domain, rounding } => Ok(format!(
             "Int[{}, {}; {}]",
-            domain.lower(),
-            domain.upper(),
+            with.integer(domain.lower())?,
+            with.integer(domain.upper())?,
             rounding.as_str()
-        ),
+        )),
     }
 }
 
@@ -416,28 +508,93 @@ fn carrier_spelling(carrier: &QuantityCarrier) -> String {
 /// for an absent one: the one spelling of a bounded quantity type. A unit
 /// with no declared key spells as the empty text, and its bounds as bare
 /// magnitudes.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] when a magnitude cannot be rendered under `bounds` and
+/// `storage`, or the work is cancelled.
 pub fn bounded_quantity_spelling(
     unit: &str,
-    min: Option<&filament_exact::Rational>,
-    max: Option<&filament_exact::Rational>,
-) -> String {
-    let bound = |value: Option<&filament_exact::Rational>| {
-        value.map_or_else(
-            || "*".to_owned(),
-            |value| {
-                format!("{} {unit}", rational_literal(value))
-                    .trim_end()
-                    .to_owned()
-            },
-        )
+    min: Option<&Rational>,
+    max: Option<&Rational>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let with = Render { bounds, storage };
+    let bound = |value: Option<&Rational>| match value {
+        None => Ok::<_, Stop>("*".to_owned()),
+        Some(value) => Ok(format!("{} {unit}", rational_literal(value, with)?)
+            .trim_end()
+            .to_owned()),
     };
-    format!("Quantity<{unit}>[{}, {}]", bound(min), bound(max))
+    Ok(format!(
+        "Quantity<{unit}>[{}, {}]",
+        bound(min)?,
+        bound(max)?
+    ))
 }
 
-fn rational_literal(value: &filament_exact::Rational) -> String {
-    if value.denominator() == &filament_exact::Integer::from(1_i64) {
-        value.numerator().to_string()
+fn rational_literal(value: &Rational, with: Render<'_>) -> Result<String, Stop> {
+    if value.denominator() == &Integer::from(1_i64) {
+        with.integer(value.numerator())
     } else {
-        format!("rational({}, {})", value.numerator(), value.denominator())
+        Ok(format!(
+            "rational({}, {})",
+            with.integer(value.numerator())?,
+            with.integer(value.denominator())?
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded_quantity_spelling;
+    use filament_exact::{Cancel, CancelCause, Integer, Rational, Stop};
+    use fsl_semantics_value::test_context::context;
+
+    #[test]
+    fn bounded_quantity_bounds_render_as_quantity_literals() {
+        let (bounds, storage) = context();
+        let whole = Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(1_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("a whole rational");
+        let half = Rational::from_parts(
+            &Integer::from(-1_i64),
+            &Integer::from(2_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("a fraction");
+        assert_eq!(
+            bounded_quantity_spelling("m", Some(&half), Some(&whole), &bounds, &storage),
+            Ok("Quantity<m>[rational(-1, 2) m, 3 m]".to_owned())
+        );
+        assert_eq!(
+            bounded_quantity_spelling("", None, Some(&whole), &bounds, &storage),
+            Ok("Quantity<>[*, 3]".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_cancelled_spelling_stops_instead_of_rendering() {
+        let (bounds, storage) = context();
+        let whole = Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(1_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("a whole rational");
+        let cancel = Cancel::new();
+        let cancelled = filament_exact::Bounds::new(*bounds.limits(), cancel.clone());
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(
+            bounded_quantity_spelling("m", Some(&whole), None, &cancelled, &storage),
+            Err(Stop::Cancelled { .. })
+        ));
     }
 }

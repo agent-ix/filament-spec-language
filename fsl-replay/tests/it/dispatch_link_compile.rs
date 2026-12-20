@@ -1494,7 +1494,6 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
             &mut meter,
             ConsequentObservationLimits {
                 retained_bytes: 1_000_000,
-                work_units: 100_000,
             },
         )
         .expect("observed native dispatch");

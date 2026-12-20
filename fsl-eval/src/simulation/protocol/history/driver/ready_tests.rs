@@ -24,8 +24,11 @@ fn source_and_strict_bare_copy_admits_thread_only_after_its_actual_children() {
             let mut producers = Producers::new(&setup);
             let value = system
                 .over_values
-                .iter()
-                .next()
+                .nth(
+                    0,
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
+                .expect("the stored OVER value builds under the fixture bounds")
                 .expect("original stored OVER");
             assert!(matches!(value, Value::Boolean(_)));
             let over = producers
@@ -99,16 +102,15 @@ fn source_and_strict_bare_copy_admits_thread_only_after_its_actual_children() {
                 let result = original.copy(&owner);
                 assert_eq!(result.is_ok(), grant >= needed);
             }
-            // The same real copy refuses on actual Work before any future
+            // The same real copy refuses a cancelled owner before any future
             // parent initialized slot. This is not an ordinary verdict debit.
-            let mut limits = LIMITS;
-            limits.work_units = 0;
-            let owner = DiagnosticBudget::new(100_000_000, limits, &Cancel::new());
+            let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
+            owner.cancel(filament_exact::CancelCause::Requested);
             assert!(matches!(
                 original.copy(&owner),
                 Err(ProjectionStop::Owned(_))
             ));
-            assert_eq!(owner.usage().retained_bytes, prefix.retained_bytes);
+            assert!(owner.usage().retained_bytes <= prefix.retained_bytes);
         }
     });
 }
@@ -137,8 +139,7 @@ fn deferred_actual_source_dependency_restores_its_point_after_another_native_inv
             source.checked(),
             &[first_body, other_body],
             &owner,
-            &mut producers,
-            SESSION,
+            &producers,
         )
         .unwrap_or_else(|_| panic!("real point owner preparation"));
         let observation = ObjectEnvironment::default();

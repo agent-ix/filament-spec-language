@@ -33,7 +33,7 @@ use crate::model_operations::{
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -308,18 +308,18 @@ fn intervals_nest_under_unbounded_operators_and_key_by_profile() {
         .1
         .operators()
         .iter()
-        .map(|operator| operator.interval.clone())
+        .map(|operator| operator.interval.as_ref())
         .collect();
-    assert_eq!(intervals, [None, None, None, closed(0, 2)]);
+    assert_eq!(intervals, [None, None, None, closed(0, 2).as_ref()]);
 
     let (_, open) = checked(INFINITE, "eventually[3,*] holds(c.versionNumber = 2)");
     assert_eq!(
         open.1
             .operators()
             .iter()
-            .map(|op| op.interval.clone())
+            .map(|op| op.interval.as_ref())
             .collect::<Vec<_>>(),
-        [Some(CheckedInterval::Steps(
+        [Some(&CheckedInterval::Steps(
             TemporalInterval::new(3, TemporalUpper::Open).expect("a <= b")
         ))]
     );

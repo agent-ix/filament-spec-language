@@ -2,7 +2,7 @@
 //! Direct qualification of the existing iterative Term traits, using the
 //! bounded derived oracle and actual mixed owning shapes at depth 100,000.
 
-use super::{derived, Comparison, Integer, Term};
+use super::{copy, derived, Comparison, Integer, Term};
 use ix_trace_rs::trace;
 
 fn leaves() -> Vec<Term> {
@@ -130,9 +130,9 @@ fn term_traits_match_derived_semantics_on_every_shape_and_generated_inputs() {
     terms.extend((0..80).map(|_| generated(&mut seed, 5)));
     for term in &terms {
         let expected = derived(term);
-        let copy = term.clone();
-        assert_eq!(derived(&copy), expected.clone());
-        assert_eq!(term, &copy);
+        let copied = copy(term);
+        assert_eq!(derived(&copied), expected.clone());
+        assert_eq!(term, &copied);
         assert_eq!(format!("{term:?}"), format!("{expected:?}"));
         assert_eq!(format!("{term:#?}"), format!("{expected:#?}"));
         assert_eq!(format!("{term:x?}"), format!("{expected:x?}"));
@@ -225,7 +225,7 @@ fn term_deep_mixed_owners_clone_compare_format_and_drop_on_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let term = mixed(DEPTH);
-            let mut copy = term.clone();
+            let mut copy = copy(&term);
             assert_eq!(term, copy);
             let text = format!("{term:?}");
             assert_eq!(text.matches("Const(\"deep-target\")").count(), 1);

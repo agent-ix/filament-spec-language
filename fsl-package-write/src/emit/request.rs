@@ -10,10 +10,10 @@ use ix_trace_rs::implements;
 struct LatestEmission(RwLock<Option<Arc<Emission>>>);
 
 #[implements("FR-640-AC-16")]
-fn remember_emission(package: &CheckedPackage, emission: &Emission) {
+fn remember_emission(package: &CheckedPackage, emission: &Arc<Emission>) {
     let cache = checked_data::writer_state::<LatestEmission>(package);
     *cache.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(Arc::new(emission.clone()));
+        Some(Arc::clone(emission));
 }
 
 /// The last emission the writer recorded on this checked graph.
@@ -39,8 +39,8 @@ pub(super) struct LinkSnapshot(pub(super) BTreeMap<LibraryName, Arc<Emission>>);
 pub fn dependency_emission<'a>(
     package: &'a CheckedPackage,
     identity: &LibraryName,
-) -> Option<&'a Emission> {
-    checked_data::link_snapshot::<LinkSnapshot>(package)?.0.get(identity).map(AsRef::as_ref)
+) -> Option<&'a Arc<Emission>> {
+    checked_data::link_snapshot::<LinkSnapshot>(package)?.0.get(identity)
 }
 
 /// Places each occurrence `check` recorded at a source region.
@@ -370,12 +370,6 @@ pub(super) fn emit_placed<P>(
     let fault = |node: &CheckedNodeId| request.fault.and_then(|fault| fault(node));
     #[cfg(not(any(test, feature = "test-support")))]
     let fault = |_: &CheckedNodeId| None;
-    // An injected failure outside a source operation is returned as the fault
-    // wrote it; every other refusal over the output ceiling gets a locus.
-    #[cfg(any(test, feature = "test-support"))]
-    let unlocated = request.fault.is_some() && source_owner.is_none();
-    #[cfg(not(any(test, feature = "test-support")))]
-    let unlocated = false;
     emit_package_inner_with_probe(
         package,
         regions,
@@ -389,13 +383,6 @@ pub(super) fn emit_placed<P>(
         probe,
         source_owner,
     )
-    .map_err(|refusal| {
-        if unlocated {
-            refusal
-        } else {
-            locate_output_limit(refusal, graph)
-        }
-    })
 }
 
 /// With neither clock selections nor a cancel handle, a package emitted
@@ -417,7 +404,7 @@ pub(super) fn emit_placed<P>(
 /// emission without selections or caller-placed regions is remembered for the
 /// package's importers.
 impl purpose::Run for Package<'_> {
-    type Output<'p> = Result<Emission, EmitRefusal>;
+    type Output<'p> = Result<Arc<Emission>, EmitRefusal>;
 
     #[implements("FR-640-AC-16")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
@@ -435,7 +422,17 @@ impl purpose::Run for Package<'_> {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
                     if let Some(emission) = remembered_emission(package) {
-                        return remembered_within(&emission, limits, package.checker_record());
+                        let (bounds, storage) = execution(&UseEmissionBudget::new(
+                            limits,
+                            &Cancel::new(),
+                        ));
+                        return remembered_within(
+                            &emission,
+                            limits,
+                            package.checker_record(),
+                            &bounds,
+                            &storage,
+                        );
                     }
                 }
                 own = source_emission_cancel(package, limits)?;
@@ -443,7 +440,7 @@ impl purpose::Run for Package<'_> {
             }
         };
         require_protocol_results_for_refusals(package)?;
-        let emission = emit_placed(package, request, regions, cancel, None)?;
+        let emission = Arc::new(emit_placed(package, request, regions, cancel, None)?);
         if remembers {
             remember_emission(package, &emission);
         }
@@ -457,7 +454,7 @@ impl purpose::Run for Package<'_> {
         operation: &mut SourceEmissionOperation<'p>,
     ) -> Self::Output<'p> {
         let regions = request.purpose.regions;
-        let emission = operation.pass(request, regions)?;
+        let emission = Arc::new(operation.pass(request, regions)?);
         if regions.is_none()
             && !request.overrides_writes()
             && request.temporal_selections.is_none()
@@ -475,7 +472,7 @@ impl purpose::Run for Package<'_> {
 }
 
 impl purpose::Run for Dependency {
-    type Output<'p> = Result<Emission, EmitRefusal>;
+    type Output<'p> = Result<Arc<Emission>, EmitRefusal>;
 
     #[implements("FR-640-AC-16")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
@@ -492,7 +489,7 @@ impl purpose::Run for Dependency {
         request: &EmitRequest<'_, Self>,
         operation: &mut SourceEmissionOperation<'p>,
     ) -> Self::Output<'p> {
-        let emission = operation.pass(request, None)?;
+        let emission = Arc::new(operation.pass(request, None)?);
         if emission.omitted().is_empty() {
             remember_emission(operation.package, &emission);
         }
@@ -506,7 +503,7 @@ impl purpose::Run for Dependency {
 }
 
 impl purpose::Run for Linked<'_> {
-    type Output<'p> = Option<Result<Emission, EmitRefusal>>;
+    type Output<'p> = Option<Result<Arc<Emission>, EmitRefusal>>;
 
     #[implements("FR-640-AC-17")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
@@ -514,7 +511,17 @@ impl purpose::Run for Linked<'_> {
         let selected = checked_data::selections(package).get(identity)?;
         let graph = checked_data::selected_package(selected).checker_record();
         let emission = dependency_emission(package, identity)?;
-        Some(remembered_within(emission, request.limits, graph))
+        // The caller's cancel, when it gave one, stops the locus search too.
+        let own = Cancel::new();
+        let cancel = request.cancel.unwrap_or(&own);
+        let (bounds, storage) = execution(&UseEmissionBudget::new(request.limits, cancel));
+        Some(remembered_within(
+            emission,
+            request.limits,
+            graph,
+            &bounds,
+            &storage,
+        ))
     }
 
     fn within<'p>(

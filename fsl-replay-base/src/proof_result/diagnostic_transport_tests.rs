@@ -2,11 +2,11 @@
 use super::*;
 #[cfg(test)]
 use crate::NativeProtocolPrefixRefusal;
+#[cfg(test)]
+use fsl_foundation::budget::DiagnosticUsage;
 use fsl_foundation::budget::{
     DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
 };
-#[cfg(test)]
-use fsl_foundation::budget::DiagnosticUsage;
 use ix_trace_rs::{implements, trace};
 
 #[trace("FR-226-AC-6", "FR-226-AC-16")]
@@ -208,7 +208,7 @@ fn infallible_diagnostic_maps_move_nonclone_fields_after_the_original_denial() {
 pub fn grant() -> DiagnosticGrant {
     DiagnosticGrant {
         retained_bytes: u64::MAX,
-        scalar_limits: filament_exact::ScalarLimits {
+        scalar_limits: filament_exact::ValueLimits {
             integer_bits: u64::MAX,
             decimal_digits: u64::MAX,
             scale_expansion: u64::MAX,
@@ -217,15 +217,13 @@ pub fn grant() -> DiagnosticGrant {
             normalized_scalars: u64::MAX,
             unit_edges: u64::MAX,
             value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
         },
         max_candidates: u64::MAX,
     }
 }
 
 #[implements("FR-289-AC-3")]
+/// A terminal record stopped by `stop`, under the fixture grant.
 pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
@@ -436,14 +434,14 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let fields = fields.unwrap();
         let mut expected = json!({"kind":kind,"setting":setting,"bound":"5","actual":"6"});
         assert_eq!(serde_json::to_value(&fields).unwrap(), expected);
-        let record = with_stop(DiagnosticStop::AdmissionIncomplete(
-            Box::new(AdmissionRecord {
+        let record = with_stop(DiagnosticStop::AdmissionIncomplete(Box::new(
+            AdmissionRecord {
                 catalog: pair,
                 fields,
                 path: vec![],
                 kernel: None,
-            }),
-        ));
+            },
+        )));
         let stream = record.load_buffering_diagnostics().unwrap();
         let mut wire = serde_json::to_value(stream).expect("the native writer accepts the pair");
         // The stream records the admission path alongside the four native fields.
@@ -506,19 +504,18 @@ fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {
 #[trace("FR-069-AC-4", "FSpec-FR-331-AC-80")]
 #[test]
 fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bound() {
-    let mut key = NodeKey::new(
+    let mut key = crate::test_support::fixture_key(
         "model",
         vec![filament_exact::PathSegment::Text("leaf".into())],
         0,
-    )
-    .unwrap();
+    );
     for _ in 0..512 {
-        key = NodeKey::new("model", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
+        key = crate::test_support::fixture_key("model", vec![filament_exact::PathSegment::Node(key)], 0);
     }
     let input = source(with_stop(DiagnosticStop::KernelRefused(
         filament_exact::Refusal::ForeignReference {
-            required: filament_exact::UniverseId::new(key.clone()),
-            supplied: filament_exact::UniverseId::new(key),
+            required: universe(key.clone()),
+            supplied: universe(key),
         },
     )));
     let exact = measured_encoded_bytes(&input, ReplayLimits::default()).unwrap();
@@ -547,14 +544,13 @@ fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bo
 #[trace("FSpec-FR-331-AC-81", "FR-226-AC-13")]
 #[test]
 fn contextual_reader_uses_actual_settlement_order_and_never_sums_usage_snapshots() {
-    let make = |index, work| {
+    let make = |index, retained| {
         TerminalRecord::from_value(RequestIndex::new(index), TerminalValue::Tested)
             .with_load_buffering_diagnostics(
                 crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
                     warnings: vec![],
                     usage: DiagnosticUsage {
-                        work_units: work,
-                        retained_bytes: 0,
+                        retained_bytes: retained,
                     },
                 })
                 .unwrap(),
@@ -565,7 +561,7 @@ fn contextual_reader_uses_actual_settlement_order_and_never_sums_usage_snapshots
         items: vec![make(9, 7), make(2, 10)],
     };
     let mut grant = grant();
-    grant.scalar_limits.work_units = 10;
+    grant.retained_bytes = 10;
     let facts = [
         crate::DiagnosticItemContext {
             request_index: RequestIndex::new(9),
@@ -606,4 +602,14 @@ fn contextual_reader_uses_actual_settlement_order_and_never_sums_usage_snapshots
             RequestIndex::new(9)
         ))
     );
+}
+
+#[cfg(test)]
+fn universe(key: filament_exact::NodeKey) -> filament_exact::UniverseId {
+    filament_exact::UniverseId::construct(
+        key,
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
+    .expect("the fixture universe admits")
 }

@@ -6,7 +6,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ObjectReference, Rational, UnitId, Value};
+use filament_exact::{
+    Bounds, Integer, ObjectReference, Rational, Stop, StorageBudget, UnitId, Value,
+};
 use fsl_semantics::model::state::{StateObject, StateObjects};
 use ix_trace_rs::implements;
 
@@ -25,9 +27,9 @@ fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionSt
 }
 
 #[implements("FR-204-AC-45")]
-fn visit(policy: Option<&dyn KeyPolicy>, count: usize) -> Result<(), ExpansionStop> {
+fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
     if let Some(policy) = policy {
-        policy.work(u64::try_from(count).map_err(|_| policy.fail(ModelKeyError::SizeOverflow))?)?;
+        policy.poll()?;
     }
     Ok(())
 }
@@ -37,7 +39,7 @@ pub(in crate::simulation::model) fn text(
     value: &str,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
-    visit(policy, value.len())?;
+    visit(policy)?;
     admit(policy, value.len())
 }
 
@@ -50,19 +52,68 @@ pub(in crate::simulation::model) fn declaration(
     text(&value.node, policy)
 }
 
+/// Admit the owned object text a reference copy allocates; its universe and
+/// type identity stay shared.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn reference(
+    value: &ObjectReference,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
+    text(reference_text(value), policy)
+}
+
+/// Run `copy` under the policy's bounds and storage, or, with no policy, under
+/// ordinary bounds: the value already exists, so its copy is bounded by its
+/// own size.
+fn bounded<T>(
+    policy: Option<&dyn KeyPolicy>,
+    copy: impl FnOnce(&Bounds, &StorageBudget) -> Result<T, Stop>,
+) -> Result<T, ExpansionStop> {
+    match policy {
+        Some(policy) => copy(policy.bounds(), policy.storage())
+            .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop))),
+        None => {
+            let ordinary = super::OrdinaryBounds::new();
+            copy(ordinary.bounds(), ordinary.storage()).map_err(ExpansionStop::from_stop)
+        }
+    }
+}
+
+/// A copy of `value` reserved under the policy.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn value(
+    value: &Value,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<Value, ExpansionStop> {
+    bounded(policy, |bounds, storage| {
+        value.checked_copy(bounds, storage)
+    })
+}
+
+/// A copy of `value` reserved under the policy.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn rational(
+    value: &Rational,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<Rational, ExpansionStop> {
+    bounded(policy, |bounds, storage| {
+        value.checked_copy(bounds, storage)
+    })
+}
+
 #[implements("FR-204-AC-45")]
 pub(in crate::simulation::model) fn admit_transition_clone(
     value: &filament_semantic_value::model_transition::ModelTransition,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
-    visit(policy, 1)?;
+    visit(policy)?;
     text(value.operation(), policy)?;
     if let Some(receiver) = value.receiver() {
         text(receiver, policy)?;
     }
     admit(policy, std::mem::size_of_val(value.arguments()))?;
     for argument in value.arguments() {
-        visit(policy, 1)?;
+        visit(policy)?;
         text(argument, policy)?;
     }
     Ok(())
@@ -70,7 +121,7 @@ pub(in crate::simulation::model) fn admit_transition_clone(
 
 #[implements("FR-204-AC-45")]
 fn map<K, V>(len: usize, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
-    visit(policy, len)?;
+    visit(policy)?;
     // The existing map owner accounts a complete branching node per entry.
     let bytes = super::super::retained::map::<K, V>(len)
         .checked_sub(size_of::<std::collections::BTreeMap<K, V>>())
@@ -78,63 +129,11 @@ fn map<K, V>(len: usize, policy: Option<&dyn KeyPolicy>) -> Result<(), Expansion
     admit(policy, bytes)
 }
 
-#[implements("FR-204-AC-45")]
-fn integer(value: &Integer, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
-    if let Some(policy) = policy {
-        policy.integer(value)?;
-    }
-    let footprint = value.copy_footprint();
-    visit(policy, footprint.limbs.saturating_add(1))?;
-    admit(policy, footprint.bytes)
-}
-
-#[implements("FR-204-AC-45")]
-pub(in crate::simulation::model) fn admit_rational_clone(
-    value: &Rational,
-    policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
-    integer(rational_numerator(value), policy)?;
-    integer(rational_denominator(value), policy)
-}
-
 fn reference_text(value: &ObjectReference) -> &str {
     value.object().as_str()
 }
 fn reference_effective(value: &ObjectReference) -> &filament_exact::EffectiveId {
     value.object_type()
-}
-
-#[implements("FR-204-AC-45")]
-pub(in crate::simulation::model) fn admit_reference_clone(
-    value: &ObjectReference,
-    policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
-    admit_reference_components_clone(reference_effective(value), reference_text(value), policy)
-}
-
-#[implements("FR-204-AC-45", "FR-895-AC-57")]
-pub(in crate::simulation::model) fn admit_reference_components_clone(
-    effective: &filament_exact::EffectiveId,
-    object: &str,
-    policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
-    visit(policy, 1)?;
-    // UniverseId owns one Box<NodeKey>; NodeKey::clone itself only shares Arc.
-    admit(policy, size_of::<filament_exact::NodeKey>())?;
-    text(object, policy)?;
-    let originals = effective.owner_chain();
-    admit(
-        policy,
-        originals
-            .len()
-            .saturating_mul(size_of::<filament_exact::OriginalDeclarationKey>()),
-    )?;
-    for original in originals {
-        visit(policy, 1)?;
-        text(original.package(), policy)?;
-        text(original.node(), policy)?;
-    }
-    Ok(())
 }
 
 enum ShallowUnit<'a> {
@@ -154,36 +153,14 @@ fn rational_denominator(value: &Rational) -> &Integer {
     value.denominator()
 }
 
-#[implements("FR-204-AC-45")]
-fn unit(value: &UnitId, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
-    match shallow_unit(value) {
-        ShallowUnit::Declared => Ok(()), // NodeKey's immutable Arc is shared.
-        ShallowUnit::Compound(terms) => {
-            admit(
-                policy,
-                terms
-                    .len()
-                    .saturating_mul(size_of::<(filament_exact::NodeKey, Integer)>()),
-            )?;
-            for (_, exponent) in terms.iter() {
-                visit(policy, 1)?;
-                integer(exponent, policy)?;
-            }
-            Ok(())
-        }
-    }
-}
-
-// One shallow Value branch selection for copy and transfer tariffs. Shared
-// payloads are classified by representation, never by reference count/depth.
 enum ShallowValue<'a> {
     Integer(&'a Integer),
     Rational(&'a Rational),
     Decimal(&'a filament_exact::Decimal),
     Quantity(&'a filament_exact::Quantity),
     Text(&'a filament_exact::Text),
-    String(&'a String),
-    Bytes(&'a Vec<u8>),
+    String(&'a str),
+    Bytes(&'a [u8]),
     Json(&'a filament_exact::JsonObject),
     Clock(&'a filament_exact::ClockPlaceReference),
     Enum(&'a filament_exact::EnumMember),
@@ -198,8 +175,8 @@ fn shallow_value(value: &Value) -> ShallowValue<'_> {
         Value::Decimal(value) => ShallowValue::Decimal(value),
         Value::Quantity(value) => ShallowValue::Quantity(value),
         Value::Text(value) => ShallowValue::Text(value),
-        Value::String(value) => ShallowValue::String(value),
-        Value::Bytes(value) => ShallowValue::Bytes(value),
+        Value::String(value) => ShallowValue::String(value.as_str()),
+        Value::Bytes(value) => ShallowValue::Bytes(value.as_slice()),
         Value::JsonObject(value) => ShallowValue::Json(value),
         Value::ClockReference(value) => ShallowValue::Clock(value),
         Value::Enum(value) => ShallowValue::Enum(value),
@@ -219,47 +196,6 @@ fn shallow_value(value: &Value) -> ShallowValue<'_> {
 }
 
 #[implements("FR-204-AC-45")]
-pub(in crate::simulation::model) fn admit_value_clone(
-    value: &Value,
-    policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
-    visit(policy, 1)?;
-    match shallow_value(value) {
-        ShallowValue::Integer(value) => integer(value, policy),
-        ShallowValue::Rational(value) => admit_rational_clone(value, policy),
-        ShallowValue::Decimal(value) => {
-            integer(value.representation().coefficient(), policy)?;
-            integer(value.normalized().coefficient(), policy)
-        }
-        ShallowValue::Quantity(value) => {
-            admit_rational_clone(value.magnitude(), policy)?;
-            unit(value.unit(), policy)
-        }
-        ShallowValue::Text(value) => {
-            text(value.payload().as_str(), policy)?;
-            text(value.retained(), policy)?;
-            match value.payload().provenance() {
-                filament_exact::TextProvenance::SourceLiteral(spelling) => text(spelling, policy),
-                filament_exact::TextProvenance::Runtime => Ok(()),
-            }
-        }
-        ShallowValue::String(value) => text(value, policy),
-        ShallowValue::Bytes(value) => {
-            visit(policy, value.len())?;
-            admit(policy, value.len())
-        }
-        ShallowValue::Json(value) => text(value.canonical_text(), policy),
-        ShallowValue::Clock(value) => {
-            admit(policy, size_of::<filament_exact::NodeKey>())?;
-            text(value.text(), policy)
-        }
-        ShallowValue::Enum(value) => text(value.variant().case(), policy),
-        ShallowValue::Reference(value) => admit_reference_clone(value, policy),
-        ShallowValue::Shared | ShallowValue::Inline => Ok(()),
-    }
-}
-
-#[implements("FR-204-AC-45")]
 fn effect(
     value: &super::super::StepEffect,
     policy: Option<&dyn KeyPolicy>,
@@ -273,9 +209,6 @@ fn effect(
             .and_then(|count| count.checked_mul(size_of::<ObjectReference>()))
             .unwrap_or(usize::MAX),
     )?;
-    for reference in value.created.iter().chain(&value.deleted) {
-        admit_reference_clone(reference, policy)?;
-    }
     admit(
         policy,
         value
@@ -284,8 +217,7 @@ fn effect(
             .saturating_mul(size_of::<super::super::FieldChange>()),
     )?;
     for field in &value.changed {
-        visit(policy, 1)?;
-        admit_reference_clone(&field.object, policy)?;
+        visit(policy)?;
         text(&field.field, policy)?;
         if let Some(value) = &field.pre {
             text(value, policy)?;
@@ -305,7 +237,7 @@ fn effect(
             .saturating_mul(size_of::<super::super::WrittenSlots>()),
     )?;
     for written in &value.written {
-        visit(policy, 1)?;
+        visit(policy)?;
         text(&written.field, policy)?;
         admit(
             policy,
@@ -315,7 +247,7 @@ fn effect(
                 .saturating_mul(size_of::<crate::value::Provenance>()),
         )?;
         for origin in &written.provenance {
-            visit(policy, 1)?;
+            visit(policy)?;
             match origin {
                 crate::value::Provenance::Carried { field, .. } => text(field, policy)?,
                 crate::value::Provenance::Fresh(clocks) => {
@@ -326,10 +258,6 @@ fn effect(
                             Rational,
                         )>()),
                     )?;
-                    for (_, value) in clocks {
-                        visit(policy, 1)?;
-                        admit_rational_clone(value, policy)?;
-                    }
                 }
             }
         }
@@ -364,13 +292,9 @@ pub(in crate::simulation::model) fn admit_state_clone(
     }
     admit(policy, std::mem::size_of_val(model.extents.as_slice()))?;
     for extent in model.extents {
-        visit(policy, 1)?;
+        visit(policy)?;
         declaration(&extent.relationship, policy)?;
         admit(policy, std::mem::size_of_val(extent.instances.as_slice()))?;
-        for instance in &extent.instances {
-            admit_reference_clone(&instance.source, policy)?;
-            admit_reference_clone(&instance.target, policy)?;
-        }
     }
     if let Some(anchor) = value.anchor() {
         text(&anchor.name, policy)?;
@@ -393,7 +317,7 @@ pub(in crate::simulation::model) fn admit_object_mut(
     let Some(policy) = policy else {
         return Ok(());
     };
-    visit(Some(policy), 1)?;
+    visit(Some(policy))?;
     state.admit_mutation_memo(policy)?;
     let Some(objects) = state.state().populations.get(population) else {
         return Ok(());
@@ -410,7 +334,7 @@ pub(in crate::simulation::model) fn admit_object_mut(
     }
     // A previously absent count entry may grow the BTreeMap even when unique.
     // Use the same existing map-node bound as the copied map owner.
-    visit(Some(policy), object.fields.len().saturating_add(1))?;
+    visit(Some(policy))?;
     if !object.fields.contains_key(field) {
         map::<DeclarationKey, Value>(1, Some(policy))?;
     }
@@ -422,9 +346,8 @@ pub(in crate::simulation::model) fn admit_object_mut(
         )?;
         declaration(&object.type_identity, Some(policy))?;
         map::<DeclarationKey, Value>(object.fields.len(), Some(policy))?;
-        for (field, value) in &object.fields {
+        for field in object.fields.keys() {
             declaration(field, Some(policy))?;
-            admit_value_clone(value, Some(policy))?;
         }
     }
     Ok(())
@@ -724,6 +647,24 @@ fn own_refusal(
     }
 }
 
+/// A kernel stop owns only the refusal a semantic stop carries; every other
+/// stop is plain data.
+#[implements("FR-895-AC-55")]
+pub(crate) fn own_stop(
+    value: &filament_exact::Stop,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    use filament_exact::{SemanticStop, Stop};
+    scope.visit()?;
+    match value {
+        Stop::Semantic(SemanticStop::Refused(refusal)) => own_refusal(refusal, scope),
+        Stop::Semantic(_)
+        | Stop::ValueLimit { .. }
+        | Stop::Cancelled { .. }
+        | Stop::Physical(_) => Ok(()),
+    }
+}
+
 #[implements("FR-895-AC-54", "FR-895-AC-55")]
 pub(crate) fn own_clause_outcome(
     value: &super::super::ClauseOutcome,
@@ -756,10 +697,7 @@ pub(crate) fn own_clause_outcome(
         }
         ClauseOutcome::KernelRefused(value) => own_refusal(value, scope),
         ClauseOutcome::FamilyIncomplete(value) => own_semantic_incomplete(value, scope),
-        ClauseOutcome::Incomplete(value) => {
-            scope.visit()?;
-            scope.integer(&value.next_charge)
-        }
+        ClauseOutcome::KernelStopped(value) => own_stop(value, scope),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::FamilyRefused(_)
@@ -770,142 +708,77 @@ pub(crate) fn own_clause_outcome(
 
 #[cfg(test)]
 mod ownership_tests {
-    use super::super::ModelKeyBudget;
+    use super::super::test_route;
     use super::*;
-    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied, ValueType};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, ValueType};
     use ix_trace_rs::trace;
 
-    struct Budget {
-        work: u64,
-        storage: u128,
-        work_limit: u64,
-        storage_limit: u128,
-        stopped: bool,
+    fn string(text: &str) -> Value {
+        let (bounds, storage) = crate::test_support::context();
+        crate::test_support::built(Value::string(text, &bounds, &storage))
     }
-    impl Budget {
-        fn funded() -> Self {
-            Self {
-                work: 0,
-                storage: 0,
-                work_limit: 1_000_000,
-                storage_limit: 1_000_000,
-                stopped: false,
-            }
-        }
+
+    fn bytes(octets: &[u8]) -> Value {
+        let (bounds, storage) = crate::test_support::context();
+        crate::test_support::built(Value::bytes(octets, &bounds, &storage))
     }
-    impl Reservation for Budget {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.owned_storage(bytes as u128)
-                .map_err(|_| ReservationDenied)
-        }
-    }
-    impl IntegerDecimalBudget for Budget {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            if self.stopped {
-                return Err(ReservationDenied);
-            }
-            match self.work.checked_add(units) {
-                Some(next) if next <= self.work_limit => {
-                    self.work = next;
-                    Ok(())
-                }
-                _ => {
-                    self.stopped = true;
-                    Err(ReservationDenied)
-                }
-            }
-        }
-    }
-    impl super::super::ModelKeyBudget for Budget {
-        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
-            self.work(1)
-        }
-        fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
-            if self.stopped {
-                return Err(ModelKeyError::Denied);
-            }
-            match self.storage.checked_add(units) {
-                Some(next) if next <= self.storage_limit => {
-                    self.storage = next;
-                    Ok(())
-                }
-                _ => {
-                    self.stopped = true;
-                    Err(ModelKeyError::Denied)
-                }
-            }
-        }
-    }
-    fn measure(value: &Value) -> (u64, u128) {
-        let mut budget = Budget::funded();
-        own_value(value, &OwnershipScope::new(&mut budget, &Cancel::new()))
-            .expect("owned leaf fits");
-        (budget.work, budget.storage)
+
+    /// The builder bytes `value`'s ownership holds while its scope lives.
+    fn measure(value: &Value) -> u64 {
+        let bounds = test_route::bounds(Cancel::new());
+        let ctx = test_route::context(&bounds, 1 << 20);
+        let scope = OwnershipScope::new(&ctx);
+        own_value(value, &scope).expect("owned leaf fits");
+        ctx.builder().live()
     }
 
     #[trace("FR-895-AC-55")]
     #[test]
     fn ownership_shared_payload_size_stops_at_authentic_handle() {
-        let short =
-            filament_exact::OptionValue::present(ValueType::String, Value::String("x".into()))
-                .expect("String payload is admitted");
-        let long = filament_exact::OptionValue::present(
-            ValueType::String,
-            Value::String("x".repeat(20_000)),
-        )
-        .expect("String payload is admitted");
+        let short = crate::test_support::option(ValueType::String, Some(string("x")));
+        let long =
+            crate::test_support::option(ValueType::String, Some(string(&"x".repeat(20_000))));
         assert_eq!(measure(&short), measure(&long));
-        assert_eq!(measure(&short).1, 1, "one retained shared handle");
-        assert_eq!(
-            measure(&Value::String("x".into())).1,
-            2,
-            "one owned buffer plus byte"
-        );
-        assert_eq!(measure(&Value::String("xxx".into())).1, 4);
+        assert_eq!(measure(&short), 1, "one retained shared handle");
+        assert_eq!(measure(&string("x")), 2, "one owned buffer plus byte");
+        assert_eq!(measure(&string("xxx")), 4);
     }
 
     #[trace("FR-895-AC-55")]
     #[test]
     fn ownership_scalar_magnitude_uses_borrowed_bits_and_owned_buffers() {
-        assert_eq!(measure(&Value::Integer(Integer::zero())).1, 2);
-        assert_eq!(measure(&Value::Integer(Integer::from(255u64))).1, 2);
-        assert_eq!(measure(&Value::Integer(Integer::from(256u64))).1, 3);
-        assert_eq!(measure(&Value::Bytes(Vec::new())).1, 1);
-        assert_eq!(measure(&Value::Bytes(vec![0, 255, 128])).1, 4);
+        assert_eq!(measure(&Value::Integer(Integer::zero())), 2);
+        assert_eq!(measure(&Value::Integer(Integer::from(255u64))), 2);
+        assert_eq!(measure(&Value::Integer(Integer::from(256u64))), 3);
+        assert_eq!(measure(&bytes(&[])), 1);
+        assert_eq!(measure(&bytes(&[0, 255, 128])), 4);
     }
 
     #[trace("FR-895-AC-57")]
     #[test]
-    fn ownership_exact_leaf_allowance_and_first_denial_stop() {
-        let value = Value::String("abc".into());
-        let (work, storage) = measure(&value);
+    fn ownership_exact_leaf_allowance_and_first_stop() {
+        let value = string("abc");
+        let owned = measure(&value);
+        let bounds = test_route::bounds(Cancel::new());
+        let exact = test_route::context(&bounds, owned);
+        own_value(&value, &OwnershipScope::new(&exact)).expect("exact owner tariff fits");
+        assert_eq!(exact.builder().live(), 0, "the scope's holds end with it");
+        let short = test_route::context(&bounds, owned - 1);
+        assert!(matches!(
+            own_value(&value, &OwnershipScope::new(&short)),
+            Err(ModelKeyError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
         let cancel = Cancel::new();
-        let mut exact = Budget {
-            work_limit: work,
-            storage_limit: storage,
-            ..Budget::funded()
-        };
-        own_value(&value, &OwnershipScope::new(&mut exact, &cancel))
-            .expect("exact owner tariff fits");
-        assert_eq!((exact.work, exact.storage), (work, storage));
-        let mut short = Budget {
-            storage_limit: storage - 1,
-            ..Budget::funded()
-        };
+        cancel.cancel(CancelCause::Requested);
+        let bounds = test_route::bounds(cancel);
+        let ctx = test_route::context(&bounds, 1 << 20);
         assert_eq!(
-            own_value(&value, &OwnershipScope::new(&mut short, &cancel)),
-            Err(ModelKeyError::Denied)
-        );
-        let before = (short.work, short.storage);
-        cancel.cancel(filament_exact::CancelCause::Requested);
-        assert_eq!(
-            own_value(&value, &OwnershipScope::new(&mut short, &cancel)),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(
-            (short.work, short.storage),
-            before,
-            "latched owner refusal precedes later cancellation"
+            own_value(&value, &OwnershipScope::new(&ctx)),
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
     }
 }

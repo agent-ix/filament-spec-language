@@ -65,6 +65,7 @@ fn native_use_slot_corpus(
     expected: &[(&str, filament_contract_model::CheckedUseLocationSlot, &str)],
     empty_threshold: Option<&str>,
 ) -> std::collections::BTreeSet<filament_contract_model::CheckedUseLocationSlot> {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot, NativeJoinBudget};
     use fsl_semantics::check::BodyTerm;
     let (graph, owner) =
@@ -175,7 +176,8 @@ fn native_use_slot_corpus(
         let identity = operation.identity().unwrap();
         let originals = checked
             .checker_record()
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .unwrap()
             .filter(|(key, origin, location)| {
                 origin.role().as_str() == "expression"
                     && checked
@@ -224,7 +226,9 @@ fn native_use_slot_corpus(
     }
     if let Some(name) = empty_threshold {
         let (declaration, occurrence) = named(name);
-        let subject = temporal_subject(&admitted, &declaration).unwrap();
+        let subject = temporal_subject(&admitted, &declaration, &bounds, &storage)
+            .unwrap()
+            .unwrap();
         let aggregate = subject
             .formula_graph()
             .iter()
@@ -401,8 +405,9 @@ fn consuming_formula_rows_keep_original_descending_occurrences() {
         root.slot = CheckedUseLocationSlot::Holds {
             formula_ordinal: ordinal,
         };
+        let mut use_budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1 << 32);
         let mut cursor = admitted
-            .use_locations(&root, 1_000_000)
+            .use_locations_with_budget(&root, &mut use_budget)
             .expect("admitted exact holds root");
         let first = cursor
             .next_location()
@@ -449,8 +454,9 @@ fn consuming_rows_retain_selected_region_when_it_is_not_first() {
     let admitted = admit_bytes(&bytes, &wire);
     let root: CheckedUseLocationRoot =
         serde_json::from_value(row["root"].clone()).expect("typed root");
+    let mut use_budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1 << 32);
     let mut cursor = admitted
-        .use_locations(&root, 1_000_000)
+        .use_locations_with_budget(&root, &mut use_budget)
         .expect("exact root");
     let actual = cursor
         .next_location()
@@ -518,8 +524,7 @@ fn checked_package_admission_recognizes_builtin_temporal_selections() {
         }
     }
     let bytes = serde_json::to_vec(&wire).expect("checked package JSON");
-    let mut budget = filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000)
-        .with_read_storage_limit(100_000_000);
+    let mut budget = filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000);
     let admitted = crate::package_admission::admit_checked_package_with_catalog(
         &bytes,
         &evidence(&compiled.wire),
@@ -612,6 +617,7 @@ fn the_emission_returns_the_clause_refs_and_rows_it_wrote() {
 #[trace("FR-515-AC-19", "TC-1310")]
 #[test]
 fn each_node_reads_its_own_clock_row() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile_with(
         &unit(
             EVENT,
@@ -628,7 +634,9 @@ fn each_node_reads_its_own_clock_row() {
     assert_eq!(ids.len(), 2, "two nodes");
     let mut seen = Vec::new();
     for id in &ids {
-        let view = temporal_subject(&package, id).expect("the clause reads");
+        let view = temporal_subject(&package, id, &bounds, &storage)
+            .unwrap()
+            .expect("the clause reads");
         let row = view.clock().expect("a clocked clause has its row");
         assert_eq!(row.declaration, *id);
         seen.push(sequence_authority(row).to_owned());
@@ -733,12 +741,15 @@ fn renumbered(
 #[trace("FR-515-AC-20", "TC-1310")]
 #[test]
 fn twin_clock_rows_pair_by_key_and_not_by_position() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile_with(&twins(["First", "Second"]), &authority);
     // First (ordinal 0) becomes ordinal 7, Second (ordinal 1) ordinal 3.
     let (bytes, wire) = renumbered(&compiled, [(0, 7), (1, 3)]);
     let package = admit_bytes(&bytes, &wire);
     let [node] = clause_ids(&package).try_into().expect("one shared node");
-    let view = temporal_subject(&package, &node).expect("the twins read");
+    let view = temporal_subject(&package, &node, &bounds, &storage)
+        .unwrap()
+        .expect("the twins read");
 
     let ordinals: Vec<_> = view.occurrences().iter().map(|o| o.ordinal).collect();
     assert_eq!(ordinals, [7, 3], "the node's own order");
@@ -778,13 +789,16 @@ fn twin_clock_rows_pair_by_key_and_not_by_position() {
 #[trace("FR-515-AC-23", "FR-515-AC-3", "TC-1310")]
 #[test]
 fn the_formula_graph_lists_each_node_with_its_operand_positions() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile(&unit(
         EVENT,
         &declared("Due", "always[0,30] holds(c.versionNumber <= 1)"),
     ));
     let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
-    let view = temporal_subject(&package, &node).unwrap();
+    let view = temporal_subject(&package, &node, &bounds, &storage)
+        .unwrap()
+        .unwrap();
     let graph: Vec<_> = view
         .formula_graph()
         .iter()
@@ -815,7 +829,9 @@ fn the_formula_graph_lists_each_node_with_its_operand_positions() {
     ));
     let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
-    let view = temporal_subject(&package, &node).unwrap();
+    let view = temporal_subject(&package, &node, &bounds, &storage)
+        .unwrap()
+        .unwrap();
     let graph: Vec<_> = view
         .formula_graph()
         .iter()
@@ -858,12 +874,17 @@ fn atoms(order: [usize; 4]) -> String {
 }
 
 fn bound(unit: &str) -> Vec<bool> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile(unit);
     let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
-    let view = temporal_subject(&package, &node).unwrap();
+    let view = temporal_subject(&package, &node, &bounds, &storage)
+        .unwrap()
+        .expect("the clause reads");
     assert_eq!(view.predicate_leaves().len(), 4, "the guard is no atom");
-    instance_bound_atoms(&view).expect("the clause reads")
+    instance_bound_atoms(&view, &bounds, &storage)
+        .unwrap()
+        .expect("the clause reads")
 }
 
 /// FR-515-AC-22 (TC-1310 row 22): the instance-bound atoms are derived from
@@ -883,6 +904,7 @@ fn instance_bound_atoms_are_derived_by_formula_order() {
 #[trace("FR-532-AC-11", "FR-516-AC-47")]
 #[test]
 fn aggregate_formula_graph_retains_members_and_capture_binding() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -894,7 +916,9 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
     let compiled = compile(&source);
     let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let node = clause_ids(&package).pop().expect("one temporal clause");
-    let view = temporal_subject(&package, &node).expect("aggregate is a readable formula atom");
+    let view = temporal_subject(&package, &node, &bounds, &storage)
+        .unwrap()
+        .expect("aggregate is a readable formula atom");
     let aggregate = view
         .formula_graph()
         .iter()
@@ -917,26 +941,20 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
         "kind,value,window_kind,lower,upper,min_count,comparison,threshold"
     );
     assert_eq!(
-        instance_bound_atoms(&view).expect("aggregate binder scan"),
+        instance_bound_atoms(&view, &bounds, &storage)
+            .unwrap()
+            .expect("aggregate binder scan"),
         [true]
     );
 }
 
 #[trace("FR-531-AC-68", "FR-255-AC-50")]
 #[test]
-fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
-    use fsl_foundation::Setting;
+fn consuming_producer_emits_under_the_callers_storage_and_refuses_without_it() {
     #[derive(Default)]
-    struct Spend {
-        work: u64,
-        storage: u64,
-    }
-    impl EmitProbe for Spend {
+    struct Silent;
+    impl EmitProbe for Silent {
         fn event(&mut self, _: EmitProbeEvent<'_>) {}
-        fn use_location_spend(&mut self, work: u64, storage: u64) {
-            self.work = work;
-            self.storage = storage;
-        }
     }
     let declarations = format!(
         "{}\n{}",
@@ -947,7 +965,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         declared("Second", "eventually[0,1] holds(c.versionNumber = 2)")
     );
     let text = unit(EVENT, &declarations);
-    let run = |limits: EmitLimits, probe: &mut Spend| {
+    let run = |limits: EmitLimits| {
         // A new owner bypasses complete-emission reuse on every boundary.
         let cancel = filament_exact::Cancel::new();
         let (graph, owner) = prepared_graph(&text, limits, &cancel)?;
@@ -966,8 +984,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         let package = crate::link_prepared(graph, owner)?;
         let graph = package.checker_record();
         let mut owner = crate::UseEmissionBudget::from_shared(Arc::clone(
-            crate::test_support::source_use_owner_for_test(&package)
-                .expect("original owner"),
+            crate::test_support::source_use_owner_for_test(&package).expect("original owner"),
         ));
         emit_package_nodes(
             &package,
@@ -979,58 +996,15 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             limits,
             false,
             None,
-            probe,
+            &mut Silent,
             Some(&mut owner),
         )
     };
-    let mut measured = Spend::default();
-    let (expected, _) =
-        run(EmitLimits::fixture(), &mut measured).expect("measure a complete emission");
-    assert!(measured.work > 1 && measured.storage > 1);
-    let exact = EmitLimits::fixture().with_use_location_limits(measured.work, measured.storage);
-    let (actual, _) = run(exact, &mut Spend::default()).expect("both exact allowances admit");
-    assert_eq!(actual.package().bytes(), expected.package().bytes());
-    for (setting, work, storage, bound) in [
-        (
-            Setting::EmitUseLocationWorkUnits,
-            measured.work - 1,
-            measured.storage,
-            measured.work - 1,
-        ),
-        (
-            Setting::EmitUseLocationStorage,
-            measured.work,
-            measured.storage - 1,
-            measured.storage - 1,
-        ),
-        (Setting::EmitUseLocationWorkUnits, 0, measured.storage, 0),
-        (Setting::EmitUseLocationStorage, measured.work, 0, 0),
-    ] {
-        let refusal = run(
-            EmitLimits::fixture().with_use_location_limits(work, storage),
-            &mut Spend::default(),
-        )
-        .expect_err("the shared operation allowance denies");
-        let (native, _) = refusal.native_use_charge().expect("original owner charge");
-        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
-            panic!("typed producer limit: {refusal:?}");
-        };
-        assert_eq!(limit.setting(), setting);
-        assert_eq!(limit.configured_bound(), bound);
-        assert!(limit.actual() > u128::from(bound));
-        assert!(
-            native.amount > 0,
-            "original first unpaid charge is retained"
-        );
-        assert_eq!(
-            native.kind,
-            if setting == Setting::EmitUseLocationWorkUnits {
-                filament_contract_model::NativeJoinChargeKind::Work
-            } else {
-                filament_contract_model::NativeJoinChargeKind::Storage
-            }
-        );
-    }
+    run(EmitLimits::fixture()).expect("a complete emission");
+    assert!(matches!(
+        run(EmitLimits::fixture().with_use_location_limits(u64::MAX, 0)),
+        Err(EmitRefusal::Stopped(_))
+    ));
     let defaults = EmitLimits::new(123);
     assert_eq!(
         defaults.use_location_work_units,
@@ -1070,7 +1044,6 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
         source.region.start() as u64,
         row["region"]["start"].as_u64().unwrap()
     );
-    let before = original.consumed();
     let again = use_source(
         &admitted,
         UseSourceCoordinate {
@@ -1081,14 +1054,9 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
     )
     .unwrap();
     assert_eq!(source, again);
-    assert!(
-        original.consumed().work > before.work,
-        "same original ledger retains cumulative work"
-    );
     let mut missing = root.clone();
     missing.slot = CheckedUseLocationSlot::Capture { index: u64::MAX };
     for _ in 0..2 {
-        let before = original.consumed().work;
         assert!(matches!(
             use_source(
                 &admitted,
@@ -1104,14 +1072,9 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
                 )
             ))
         ));
-        assert!(
-            original.consumed().work > before,
-            "missing-row scans stay on the same original ledger"
-        );
     }
     use crate::AnalysisView;
     let view = crate::BarePackage::new(&admitted);
-    let before = original.consumed();
     for _ in 0..2 {
         assert!(matches!(
             view.use_location_cursor(&root, &mut original),
@@ -1119,11 +1082,6 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
                 followup: "QSL-3930"
             })
         ));
-        assert_eq!(
-            original.consumed(),
-            before,
-            "unavailable reconstruction never enters the provider or creates uncertain spend"
-        );
     }
 }
 

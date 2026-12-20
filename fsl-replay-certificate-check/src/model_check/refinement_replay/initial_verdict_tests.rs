@@ -3,27 +3,11 @@
 
 use super::*;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Charge, ChargePoint, LimitKind, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey};
 use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
 use ix_trace_rs::trace;
-
-fn limits(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 64,
-        scale_expansion: 64,
-        text_input_bytes: 64,
-        text_scalars: 64,
-        normalized_scalars: 64,
-        unit_edges: 64,
-        value_occurrences: 64,
-        work_units,
-        result_units: 64,
-        projection_bytes: 64,
-    }
-}
 
 fn mapping(outcome: ClauseOutcome) -> Box<MappingUndetermined> {
     Box::new(MappingUndetermined {
@@ -59,7 +43,6 @@ fn initial_native_allocation_keeps_its_original_mapping_and_cause() {
     let refusal = initial_verdict(
         StepVerdict::Undetermined(Undetermined::Mapping(original)),
         0,
-        limits(64),
     )
     .expect_err("a native allocator failure cannot become semantic parity");
     assert_eq!(
@@ -90,26 +73,24 @@ fn initial_native_allocation_keeps_its_original_mapping_and_cause() {
 
 #[trace("FR-1051-AC-44", "FR-145-AC-6")]
 #[test]
-fn initial_native_meter_denial_keeps_the_original_counter_and_bound() {
-    let selected = limits(0);
-    let denied = Meter::new(selected)
-        .charge(Charge::new(ChargePoint::FunctionCall))
-        .unwrap_err();
-    assert_eq!((denied.limit_kind, denied.limit), (LimitKind::WorkUnits, 0));
-    let original = mapping(ClauseOutcome::Incomplete(denied));
-    let result = initial_verdict(
+fn initial_native_stop_is_a_stop_never_a_verdict() {
+    let cancel = Cancel::new();
+    let root = crate::exec_fixture::Root::with_cancel(&cancel);
+    let exec = root.exec();
+    cancel.cancel(CancelCause::Deadline);
+    let record = exec
+        .stop_record(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        })
+        .expect("a cancel is a stop");
+    let original = mapping(ClauseOutcome::Stopped(record));
+    let refusal = initial_verdict(
         StepVerdict::Undetermined(Undetermined::Mapping(original)),
         0,
-        selected,
     )
-    .unwrap();
+    .expect_err("a stop settles nothing about the initial state");
     assert!(matches!(
-        result,
-        RefinementTraceSettlement::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::WorkUnits
-            },
-            value: 0,
-        })
+        refusal,
+        ReplayRefusal::Stopped(record) if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }

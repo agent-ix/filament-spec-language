@@ -3,8 +3,7 @@
 
 use filament_checked::model::temporal::{CheckedTemporalClause, CheckedTemporalClauseNode};
 use filament_contract_model::{
-    NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    UnavailableProtocolRequirementProvenance,
+    NativeJoinLocus, NativeJoinLocusSource, UnavailableProtocolRequirementProvenance,
 };
 use filament_exact::{Origin, Role};
 use filament_semantic_value::checking::CheckingLimits;
@@ -14,7 +13,7 @@ use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package::protocol_view::ProtocolExecutionView;
 use fsl_package_base::wire_id::{compare_node_ids_native, compare_node_keys_native};
 use fsl_replay_base::proof_result::native_prefix_refusal::{
-    admit_recording_read_charge, NativeProtocolPrefixRefusal,
+    admit_recording_read_work, NativeProtocolPrefixRefusal,
 };
 use ix_trace_rs::implements;
 
@@ -58,13 +57,14 @@ pub enum RequiredClause<'a> {
 }
 
 /// Read the admitted package's required replay clauses in canonical order
-/// using the original preparation budget and cancellation.
+/// under the original preparation budget and the caller's route.
 #[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
 pub fn package_replay_required_clauses<'a>(
     input: &ModelCheckInput<'_>,
     form: &ProtocolExecutionView<'a>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<RequiredClause<'a>>, RequiredRefusal> {
-    let required = package_required_clauses(input, form, RequirementOrder::Canonical)?;
+    let required = package_required_clauses(input, form, RequirementOrder::Canonical, ctx)?;
     let mut clauses = Vec::new();
     clauses.try_reserve_exact(required.len()).map_err(|_| {
         RequiredRefusal::Native(super::recording::recording_value_allocation(
@@ -139,6 +139,7 @@ pub(super) fn package_required_clauses(
     input: &ModelCheckInput<'_>,
     form: &ProtocolExecutionView<'_>,
     order: RequirementOrder,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<PackageRequirement>, RequiredRefusal> {
     if form.protocol.requirements().is_empty() {
         return Ok(Vec::new());
@@ -157,14 +158,19 @@ pub(super) fn package_required_clauses(
             NativeProtocolPrefixRefusal::ForeignBudget,
         ));
     }
-    let cancel = model.preparation_cancel();
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let locus = NativeJoinLocus {
         source: NativeJoinLocusSource::Package,
         form: "protocol-required-occurrences",
     };
+    let stopped = |stop| {
+        RequiredRefusal::Native(NativeProtocolPrefixRefusal::Stopped {
+            stop,
+            locus: Some(locus),
+        })
+    };
     let check = || {
-        admit_recording_read_charge(original, cancel, NativeJoinChargeKind::Work, 0, locus)
-            .map_err(RequiredRefusal::Native)
+        admit_recording_read_work(original, bounds.cancel(), locus).map_err(RequiredRefusal::Native)
     };
     let preparation_refusal = |failure: InputPreparationFailure| {
         use fsl_package_base::wire_id::NativeWireGraphError;
@@ -198,10 +204,7 @@ pub(super) fn package_required_clauses(
             0
         };
         let selected = {
-            let mut ledger = budget
-                .lock()
-                .map_err(|_| RequiredRefusal::Native(NativeProtocolPrefixRefusal::Poisoned))?;
-            let mut preparation = InputPreparation::new(Some(&mut *ledger), cancel, locus);
+            let mut preparation = InputPreparation::new(bounds, storage, locus);
             (|| {
                 preparation.work(1)?;
                 let row = rows
@@ -245,14 +248,18 @@ pub(super) fn package_required_clauses(
                     .saturating_mul(core::mem::size_of::<PackageRequirement>()),
             ))
         })?;
-        let occurrence = OccurrenceKey::new(
-            key,
-            Origin::new(Role::new("claim"), row.temporal_occurrence.ordinal),
-        );
+        let role = Role::construct("claim".to_owned(), bounds, storage).map_err(stopped)?;
+        let origin = Origin::construct(role, row.temporal_occurrence.ordinal, bounds, storage)
+            .map_err(stopped)?;
+        let occurrence = OccurrenceKey::new(key, origin);
         let temporal = usize::try_from(row.temporal_declaration_position)
             .map_err(|_| RequiredRefusal::Broken)?;
-        let form =
-            model.temporal_run_clause_with_source(&occurrence, CheckingLimits::default().nodes());
+        let form = model.temporal_run_clause_with_source(
+            &occurrence,
+            CheckingLimits::default().nodes(),
+            bounds,
+            storage,
+        );
         #[cfg(feature = "test-support")]
         let form =
             form.and_then(|form| form_probe::take_refusal(&occurrence).map_or(Ok(form), Err));
@@ -269,10 +276,7 @@ pub(super) fn package_required_clauses(
     }
     if matches!(order, RequirementOrder::Canonical) {
         let sorted = {
-            let mut ledger = budget
-                .lock()
-                .map_err(|_| RequiredRefusal::Native(NativeProtocolPrefixRefusal::Poisoned))?;
-            let mut preparation = InputPreparation::new(Some(&mut *ledger), cancel, locus);
+            let mut preparation = InputPreparation::new(bounds, storage, locus);
             canonical_order(&mut requirements, &mut preparation)
         };
         sorted.map_err(preparation_refusal)?;

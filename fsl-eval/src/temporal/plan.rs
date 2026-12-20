@@ -355,9 +355,11 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use filament_checked::model::temporal::CheckedInterval;
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Integer;
     use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
 
+    use super::super::numbers::Numbers;
+    use super::super::testing;
     use super::Window;
 
     /// FR-326: a step interval has offsets, an open one reads from its lower
@@ -365,19 +367,37 @@ mod tests {
     /// is an internal fault, never read as ticks.
     #[test]
     fn a_timed_interval_has_no_offsets() {
-        let whole = |value: i64| Rational::from_integer(Integer::from(value));
-        let steps = |upper| {
-            CheckedInterval::Steps(TemporalInterval::new(1, upper).expect("an ordered interval"))
-        };
-        assert_eq!(
-            Window::of(Some(&steps(TemporalUpper::Finite(5)))).expect("offsets"),
-            Window::Closed { lower: 1, upper: 5 }
-        );
-        assert_eq!(
-            Window::of(Some(&steps(TemporalUpper::Open))).expect("offsets"),
-            Window::From { lower: 1 }
-        );
-        let timed = TimedInterval::new(whole(1), true, whole(5), true).expect("a valid interval");
-        assert!(Window::of(Some(&CheckedInterval::Timed(timed))).is_err());
+        let bounds = testing::bounds();
+        testing::with_context(&bounds, |ctx| {
+            let numbers = Numbers::of(&*ctx);
+            let whole = |value: i64| {
+                numbers
+                    .rational(&Integer::from(value))
+                    .expect("a whole number")
+            };
+            let steps = |upper| {
+                CheckedInterval::Steps(
+                    TemporalInterval::new(1, upper).expect("an ordered interval"),
+                )
+            };
+            assert_eq!(
+                Window::of(Some(&steps(TemporalUpper::Finite(5)))).expect("offsets"),
+                Window::Closed { lower: 1, upper: 5 }
+            );
+            assert_eq!(
+                Window::of(Some(&steps(TemporalUpper::Open))).expect("offsets"),
+                Window::From { lower: 1 }
+            );
+            let timed = TimedInterval::new(
+                whole(1),
+                true,
+                whole(5),
+                true,
+                numbers.bounds(),
+                numbers.storage(),
+            )
+            .expect("a valid interval");
+            assert!(Window::of(Some(&CheckedInterval::Timed(timed))).is_err());
+        });
     }
 }

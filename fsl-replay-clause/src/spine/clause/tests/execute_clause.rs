@@ -73,7 +73,7 @@ fn compiled() -> ComposedUnit {
 }
 
 fn accounting() -> ScalarLimits {
-    default_accounting()
+    default_accounting(1_000_000)
 }
 
 fn limits() -> ExecuteLimits {

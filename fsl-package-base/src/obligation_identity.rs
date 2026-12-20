@@ -52,6 +52,8 @@ pub(crate) enum ObligationIdentityCodecErrorCode {
     NestingLimit,
     /// A node key failed its owning constructor's shape validation.
     InvalidNode,
+    /// The caller's bounds, cancellation or storage owner stopped the decode.
+    Stopped,
 }
 
 /// A typed error from the obligation identity wire codec.
@@ -115,10 +117,32 @@ struct ObligationParts {
 }
 
 /// The members of a `process-provider` identity beyond node and ordinal.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ProcessProviderParts {
     role: Role,
-    declared_domains: Vec<ProofBound>,
+    declared_domains: std::sync::Arc<[ProofBound]>,
+}
+
+impl Ord for ProcessProviderParts {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.role.cmp(&other.role).then_with(|| {
+            self.declared_domains
+                .iter()
+                .map(|bound| (bound.domain(), bound.bound()))
+                .cmp(
+                    other
+                        .declared_domains
+                        .iter()
+                        .map(|bound| (bound.domain(), bound.bound())),
+                )
+        })
+    }
+}
+
+impl PartialOrd for ProcessProviderParts {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl ObligationIdentity {
@@ -165,12 +189,12 @@ impl ObligationIdentity {
     pub fn process_provider(
         node: NodeKey,
         origin: &Origin,
-        domains: &[ProofBound],
+        domains: Vec<ProofBound>,
     ) -> Result<Self, ObligationIdentityError> {
         let ordinal = origin.ordinal();
         let ordinal = u32::try_from(ordinal)
             .map_err(|_| ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal })?;
-        let mut declared_domains = domains.to_vec();
+        let mut declared_domains = domains;
         declared_domains.sort_by(|left, right| left.domain().cmp(right.domain()));
         if declared_domains
             .windows(2)
@@ -184,7 +208,7 @@ impl ObligationIdentity {
             ordinal,
             process_provider: Some(ProcessProviderParts {
                 role: origin.role().clone(),
-                declared_domains,
+                declared_domains: declared_domains.into(),
             }),
         })))
     }
@@ -195,7 +219,7 @@ impl ObligationIdentity {
         self.0
             .process_provider
             .as_ref()
-            .map(|parts| parts.declared_domains.as_slice())
+            .map(|parts| &*parts.declared_domains)
     }
 
     /// The occurrence role of a `process-provider` identity; `None` for
@@ -222,7 +246,7 @@ impl ObligationIdentity {
 
 impl fmt::Display for ObligationIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.node)?;
+        write!(f, "{:?}", self.0.node)?;
         if let Some(model) = &self.0.model {
             write!(f, "@{}", model.as_str())?;
         }
@@ -263,6 +287,8 @@ struct ObligationIdentityWire {
 fn node_from_wire(
     wire: NodeIdentityWire,
     depth: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<NodeKey, ObligationIdentityCodecError> {
     if depth > MAX_OBLIGATION_NODE_DEPTH {
         return Err(ObligationIdentityCodecError {
@@ -276,20 +302,43 @@ fn node_from_wire(
         .into_iter()
         .map(|segment| match segment {
             NodeSegmentWire::Text(text) => Ok(PathSegment::Text(text)),
-            NodeSegmentWire::Node(node) => node_from_wire(node, depth + 1).map(PathSegment::Node),
+            NodeSegmentWire::Node(node) => {
+                node_from_wire(node, depth + 1, bounds, storage).map(PathSegment::Node)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    NodeKey::new(wire.package, path, wire.ordinal).map_err(|error| ObligationIdentityCodecError {
-        code: ObligationIdentityCodecErrorCode::InvalidNode,
-        detail: error.to_string(),
-        source: Some(error),
+    NodeKey::construct(wire.package, path, wire.ordinal, bounds, storage).map_err(|stop| match stop
+    {
+        filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
+            ObligationIdentityCodecError {
+                code: ObligationIdentityCodecErrorCode::InvalidNode,
+                detail: error.to_string(),
+                source: Some(error),
+            }
+        }
+        stop => ObligationIdentityCodecError {
+            code: ObligationIdentityCodecErrorCode::Stopped,
+            detail: alloc::format!("{stop:?}"),
+            source: None,
+        },
     })
 }
 
-impl<'de> Deserialize<'de> for ObligationIdentity {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl ObligationIdentity {
+    /// Decode the state-frame wire form under the caller's bounds and live
+    /// storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The deserializer's refusal, a malformed or too deeply nested node, or
+    /// the caller's stop.
+    pub fn deserialize_bounded<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, D::Error> {
         let wire = ObligationIdentityWire::deserialize(deserializer)?;
-        let node = node_from_wire(wire.node, 1).map_err(D::Error::custom)?;
+        let node = node_from_wire(wire.node, 1, bounds, storage).map_err(D::Error::custom)?;
         Ok(Self::new(
             node,
             wire.model.map(|model| ModelIdentity::new(model.identity)),
@@ -320,19 +369,22 @@ struct NodeSegmentView<'a> {
 
 impl Serialize for NodeSegmentsView<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let path = self.key.path();
-        let mut sequence = serializer.serialize_seq(Some(path.len()))?;
-        for segment in &path {
+        let path = filament_exact::RankedNode::segments(self.key);
+        let mut sequence = serializer
+            .serialize_seq(Some(filament_exact::RankedNode::segments(self.key).count()))?;
+        for segment in path {
             match segment {
-                PathSegment::Text(text) => {
+                filament_exact::RankedSegment::Leaf { text, .. } => {
                     sequence.serialize_element(&TextSegmentView { text })?;
                 }
-                PathSegment::Node(key) => sequence.serialize_element(&NodeSegmentView {
-                    node: NodeIdentityView {
-                        key,
-                        depth: self.depth + 1,
-                    },
-                })?,
+                filament_exact::RankedSegment::Child(key) => {
+                    sequence.serialize_element(&NodeSegmentView {
+                        node: NodeIdentityView {
+                            key,
+                            depth: self.depth + 1,
+                        },
+                    })?
+                }
             }
         }
         sequence.end()
@@ -403,8 +455,26 @@ mod tests {
     use filament_semantic_value::provenance::OccurrenceKey;
     use ix_trace_rs::trace;
 
+    use crate::wire_id::test_limits::limits;
+
+    fn make(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
+        let (bounds, storage) = limits();
+        NodeKey::construct(package.to_owned(), path, ordinal, &bounds, &storage).unwrap()
+    }
+
     fn node(ordinal: u64) -> NodeKey {
-        NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal).unwrap()
+        make("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal)
+    }
+
+    fn origin(role: &str, ordinal: u64) -> Origin {
+        let (bounds, storage) = limits();
+        let role = Role::construct(role.to_owned(), &bounds, &storage).unwrap();
+        Origin::construct(role, ordinal, &bounds, &storage).unwrap()
+    }
+
+    fn decode<'de, D: Deserializer<'de>>(source: D) -> Result<ObligationIdentity, D::Error> {
+        let (bounds, storage) = limits();
+        ObligationIdentity::deserialize_bounded(source, &bounds, &storage)
     }
 
     fn nested_wire_node(depth: usize) -> serde_json::Value {
@@ -427,7 +497,7 @@ mod tests {
     #[test]
     fn obligation_identity_serde_keeps_the_state_frame_wire_shape() {
         let identity = ObligationIdentity::new(
-            NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], 7).unwrap(),
+            make("pkg", vec![PathSegment::Text("claim".to_owned())], 7),
             Some(ModelIdentity::new("model")),
             3,
         );
@@ -436,22 +506,22 @@ mod tests {
             json,
             r#"{"node":{"package":"pkg","path":[{"text":"claim"}],"ordinal":7},"model":{"identity":"model"},"ordinal":3}"#
         );
-        let decoded: ObligationIdentity =
-            serde_json::from_str(&json).expect("read the identity through its owner");
+        let decoded = decode(&mut serde_json::Deserializer::from_str(&json))
+            .expect("read the identity through its owner");
         assert_eq!(decoded, identity);
     }
 
     #[trace("FSpec-FR-015-AC-138")]
     #[test]
     fn obligation_identity_serde_accepts_the_maximum_nested_node_depth() {
-        let mut node = NodeKey::new("leaf", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        let mut node = make("leaf", vec![PathSegment::Text("leaf".into())], 0);
         for ordinal in 1..MAX_OBLIGATION_NODE_DEPTH as u64 {
-            node = NodeKey::new("nested", vec![PathSegment::Node(node)], ordinal).unwrap();
+            node = make("nested", vec![PathSegment::Node(node)], ordinal);
         }
         let identity = ObligationIdentity::new(node, None, 0);
         let json = serde_json::to_string(&identity).expect("serialize the deepest supported key");
-        let decoded: ObligationIdentity =
-            serde_json::from_str(&json).expect("read the deepest supported key");
+        let decoded = decode(&mut serde_json::Deserializer::from_str(&json))
+            .expect("read the deepest supported key");
         assert_eq!(decoded, identity);
     }
 
@@ -459,8 +529,7 @@ mod tests {
     #[test]
     fn obligation_identity_serde_rejects_nodes_past_the_depth_limit() {
         let value = serde_json::json!({ "node": nested_wire_node(MAX_OBLIGATION_NODE_DEPTH + 1), "ordinal": 0 });
-        let error = serde_json::from_value::<ObligationIdentity>(value)
-            .expect_err("a nested key beyond the limit must be refused");
+        let error = decode(value).expect_err("a nested key beyond the limit must be refused");
         assert!(error.to_string().contains("NestingLimit"));
     }
 
@@ -468,15 +537,13 @@ mod tests {
     #[test]
     fn obligation_identity_serde_requires_the_node_and_occurrence_ordinal() {
         let missing_node = serde_json::json!({ "ordinal": 0 });
-        let error = serde_json::from_value::<ObligationIdentity>(missing_node)
-            .expect_err("the structural node is required");
+        let error = decode(missing_node).expect_err("the structural node is required");
         assert!(error.to_string().contains("node"));
 
         let missing_ordinal = serde_json::json!({
             "node": nested_wire_node(1),
         });
-        let error = serde_json::from_value::<ObligationIdentity>(missing_ordinal)
-            .expect_err("the occurrence ordinal is required");
+        let error = decode(missing_ordinal).expect_err("the occurrence ordinal is required");
         assert!(error.to_string().contains("ordinal"));
     }
 
@@ -494,7 +561,7 @@ mod tests {
 
     #[test]
     fn claim_occurrence_mints_the_obligation_identity() {
-        let claim = OccurrenceKey::new(node(3), Origin::new(Role::new("claim"), 17));
+        let claim = OccurrenceKey::new(node(3), origin("claim", 17));
         assert_eq!(
             ObligationIdentity::from_claim_occurrence(&claim),
             Ok(ObligationIdentity::new(node(3), None, 17))
@@ -505,14 +572,8 @@ mod tests {
     #[test]
     fn claim_occurrence_ordinals_above_u32_are_not_aliased() {
         let node_key = node(3);
-        let max = OccurrenceKey::new(
-            node_key.clone(),
-            Origin::new(Role::new("claim"), u64::from(u32::MAX)),
-        );
-        let overflow = OccurrenceKey::new(
-            node_key,
-            Origin::new(Role::new("claim"), u64::from(u32::MAX) + 1),
-        );
+        let max = OccurrenceKey::new(node_key.clone(), origin("claim", u64::from(u32::MAX)));
+        let overflow = OccurrenceKey::new(node_key, origin("claim", u64::from(u32::MAX) + 1));
 
         assert_eq!(
             ObligationIdentity::from_claim_occurrence(&max),

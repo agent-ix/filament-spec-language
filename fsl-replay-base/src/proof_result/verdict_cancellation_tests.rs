@@ -5,10 +5,10 @@ use super::diagnostic_transport_tests::grant;
 use super::*;
 use crate::result::terminal_data::IncompleteCause;
 use filament_exact::CancelCause;
-use fsl_foundation::{BackendId, RequestIndex};
 use fsl_foundation::budget::{
     DiagnosticCause, DiagnosticStop, DiagnosticWarningStream, VerdictCancellation,
 };
+use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::trace;
 
 #[trace("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
@@ -30,15 +30,15 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
                 )
                 .unwrap();
         let mut grant = grant();
-        grant.retained_bytes = crate::shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes()
-            .checked_add(pair_bytes)
-            .unwrap();
+        grant.retained_bytes =
+            crate::shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes()
+                .checked_add(pair_bytes)
+                .unwrap();
         let request = filament_exact::Cancel::new();
-        let _request_count = request.count_charges();
         let owner = grant.budget(&request);
         let diagnostic_cancel = owner.cancellation_token();
-        let _diagnostic_count = diagnostic_cancel.count_charges();
-        let reservation = crate::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner).unwrap();
+        let reservation =
+            crate::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner).unwrap();
         owner.retain(pair_bytes).unwrap();
         let warnings = vec![LoadBufferingWarning::LoadBufferingShape { load, store }];
         let diagnostic_cause = DiagnosticCause::from_native(
@@ -64,9 +64,9 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
         );
         original.backend = has_backend.then(|| BackendId::new("cvc5"));
         original.cross_check = Some(CrossCheckRun::Ran(CrossCheck {
-                tool: "z3".into(),
-                verdict: CrossCheckVerdict::Proved,
-            }));
+            tool: "z3".into(),
+            verdict: CrossCheckVerdict::Proved,
+        }));
         let mut original = original.with_load_buffering_diagnostics(stream);
         assert!(
             original.cross_check().is_some(),
@@ -94,8 +94,6 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
             usage.retained_bytes, grant.retained_bytes,
             "handoff has no diagnostic retention left to spend"
         );
-        let request_polls = request.charges();
-        let diagnostic_polls = diagnostic_cancel.charges();
         let diagnostic_signal = diagnostic_cancel.tripped();
 
         let cancelled = original.into_cancelled(CancelCause::Requested);
@@ -153,8 +151,6 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
             }
         }
         assert_eq!(owner.usage(), usage);
-        assert_eq!(request.charges(), request_polls);
-        assert_eq!(diagnostic_cancel.charges(), diagnostic_polls);
         assert_eq!(diagnostic_cancel.tripped(), diagnostic_signal);
     }
 }

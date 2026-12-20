@@ -34,66 +34,70 @@ pub use zone_check::ZoneCheckLimits;
 use crate::bounds::ReplayLimits;
 use fsl_eval::smt::SmtEncodingLimits;
 use model_check_limits::{ExactProbLimits, ModelCheckLimits};
-use spine_limits::{default_accounting, SpineLimits};
+use spine_limits::SpineLimits;
 use statistical_limits::{StatisticalLimits, TimedSampling};
 
-/// The call's value limits: the eight `value.*` settings of FR-255, each
-/// bounding one single-value size dimension of the kernel's [`ValueLimits`].
-/// A newtype over the foreign [`ValueLimits`]; the default is the published
-/// `value.*` table.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AccountingLimits(pub ValueLimits);
+pub use fsl_foundation::default_value_limits;
 
-impl Default for AccountingLimits {
-    fn default() -> Self {
-        Self(default_accounting())
-    }
+/// The setting that raises `kind`'s bound (FR-255), or `None` for the
+/// evaluation-session live-frame dimension, which `evaluation.live_occurrences`
+/// names and which is no value setting.
+#[must_use]
+pub fn value_setting_of(kind: Counter) -> Option<Setting> {
+    Setting::from_name(value_setting_name(kind)).filter(|setting| VALUE_SETTINGS.contains(setting))
 }
 
-impl AccountingLimits {
-    /// The setting that raises `counter`'s bound, or `None` for the
-    /// evaluation-session live-occurrence limit, which has no `value.*` row.
-    #[must_use]
-    pub fn setting_of(counter: Counter) -> Option<Setting> {
-        Setting::from_name(fsl_foundation::limit_setting(counter))
-    }
-
-    /// The public setting name for a stopped evaluation, including the
-    /// evaluation-session limit that is outside [`ValueLimits`].
-    #[must_use]
-    pub const fn setting_name(counter: Counter) -> &'static str {
-        fsl_foundation::limit_setting(counter)
-    }
-
-    /// The `limit` spelling a stop writes for `counter`: the counter name, or
-    /// the setting name of the evaluation-session limit.
-    #[must_use]
-    pub fn limit_field(counter: Counter) -> &'static str {
-        match counter {
-            Counter::LiveOccurrences => Self::setting_name(counter),
-            _ => counter.as_str(),
-        }
-    }
+/// The public setting name for a stop at `kind`, including the
+/// evaluation-session limit that is no value setting.
+#[must_use]
+pub fn value_setting_name(kind: Counter) -> &'static str {
+    fsl_foundation::stop_record::limit_setting(kind)
 }
 
-impl SettingLimits for AccountingLimits {
+/// Operations on the foreign [`ValueLimits`] used by the replay layers.
+#[doc(hidden)]
+pub trait ValueLimitsExt: Sized {
+    /// Every dimension with its setting and current bound, in the value
+    /// table's order.
+    fn bounds(&self) -> Vec<(Setting, u64)>;
+
+    /// Set the bound of the dimension `setting` names and change nothing else.
+    /// Returns `false`, changing nothing, for a non-value setting.
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool;
+
+    /// The value limits a replay's call runs under (FR-255 Behavior 10):
+    /// `base`, the request's own value limits, with each dimension an entry
+    /// names at the entry's bound.
+    fn with_entries(
+        base: ValueLimits,
+        entries: impl IntoIterator<Item = (Setting, u64)>,
+    ) -> ValueLimits;
+}
+
+impl ValueLimitsExt for ValueLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
-        let mut limits = self.0;
+        let mut limits = *self;
         VALUE_SETTINGS
             .into_iter()
-            .filter_map(|setting| {
-                value_limit_field(&mut limits, setting).map(|field| (setting, *field))
-            })
+            .filter_map(|setting| value_limit_field(&mut limits, setting).map(|field| (setting, *field)))
             .collect()
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        value_limit_field(&mut self.0, setting)
-            .map(|field| *field = bound)
-            .is_some()
+        value_limit_field(self, setting).map(|field| *field = bound).is_some()
+    }
+
+    fn with_entries(
+        base: ValueLimits,
+        entries: impl IntoIterator<Item = (Setting, u64)>,
+    ) -> ValueLimits {
+        let mut limits = base;
+        for (setting, bound) in entries {
+            let _ = limits.set_bound(setting, bound);
+        }
+        limits
     }
 }
-
 /// FR-298: the output-byte budget of `render`, the FR-255 setting
 /// `render.output_bytes`. The default is 16777216 bytes (FSpec FR-461
 /// rule 2); the bound is used as given, including zero.
@@ -533,8 +537,8 @@ pub struct CallerLimits {
     pub temporal_evidence: TemporalEvidenceLimits,
     /// The typed-view entry limit consumed by `fsl-inspect`.
     pub inspect_max_view_entries: u64,
-    /// The call's eight value limits (`value.*`).
-    pub accounting: AccountingLimits,
+    /// The call's value limits (`filament.value.limits/v1`).
+    pub value: ValueLimits,
     /// Caller-selected worker counts, separate from resource limits.
     pub workers: WorkerCounts,
 }
@@ -554,7 +558,7 @@ impl Default for CallerLimits {
             engines: EngineLimits::default(),
             temporal_evidence: TemporalEvidenceLimits::default(),
             inspect_max_view_entries: 10_000_000,
-            accounting: AccountingLimits::default(),
+            value: default_value_limits(),
             workers: WorkerCounts::default(),
         }
     }
@@ -624,9 +628,8 @@ impl CallerLimits {
     }
 
     #[implements("FR-255-AC-3", "FR-255-AC-59")]
-    fn parts(&self) -> [&dyn SettingLimits; 13] {
+    fn parts(&self) -> [&dyn SettingLimits; 12] {
         [
-            &self.accounting,
             &self.spine,
             &self.spine.evidence,
             &self.library,
@@ -650,12 +653,12 @@ pub trait CallerLimitsExt: Sized {
     /// `replay.input_bytes` from the library entry's own limit (a
     /// `stage_limits` entry for it is ignored, whichever way the map was
     /// built), and every other setting at the request's entry or its
-    /// default. `accounting` is the request's own value limits; the
-    /// result's [`Self::accounting`] is those with each `value.*` entry of
-    /// `stage_limits` applied (FR-255 Behavior 10).
+    /// default. `value` is the request's own value limits; the
+    /// result's [`Self::value`] is those with each counter a
+    /// `stage_limits` entry names replaced (FR-255 Behavior 10).
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
-        accounting: ValueLimits,
+        value: ValueLimits,
         replay: ReplayLimits,
     ) -> Self;
 }
@@ -663,12 +666,12 @@ pub trait CallerLimitsExt: Sized {
 impl CallerLimitsExt for CallerLimits {
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
-        accounting: ValueLimits,
+        value: ValueLimits,
         replay: ReplayLimits,
     ) -> Self {
         let mut limits = Self {
             replay,
-            accounting: AccountingLimits(accounting),
+            value,
             ..Self::default()
         };
         for (setting, bound) in stage_limits.iter() {
@@ -689,6 +692,7 @@ impl SettingLimits for CallerLimits {
     #[implements("FR-255-AC-3", "FR-255-AC-59")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut bounds: Vec<_> = self.parts().iter().flat_map(|part| part.bounds()).collect();
+        bounds.extend(self.value.bounds());
         bounds.push((
             Setting::InspectMaxViewEntries,
             self.inspect_max_view_entries,
@@ -698,13 +702,15 @@ impl SettingLimits for CallerLimits {
 
     #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        if self.value.set_bound(setting, bound) {
+            return true;
+        }
         // Evidence is stored alongside the spine for callers, but it is
         // never a compile-stage setting.
         if self.spine.evidence.set_bound(setting, bound) {
             return true;
         }
-        let parts: [&mut dyn SettingLimits; 12] = [
-            &mut self.accounting,
+        let parts: [&mut dyn SettingLimits; 11] = [
             &mut self.spine,
             &mut self.library,
             &mut self.admission,
@@ -733,8 +739,9 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 11] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 12] = [
         Setting::EvaluationDeadlineMs,
+        Setting::S3WorkUnits,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
@@ -748,17 +755,16 @@ mod tests {
     ];
 
     /// FR-255-AC-3: the session occurrence counter is deliberately not a
-    /// `value.*` setting and therefore has no value-limit row.
+    /// value setting and therefore has no `value.*` row.
     #[trace("FR-255-AC-3")]
     #[test]
     fn live_occurrences_has_no_value_setting() {
-        assert_eq!(AccountingLimits::setting_of(Counter::LiveOccurrences), None);
+        assert_eq!(value_setting_of(Counter::LiveOccurrences), None);
         assert_eq!(
-            AccountingLimits::setting_name(Counter::LiveOccurrences),
+            value_setting_name(Counter::LiveOccurrences),
             "evaluation.live_occurrences"
         );
     }
-
     fn bound_of(limits: &CallerLimits, setting: Setting) -> u64 {
         limits
             .bounds()
@@ -820,7 +826,6 @@ mod tests {
         mapped.set_bound(Setting::S1WorkUnits, 31);
         mapped.set_bound(Setting::S3Nodes, 32);
         mapped.set_bound(Setting::S3InputBytes, 33);
-        mapped.set_bound(Setting::S3WorkUnits, 34);
         mapped.set_bound(Setting::S3RationalBits, 37);
         mapped.set_bound(Setting::IntakeInputBytes, 35);
         mapped.set_bound(Setting::FormatOutputBytes, 36);
@@ -840,7 +845,6 @@ mod tests {
                 checking: filament_semantic_value::checking::CheckingLimits::default()
                     .with_nodes(32)
                     .with_input_bytes(33)
-                    .with_work_budget(34)
                     .with_rational_bits(37),
                 assembly: fsl_semantics::check::AssemblyLimits {
                     identity: filament_semantic_value::identity_limits::IdentityLimits::default()
@@ -919,8 +923,7 @@ mod tests {
             assert_eq!(bound_of(&limits, *setting), 123_456_789, "{setting}");
             let entries: StageLimits = [(*setting, 987_654_321)].into_iter().collect();
             let replay = ReplayLimits::default();
-            let requested =
-                CallerLimits::for_request(&entries, AccountingLimits::default().0, replay);
+            let requested = CallerLimits::for_request(&entries, default_value_limits(), replay);
             let expected = if matches!(
                 setting,
                 Setting::ReplayInputBytes | Setting::FormatOutputBytes
@@ -1062,7 +1065,7 @@ mod tests {
             let entries: StageLimits = [(Setting::EmitOutputBytes, bound)].into_iter().collect();
             let by_request = CallerLimits::for_request(
                 &entries,
-                AccountingLimits::default().0,
+                default_value_limits(),
                 ReplayLimits::default(),
             );
             let by_builder = CallerLimits {
@@ -1106,30 +1109,30 @@ mod tests {
             .model
             .intake;
         let entries: StageLimits = [(Setting::ModelSequenceMaximum, 3)].into_iter().collect();
-        let by_request = CallerLimits::for_request(
-            &entries,
-            AccountingLimits::default().0,
-            ReplayLimits::default(),
-        )
-        .spine
-        .model
-        .intake;
+        let by_request =
+            CallerLimits::for_request(&entries, default_value_limits(), ReplayLimits::default())
+                .spine
+                .model
+                .intake;
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let parse = |bytes: &[u8], intake| {
+            fsl_model_intake::parse_document(bytes, intake, bounds, storage)
+        };
         for intake in [by_builder, by_operand, by_request] {
             assert_eq!(intake.sequence_maximum, 3);
-            let refusal = fsl_model_intake::parse_document(&package(4), intake).unwrap_err();
+            let Err(fsl_model_intake::ReadFailure::Refused(refusal)) = parse(&package(4), intake)
+            else {
+                panic!("a declared maximum above the limit refuses");
+            };
             let fields = refusal.cause.catalog_fields().unwrap();
             assert_eq!(fields["bound"], "3");
             assert_eq!(fields["actual"], "4");
             assert_eq!(fields["setting"], "model.sequence_maximum");
-            assert!(fsl_model_intake::parse_document(&package(3), intake).is_ok());
+            assert!(parse(&package(3), intake).is_ok());
         }
         let widest = CallerLimits::from_operands(["model.sequence_maximum=4294967295"]).unwrap();
         assert_eq!(widest.spine.model.intake.sequence_maximum, u32::MAX);
-        assert!(fsl_model_intake::parse_document(
-            &package(u64::from(u32::MAX)),
-            widest.spine.model.intake
-        )
-        .is_ok());
+        assert!(parse(&package(u64::from(u32::MAX)), widest.spine.model.intake).is_ok());
         let refusal =
             CallerLimits::from_operands(["model.sequence_maximum=4294967296"]).unwrap_err();
         assert_eq!(refusal.operand, "model.sequence_maximum=4294967296");
@@ -1221,22 +1224,20 @@ mod tests {
         }
     }
 
-    /// FR-255-AC-8: each value setting sets its limit alone, no
-    /// operand gives the defaults, and `u64::MAX` is a bound. Partial evidence
-    /// for NFR-009-AC-1: counters are set independently and zero stays
-    /// effective; it does not assert that the retired evaluation-work
-    /// identity is unexposed.
+    /// FR-255-AC-8: each value setting sets its counter alone, no operand
+    /// gives the defaults, and `u64::MAX` is a bound. Counters are set
+    /// independently and zero stays effective.
     #[trace("TC-921", "FR-255-AC-8", "NFR-009-AC-1")]
     #[test]
-    fn each_value_setting_sets_its_limit_alone() {
-        let defaults = CallerLimits::from_operands([]).unwrap().accounting;
-        assert_eq!(defaults, AccountingLimits::default());
+    fn each_value_setting_sets_its_counter_alone() {
+        let defaults = CallerLimits::from_operands([]).unwrap().value;
+        assert_eq!(defaults, default_value_limits());
         for (setting, _) in defaults.bounds() {
             for bound in [0, 123_456_789] {
                 let operand = format!("{}={bound}", setting.name());
                 let set = CallerLimits::from_operands([operand.as_str()])
                     .unwrap()
-                    .accounting;
+                    .value;
                 for ((other, expected), (_, actual)) in
                     defaults.bounds().into_iter().zip(set.bounds())
                 {
@@ -1246,7 +1247,7 @@ mod tests {
             }
         }
         let max = CallerLimits::from_operands(["value.integer_bits=18446744073709551615"]).unwrap();
-        assert_eq!(max.accounting.0.integer_bits, u64::MAX);
+        assert_eq!(max.value.integer_bits, u64::MAX);
     }
 
     /// FR-255-AC-9: the grammar, duplicate and overflow rules of the stage
@@ -1261,21 +1262,12 @@ mod tests {
                 "integer_bits=1",
                 UsageCause::UnknownSetting,
             ),
-            (
-                vec!["accounting.work_units=1"],
-                "accounting.work_units=1",
-                UsageCause::UnknownSetting,
-            ),
-            (
-                vec!["accounting.integer_bits=1"],
-                "accounting.integer_bits=1",
-                UsageCause::UnknownSetting,
-            ),
-            (
-                vec!["accounting=1"],
-                "accounting=1",
-                UsageCause::UnknownSetting,
-            ),
+            (vec!["value=1"], "value=1", UsageCause::UnknownSetting),
+            (vec!["accounting=1"], "accounting=1", UsageCause::UnknownSetting),
+            (vec!["accounting.integer_bits=1"], "accounting.integer_bits=1", UsageCause::UnknownSetting),
+            (vec!["accounting.work_units=1"], "accounting.work_units=1", UsageCause::UnknownSetting),
+            (vec!["accounting.result_units=1"], "accounting.result_units=1", UsageCause::UnknownSetting),
+            (vec!["accounting.projection_bytes=1"], "accounting.projection_bytes=1", UsageCause::UnknownSetting),
             (
                 vec!["value.integer_bits=ten"],
                 "value.integer_bits=ten",
@@ -1321,19 +1313,21 @@ mod tests {
         }
     }
 
-    /// FR-255-AC-10: a `stage_limits` `value.*` entry replaces that limit of
+    /// FR-255-AC-10: a `stage_limits` counter entry replaces that counter of
     /// the request's value limits and no other.
     #[trace("TC-921", "FR-255-AC-10")]
     #[test]
-    fn a_stage_limits_value_entry_replaces_only_that_limit() {
-        let base = spine_limits::default_accounting();
-        let stage_limits: spine_limits::StageLimits =
-            [(Setting::ValueIntegerBits, 5)].into_iter().collect();
-        let effective = CallerLimits::for_request(&stage_limits, base, ReplayLimits::default());
+    fn a_stage_limits_counter_replaces_only_that_value_counter() {
+        let base = ValueLimits {
+            integer_bits: 77,
+            ..default_value_limits()
+        };
+        let stage_limits = StageLimits::default().with_named("value.text_scalars", 5).unwrap();
+        let effective = CallerLimits::for_request(&stage_limits, base, ReplayLimits::default()).value;
         assert_eq!(
-            effective.accounting.0,
+            effective,
             ValueLimits {
-                integer_bits: 5,
+                text_scalars: 5,
                 ..base
             }
         );

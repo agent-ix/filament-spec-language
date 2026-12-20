@@ -7,6 +7,7 @@ use super::super::*;
 use super::environment::{ClauseInputs, Declarations, Environment, Remaining, Spans};
 use super::functions::Functions;
 use super::{Budget, CheckRun};
+use crate::check::check::StagedReads;
 use crate::check::timed_model::{TimedDrafts, TimedModelDraft};
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use fsl_foundation::Span;
@@ -42,6 +43,9 @@ struct Halt;
 /// What every step of the stage types against and adds to.
 struct Typing<'a, 'r> {
     environment: &'a Environment,
+    /// The staged model type admission the clauses read through their
+    /// immediate parents.
+    staged: Option<&'a dyn StagedReads>,
     run: &'a CheckRun<'r>,
     budget: &'a mut Budget,
     /// The stage's refusals, in the order they are reported.
@@ -65,10 +69,12 @@ struct StateClauses {
 ///
 /// Every refusal found up to the first one that ends the check: a reached
 /// limit, a cancellation, a fault or a model alias with no admitted model.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::check) fn check(
     inputs: ClauseInputs,
     remaining: &Remaining,
     environment: &Environment,
+    staged: Option<&dyn StagedReads>,
     functions: &Functions,
     spans: &mut Spans,
     budget: &mut Budget,
@@ -76,6 +82,7 @@ pub(in crate::check) fn check(
 ) -> Result<(Clauses, Vec<SemanticCheckRefusal>), Vec<SemanticCheckRefusal>> {
     let mut typing = Typing {
         environment,
+        staged,
         run,
         budget,
         refusals: Vec::new(),
@@ -139,6 +146,7 @@ fn type_state_clauses(
 ) -> Result<StateClauses, Halt> {
     let Typing {
         environment,
+        staged,
         run,
         budget,
         refusals,
@@ -216,13 +224,13 @@ fn type_state_clauses(
                 location: &location,
                 nodes_used: budget.nodes_used,
                 cancel: Some(&run.cancel),
-                staged: environment.pending_types.as_ref(),
+                staged: *staged,
                 preconditions,
             };
             let mut contract_cx = crate::family::CheckContext::new(
                 &declarations,
                 budget.contract_limits,
-                &mut budget.contract_meter,
+                &mut budget.contract_exec,
                 &mut budget.contract_diagnostics,
                 &mut budget.contract_scopes,
             );
@@ -235,6 +243,10 @@ fn type_state_clauses(
                         Some(&clause.selection),
                         environment.scope.types(),
                         Some(&clause.spans.body),
+                        crate::check::exact_ops::Exact::new(
+                            contract_cx.exec.bounds(),
+                            contract_cx.exec.storage(),
+                        ),
                     ) {
                         refusals.push(refusal);
                         break 'clause;
@@ -343,6 +355,7 @@ fn type_operation_clauses(
 ) -> Result<(Vec<CheckedOperationClause>, OperationFacts), Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -371,7 +384,7 @@ fn type_operation_clauses(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -388,13 +401,25 @@ fn type_operation_clauses(
                         &probabilistic::PreconditionSite::Requires(clause.clause.position),
                     ));
                 }
+                let exact = crate::check::exact_ops::Exact::new(
+                    budget.contract_exec.bounds(),
+                    budget.contract_exec.storage(),
+                );
                 match operation_clause::checked_operation_clause(
                     clause,
                     checked,
                     &mut operation_clause_facts,
+                    exact,
                 ) {
                     Ok(clause) => operation_clauses.push(clause),
-                    Err(refusal) => refusals.push(refusal),
+                    Err(refusal) => {
+                        let stopped =
+                            matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                        refusals.push(refusal);
+                        if stopped || run.cancel.tripped().is_some() {
+                            return Err(Halt);
+                        }
+                    }
                 }
             }
             Err(refusal) => {
@@ -421,6 +446,7 @@ fn type_type_invariants(
 ) -> Result<TypeInvariants, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -462,7 +488,7 @@ fn type_type_invariants(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -501,6 +527,7 @@ fn type_terminals(
 ) -> Result<Vec<terminal::TerminalDraft>, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -558,7 +585,7 @@ fn type_terminals(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -654,6 +681,7 @@ fn type_timed_models(
 ) -> Result<Vec<TimedModelDraft>, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -678,7 +706,7 @@ fn type_timed_models(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );

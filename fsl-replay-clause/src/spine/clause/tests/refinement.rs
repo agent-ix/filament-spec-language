@@ -577,7 +577,7 @@ fn an_exhausted_budget_is_incomplete_naming_work_units() {
             .expect("a document names itself"),
         bytes,
     );
-    request.accounting = default_accounting();
+    request.accounting = default_accounting(0);
     let report = run_clause(request).unwrap();
     let classified = assert_run(
         &report,

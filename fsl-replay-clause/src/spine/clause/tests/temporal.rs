@@ -769,7 +769,7 @@ fn a_selection_that_cannot_run_reports_its_stage_and_cause() {
 #[test]
 fn a_zero_work_budget_is_incomplete_and_a_repeated_run_reports_equal() {
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting();
+    starved.accounting = default_accounting(0);
     let starved = report(starved);
     assert!(
         matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
@@ -3307,7 +3307,7 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     assert_eq!(limited.ledger, Some(empty));
 
     let mut unledgered = finite(Unit::Bounded, "Bounded", &[0, 1, 2]);
-    unledgered.accounting = default_accounting();
+    unledgered.accounting = default_accounting(0);
     let stopped = report(unledgered);
     assert_eq!(stopped.disposition.category(), Category::Incomplete);
     assert_eq!(stopped.ledger, None);
@@ -4423,7 +4423,7 @@ fn event_path_forwards_clock_in(library: &str) {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(),
+        accounting: default_accounting(1_000_000),
         clocks: Default::default(),
     };
     let with = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {

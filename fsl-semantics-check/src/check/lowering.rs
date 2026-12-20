@@ -44,10 +44,11 @@ use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 
+use super::stage_exec::StageExec;
 use filament_exact::{
-    ArithmeticOperator, CardinalityBound, Charge, ChargePoint, CollectionKind, CollectionType,
-    DecimalType, EffectiveId, Identifier, Integer, MapType, Meter, NodeKey, OrderingOperator,
-    Origin as OccurrenceOrigin, Presence, TextProfile, Value, ValueType,
+    ArithmeticOperator, Bounds, CardinalityBound, CollectionKind, CollectionType, DecimalType,
+    EffectiveId, Identifier, Integer, MapType, NodeKey, OrderingOperator,
+    Origin as OccurrenceOrigin, Presence, Stop, StorageBudget, TextProfile, Value, ValueType,
 };
 
 use super::check::{EnumBinding, Scope};
@@ -125,8 +126,9 @@ pub(crate) use model::{
 };
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, DeclaringForm, ForeignView, ModelClause, SelectedModelUnion,
-    SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry, SourceClockMembers,
+    AdmittedModel, DeclaringForm, ForeignView, ModelAdmissionFailure, ModelClause,
+    SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry,
+    SourceClockMembers,
 };
 pub(crate) use model::{
     model_node_content, population_node_content, SelectedModelEnumDeclaration,
@@ -213,7 +215,7 @@ impl NodeRecursion {
 }
 
 /// One lowered, keyed node of the checked semantic graph.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct SemanticNode {
     key: NodeKey,
     recursion: Option<NodeRecursion>,
@@ -282,27 +284,37 @@ impl SemanticNode {
     }
 
     /// The `correspondence`/`component_composition` node of `term` under its
-    /// admitted structural `key` (FSpec FR-491).
+    /// admitted structural `key` (FSpec FR-491); a `name` that is not an
+    /// identifier declares no name.
     pub(super) fn component_composition(
         key: NodeKey,
         name: &str,
         owner: SourceOwner,
         term: super::node_key::CompositionTerm,
-    ) -> Self {
-        Self::declared(
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let declaration = if filament_exact::is_identifier(name, exact.bounds(), exact.storage())? {
+            Some(vec![Identifier::construct(
+                name.to_owned(),
+                exact.bounds(),
+                exact.storage(),
+            )?])
+        } else {
+            None
+        };
+        Ok(Self::declared(
             key,
             NodeContent {
                 owner_model: None,
                 node_tag: NodeTag::Correspondence,
                 semantic_form: "component_composition",
                 semantic_type: None,
-                declaration: Identifier::new(name).ok().map(|name| vec![name]),
+                declaration,
                 owner: Some(Owner::Source(owner)),
                 body: BodyTerm::Composition(term),
             },
-        )
+        ))
     }
-
     /// A declared node under its admitted structural `key`, outside every
     /// recursion group.
     pub(super) fn declared(key: NodeKey, content: NodeContent) -> Self {
@@ -608,7 +620,7 @@ pub struct SourceEnumMember {
 /// nodes that make it up (FR-092 "Source collection rows"). A bounded
 /// collection's `node` is its `collection_bounds` domain over `base`; an
 /// unbounded one is `base` itself.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct SourceCollection {
     /// The checker's `ValueType::Collection` the node was built from.
     pub value_type: ValueType,
@@ -637,12 +649,12 @@ struct CollectionFact {
 /// nodes unranked and ranks the ascending key order [`Self::nodes`] reads
 /// once, when it finishes (`super::key_order`): a deep key chain is never
 /// compared position by position.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct SemanticGraph {
     nodes: HashMap<NodeKey, SemanticNode>,
     /// Checked interval type nodes retained even when a division application
     /// itself lowers at the catalog's Integer result type.
-    integer_intervals: BTreeMap<(Integer, Integer), NodeKey>,
+    integer_intervals: HashMap<filament_exact::IntegerInterval, NodeKey>,
     /// Selected model operation identities keyed by their lowered anchor.
     selected_operation_members: BTreeMap<NodeKey, model::SelectedOperationMember>,
     /// Selected model enum declarations keyed by their lowered declaration.
@@ -694,7 +706,91 @@ impl fmt::Debug for SemanticGraph {
     }
 }
 
+impl SemanticNode {
+    /// This node copied under `bounds` and `storage`.
+    fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            key: self.key.clone(),
+            recursion: self.recursion.clone(),
+            nominal: self
+                .nominal
+                .as_ref()
+                .map(|nominal| nominal.checked_copy(bounds, storage))
+                .transpose()?,
+            content: self.content.clone(),
+        })
+    }
+}
+
+impl SourceCollection {
+    /// These facts copied under `bounds` and `storage`.
+    fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            value_type: self.value_type.checked_copy(bounds, storage)?,
+            base: self.base.clone(),
+            element: self.element.clone(),
+            key: self.key.clone(),
+        })
+    }
+}
+
+/// An empty hash map with room for `count` entries, or the allocation stop.
+fn hash_map_for<K: Eq + std::hash::Hash, V>(count: usize) -> Result<HashMap<K, V>, Stop> {
+    let mut map = HashMap::new();
+    map.try_reserve(count).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: count.saturating_mul(std::mem::size_of::<(K, V)>()),
+        })
+    })?;
+    Ok(map)
+}
+
 impl SemanticGraph {
+    /// This graph copied under `bounds` and `storage`: every node, its
+    /// retained types and the ranked order.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut nodes = hash_map_for(self.nodes.len())?;
+        for (key, node) in &self.nodes {
+            bounds.poll()?;
+            nodes.insert(key.clone(), node.checked_copy(bounds, storage)?);
+        }
+        #[allow(clippy::mutable_key_type)] // the lazy BigInt image enters neither Hash nor Eq
+        let mut integer_intervals = hash_map_for(self.integer_intervals.len())?;
+        for (interval, key) in &self.integer_intervals {
+            integer_intervals.insert(interval.checked_copy(bounds, storage)?, key.clone());
+        }
+        let mut selected_model_unions = BTreeMap::new();
+        for (key, union) in &self.selected_model_unions {
+            selected_model_unions.insert(key.clone(), union.checked_copy(bounds, storage)?);
+        }
+        let mut collection_nodes = BTreeMap::new();
+        for (key, collection) in &self.collection_nodes {
+            collection_nodes.insert(key.clone(), collection.checked_copy(bounds, storage)?);
+        }
+        Ok(Self {
+            nodes,
+            integer_intervals,
+            selected_operation_members: self.selected_operation_members.clone(),
+            selected_model_enum_declarations: self.selected_model_enum_declarations.clone(),
+            selected_model_enum_members: self.selected_model_enum_members.clone(),
+            selected_model_unions,
+            source_enum_declarations: self.source_enum_declarations.clone(),
+            source_enum_members: self.source_enum_members.clone(),
+            composite_nodes: self.composite_nodes.clone(),
+            collection_nodes,
+            clock_size_places: self.clock_size_places.clone(),
+            order: self.order.clone(),
+        })
+    }
+
     fn replace_declared_node(&mut self, key: NodeKey, content: NodeContent) {
         self.nodes
             .insert(key.clone(), SemanticNode::declared(key, content));
@@ -704,9 +800,7 @@ impl SemanticGraph {
         &self,
         interval: &filament_exact::IntegerInterval,
     ) -> Option<NodeKey> {
-        self.integer_intervals
-            .get(&(interval.lower().clone(), interval.upper().clone()))
-            .cloned()
+        self.integer_intervals.get(interval).cloned()
     }
     /// The selected model operation rows associated with lowered anchors.
     pub fn selected_operation_members(
@@ -814,9 +908,14 @@ impl SemanticGraph {
     }
 
     /// Rank every node's key: lowering's nodes enter unranked.
-    fn rank(&mut self) {
-        self.order =
-            super::key_order::sorted_by_key(self.nodes.keys().cloned().collect(), |key| key);
+    fn rank(&mut self, bounds: &Bounds, storage: &StorageBudget) -> Result<(), Stop> {
+        self.order = super::key_order::sorted_by_key(
+            self.nodes.keys().cloned().collect(),
+            |key| key,
+            bounds,
+            storage,
+        )?;
+        Ok(())
     }
 
     /// Add `node` to a ranked graph, in its place in key order.
@@ -861,7 +960,10 @@ impl SemanticGraph {
     /// test-authored operation predicate.
     #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn with_test_narrow_over(&self, key: NodeKey, operand: NodeKey) -> Self {
-        let mut graph = self.clone();
+        use crate::check::test_exact::{bounds, storage};
+        let mut graph = self
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits");
         let mut enclosing = self
             .nodes()
             .find(|node| {
@@ -872,7 +974,8 @@ impl SemanticGraph {
                 )
             })
             .expect("the checked fixture contains a narrow node")
-            .clone();
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits");
         enclosing.key = key.clone();
         let super::node_key::BodyTerm::Application(application) = &mut enclosing.content.body
         else {
@@ -1222,9 +1325,8 @@ pub(crate) struct Lowering<'a> {
     source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     retained_record_value_nodes: BTreeSet<NodeKey>,
     source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
-    /// The checking stage's work meter (`CheckingLimits::work_budget`):
-    /// each node built and each group keyed charges it.
-    meter: &'a mut Meter,
+    /// The checking stage's bounds and construction storage.
+    exec: &'a mut StageExec,
     /// The check stage's node limit (`CheckingLimits::nodes`), and the
     /// units typing left of it: each text, float or recursion leaf costs one
     /// (FR-093 "Text leaves" and FR-397 structural IEEE equality).
@@ -1326,12 +1428,15 @@ fn declaration_key(
     names: &[Identifier],
     owner_model: Option<&NodeKey>,
     ordinal: u64,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeKey, filament_exact::Stop> {
     let path = crate::value::node_path::owner_clause_path(
         names.iter().map(Identifier::as_str),
         owner_model,
+        bounds,
     )?;
-    crate::value::node_path::node_key(package_name, path, ordinal)
+    crate::value::node_path::node_key(package_name, path, ordinal, bounds, storage)
 }
 
 /// The declared structural key of a step-relation node, which is built
@@ -1341,17 +1446,15 @@ pub(crate) fn admitted_step_relation_key(
     package_name: &str,
     content: &NodeContent,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<NodeKey, SemanticCheckRefusal> {
     let names = content
         .declaration
         .as_ref()
         .ok_or_else(|| fault(location, KeyFault::InvalidGroup))?;
-    super::declared_node_key(
-        package_name.to_owned(),
-        names.iter().map(|name| name.as_str().to_owned()).collect(),
-        0,
-    )
-    .map_err(|refusal| fault(location, KeyFault::ModelRootKey(refusal.to_string())))
+    let names: Vec<String> = names.iter().map(|name| name.as_str().to_owned()).collect();
+    super::declared_node_key(package_name, &names, 0, exact.bounds(), exact.storage())
+        .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
 }
 
 /// The rounding mode of a carried quantity: its carrier's, `exact` for a
@@ -1368,13 +1471,16 @@ fn carrier_rounding(carried: &filament_exact::CarriedQuantityType) -> filament_e
 /// `model/variant_type/<identity>`, `None` for any other owner path.
 #[ix_trace_rs::string_edge]
 #[implements("FR-531-AC-42")]
-fn variant_type_identity(path: &[filament_exact::PathSegment]) -> Option<&String> {
-    match path {
-        [filament_exact::PathSegment::Text(kind), filament_exact::PathSegment::Text(form), filament_exact::PathSegment::Text(identity)]
-            if kind == "model" && form == "variant_type" =>
-        {
-            Some(identity)
-        }
+fn variant_type_identity(owner: &NodeKey) -> Option<&str> {
+    use filament_exact::PathSegmentView;
+    let mut path = owner.view().path();
+    match (path.next(), path.next(), path.next(), path.next()) {
+        (
+            Some(PathSegmentView::Text("model")),
+            Some(PathSegmentView::Text("variant_type")),
+            Some(PathSegmentView::Text(identity)),
+            None,
+        ) => Some(identity),
         _ => None,
     }
 }
@@ -1386,8 +1492,10 @@ fn variant_type_identity(path: &[filament_exact::PathSegment]) -> Option<&String
 fn data_at_lowered_types(
     scope: &Scope,
     node: CheckedNode<'_>,
-    mut data: EqualityProducerData,
-) -> EqualityProducerData {
+    data: &EqualityProducerData,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<EqualityProducerData, filament_exact::Stop> {
+    let mut data = data.checked_copy(exact.bounds(), exact.storage())?;
     for fact in &mut data.operand_type_facts {
         if fact.role != super::ir::EqualityUnitOperandRole::Source {
             continue;
@@ -1397,12 +1505,12 @@ fn data_at_lowered_types(
             .into_iter()
             .nth(fact.operand_position)
             .filter(|child| child.value_type() == &fact.value_type)
-            .map(|child| scope.facts.lowered_value_type(child).into_owned());
+            .map(|child| scope.facts.lowered_value_type(child));
         if let Some(lowered) = lowered {
-            fact.value_type = lowered;
+            fact.value_type = lowered.checked_copy(exact.bounds(), exact.storage())?;
         }
     }
-    data
+    Ok(data)
 }
 
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
@@ -1422,32 +1530,20 @@ fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
     )
 }
 
-/// Charge `work` units to `meter` at `declaration.check`.
-fn charge_work(meter: &mut Meter, work: u64) -> Result<(), NodeKeyRefusal> {
-    meter
-        .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::from(work)))
-        .map_err(|incomplete| NodeKeyRefusal::WorkBudget {
-            limit: incomplete.limit,
-            // The meter's own report: the denied charge carries work units
-            // only, so the refused charge would have taken the cumulative
-            // spend to what was consumed plus this one charge (`work`),
-            // matching `ValueFunctionFamily::check`'s own `WorkBudget` charge.
-            actual: u128::from(incomplete.consumed) + u128::from(work),
-        })
+/// Observe `exec`'s cancellation, refusing with the stop at `location`.
+fn poll(exec: &StageExec, location: &Location) -> Result<(), SemanticCheckRefusal> {
+    exec.bounds().poll().map_err(stopped(location))
+}
+
+/// The refusal at `location` of a kernel stop.
+pub(crate) fn stopped(
+    location: &Location,
+) -> impl Fn(filament_exact::Stop) -> SemanticCheckRefusal + '_ {
+    move |stop| super::stage_exec::stop_refusal(location, &stop)
 }
 
 fn preimage_refusal(location: &Location, refusal: NodeKeyRefusal) -> SemanticCheckRefusal {
     match refusal {
-        NodeKeyRefusal::WorkBudget { limit, actual } => refuse(
-            location,
-            CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                stage: CheckingStage::Typing,
-                kind: CheckingLimitKind::WorkBudget,
-                limit,
-                actual,
-                region: None,
-            })),
-        ),
         NodeKeyRefusal::InvalidGroup => fault(location, KeyFault::InvalidGroup),
         NodeKeyRefusal::Identity(identity) => refuse(location, CheckCause::Identity(identity)),
         refusal => refuse(location, CheckCause::NodePreimage(refusal)),
@@ -1750,8 +1846,9 @@ enum FoldStage {
 fn qualified_name(
     name: &str,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<Vec<Identifier>, SemanticCheckRefusal> {
-    identifiers(name.split("::"), location)
+    identifiers(name.split("::"), location, exact)
 }
 
 /// `segments` as a qualified name's identifiers, refusing the first segment
@@ -1759,20 +1856,52 @@ fn qualified_name(
 fn identifiers<'s>(
     segments: impl IntoIterator<Item = &'s str>,
     location: &Location,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<Vec<Identifier>, SemanticCheckRefusal> {
     segments
         .into_iter()
-        .map(|segment| {
-            Identifier::new(segment).map_err(|_| {
-                refuse(
-                    location,
-                    CheckCause::NodePreimage(NodeKeyRefusal::InvalidQualifiedNameSegment {
-                        segment: segment.to_owned(),
-                    }),
-                )
-            })
-        })
+        .map(|segment| identifier(segment, location, exact))
         .collect()
+}
+
+/// `name` as a binding name admitted under `exact`'s bounds, refusing a name
+/// that is not an identifier.
+fn binding_name(
+    name: &str,
+    location: &Location,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Identifier, SemanticCheckRefusal> {
+    if !filament_exact::is_identifier(name, exact.bounds(), exact.storage())
+        .map_err(stopped(location))?
+    {
+        return Err(refuse(
+            location,
+            CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
+        ));
+    }
+    Identifier::construct(name.to_owned(), exact.bounds(), exact.storage())
+        .map_err(stopped(location))
+}
+
+/// `segment` as an identifier admitted under `exact`'s bounds, refusing a
+/// segment that is not one.
+fn identifier(
+    segment: &str,
+    location: &Location,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Identifier, SemanticCheckRefusal> {
+    if !filament_exact::is_identifier(segment, exact.bounds(), exact.storage())
+        .map_err(stopped(location))?
+    {
+        return Err(refuse(
+            location,
+            CheckCause::NodePreimage(NodeKeyRefusal::InvalidQualifiedNameSegment {
+                segment: segment.to_owned(),
+            }),
+        ));
+    }
+    Identifier::construct(segment.to_owned(), exact.bounds(), exact.storage())
+        .map_err(stopped(location))
 }
 
 fn collection_form(kind: CollectionKind) -> &'static str {
@@ -1839,53 +1968,27 @@ enum WalkSegment<'w> {
 }
 
 impl WalkSegment<'_> {
-    /// The segment's key spelling's byte length (`field:<name>`,
-    /// `position:<n>`, `inner`): what one materialized leaf path costs for
-    /// this segment.
-    fn key_bytes(self) -> u64 {
-        match self {
-            Self::Field(name) => key_length("field:".len() + name.len()),
-            Self::Position(position) => key_length("position:".len() + decimal_digits(position)),
-            Self::Inner => key_length("inner".len()),
-            Self::Member(name) => key_length("member:".len() + name.len()),
-        }
-    }
-
     /// The key segment itself.
-    fn materialize(self) -> Result<LeafSegment, NodeKeyRefusal> {
+    fn materialize(
+        self,
+        location: &Location,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<LeafSegment, SemanticCheckRefusal> {
         Ok(match self {
-            Self::Field(name) => LeafSegment::Field(
-                Identifier::new(name).map_err(|_| NodeKeyRefusal::EmptyBindingName)?,
-            ),
+            Self::Field(name) => LeafSegment::Field(identifier(name, location, exact)?),
             Self::Position(position) => LeafSegment::Position(position),
             Self::Inner => LeafSegment::Inner,
-            Self::Member(name) => LeafSegment::Member(
-                Identifier::new(name).map_err(|_| NodeKeyRefusal::EmptyBindingName)?,
-            ),
+            Self::Member(name) => LeafSegment::Member(identifier(name, location, exact)?),
         })
     }
 }
 
-/// `length` as a charge amount.
-fn key_length(length: usize) -> u64 {
-    filament_exact::length_amount(length)
-}
-
-/// The number of decimal digits in `value`.
-fn decimal_digits(value: u64) -> usize {
-    value.checked_ilog10().map_or(1, |digits| {
-        usize::try_from(digits).map_or(usize::MAX, |d| d + 1)
-    })
-}
-
-/// One interned path prefix: its last segment, its parent prefix and the
-/// key bytes of the whole prefix. Leaves that share a prefix share its
-/// nodes, so the walk holds each prefix once however many leaves end
-/// under it.
+/// One interned path prefix: its last segment and its parent prefix.
+/// Leaves that share a prefix share its nodes, so the walk holds each prefix
+/// once however many leaves end under it.
 struct PathNode<'w> {
     parent: Option<usize>,
     segment: WalkSegment<'w>,
-    key_bytes: u64,
 }
 
 /// One segment of the walk's current path, and its interned node once a
@@ -1909,9 +2012,9 @@ struct LeafWalk<'w> {
     types: &'w TypeEnvironment,
     /// Where the walked type is compared: every refusal names it.
     location: &'w Location,
-    /// The checking work meter: each composite the walk enters charges one
+    /// The checking work count: each composite the walk enters charges one
     /// unit, and each leaf charges its materialized key bytes.
-    meter: &'w mut Meter,
+    exec: &'w mut StageExec,
     /// Whether a text or float profile leaf is reachable from each composite asked so far.
     reach: &'w mut HashMap<NodeKey, bool>,
     /// The path from the compared type.
@@ -1984,7 +2087,10 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
             }
             LeafVisit::Member(member) => {
                 let name = member.identifier();
-                if !filament_exact::is_identifier(name) {
+                let admitted =
+                    filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(self.location));
+                if !into_flow(admitted)? {
                     return ControlFlow::Break(refuse(
                         self.location,
                         CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
@@ -2006,7 +2112,10 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
             }
             LeafVisit::Field(field) => {
                 let name = field.name();
-                if !filament_exact::is_identifier(name) {
+                let admitted =
+                    filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(self.location));
+                if !into_flow(admitted)? {
                     return ControlFlow::Break(refuse(
                         self.location,
                         CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
@@ -2116,14 +2225,16 @@ impl<'w> LeafWalk<'w> {
                 }
                 // Rules 4 and 5.
                 let types = self.types;
-                let Some(composite) = types.composite(declaration.clone()) else {
+                let Some(composite) = types
+                    .composite(declaration, self.exec.bounds(), self.exec.storage())
+                    .map_err(stopped(location))?
+                else {
                     return Err(fault(
                         location,
                         KeyFault::UnknownComposite(declaration.clone()),
                     ));
                 };
-                charge_work(self.meter, 1)
-                    .map_err(|refusal| preimage_refusal(location, refusal))?;
+                poll(self.exec, location)?;
                 let open = self.open.len();
                 self.open.push(declaration.clone());
                 self.entered_at
@@ -2192,18 +2303,21 @@ impl<'w> LeafWalk<'w> {
             if names.contains_key(&composite) {
                 continue;
             }
-            let mut members: Vec<&ValueType> =
-                match types.composite(composite.clone()).map(|c| c.shape()) {
-                    Some(CompositeShape::Record(fields)) => {
-                        fields.iter().map(FieldDeclaration::value_type).collect()
-                    }
-                    Some(CompositeShape::Tuple(positions)) => positions.iter().collect(),
-                    Some(CompositeShape::Union(union_members)) => union_members
-                        .iter()
-                        .flat_map(|member| member.positions())
-                        .collect(),
-                    None => return Err(fault(location, KeyFault::UnknownComposite(composite))),
-                };
+            let mut members: Vec<&ValueType> = match types
+                .composite(&composite, self.exec.bounds(), self.exec.storage())
+                .map_err(stopped(location))?
+                .map(|c| c.shape())
+            {
+                Some(CompositeShape::Record(fields)) => {
+                    fields.iter().map(FieldDeclaration::value_type).collect()
+                }
+                Some(CompositeShape::Tuple(positions)) => positions.iter().collect(),
+                Some(CompositeShape::Union(union_members)) => union_members
+                    .iter()
+                    .flat_map(|member| member.positions())
+                    .collect(),
+                None => return Err(fault(location, KeyFault::UnknownComposite(composite))),
+            };
             let mut named = Vec::new();
             let mut direct = false;
             while let Some(value_type) = members.pop() {
@@ -2279,11 +2393,9 @@ impl<'w> LeafWalk<'w> {
             let node = match entry.interned {
                 Some(node) => node,
                 None => {
-                    let above = parent.map_or(0, |parent: usize| self.prefixes[parent].key_bytes);
                     self.prefixes.push(PathNode {
                         parent,
                         segment: entry.segment,
-                        key_bytes: above.saturating_add(entry.segment.key_bytes()),
                     });
                     let node = self.prefixes.len() - 1;
                     entry.interned = Some(node);
@@ -2296,7 +2408,7 @@ impl<'w> LeafWalk<'w> {
     }
 
     /// Append `leaf` at the current path, charging one unit of the node
-    /// limit and then the leaf's materialized key bytes to the work meter.
+    /// limit.
     fn append(&mut self, leaf: Leaf, location: &Location) -> Result<(), SemanticCheckRefusal> {
         self.budget = self.budget.checked_sub(1).ok_or_else(|| {
             refuse(
@@ -2313,28 +2425,24 @@ impl<'w> LeafWalk<'w> {
                 })),
             )
         })?;
+        poll(self.exec, location)?;
         let path = self.intern();
-        let tail = match leaf {
-            Leaf::Text(_) | Leaf::Float => 0,
-            Leaf::Recursion(entered) => key_length(
-                "recursion:".len() + decimal_digits(u64::try_from(entered).unwrap_or(u64::MAX)),
-            ),
-        };
-        let bytes = path
-            .map_or(0, |node| self.prefixes[node].key_bytes)
-            .saturating_add(tail);
-        charge_work(self.meter, bytes).map_err(|refusal| preimage_refusal(location, refusal))?;
         self.leaves.push((path, leaf));
         Ok(())
     }
 
     /// The segments of the interned path ending at `node`, root first.
-    fn path(&self, node: Option<usize>) -> Result<Vec<LeafSegment>, NodeKeyRefusal> {
+    fn path(
+        &self,
+        node: Option<usize>,
+        location: &Location,
+    ) -> Result<Vec<LeafSegment>, SemanticCheckRefusal> {
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         let mut segments = Vec::new();
         let mut at = node;
         while let Some(index) = at {
             let prefix = &self.prefixes[index];
-            segments.push(prefix.segment.materialize()?);
+            segments.push(prefix.segment.materialize(location, exact)?);
             at = prefix.parent;
         }
         segments.reverse();
@@ -2343,6 +2451,11 @@ impl<'w> LeafWalk<'w> {
 }
 
 impl<'a> Lowering<'a> {
+    /// The execution context this lowering builds and retains values under.
+    pub(crate) fn exec(&self) -> &StageExec {
+        self.exec
+    }
+
     /// The catalogued all-instances operation over a population. Both the
     /// refinement population read and `allInstances` use this same operation
     /// and member construction.
@@ -2372,7 +2485,7 @@ impl<'a> Lowering<'a> {
         protocol_profile: Option<&'a DefinitionReference>,
         function_count: usize,
         occurrences: &'a mut DeclarationOccurrences<Location>,
-        meter: &'a mut Meter,
+        exec: &'a mut StageExec,
         package_name: &str,
     ) -> Self {
         Self {
@@ -2417,7 +2530,7 @@ impl<'a> Lowering<'a> {
             source_value_member_nodes: BTreeMap::new(),
             retained_record_value_nodes: BTreeSet::new(),
             source_result_nodes: BTreeMap::new(),
-            meter,
+            exec,
             node_limit: u64::MAX,
             node_budget: u64::MAX,
             profile_leaf_reach: HashMap::new(),
@@ -2456,10 +2569,15 @@ impl<'a> Lowering<'a> {
         self
     }
 
-    /// Charge `work` units of checking work (`declaration.check`), refusing
-    /// `stage_limit_exceeded` on the work budget at `location`.
-    fn charge(&mut self, work: u64, location: &Location) -> Result<(), SemanticCheckRefusal> {
-        charge_work(self.meter, work).map_err(|refusal| preimage_refusal(location, refusal))
+    /// Observe the stage's cancellation before one more step, refusing with
+    /// the stop at `location`.
+    fn poll(&self, location: &Location) -> Result<(), SemanticCheckRefusal> {
+        poll(self.exec, location)
+    }
+
+    /// The stage's bounded exact arithmetic.
+    pub(crate) fn exact(&self) -> super::exact_ops::Exact<'_> {
+        super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage())
     }
 
     /// The finished graph, its model correspondence and each
@@ -2473,13 +2591,17 @@ impl<'a> Lowering<'a> {
                 return Err(fault(root, KeyFault::UnresolvedDraft));
             }
         }
-        self.graph.rank();
+        self.graph
+            .rank(self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?;
         let enclosing = enclosing_declarations(&self.graph, self.occurrences);
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
                 let at = enclosing.get(key).unwrap_or(root);
                 self.occurrences
-                    .record(key.clone(), OccurrenceRole::Generated, at.clone());
+                    .record(key.clone(), OccurrenceRole::Generated, at.clone(), exact)
+                    .map_err(|stop| super::stage_exec::stop_refusal(at, &stop))?;
             }
         }
         let mut parameter_sites: BTreeMap<(NodeKey, Location), fsl_foundation::Span> = self
@@ -2507,27 +2629,58 @@ impl<'a> Lowering<'a> {
         if let Some(query) = &self.scope.authoring {
             query.with_state(|state| {
                 for (body, (node, site, role)) in std::mem::take(&mut state.owner_sites) {
-                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(
+                            Origin,
+                            filament_semantic_value::provenance::OccurrenceKey,
+                        )>(),
+                    ) {
                         return;
                     }
                     let node = match node {
                         NodeRef::Admitted(key) => key,
                         NodeRef::Pending(handle) => {
-                            let Some(key) = self.settled_placeholders.get(&handle) else { continue; };
+                            let Some(key) = self.settled_placeholders.get(&handle) else {
+                                continue;
+                            };
                             key.clone()
                         }
                     };
-                    if let Some(origin) = self.occurrences.first_origin(&node, role, |at| at == &site) {
-                        state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node, origin));
+                    if let Some(origin) =
+                        self.occurrences.first_origin(&node, role, |at| at == &site)
+                    {
+                        state.owners.insert(
+                            body,
+                            filament_semantic_value::provenance::OccurrenceKey::new(node, origin),
+                        );
                     }
                 }
                 for (body, index) in std::mem::take(&mut state.owner_records) {
-                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(
+                            Origin,
+                            filament_semantic_value::provenance::OccurrenceKey,
+                        )>(),
+                    ) {
                         return;
                     }
-                    let Some(record) = self.use_captures.records.get(index) else { continue; };
-                    let (Some(node), Some(origin)) = (record.node.admitted(), record.origin.clone()) else { continue; };
-                    state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin));
+                    let Some(record) = self.use_captures.records.get(index) else {
+                        continue;
+                    };
+                    let (Some(node), Some(origin)) =
+                        (record.node.admitted(), record.origin.clone())
+                    else {
+                        continue;
+                    };
+                    state.owners.insert(
+                        body,
+                        filament_semantic_value::provenance::OccurrenceKey::new(
+                            node.clone(),
+                            origin,
+                        ),
+                    );
                 }
                 for (binder, key) in &self.binders {
                     if !state.charge(
@@ -2539,18 +2692,41 @@ impl<'a> Lowering<'a> {
                     ) {
                         return;
                     }
-                    let Some(origin) = self.occurrences.first_origin(key, OccurrenceRole::Expression, |location| location == &binder.binder) else { continue };
+                    let Some(origin) = self.occurrences.first_origin(
+                        key,
+                        OccurrenceRole::Expression,
+                        |location| location == &binder.binder,
+                    ) else {
+                        continue;
+                    };
                     state.binders.insert(
                         binder.clone(),
-                        filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin),
+                        filament_semantic_value::provenance::OccurrenceKey::new(
+                            key.clone(),
+                            origin,
+                        ),
                     );
                     if self.parameter_spans.contains_key(binder) {
-                        if let filament_semantic_value::location::ExpressionOwner::Body { index, .. } = &binder.binder.origin {
-                            if let Some(span) = state.formal_tokens.get(&(*index, binder.slot)).copied() {
-                                if !state.charge(1, core::mem::size_of::<(super::authoring::Target, fsl_foundation::Span)>()) {
+                        if let filament_semantic_value::location::ExpressionOwner::Body {
+                            index,
+                            ..
+                        } = &binder.binder.origin
+                        {
+                            if let Some(span) =
+                                state.formal_tokens.get(&(*index, binder.slot)).copied()
+                            {
+                                if !state.charge(
+                                    1,
+                                    core::mem::size_of::<(
+                                        super::authoring::Target,
+                                        fsl_foundation::Span,
+                                    )>(),
+                                ) {
                                     return;
                                 }
-                                state.definitions.insert(super::authoring::Target::Binder(binder.clone()), span);
+                                state
+                                    .definitions
+                                    .insert(super::authoring::Target::Binder(binder.clone()), span);
                             }
                         }
                     }
@@ -2571,7 +2747,10 @@ impl<'a> Lowering<'a> {
                 })
                 .collect(),
             |(declaration, _)| declaration,
+            self.exec.bounds(),
+            self.exec.storage(),
         )
+        .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?
         .into_iter()
         .collect();
         self.graph.composite_nodes = composites.clone();
@@ -2698,8 +2877,18 @@ impl<'a> Lowering<'a> {
     }
 
     /// Record an occurrence of `key`: a draft's waits until it is keyed.
-    fn record(&mut self, key: impl Into<NodeRef>, role: OccurrenceRole, location: Location) {
-        let _ = self.record_capture(key.into(), role, location, None);
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of minting the occurrence's origin, at `location`.
+    fn record(
+        &mut self,
+        key: impl Into<NodeRef>,
+        role: OccurrenceRole,
+        location: Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        self.record_capture(key.into(), role, location, None)
+            .map(|_| ())
     }
 
     fn record_capture(
@@ -2708,13 +2897,20 @@ impl<'a> Lowering<'a> {
         role: OccurrenceRole,
         location: Location,
         selected: Option<usize>,
-    ) -> Option<OccurrenceOrigin> {
+    ) -> Result<Option<OccurrenceOrigin>, SemanticCheckRefusal> {
         match key {
-            NodeRef::Admitted(key) => Some(self.occurrences.record(key, role, location)),
+            NodeRef::Admitted(key) => {
+                let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
+                let at = location.clone();
+                self.occurrences
+                    .record(key, role, location, exact)
+                    .map(Some)
+                    .map_err(|stop| super::stage_exec::stop_refusal(&at, &stop))
+            }
             pending @ NodeRef::Pending(_) => {
                 self.draft_occurrences
                     .push((pending, role, location, selected));
-                None
+                Ok(None)
             }
         }
     }
@@ -2726,9 +2922,9 @@ impl<'a> Lowering<'a> {
         role: OccurrenceRole,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         let at = self.use_captures.records.len();
-        let origin = self.record_capture(node.clone(), role, location.clone(), Some(at));
+        let origin = self.record_capture(node.clone(), role, location.clone(), Some(at))?;
         self.use_captures
             .records
             .push(use_capture::Record { node, origin });
@@ -2755,11 +2951,7 @@ impl<'a> Lowering<'a> {
         follow_children: bool,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
-        self.charge(
-            u64::try_from(children.len().saturating_add(parts.len()).saturating_add(1))
-                .unwrap_or(u64::MAX),
-            location,
-        )?;
+        self.poll(location)?;
         let at = self.use_captures.edges.len();
         self.use_captures.edges.push(use_capture::Edge {
             record,
@@ -2782,10 +2974,7 @@ impl<'a> Lowering<'a> {
         formula: Option<usize>,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
-        self.charge(
-            u64::try_from(direct.len().saturating_add(1)).unwrap_or(u64::MAX),
-            location,
-        )?;
+        self.poll(location)?;
         self.use_captures.owners.push(use_capture::Owner {
             claim,
             direct,
@@ -2805,8 +2994,10 @@ impl<'a> Lowering<'a> {
         location: Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let at = location.clone();
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         self.occurrences
-            .record_at(key.clone(), role, ordinal, location)
+            .record_at(key.clone(), role, ordinal, location, exact)
+            .map_err(|stop| super::stage_exec::stop_refusal(&at, &stop))?
             .map(|_| ())
             .map_err(|_| fault(&at, KeyFault::OccurrenceOrdinalTaken(key)))
     }
@@ -2839,50 +3030,92 @@ impl<'a> Lowering<'a> {
         let NodeRef::Admitted(frame) = frame.into() else {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         let origin = self
             .occurrences
-            .record(frame, OccurrenceRole::Generated, location.clone());
+            .record(frame, OccurrenceRole::Generated, location.clone(), exact)
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
         self.frame_origins.insert(key, origin.clone());
         Ok(origin)
     }
 
     fn authoring_bound_parameter(&self, declaration: BinderSite, site: &Location, node: &NodeKey) {
-        let Some(query) = &self.scope.authoring else { return; };
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
             use filament_semantic_value::provenance::OccurrenceKey;
             if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey)>()) {
                 return;
             }
-            if let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) {
-                state.binders.insert(declaration, OccurrenceKey::new(node.clone(), origin));
+            if let Some(origin) =
+                self.occurrences
+                    .first_origin(node, OccurrenceRole::Expression, |at| at == site)
+            {
+                state
+                    .binders
+                    .insert(declaration, OccurrenceKey::new(node.clone(), origin));
             }
         });
     }
 
-    fn authoring_owner_site(&self, body: &Location, site: &Location, node: &NodeRef, role: OccurrenceRole) {
-        let Some(query) = &self.scope.authoring else { return; };
+    fn authoring_owner_site(
+        &self,
+        body: &Location,
+        site: &Location,
+        node: &NodeRef,
+        role: OccurrenceRole,
+    ) {
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
-            if state.charge(1, core::mem::size_of::<(Origin, NodeRef, Location, OccurrenceRole)>()) {
-                state.owner_sites.insert(body.origin.clone(), (node.clone(), site.clone(), role));
+            if state.charge(
+                1,
+                core::mem::size_of::<(Origin, NodeRef, Location, OccurrenceRole)>(),
+            ) {
+                state
+                    .owner_sites
+                    .insert(body.origin.clone(), (node.clone(), site.clone(), role));
             }
         });
     }
 
     fn authoring_formal(&self, site: &Location, slot: usize, node: &NodeKey, owner: usize) {
-        let Some(query) = &self.scope.authoring else { return; };
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
             use filament_semantic_value::provenance::OccurrenceKey;
-            if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey, Origin, usize)>()) {
+            if !state.charge(
+                1,
+                core::mem::size_of::<(BinderSite, OccurrenceKey, Origin, usize)>(),
+            ) {
                 return;
             }
-            let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) else { return; };
-            state.binders.insert(super::authoring::binding_site(site, slot), OccurrenceKey::new(node.clone(), origin));
+            let Some(origin) =
+                self.occurrences
+                    .first_origin(node, OccurrenceRole::Expression, |at| at == site)
+            else {
+                return;
+            };
+            state.binders.insert(
+                super::authoring::binding_site(site, slot),
+                OccurrenceKey::new(node.clone(), origin),
+            );
             state.owner_records.insert(site.origin.clone(), owner);
         });
     }
 
-    fn authoring_body(&self, body: &Location, owner: usize, formals: impl Iterator<Item = BinderSite>) {
-        let Some(query) = &self.scope.authoring else { return; };
+    fn authoring_body(
+        &self,
+        body: &Location,
+        owner: usize,
+        formals: impl Iterator<Item = BinderSite>,
+    ) {
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         query.with_state(|state| {
             if !state.charge(1, core::mem::size_of::<(Origin, usize)>()) {
                 return;
@@ -2892,7 +3125,9 @@ impl<'a> Lowering<'a> {
                 if !state.charge(1, core::mem::size_of::<(BinderSite, BinderSite)>()) {
                     return;
                 }
-                state.binder_aliases.insert(super::authoring::binding_site(body, slot), declaration);
+                state
+                    .binder_aliases
+                    .insert(super::authoring::binding_site(body, slot), declaration);
             }
         });
     }
@@ -3013,7 +3248,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
         content: NodeContent,
     ) -> Result<NodeRef, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         let mut names_pending = content.semantic_type.as_ref().is_some_and(Self::pending);
         content
             .body
@@ -3078,7 +3313,7 @@ impl<'a> Lowering<'a> {
             Some(Owner::Model(owner)) => owner.identity().to_owned(),
             _ => self.package_name.clone(),
         };
-        let mut operands = derived_operands(content);
+        let mut operands = derived_operands(content, self.exact()).map_err(stopped(location))?;
         if (content.node_tag, content.semantic_form) == (NodeTag::TimedModel, "clock_constraint") {
             for operand in &mut operands {
                 if let filament_exact::PathSegment::Node(key) = operand {
@@ -3088,15 +3323,26 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        let key = self.mint_key(location, |ordinal| match &content.declaration {
-            Some(names) => declaration_key(&package, names, content.owner_model.as_ref(), ordinal),
-            None => super::derived_node_key(
-                &package,
-                content.node_tag,
-                content.semantic_form,
-                operands.clone(),
-                ordinal,
-            ),
+        let key = self.mint_key(location, |ordinal, bounds, storage| {
+            match &content.declaration {
+                Some(names) => declaration_key(
+                    &package,
+                    names,
+                    content.owner_model.as_ref(),
+                    ordinal,
+                    bounds,
+                    storage,
+                ),
+                None => super::derived_node_key(
+                    &package,
+                    content.node_tag,
+                    content.semantic_form,
+                    copy_operands(&operands, bounds)?,
+                    ordinal,
+                    bounds,
+                    storage,
+                ),
+            }
         })?;
         self.node_index.insert(content.clone(), key.clone());
         Ok(key)
@@ -3107,12 +3353,14 @@ impl<'a> Lowering<'a> {
     fn mint_key(
         &mut self,
         location: &Location,
-        build: impl Fn(u64) -> Result<NodeKey, filament_exact::InvalidNodeKey>,
+        build: impl Fn(
+            u64,
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<NodeKey, filament_exact::Stop>,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        let invalid = |refusal: filament_exact::InvalidNodeKey| {
-            fault(location, KeyFault::ModelRootKey(refusal.to_string()))
-        };
-        let base = build(0).map_err(invalid)?;
+        let invalid = stopped(location);
+        let base = build(0, self.exec.bounds(), self.exec.storage()).map_err(&invalid)?;
         let next = self.ordinals.entry(base.clone()).or_insert(0);
         loop {
             let ordinal = *next;
@@ -3120,7 +3368,7 @@ impl<'a> Lowering<'a> {
             let key = if ordinal == 0 {
                 base.clone()
             } else {
-                build(ordinal).map_err(invalid)?
+                build(ordinal, self.exec.bounds(), self.exec.storage()).map_err(&invalid)?
             };
             // A dimension or unit key is held by the unit table whether or
             // not its node is in the graph yet, so no other node takes it.
@@ -3146,9 +3394,18 @@ impl<'a> Lowering<'a> {
         let mut keys: Vec<Option<NodeKey>> = Vec::with_capacity(members.len());
         for draft in members {
             keys.push(match &draft.content.declaration {
-                Some(names) => Some(self.mint_key(&draft.location, |ordinal| {
-                    declaration_key(&package, names, draft.content.owner_model.as_ref(), ordinal)
-                })?),
+                Some(names) => {
+                    Some(self.mint_key(&draft.location, |ordinal, bounds, storage| {
+                        declaration_key(
+                            &package,
+                            names,
+                            draft.content.owner_model.as_ref(),
+                            ordinal,
+                            bounds,
+                            storage,
+                        )
+                    })?)
+                }
                 None => None,
             });
         }
@@ -3172,8 +3429,15 @@ impl<'a> Lowering<'a> {
         for (draft, key) in members.iter().zip(&keys) {
             admitted.push(match key {
                 Some(key) => key.clone(),
-                None => self.mint_key(&draft.location, |ordinal| {
-                    declaration_key(&package, anchor_names, anchor_owner, ordinal)
+                None => self.mint_key(&draft.location, |ordinal, bounds, storage| {
+                    declaration_key(
+                        &package,
+                        anchor_names,
+                        anchor_owner,
+                        ordinal,
+                        bounds,
+                        storage,
+                    )
                 })?,
             });
         }
@@ -3208,7 +3472,18 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let integer = self.scalar("integer", location)?;
+        let value = self.exact().retain(value).map_err(stopped(location))?;
         Ok(LeafTerm::literal(integer, LiteralValue::Integer(value)))
+    }
+
+    /// [`Self::integer_literal`] of a bounded copy of `value`.
+    fn copied_integer_literal(
+        &mut self,
+        value: &Integer,
+        location: &Location,
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        let value = self.exact().copy(value).map_err(stopped(location))?;
+        self.integer_literal(value, location)
     }
 
     /// The `literal` node of the `Integer` `value`, a slot term of a timed
@@ -3219,13 +3494,17 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let integer = self.scalar("integer", location)?;
+        let value = self
+            .exact()
+            .retain(Integer::from(value))
+            .map_err(stopped(location))?;
         let node = self.insert_ref(
             location,
             NodeTag::Value,
             "literal",
             Some(integer.clone().into()),
             None,
-            BodyTerm::literal_node(integer.into(), LiteralValue::Integer(Integer::from(value))),
+            BodyTerm::literal_node(integer.into(), LiteralValue::Integer(value)),
         )?;
         require_admitted(node, location)
     }
@@ -3240,7 +3519,7 @@ impl<'a> Lowering<'a> {
         // Generated type metadata can be the only use of the builtin Text
         // scalar in an expression-only unit; root it at that source use.
         if !self.occurrences.has(text.clone()) {
-            self.record(text.clone(), OccurrenceRole::Generated, location.clone());
+            self.record(text.clone(), OccurrenceRole::Generated, location.clone())?;
         }
         Ok(LeafTerm::literal(
             text,
@@ -3297,7 +3576,7 @@ impl<'a> Lowering<'a> {
         if matches!(value_type, ValueType::Float(_)) {
             if let Some(key) = node.admitted() {
                 if !self.occurrences.has(key.clone()) {
-                    self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+                    self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
                 }
             }
         }
@@ -3411,8 +3690,8 @@ impl<'a> Lowering<'a> {
             ValueType::Integer => self.scalar("integer", location).map(NodeRef::from),
             ValueType::Int(interval) => {
                 let base = self.scalar("integer", location)?;
-                let min = self.integer_literal(interval.lower().clone(), location)?;
-                let max = self.integer_literal(interval.upper().clone(), location)?;
+                let min = self.copied_integer_literal(interval.lower(), location)?;
+                let max = self.copied_integer_literal(interval.upper(), location)?;
                 let node = self.bounded(
                     "integer_range",
                     base,
@@ -3420,21 +3699,22 @@ impl<'a> Lowering<'a> {
                     location,
                 )?;
                 let key = require_admitted(node.clone(), location)?;
-                self.graph
-                    .integer_intervals
-                    .insert((interval.lower().clone(), interval.upper().clone()), key);
+                let interval = interval
+                    .checked_copy(self.exec.bounds(), self.exec.storage())
+                    .map_err(stopped(location))?;
+                self.graph.integer_intervals.insert(interval, key);
                 Ok(node)
             }
             ValueType::Rational(domain) => {
                 let base = self.scalar("rational", location)?;
                 let numerator_min =
-                    self.integer_literal(domain.numerator().lower().clone(), location)?;
+                    self.copied_integer_literal(domain.numerator().lower(), location)?;
                 let numerator_max =
-                    self.integer_literal(domain.numerator().upper().clone(), location)?;
+                    self.copied_integer_literal(domain.numerator().upper(), location)?;
                 let denominator_min =
-                    self.integer_literal(domain.denominator().lower().clone(), location)?;
+                    self.copied_integer_literal(domain.denominator().lower(), location)?;
                 let denominator_max =
-                    self.integer_literal(domain.denominator().upper().clone(), location)?;
+                    self.copied_integer_literal(domain.denominator().upper(), location)?;
                 self.bounded(
                     "rational_range",
                     base,
@@ -3449,8 +3729,8 @@ impl<'a> Lowering<'a> {
             }
             ValueType::Decimal(decimal) => {
                 let base = self.scalar("decimal", location)?;
-                let coefficient_min = self.integer_literal(decimal.lower().clone(), location)?;
-                let coefficient_max = self.integer_literal(decimal.upper().clone(), location)?;
+                let coefficient_min = self.copied_integer_literal(decimal.lower(), location)?;
+                let coefficient_max = self.copied_integer_literal(decimal.upper(), location)?;
                 let scale_min =
                     self.integer_literal(Integer::from(u64::from(decimal.min_scale())), location)?;
                 let scale_max =
@@ -3609,13 +3889,18 @@ impl<'a> Lowering<'a> {
                 )?
             }
         };
+        let exact = self.exact();
+        let copied = collection
+            .checked_copy(exact.bounds(), exact.storage())
+            .and_then(|copy| exact.retain(copy))
+            .map_err(stopped(location))?;
         self.unsettled_collections.push(self.collection_facts.len());
         self.collection_facts.push(CollectionFact {
             node: node.clone(),
             base,
             element,
             key: None,
-            value_type: ValueType::Collection(std::sync::Arc::new(collection.clone())),
+            value_type: ValueType::Collection(copied),
         });
         Ok(node)
     }
@@ -3661,13 +3946,18 @@ impl<'a> Lowering<'a> {
                 )?
             }
         };
+        let exact = self.exact();
+        let copied = map
+            .checked_copy(exact.bounds(), exact.storage())
+            .and_then(|copy| exact.retain(copy))
+            .map_err(stopped(location))?;
         self.unsettled_collections.push(self.collection_facts.len());
         self.collection_facts.push(CollectionFact {
             node: node.clone(),
             base,
             element: value,
             key: Some(key),
-            value_type: ValueType::Map(std::sync::Arc::new(map.clone())),
+            value_type: ValueType::Map(copied),
         });
         Ok(node)
     }
@@ -3706,11 +3996,16 @@ impl<'a> Lowering<'a> {
                 key.clone(),
                 OccurrenceRole::Generated,
                 type_declaration(&alias),
-            );
+            )?;
             let model_node_key = key.clone();
             let key = NodeRef::Admitted(key);
             self.composites.insert(declaration.clone(), key.clone());
-            if let Some(composite) = self.scope.types().composite(declaration.clone()) {
+            if let Some(composite) = self
+                .scope
+                .types()
+                .composite(&declaration, self.exec.bounds(), self.exec.storage())
+                .map_err(stopped(location))?
+            {
                 if let CompositeShape::Record(fields) = composite.shape() {
                     for field in fields {
                         let value_node = self.type_node(field.value_type(), location)?;
@@ -3731,7 +4026,11 @@ impl<'a> Lowering<'a> {
             return Ok(OpenComposite::Built(key));
         }
         let scope: &'a Scope = self.scope;
-        let Some(composite) = scope.types().composite(declaration.clone()) else {
+        let Some(composite) = scope
+            .types()
+            .composite(&declaration, self.exec.bounds(), self.exec.storage())
+            .map_err(stopped(location))?
+        else {
             return Err(refuse(
                 location,
                 CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
@@ -3748,7 +4047,7 @@ impl<'a> Lowering<'a> {
                 .insert(declaration, placeholder.clone());
             return Ok(OpenComposite::Built(placeholder));
         }
-        let name = qualified_name(composite.name(), location)?;
+        let name = qualified_name(composite.name(), location, self.exact())?;
         self.composites_in_progress.push(declaration.clone());
         self.composites_open.insert(declaration.clone());
         let shape = composite.shape();
@@ -3877,7 +4176,7 @@ impl<'a> Lowering<'a> {
         )?;
         // FR-322: a node carrying `declaration` has a `declaration`
         // occurrence.
-        self.record(key.clone(), OccurrenceRole::Declaration, site);
+        self.record(key.clone(), OccurrenceRole::Declaration, site)?;
         if let Some(NodeRef::Pending(placeholder)) =
             self.composite_placeholders.remove(&declaration)
         {
@@ -3915,7 +4214,8 @@ impl<'a> Lowering<'a> {
         let location = self
             .scope
             .types()
-            .composite(declaration.clone())
+            .composite(&declaration, self.exec.bounds(), self.exec.storage())
+            .map_err(stopped(&generated_location()))?
             .filter(|_| declaration.package() == self.package_name)
             .map_or_else(generated_location, |composite| {
                 type_declaration(composite.name())
@@ -3946,6 +4246,7 @@ impl<'a> Lowering<'a> {
                 .iter()
                 .map(String::as_str),
             &site,
+            self.exact(),
         )?;
         let owner = self
             .source_owners
@@ -3982,7 +4283,7 @@ impl<'a> Lowering<'a> {
                 declaration.clone(),
                 OccurrenceRole::Declaration,
                 site.clone(),
-            );
+            )?;
             self.graph.source_enum_declarations.insert(
                 declaration.clone(),
                 SourceEnumDeclaration {
@@ -4017,8 +4318,10 @@ impl<'a> Lowering<'a> {
             &self.package_name,
             &declaration,
             member.case(),
+            self.exec.bounds(),
+            self.exec.storage(),
         )
-        .map_err(|_| fault(location, KeyFault::InvalidMemberKey(declaration.clone())))?;
+        .map_err(stopped(location))?;
         self.insert_nominal(
             location,
             key.clone(),
@@ -4062,7 +4365,7 @@ impl<'a> Lowering<'a> {
         content: NodeContent,
         nominal: Option<NominalPayload>,
     ) -> Result<bool, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         match self.graph.nodes.entry(key.clone()) {
             hash_map::Entry::Occupied(slot) => {
                 let held = &slot.get().content;
@@ -4144,7 +4447,7 @@ impl<'a> Lowering<'a> {
         let mut walk = LeafWalk {
             types: self.scope.types(),
             location,
-            meter: &mut *self.meter,
+            exec: &mut *self.exec,
             reach: &mut self.profile_leaf_reach,
             stack: Vec::new(),
             prefixes: Vec::new(),
@@ -4159,9 +4462,8 @@ impl<'a> Lowering<'a> {
         let found = std::mem::take(&mut walk.leaves);
         let paths = found
             .iter()
-            .map(|(node, _)| walk.path(*node))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|refusal| preimage_refusal(location, refusal))?;
+            .map(|(node, _)| walk.path(*node, location))
+            .collect::<Result<Vec<_>, _>>()?;
         found
             .into_iter()
             .zip(paths)
@@ -4268,7 +4570,7 @@ impl<'a> Lowering<'a> {
                     require_admitted(semantic_type, location)?,
                 ));
         }
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(key)
     }
 
@@ -4429,8 +4731,8 @@ impl<'a> Lowering<'a> {
             .iter()
             .enumerate()
             .map(|(at, draft)| {
-                if let Err(refusal) = charge_work(self.meter, 1) {
-                    graph_refusal = Some(preimage_refusal(&draft.location, refusal));
+                if let Err(refusal) = poll(self.exec, &draft.location) {
+                    graph_refusal = Some(refusal);
                     return Vec::new();
                 }
                 let mut named = Vec::new();
@@ -4438,8 +4740,8 @@ impl<'a> Lowering<'a> {
                     if graph_refusal.is_some() {
                         return;
                     }
-                    if let Err(refusal) = charge_work(self.meter, 1) {
-                        graph_refusal = Some(preimage_refusal(&drafts[at].location, refusal));
+                    if let Err(refusal) = poll(self.exec, &drafts[at].location) {
+                        graph_refusal = Some(refusal);
                         return;
                     }
                     if let NodeRef::Pending(handle) = alias(node) {
@@ -4462,10 +4764,8 @@ impl<'a> Lowering<'a> {
         // A name of a draft that is keyed nowhere: dependency order keys
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
-        let components = strongly_connected_metered(&edges, |node| {
-            charge_work(self.meter, 1)
-                .map_err(|refusal| preimage_refusal(&drafts[node].location, refusal))
-        })?;
+        let components =
+            strongly_connected_metered(&edges, |node| poll(self.exec, &drafts[node].location))?;
         for component in components {
             let members: Vec<PlaceholderId> = component.iter().map(|at| handles[*at]).collect();
             let member_set: HashSet<PlaceholderId> = members.iter().copied().collect();
@@ -4596,7 +4896,7 @@ impl<'a> Lowering<'a> {
         }
         for (node, role, location, selected) in occurrences {
             let node = resolve(&node).map_err(|()| unresolved(&location))?;
-            let origin = self.record_capture(node.clone(), role, location.clone(), None);
+            let origin = self.record_capture(node.clone(), role, location.clone(), None)?;
             if let Some(at) = selected {
                 let record = self
                     .use_captures
@@ -4722,7 +5022,7 @@ impl<'a> Lowering<'a> {
                 type_key.clone(),
                 OccurrenceRole::Type,
                 function.location.clone(),
-            );
+            )?;
             self.record_binder(
                 BinderSite {
                     binder: function.location.clone(),
@@ -4745,7 +5045,7 @@ impl<'a> Lowering<'a> {
             result.clone(),
             OccurrenceRole::Type,
             function.location.clone(),
-        );
+        )?;
         let mut members = vec![MemberTerm::binding(
             FUNCTION_PARAMETERS,
             BindingValue::Group(GroupTerm::references_nodes(
@@ -4818,6 +5118,7 @@ impl<'a> Lowering<'a> {
                         Some(identifiers(
                             path.iter().map(String::as_str),
                             function.location,
+                            self.exact(),
                         )?),
                         body,
                     )?
@@ -4842,11 +5143,11 @@ impl<'a> Lowering<'a> {
                         OccurrenceRole::Generated
                     },
                     function.location.clone(),
-                );
+                )?;
                 key
             }
             None => {
-                let declaration = qualified_name(function.name, function.location)?;
+                let declaration = qualified_name(function.name, function.location, self.exact())?;
                 let key = self.insert_ref(
                     function.location,
                     NodeTag::Function,
@@ -4859,7 +5160,7 @@ impl<'a> Lowering<'a> {
                     key.clone(),
                     OccurrenceRole::Declaration,
                     function.location.clone(),
-                );
+                )?;
                 key
             }
         };
@@ -4868,12 +5169,12 @@ impl<'a> Lowering<'a> {
                 clause.clone(),
                 OccurrenceRole::Claim,
                 function.location.clone(),
-            );
+            )?;
             self.record(
                 clause,
                 OccurrenceRole::Declaration,
                 function.location.clone(),
-            );
+            )?;
         }
         let placeholder = self.functions.get(index).cloned().flatten();
         if let Some(slot) = self.functions.get_mut(index) {
@@ -4938,7 +5239,7 @@ impl<'a> Lowering<'a> {
                 return Ok(binder.semantic_type.clone());
             }
         }
-        self.type_ref(&self.scope.facts.lowered_value_type(node), node.location())
+        self.type_ref(self.scope.facts.lowered_value_type(node), node.location())
     }
 
     /// The model package names an unparameterized floating field by its
@@ -4950,7 +5251,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<NodeRef, SemanticCheckRefusal> {
         let node = under_pre(node);
         let source_type =
-            self.type_ref(&self.scope.facts.lowered_value_type(node), node.location())?;
+            self.type_ref(self.scope.facts.lowered_value_type(node), node.location())?;
         let Some(scalar) = float_member_scalar(self.scope, node) else {
             return Ok(source_type);
         };
@@ -4962,7 +5263,7 @@ impl<'a> Lowering<'a> {
                     key.clone(),
                     OccurrenceRole::Generated,
                     node.location().clone(),
-                );
+                )?;
             }
         }
         self.scalar(scalar, node.location()).map(NodeRef::from)
@@ -5043,7 +5344,12 @@ impl<'a> Lowering<'a> {
             if let Some(result_type) = narrowed_result {
                 Some(result_type)
             } else if let Some((child, interval)) = first_matching_range {
-                Some(self.type_node(&ValueType::Int(interval.clone()), child.location())?)
+                {
+                    let interval = interval
+                        .checked_copy(self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(child.location()))?;
+                    Some(self.type_node(&ValueType::Int(interval), child.location())?)
+                }
             } else {
                 None
             }
@@ -5052,12 +5358,12 @@ impl<'a> Lowering<'a> {
         };
         let result_type = if let Some(key) = control_range {
             NodeRef::from(key)
-        } else if matches!(&*lowered_type, ValueType::Float(_)) {
+        } else if matches!(lowered_type, ValueType::Float(_)) {
             match node.kind() {
                 NodeKind::Negate(operand) => self.lowering_type_ref(node.at(*operand))?,
                 _ => self.lowering_type_ref(node)?,
             }
-        } else if lowered_type.as_ref() == node.value_type() {
+        } else if lowered_type == node.value_type() {
             self.lowering_type_ref(node)?
         } else {
             // The application lowers at the Integer node, so its checked
@@ -5080,7 +5386,7 @@ impl<'a> Lowering<'a> {
                             key.clone(),
                             OccurrenceRole::Generated,
                             node.location().clone(),
-                        );
+                        )?;
                     }
                 }
             }
@@ -5269,7 +5575,7 @@ impl<'a> Lowering<'a> {
             None,
             body,
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(LeafTerm::reference_node(key))
     }
 
@@ -5420,11 +5726,15 @@ impl<'a> Lowering<'a> {
                 )));
             }
             NodeKind::Coerce(operand, interval) => {
-                if !super::ir::coerce_narrows(self.scope, node.at(*operand), interval) {
+                if !super::ir::coerce_narrows(self.scope, node.at(*operand), interval, self.exact())
+                    .map_err(stopped(node.location()))?
+                {
                     return Ok(LowerStep::Descend(node.at(*operand)));
                 }
-                let member =
-                    self.type_argument(&ValueType::Int(interval.clone()), node.location())?;
+                let interval = interval
+                    .checked_copy(self.exec.bounds(), self.exec.storage())
+                    .map_err(stopped(node.location()))?;
+                let member = self.type_argument(&ValueType::Int(interval), node.location())?;
                 (
                     Keyed::Application(
                         Operator::Convert,
@@ -5632,11 +5942,16 @@ impl<'a> Lowering<'a> {
                     Operator::Query,
                     Operation {
                         member: Some(Member::StepIdentityComponent {
-                            name: Identifier::new(match member {
-                                filament_checked::node::StepIdentityMember::Index => "index",
-                                filament_checked::node::StepIdentityMember::Message => "message",
-                            })
-                            .map_err(|_| fault(node.location(), KeyFault::UnbuiltLiteral))?,
+                            name: identifier(
+                                match member {
+                                    filament_checked::node::StepIdentityMember::Index => "index",
+                                    filament_checked::node::StepIdentityMember::Message => {
+                                        "message"
+                                    }
+                                },
+                                node.location(),
+                                self.exact(),
+                            )?,
                         }),
                         ..plain("filament.op.step_identity.project")
                     },
@@ -5939,12 +6254,7 @@ impl<'a> Lowering<'a> {
                 // the refinement adds it to. The refinement does not enter
                 // the node's key.
                 let declaration = self.object_node(object_type.clone(), node.location())?;
-                let name = Identifier::new(field.clone()).map_err(|_| {
-                    refuse(
-                        node.location(),
-                        CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                    )
-                })?;
+                let name = binding_name(field, node.location(), self.exact())?;
                 (
                     Keyed::Application(
                         Operator::Query,
@@ -6066,8 +6376,13 @@ impl<'a> Lowering<'a> {
                 (Keyed::MapValue(semantic_type), Operands::Map(entries))
             }
             NodeKind::ConvertCollection { target, operand } => {
-                let member =
-                    self.type_argument(&ValueType::collection(target.clone()), node.location())?;
+                let target = target
+                    .checked_copy(self.exec.bounds(), self.exec.storage())
+                    .and_then(|target| {
+                        ValueType::collection(target, self.exec.bounds(), self.exec.storage())
+                    })
+                    .map_err(stopped(node.location()))?;
+                let member = self.type_argument(&target, node.location())?;
                 let leaves =
                     self.leaves(LeafSource::ResultInner(node.value_type()), node.location())?;
                 (
@@ -6087,8 +6402,10 @@ impl<'a> Lowering<'a> {
             }
             NodeKind::IeeeToRational(operand, domain) => {
                 let law = self.law(LawRole::IeeeProfile, node.location())?;
-                let member =
-                    self.type_argument(&ValueType::Rational(domain.clone()), node.location())?;
+                let domain = domain
+                    .checked_copy(self.exec.bounds(), self.exec.storage())
+                    .map_err(stopped(node.location()))?;
+                let member = self.type_argument(&ValueType::Rational(domain), node.location())?;
                 (
                     Keyed::Application(
                         Operator::Convert,
@@ -6165,14 +6482,91 @@ impl<'a> Lowering<'a> {
                             NodeKind::PlaceReference { place, .. } => Some(place.clone()),
                             NodeKind::Field { operand, field, .. }
                                 if matches!(collection.element(), ValueType::ClockReference)
-                                    && matches!(source.at(*operand).value_type(), ValueType::Reference(_)) =>
+                                    && matches!(
+                                        source.at(*operand).value_type(),
+                                        ValueType::Reference(_)
+                                    ) =>
                             {
                                 Some(field.declaration())
                             }
-                            _ => None,
+                            NodeKind::Literal(_)
+                            | NodeKind::ReferenceLiteral { .. }
+                            | NodeKind::Coerce(..)
+                            | NodeKind::Local(_)
+                            | NodeKind::Let { .. }
+                            | NodeKind::If { .. }
+                            | NodeKind::Arithmetic(..)
+                            | NodeKind::IntegerDivision { .. }
+                            | NodeKind::Negate(_)
+                            | NodeKind::Divide { .. }
+                            | NodeKind::Rational { .. }
+                            | NodeKind::RationalNegate(..)
+                            | NodeKind::Decimal { .. }
+                            | NodeKind::DecimalNegate(..)
+                            | NodeKind::Ieee(..)
+                            | NodeKind::IeeeSquareRoot(..)
+                            | NodeKind::IeeeFloat32Fma(..)
+                            | NodeKind::IeeeFloat64Fma(..)
+                            | NodeKind::Quantity(..)
+                            | NodeKind::QuantityScale { .. }
+                            | NodeKind::QuantityScaleDiv { .. }
+                            | NodeKind::QuantityNegate(_)
+                            | NodeKind::QuantityPower(..)
+                            | NodeKind::ConvertDecimal(..)
+                            | NodeKind::Order(..)
+                            | NodeKind::Equality(..)
+                            | NodeKind::IeeeNumericEquality(..)
+                            | NodeKind::IeeeTotalOrder(..)
+                            | NodeKind::IeeeBitIdentical(..)
+                            | NodeKind::Connective(..)
+                            | NodeKind::Not(_)
+                            | NodeKind::Field { .. }
+                            | NodeKind::TupleProject { .. }
+                            | NodeKind::Index { .. }
+                            | NodeKind::Attribute { .. }
+                            | NodeKind::Navigate { .. }
+                            | NodeKind::Present(_)
+                            | NodeKind::PlacePresence { .. }
+                            | NodeKind::SlotPresence { .. }
+                            | NodeKind::Value(_)
+                            | NodeKind::OptionSome(_)
+                            | NodeKind::Call { .. }
+                            | NodeKind::ImportedCall { .. }
+                            | NodeKind::Tuple { .. }
+                            | NodeKind::Record { .. }
+                            | NodeKind::Collection { .. }
+                            | NodeKind::Map { .. }
+                            | NodeKind::ConvertCollection { .. }
+                            | NodeKind::ConvertScalar(..)
+                            | NodeKind::ConvertText(..)
+                            | NodeKind::IeeeToRational(..)
+                            | NodeKind::Query { .. }
+                            | NodeKind::Flatten(_)
+                            | NodeKind::Fold { .. }
+                            | NodeKind::Size(_)
+                            | NodeKind::Contains(..)
+                            | NodeKind::BytesLength(_)
+                            | NodeKind::BytesConcat(..)
+                            | NodeKind::DropFirst(_)
+                            | NodeKind::RemoveOne(..)
+                            | NodeKind::AllInstances { .. }
+                            | NodeKind::Lookup { .. }
+                            | NodeKind::Dispatch { .. }
+                            | NodeKind::Pre(_)
+                            | NodeKind::Reaches { .. }
+                            | NodeKind::ReachesEnd { .. }
+                            | NodeKind::ProtocolReference { .. }
+                            | NodeKind::StepRead { .. }
+                            | NodeKind::StepIdentityProject { .. }
+                            | NodeKind::Case { .. }
+                            | NodeKind::UnionValue { .. }
+                            | NodeKind::PopulationObjects { .. }
+                            | NodeKind::NamedPopulation { .. }
+                            | NodeKind::History { .. }
+                            | NodeKind::Seq { .. } => None,
                         };
                         if let Some(place) = place {
-                            self.charge(1, node.location())?;
+                            self.poll(node.location())?;
                             self.graph.clock_size_places.insert(place);
                         }
                     }
@@ -6414,7 +6808,7 @@ impl<'a> Lowering<'a> {
             key.clone(),
             OccurrenceRole::Expression,
             node.location().clone(),
-        );
+        )?;
         if matches!(node.value_type(), ValueType::Reference(_)) {
             let target = self.type_node(node.value_type(), node.location())?;
             if binder_type != NodeRef::from(target.clone()) {
@@ -6582,8 +6976,10 @@ impl<'a> Lowering<'a> {
             } else {
                 false
             };
-            let member =
-                self.type_argument(&ValueType::Decimal(target.clone()), node.location())?;
+            let decimal = target
+                .checked_copy(self.exec.bounds(), self.exec.storage())
+                .map_err(stopped(node.location()))?;
+            let member = self.type_argument(&ValueType::Decimal(decimal), node.location())?;
             let operation = if reduces {
                 Operation {
                     member: Some(member),
@@ -6617,7 +7013,7 @@ impl<'a> Lowering<'a> {
             // value it is the domain of its live slots.
             if let ValueType::Reference(owner_type) = node.at(*operand).value_type() {
                 if self
-                    .timed_place_slot(owner_type.clone(), field.name())
+                    .timed_place_slot(owner_type, field.name(), node.location())?
                     .is_some()
                 {
                     let owner = node.at(*operand);
@@ -6661,12 +7057,7 @@ impl<'a> Lowering<'a> {
             let declaration = self.model_node(relationship, node.location())?;
             let destination_type =
                 self.destination_type_node(relationship, *near, node.location())?;
-            let name = Identifier::new(role.to_owned()).map_err(|_| {
-                refuse(
-                    node.location(),
-                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                )
-            })?;
+            let name = binding_name(role, node.location(), self.exact())?;
             (
                 Keyed::Application(
                     Operator::Query,
@@ -6694,17 +7085,21 @@ impl<'a> Lowering<'a> {
         slots: &'n [RecordSlot<NodeId>],
     ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let semantic_type = self.composite_type_node(declaration.clone(), node.location())?;
-        let Some(CompositeShape::Record(fields)) = self
-            .scope
+        let scope: &'a Scope = self.scope;
+        let Some(CompositeShape::Record(declared)) = scope
             .types()
-            .composite(declaration.clone())
-            .map(|c| c.shape().clone())
+            .composite(declaration, self.exec.bounds(), self.exec.storage())
+            .map_err(stopped(node.location()))?
+            .map(|c| c.shape())
         else {
             return Err(refuse(
                 node.location(),
                 CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
             ));
         };
+        let fields =
+            super::declaration_copy::fields(declared, self.exec.bounds(), self.exec.storage())
+                .map_err(stopped(node.location()))?;
         if fields.len() != slots.len() {
             return Err(fault(node.location(), KeyFault::RecordSlotCount));
         }
@@ -6735,9 +7130,8 @@ impl<'a> Lowering<'a> {
             else {
                 return Ok(LowerStep::Descend(node.at(*operand)));
             };
-            let target = target.clone();
-            let member = self.type_argument(&target, node.location())?;
-            let operation = if let ValueType::Float(to) = &target {
+            let member = self.type_argument(target, node.location())?;
+            let operation = if let ValueType::Float(to) = target {
                 // FR-397 "Conversion into a float": a float source is a
                 // width conversion (`to_float32` rounds under the
                 // target's mode, `to_float64` is exact and carries none);
@@ -6783,7 +7177,9 @@ impl<'a> Lowering<'a> {
                 }
             } else {
                 use super::numeric_conversion::{classify, Class};
-                let identity = match classify(node.at(*operand).value_type(), &target) {
+                let identity = match classify(node.at(*operand).value_type(), target, self.exact())
+                    .map_err(stopped(node.location()))?
+                {
                     Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
                     Some(Class::RationalNarrowing) => "filament.op.rational.narrow",
                     Some(Class::Exact) | Some(Class::ScaleReduction) | None => {
@@ -7052,12 +7448,7 @@ impl<'a> Lowering<'a> {
                     Some(self.bounded_population(&bound, edge.owner.clone(), node.location())?)
                 }
             };
-            let name = Identifier::new(edge.name.clone()).map_err(|_| {
-                refuse(
-                    node.location(),
-                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                )
-            })?;
+            let name = binding_name(&edge.name, node.location(), self.exact())?;
             (
                 Keyed::Application(
                     Operator::Reaches,
@@ -7098,12 +7489,7 @@ impl<'a> Lowering<'a> {
             let declaration = self.model_node(relationship, node.location())?;
             let destination_type =
                 self.destination_type_node(relationship, *near, node.location())?;
-            let name = Identifier::new(role.to_owned()).map_err(|_| {
-                refuse(
-                    node.location(),
-                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                )
-            })?;
+            let name = binding_name(role, node.location(), self.exact())?;
             // FR-365 "The population link": only a walked population
             // with an authored bound names its node.
             let population = match population {
@@ -7166,12 +7552,7 @@ impl<'a> Lowering<'a> {
                         CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
                     )
                 })?;
-            let name = Identifier::new(member).map_err(|_| {
-                refuse(
-                    node.location(),
-                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                )
-            })?;
+            let name = binding_name(&member, node.location(), self.exact())?;
             (
                 Keyed::Application(
                     Operator::Call,
@@ -7217,7 +7598,7 @@ impl<'a> Lowering<'a> {
                 if takes_inline_integer_literals(&operation.identity) {
                     if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) = operand.kind()
                     {
-                        let term = self.integer_literal(value.clone(), operand.location())?;
+                        let term = self.copied_integer_literal(value, operand.location())?;
                         frame.terms.push(CapturedLeaf::atomic(term));
                         continue;
                     }
@@ -7257,7 +7638,8 @@ impl<'a> Lowering<'a> {
                     };
                     let identity =
                         self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                    let data = data_at_lowered_types(self.scope, node, data);
+                    let data = data_at_lowered_types(self.scope, node, &data, self.exact())
+                        .map_err(stopped(location))?;
                     self.equality_producer_data
                         .insert((key.clone(), location.clone()), data);
                     self.equality_producer_identities
@@ -7274,7 +7656,6 @@ impl<'a> Lowering<'a> {
                         .scope
                         .dispatch_operations()
                         .get(operation_index)
-                        .cloned()
                         .ok_or_else(|| {
                             fault(
                                 location,
@@ -7282,7 +7663,9 @@ impl<'a> Lowering<'a> {
                                     index: operation_index,
                                 },
                             )
-                        })?;
+                        })?
+                        .checked_copy(self.exact().bounds(), self.exact().storage())
+                        .map_err(stopped(location))?;
                     let table = self
                         .dispatch_tables
                         .get(selected.table)
@@ -7391,8 +7774,8 @@ impl<'a> Lowering<'a> {
                     .then(|| node.children().into_iter().nth(fact.operand_position))
                     .flatten()
                     .filter(|child| child.value_type() == &fact.value_type)
-                    .map(|child| self.scope.facts.lowered_value_type(child).into_owned());
-                self.type_node(lowered.as_ref().unwrap_or(&fact.value_type), &location)
+                    .map(|child| self.scope.facts.lowered_value_type(child));
+                self.type_node(lowered.unwrap_or(&fact.value_type), &location)
                     .map(|node| super::ir::EqualityOperandTypeIdentity {
                         operand_position: fact.operand_position,
                         role: fact.role,
@@ -7450,7 +7833,10 @@ impl<'a> Lowering<'a> {
                                     declaration: key.clone(),
                                     ordinal,
                                     base: base.clone(),
-                                    exponent: exponent.clone(),
+                                    exponent: self
+                                        .exact()
+                                        .copy(exponent)
+                                        .map_err(stopped(&location))?,
                                 });
                             pending.push((
                                 base.clone(),
@@ -7534,7 +7920,10 @@ impl<'a> Lowering<'a> {
                                     declaration: key.clone(),
                                     ordinal,
                                     base: base.clone(),
-                                    exponent: exponent.clone(),
+                                    exponent: self
+                                        .exact()
+                                        .copy(exponent)
+                                        .map_err(stopped(&location))?,
                                 });
                             pending.push((
                                 base.clone(),
@@ -7566,7 +7955,7 @@ impl<'a> Lowering<'a> {
                 .into_iter()
                 .enumerate()
                 .map(|(position, child)| {
-                    self.type_node(&self.scope.facts.lowered_value_type(child), &location)
+                    self.type_node(self.scope.facts.lowered_value_type(child), &location)
                         .map(|key| (position, key))
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -7581,8 +7970,7 @@ impl<'a> Lowering<'a> {
                     continue;
                 };
                 for (position, variant) in shape.variants().enumerate() {
-                    let owner_path = variant.owner().path();
-                    let original_identity = variant_type_identity(owner_path.as_slice());
+                    let original_identity = variant_type_identity(variant.owner());
                     let (source_declaration, declaration, member_key, case, ordinal, ordered) =
                         if let Some(original_identity) = original_identity {
                             let declarations = self
@@ -7624,7 +8012,11 @@ impl<'a> Lowering<'a> {
                                 position,
                                 shape.is_ordered(),
                             )
-                        } else if let Some(member) = data.enum_members().resolve(variant.clone()) {
+                        } else if let Some(member) = data
+                            .enum_members()
+                            .resolve(variant, self.exec.bounds(), self.exec.storage())
+                            .map_err(stopped(&location))?
+                        {
                             (
                                 member.declaration(),
                                 member.declaration(),
@@ -7689,7 +8081,13 @@ impl<'a> Lowering<'a> {
                     return Ok(LowerStep::Descend(value));
                 }
                 RecordSlot::<NodeId>::Null | RecordSlot::<NodeId>::Absent => {
-                    let option = ValueType::option(field.value_type().clone());
+                    let option = field
+                        .value_type()
+                        .checked_copy(self.exec.bounds(), self.exec.storage())
+                        .and_then(|payload| {
+                            ValueType::option(payload, self.exec.bounds(), self.exec.storage())
+                        })
+                        .map_err(stopped(frame.node.location()))?;
                     let option = self.type_ref(&option, frame.node.location())?;
                     let member = MemberTerm::bound(
                         field.name(),
@@ -7747,7 +8145,7 @@ impl<'a> Lowering<'a> {
                     // the value reaches it unconverted when its type is contained.
                     let value_type = match self.scope.facts.binder_annotation(frame.node) {
                         Some(annotation)
-                            if self.scope.facts.lowered_value_type(frame.value).as_ref()
+                            if self.scope.facts.lowered_value_type(frame.value)
                                 == frame.value.value_type() =>
                         {
                             self.type_ref(&annotation, frame.node.location())?
@@ -7783,7 +8181,7 @@ impl<'a> Lowering<'a> {
                 None => {
                     let location = frame.node.location();
                     let element = element_type(frame.source.value_type(), location)?;
-                    let element = self.type_ref(&element, location)?;
+                    let element = self.type_ref(element, location)?;
                     let name = self.bind(binders, frame.slot, element, location)?;
                     frame.bound = Some((term, name));
                     let body = frame.body;
@@ -7875,12 +8273,7 @@ impl<'a> Lowering<'a> {
                     vec![MemberTerm::Leaf(term.term)],
                     term.edge.into_iter().collect(),
                 )?;
-                let name = Identifier::new(name).map_err(|_| {
-                    refuse(
-                        node.location(),
-                        CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                    )
-                })?;
+                let name = binding_name(name, node.location(), self.exact())?;
                 self.captured_application(
                     node,
                     Operator::Query,
@@ -7986,7 +8379,8 @@ impl<'a> Lowering<'a> {
         };
         let NodeKind::Index {
             index,
-            kind: filament_checked::node::IndexedKind::Sequence
+            kind:
+                filament_checked::node::IndexedKind::Sequence
                 | filament_checked::node::IndexedKind::OrderedSet,
             ..
         } = node.at(slot).kind()
@@ -7994,7 +8388,10 @@ impl<'a> Lowering<'a> {
             return Ok(term);
         };
         let selector = node.at(*index);
-        if !matches!(self.scope.facts.lowered_value_type(selector).as_ref(), ValueType::Int(_)) {
+        if !matches!(
+            self.scope.facts.lowered_value_type(selector),
+            ValueType::Int(_)
+        ) {
             return Ok(term);
         }
         let location = selector.location();
@@ -8030,12 +8427,10 @@ impl<'a> Lowering<'a> {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
         let (place, shape) = self
-            .timed_place_slot(owner_type.clone(), field)
+            .timed_place_slot(owner_type, field, location)?
             .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
         let selector_type = if shape.is_map() {
-            self.models
-                .iter()
-                .find_map(|model| model.clock_map_key_type(owner_type.clone(), field))
+            self.clock_map_key_type(owner_type, field, location)?
                 .ok_or_else(|| {
                     refuse(
                         location,
@@ -8078,7 +8473,12 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<&'a [UnionMemberDeclaration], SemanticCheckRefusal> {
         let scope: &'a Scope = self.scope;
-        match scope.types().composite(declaration).map(|c| c.shape()) {
+        match scope
+            .types()
+            .composite(&declaration, self.exec.bounds(), self.exec.storage())
+            .map_err(stopped(location))?
+            .map(|c| c.shape())
+        {
             Some(CompositeShape::Union(members)) => Ok(members),
             Some(CompositeShape::Record(_) | CompositeShape::Tuple(_)) | None => {
                 Err(union_fault(location, "union-declaration"))
@@ -8259,7 +8659,7 @@ impl<'a> Lowering<'a> {
         // element, then lower the step under them.
         let node = frame.node;
         let element = element_type(frame.source.value_type(), node.location())?;
-        let element = self.type_ref(&element, node.location())?;
+        let element = self.type_ref(element, node.location())?;
         let accumulator_type = self.type_ref(node.value_type(), node.location())?;
         let accumulator = self.bind(
             binders,
@@ -8299,9 +8699,12 @@ impl<'a> Lowering<'a> {
         bound: CheckedNode<'n>,
     ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         if let NodeKind::Literal(CheckedLiteral(value @ Value::Integer(integer))) = bound.kind() {
-            let interval =
-                filament_exact::IntegerInterval::new(integer.clone(), integer.clone())
-                    .map_err(|_| refuse(bound.location(), CheckCause::UnrepresentableBound))?;
+            let exact = self.exact();
+            let interval = exact
+                .copy(integer)
+                .and_then(|lower| Ok((lower, exact.copy(integer)?)))
+                .and_then(|(lower, upper)| exact.interval(lower, upper))
+                .map_err(stopped(bound.location()))?;
             let term = self.literal_as(bound, value, &ValueType::Int(interval), None)?;
             self.retain_checked_node(bound, &term);
             return Ok(LowerStep::Lowered(CapturedLeaf::atomic(term)));
@@ -8373,17 +8776,14 @@ impl<'a> Lowering<'a> {
                 &self.package_name,
                 variant.owner(),
                 variant.case(),
+                self.exec.bounds(),
+                self.exec.storage(),
             )
-            .map_err(|_| {
-                fault(
-                    location,
-                    KeyFault::InvalidMemberKey(variant.owner().clone()),
-                )
-            })?;
-            self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+            .map_err(stopped(location))?;
+            self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
             return Ok(LeafTerm::reference_node(key.into()));
         }
-        let literal = Self::literal_value(location, value, scalar)?;
+        let literal = Self::literal_value(self.exact(), location, value, scalar)?;
         let semantic_type = match scalar {
             Some(form) => NodeRef::from(self.scalar(form, location)?),
             None => self.type_ref(declared, location)?,
@@ -8401,15 +8801,27 @@ impl<'a> Lowering<'a> {
     /// both use.
     #[implements("FR-093-AC-33", "FR-093-AC-50")]
     pub(super) fn literal_value(
+        exact: super::exact_ops::Exact<'_>,
         location: &Location,
         value: &Value,
         scalar: Option<&'static str>,
     ) -> Result<LiteralValue, SemanticCheckRefusal> {
         Ok(match value {
             Value::Boolean(value) => LiteralValue::Boolean(*value),
-            Value::Integer(value) => LiteralValue::Integer(value.clone()),
-            Value::Rational(value) => LiteralValue::Rational(value.clone()),
-            Value::Decimal(value) => LiteralValue::decimal(value),
+            Value::Integer(value) => LiteralValue::Integer(
+                exact
+                    .copy(value)
+                    .and_then(|value| exact.retain(value))
+                    .map_err(stopped(location))?,
+            ),
+            Value::Rational(value) => LiteralValue::Rational(
+                exact
+                    .copy_rational(value)
+                    .and_then(|value| exact.retain(value))
+                    .map_err(stopped(location))?,
+            ),
+            Value::Decimal(value) => LiteralValue::decimal(value, exact.bounds(), exact.storage())
+                .map_err(stopped(location))?,
             Value::Float(value) => match value.width() {
                 filament_exact::IeeeWidth::Binary32 => {
                     LiteralValue::Float32Bits(value.bits() as u32)
@@ -8419,7 +8831,12 @@ impl<'a> Lowering<'a> {
             Value::Enum(member) => LiteralValue::Enum(member.variant().case().to_owned()),
             // FR-093-AC-33: a quantity literal is a `quantity` literal typed
             // by its unit's node; the magnitude is already reduced.
-            Value::Quantity(quantity) => LiteralValue::Quantity(quantity.magnitude().clone()),
+            Value::Quantity(quantity) => LiteralValue::Quantity(
+                exact
+                    .copy_rational(quantity.magnitude())
+                    .and_then(|magnitude| exact.retain(magnitude))
+                    .map_err(stopped(location))?,
+            ),
             // `absent` (STD-493 ruling): FSpec FR-322's `none` literal,
             // typed by its option node.
             Value::Option(option) if option.payload().is_none() => LiteralValue::None,
@@ -8445,8 +8862,10 @@ impl<'a> Lowering<'a> {
             Value::JsonObject(value) => LiteralValue::JsonObject(value.canonical_text().to_owned()),
             // A string written for a `Text` clause is a text literal of the
             // bare `text` scalar (IR joins the two).
-            Value::String(value) if scalar == Some("text") => LiteralValue::Text(value.clone()),
-            Value::String(value) => LiteralValue::String(value.clone()),
+            Value::String(value) if scalar == Some("text") => {
+                LiteralValue::Text(value.as_str().to_owned())
+            }
+            Value::String(value) => LiteralValue::String(value.as_str().to_owned()),
         })
     }
 
@@ -8464,12 +8883,7 @@ impl<'a> Lowering<'a> {
         field: &RecordField,
         location: &Location,
     ) -> Result<Member, SemanticCheckRefusal> {
-        let name = Identifier::new(field.name()).map_err(|_| {
-            refuse(
-                location,
-                CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-            )
-        })?;
+        let name = binding_name(field.name(), location, self.exact())?;
         let node = self.composite_type_node(field.declaration(), location)?;
         Ok(Member::Field {
             declaration: self.declared_member_key(node, location)?,
@@ -8498,7 +8912,8 @@ impl<'a> Lowering<'a> {
         let Some(draft) = self.drafts.get(&handle) else {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
-        let key = admitted_step_relation_key(&self.package_name, &draft.content, location)?;
+        let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
+        let key = admitted_step_relation_key(&self.package_name, &draft.content, location, exact)?;
         self.peeked_declarations.insert(handle, key.clone());
         Ok(key)
     }
@@ -8594,12 +9009,12 @@ fn text_profile(value_type: &ValueType) -> Option<TextProfile> {
 }
 
 /// The element type of a collection type.
-fn element_type(
-    value_type: &ValueType,
+fn element_type<'v>(
+    value_type: &'v ValueType,
     location: &Location,
-) -> Result<ValueType, SemanticCheckRefusal> {
+) -> Result<&'v ValueType, SemanticCheckRefusal> {
     match value_type {
-        ValueType::Collection(collection) => Ok(collection.element().clone()),
+        ValueType::Collection(collection) => Ok(collection.element()),
         _ => Err(refuse(
             location,
             CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
@@ -8918,7 +9333,28 @@ fn is_map(content: &NodeContent) -> bool {
 )]
 #[ix_trace_rs::string_edge]
 #[implements("FR-105-AC-20")]
-fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
+/// A copy of a derived node's `operands`, observing `bounds` per segment.
+fn copy_operands(
+    operands: &[filament_exact::PathSegment],
+    bounds: &filament_exact::Bounds,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
+    use filament_exact::PathSegment;
+    operands
+        .iter()
+        .map(|operand| {
+            bounds.poll()?;
+            Ok(match operand {
+                PathSegment::Text(text) => PathSegment::Text(text.clone()),
+                PathSegment::Node(key) => PathSegment::Node(key.clone()),
+            })
+        })
+        .collect()
+}
+
+fn derived_operands(
+    content: &NodeContent,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
     use filament_exact::PathSegment;
     // The carrier is keyed by the protocol it names, not just by the
     // reference expression's source path (FR-092-AC-17).
@@ -8926,7 +9362,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     // an identity type by its kind (FSpec FR-322 "Protocol step identity
     // reads").
     if let BodyTerm::StepRead(term) = &content.body {
-        return match term.target() {
+        return Ok(match term.target() {
             Some(NodeRef::Admitted(target)) => vec![
                 PathSegment::Text(crate::check::step_read::field_wire(term.field()).to_owned()),
                 PathSegment::Node(target.clone()),
@@ -8935,14 +9371,14 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             None => vec![PathSegment::Text(
                 crate::check::step_read::identity_spelling(term.field()).to_owned(),
             )],
-        };
+        });
     }
     if content.node_tag == NodeTag::Protocol && content.semantic_form == "protocol_reference" {
         if let BodyTerm::Leaf(LeafTerm::Reference {
             target: NodeRef::Admitted(target),
         }) = &content.body
         {
-            return vec![PathSegment::Node(target.clone())];
+            return Ok(vec![PathSegment::Node(target.clone())]);
         }
     }
     match (content.node_tag, content.semantic_form) {
@@ -8961,16 +9397,16 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                     .cloned()
                     .map(PathSegment::Node)
             }));
-            return operands;
+            return Ok(operands);
         }
         (NodeTag::Expression, "clock_predicate") => {
             if let Some(operands) = clock_predicate_body_operands(&content.body) {
-                return operands;
+                return Ok(operands);
             }
         }
         (NodeTag::TimedModel, "clock_constraint") => {
-            if let Some(operands) = timed_body_operands(&content.body) {
-                return operands;
+            if let Some(operands) = timed_body_operands(&content.body, exact)? {
+                return Ok(operands);
             }
         }
         _ => {}
@@ -8997,7 +9433,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                         operands.push(PathSegment::Node(key.clone()));
                     }
                 }
-                return operands;
+                return Ok(operands);
             }
             // An operation's anchor is keyed by its declaring type and its
             // name, one node per operation whatever clause names it first.
@@ -9015,12 +9451,12 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                             }),
                         ) => operands.push(PathSegment::Node(key.clone())),
                         ("operation", BindingValue::Leaf(LeafTerm::Literal { value, .. })) => {
-                            operands.push(PathSegment::Text(literal_operand_text(value)));
+                            operands.push(PathSegment::Text(literal_operand_text(value, exact)?));
                         }
                         _ => {}
                     }
                 }
-                return operands;
+                return Ok(operands);
             }
             // A state transition's path has its named operands before the
             // operation identity, selected profile, member operator,
@@ -9072,7 +9508,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 if let NodeRef::Admitted(result_type) = &application.result_type {
                     operands.push(PathSegment::Node(result_type.clone()));
                 }
-                return operands;
+                return Ok(operands);
             }
             _ => {}
         }
@@ -9085,12 +9521,12 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             | NodeTag::Hybrid
             | NodeTag::BoundedDomain
     ) {
-        return walked_operands(content);
+        return walked_operands(content, exact);
     }
     let BodyTerm::Aggregate(aggregate) = &content.body else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    match content.node_tag {
+    Ok(match content.node_tag {
         NodeTag::CompositeType => aggregate
             .members
             .iter()
@@ -9131,7 +9567,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                             },
                         ) => unit = Some(key),
                         ("exponent", LeafTerm::Literal { value, .. }) => {
-                            exponent = Some(literal_operand_text(value));
+                            exponent = Some(literal_operand_text(value, exact)?);
                         }
                         _ => {}
                     }
@@ -9148,10 +9584,14 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 })
                 .collect()
         }
-        NodeTag::ScalarType if is_carried_quantity(content) => carried_quantity_operands(aggregate),
-        NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate),
+        NodeTag::ScalarType if is_carried_quantity(content) => {
+            carried_quantity_operands(aggregate, exact)?
+        }
+        NodeTag::ScalarType if is_bounded_quantity(content) => {
+            bounded_quantity_operands(aggregate, exact)?
+        }
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The key operands of a `clock_predicate` body (FSpec FR-322 "Clock-reading
@@ -9216,10 +9656,19 @@ fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::
 /// the `clock_place` it names are their content, so a claim that names them
 /// holds the key the writer gives them.
 #[implements("FR-254-AC-14")]
-fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+fn timed_body_operands(
+    body: &BodyTerm,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<Vec<filament_exact::PathSegment>>, filament_exact::Stop> {
     use filament_exact::PathSegment;
 
-    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+    /// The bounds literal texts are spelled under, and the first stop met.
+    struct Spell<'e> {
+        exact: super::exact_ops::Exact<'e>,
+        stop: Option<filament_exact::Stop>,
+    }
+
+    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>, spell: &mut Spell<'_>) -> Option<()> {
         match term {
             LeafTerm::Reference {
                 target: NodeRef::Admitted(key),
@@ -9227,44 +9676,54 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
             LeafTerm::Literal {
                 ty: NodeRef::Admitted(ty),
                 value,
-            } => super::push_timed_literal(out, ty, &literal_operand_text(value)),
+            } => match literal_operand_text(value, spell.exact) {
+                Ok(text) => super::push_timed_literal(out, ty, &text),
+                Err(stop) => {
+                    spell.stop = Some(stop);
+                    return None;
+                }
+            },
             _ => return None,
         }
         Some(())
     }
-    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>, spell: &mut Spell<'_>) -> Option<()> {
         for member in &term.members {
             match member {
-                GroupMember::Leaf(term) => leaf(term, out)?,
+                GroupMember::Leaf(term) => leaf(term, out, spell)?,
                 GroupMember::Binding(binding) => {
                     super::push_timed_binding(out, &binding.name);
-                    leaf(&binding.value, out)?;
+                    leaf(&binding.value, out, spell)?;
                 }
             }
         }
         Some(())
     }
-    fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+    fn aggregate(
+        term: &AggregateTerm,
+        out: &mut Vec<PathSegment>,
+        spell: &mut Spell<'_>,
+    ) -> Option<()> {
         // A pending stack of members: a nested aggregate's members are pushed
         // in reverse, so they come before the members that follow it.
         let mut pending: Vec<&MemberTerm> = term.members.iter().rev().collect();
         while let Some(member) = pending.pop() {
             match member {
-                MemberTerm::Leaf(term) => leaf(term, out)?,
-                MemberTerm::Group(term) => group(term, out)?,
+                MemberTerm::Leaf(term) => leaf(term, out, spell)?,
+                MemberTerm::Group(term) => group(term, out, spell)?,
                 MemberTerm::Binding(binding) => {
                     super::push_timed_binding(out, &binding.name);
                     match &binding.value {
-                        BindingValue::Leaf(term) => leaf(term, out)?,
-                        BindingValue::Group(term) => group(term, out)?,
+                        BindingValue::Leaf(term) => leaf(term, out, spell)?,
+                        BindingValue::Group(term) => group(term, out, spell)?,
                         BindingValue::Aggregate(term) => {
                             pending.extend(term.members.iter().rev());
                         }
                         BindingValue::Tuple(tuple) => {
                             for member in &tuple.members {
                                 match member {
-                                    TupleMember::Leaf(term) => leaf(term, out)?,
-                                    TupleMember::Group(term) => group(term, out)?,
+                                    TupleMember::Leaf(term) => leaf(term, out, spell)?,
+                                    TupleMember::Group(term) => group(term, out, spell)?,
                                 }
                             }
                         }
@@ -9276,11 +9735,15 @@ fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegmen
         Some(())
     }
     let BodyTerm::Aggregate(term) = body else {
-        return None;
+        return Ok(None);
     };
     let mut operands = Vec::new();
-    aggregate(term, &mut operands)?;
-    Some(operands)
+    let mut spell = Spell { exact, stop: None };
+    let closed = aggregate(term, &mut operands, &mut spell);
+    match spell.stop {
+        Some(stop) => Err(stop),
+        None => Ok(closed.map(|()| operands)),
+    }
 }
 
 /// Whether `content` is an integer or decimal range, whose path retains both
@@ -9304,7 +9767,10 @@ fn is_bounded_quantity(content: &NodeContent) -> bool {
 }
 
 /// The unit occurs once and each named endpoint retains its rational type.
-fn bounded_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::PathSegment> {
+fn bounded_quantity_operands(
+    aggregate: &AggregateTerm,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
     use filament_exact::PathSegment;
     let mut operands = Vec::with_capacity(7);
     for member in &aggregate.members {
@@ -9323,12 +9789,12 @@ fn bounded_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
             }) => {
                 operands.push(PathSegment::Text(binding.name.clone()));
                 operands.push(PathSegment::Node(ty.clone()));
-                operands.push(PathSegment::Text(literal_operand_text(value)));
+                operands.push(PathSegment::Text(literal_operand_text(value, exact)?));
             }
             _ => {}
         }
     }
-    operands
+    Ok(operands)
 }
 
 /// FSpec FR-322 "Derived type forms and forwarding": the operands of a
@@ -9337,7 +9803,10 @@ fn bounded_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
 /// `carrier` and `rounding` bindings, `T` the text type of the `rounding`
 /// literal. A binding the body lacks contributes no operand, so a truncated
 /// body gives the truncated path the strict reader refuses.
-fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::PathSegment> {
+fn carried_quantity_operands(
+    aggregate: &AggregateTerm,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
     use filament_exact::PathSegment;
     let mut unit = None;
     let mut carrier = None;
@@ -9368,7 +9837,7 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
                     ty: NodeRef::Admitted(text),
                     value,
                 },
-            ) => rounding = Some((text, literal_operand_text(value))),
+            ) => rounding = Some((text, literal_operand_text(value, exact)?)),
             _ => {}
         }
     }
@@ -9380,7 +9849,7 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
         operands.push(PathSegment::Node(text.clone()));
         operands.push(PathSegment::Text(mode));
     }
-    operands
+    Ok(operands)
 }
 
 /// An integer interval in canonical text (FSpec FR-322 "Formula intervals"):
@@ -9398,54 +9867,53 @@ fn interval_spelling(interval: filament_semantic_value::bound::TemporalInterval)
 /// `time:` then `[` or `(`, `<lo>..<hi>`, and `]` or `)`; each bound is its
 /// exact decimal when the expansion terminates and `numerator/denominator`
 /// otherwise; an open upper bound is `inf`.
-fn timed_interval_spelling(timed: &crate::value::member::TimedMember) -> String {
+fn timed_interval_spelling(
+    timed: &crate::value::member::TimedMember,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
     let lower = if timed.lower_closed { '[' } else { '(' };
     let close = if timed.upper_closed { ']' } else { ')' };
-    let upper = timed
-        .upper
-        .as_ref()
-        .map_or_else(|| "inf".to_owned(), exact_decimal_or_ratio);
-    format!(
+    let upper = match &timed.upper {
+        Some(upper) => exact_decimal_or_ratio(upper, exact)?,
+        None => "inf".to_owned(),
+    };
+    Ok(format!(
         "time:{lower}{}..{upper}{close}",
-        exact_decimal_or_ratio(&timed.lower)
-    )
+        exact_decimal_or_ratio(&timed.lower, exact)?
+    ))
 }
 
 /// `value` as its terminating decimal (no exponent, no trailing zero after
 /// the point, `0` for zero), else as `numerator/denominator` in lowest terms.
-fn exact_decimal_or_ratio(value: &filament_exact::Rational) -> String {
-    use filament_exact::Integer;
-    let ratio = || value.to_string();
-    let Ok(denominator) = filament_exact::NonZeroInteger::try_from(value.denominator()) else {
-        return ratio();
-    };
+fn exact_decimal_or_ratio(
+    value: &filament_exact::Rational,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
+    use filament_exact::{DivisionProfile, Integer};
+    let law = DivisionProfile::Truncating;
+    let denominator = value.denominator();
     // Strip the factors 2 and 5; the expansion terminates exactly when 1 remains.
-    let mut rest = denominator.get().clone();
+    let mut rest = exact.copy(denominator)?;
     let (mut twos, mut fives) = (0_u64, 0_u64);
     for (factor, count) in [(2_i64, &mut twos), (5_i64, &mut fives)] {
         let factor = Integer::from(factor);
-        let Ok(divisor) = filament_exact::NonZeroInteger::try_from(&factor) else {
-            return ratio();
-        };
-        loop {
-            let (quotient, remainder) = rest.div_rem_truncating(divisor);
-            if !remainder.is_zero() {
-                break;
-            }
-            rest = quotient;
+        while exact.remainder(law, &rest, &factor)?.is_zero() {
+            rest = exact.quotient(law, &rest, &factor)?;
             *count += 1;
         }
     }
     if rest != Integer::one() {
-        return ratio();
+        return exact.rational_text(value);
     }
     let places = twos.max(fives);
-    let scaled = value
-        .numerator()
-        .mul(&Integer::from(10_i64).pow(&Integer::from(places)));
-    let (digits, _) = scaled.div_rem_truncating(denominator);
+    let ten = Integer::from(10_i64);
+    let mut scaled = exact.copy(value.numerator())?;
+    for _ in 0..places {
+        scaled = exact.mul(&scaled, &ten)?;
+    }
+    let digits = exact.quotient(law, &scaled, denominator)?;
     let negative = digits.is_negative();
-    let mut text = digits.abs().to_string();
+    let mut text = exact.text(&exact.abs(&digits)?)?;
     let places = usize::try_from(places).unwrap_or(usize::MAX);
     if places > 0 {
         if text.len() <= places {
@@ -9456,15 +9924,22 @@ fn exact_decimal_or_ratio(value: &filament_exact::Rational) -> String {
     if negative {
         text.insert(0, '-');
     }
-    text
+    Ok(text)
 }
 
 /// The body-walk operands of [`derived_operands`].
 #[implements("FR-093-AC-78")]
-fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
-    use filament_exact::PathSegment;
-    struct Walk {
-        seen: HashSet<PathSegment>,
+fn walked_operands(
+    content: &NodeContent,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<filament_exact::PathSegment>, filament_exact::Stop> {
+    use filament_exact::{PathSegment, Stop};
+    struct Walk<'e> {
+        exact: super::exact_ops::Exact<'e>,
+        /// The first stop a step met; the walk ends refused with it.
+        stop: Option<Stop>,
+        seen_text: HashSet<String>,
+        seen_nodes: HashSet<NodeKey>,
         operands: Vec<PathSegment>,
         /// Whether a repeated text operand is kept: integer and decimal ranges
         /// retain each named bound even when its text equals another bound's,
@@ -9473,12 +9948,27 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         /// Whether every operand position is kept (a computation node).
         keep_repeats: bool,
     }
-    impl Walk {
+    impl Walk<'_> {
+        fn fail(&mut self, stop: Stop) {
+            self.stop.get_or_insert(stop);
+        }
+        fn first_sight(&mut self, segment: &PathSegment) -> bool {
+            match segment {
+                PathSegment::Text(text) => self.seen_text.insert(text.clone()),
+                PathSegment::Node(key) => self.seen_nodes.insert(key.clone()),
+            }
+        }
         fn push(&mut self, segment: PathSegment) {
             let repeatable = self.keep_repeats
                 || (self.keep_text_repeats && matches!(segment, PathSegment::Text(_)));
-            if repeatable || self.seen.insert(segment.clone()) {
+            if repeatable || self.first_sight(&segment) {
                 self.operands.push(segment);
+            }
+        }
+        fn spelled(&mut self, text: Result<String, Stop>) {
+            match text {
+                Ok(text) => self.text(&text),
+                Err(stop) => self.fail(stop),
             }
         }
         fn text(&mut self, text: &str) {
@@ -9497,18 +9987,30 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             let NodeRef::Admitted(key) = node else {
                 return;
             };
-            if !self.keep_repeats && !self.seen.insert(PathSegment::Node(key.clone())) {
+            if !self.keep_repeats && !self.seen_nodes.insert(key.clone()) {
                 return;
             }
             self.operands
                 .push(PathSegment::Text(key.package().to_owned()));
-            self.operands.extend(key.path());
+            // A nested segment is a shared handle to the key's own child.
+            for segment in filament_exact::RankedNode::segments(key) {
+                let segment = match segment {
+                    filament_exact::RankedSegment::Leaf { text, .. } => {
+                        PathSegment::Text(text.to_owned())
+                    }
+                    filament_exact::RankedSegment::Child(nested) => {
+                        PathSegment::Node(nested.clone())
+                    }
+                };
+                self.operands.push(segment);
+            }
         }
         fn leaf(&mut self, leaf: &LeafTerm) {
             match leaf {
                 LeafTerm::Literal { ty, value } => {
                     self.node(ty);
-                    self.text(&literal_operand_text(value));
+                    let text = literal_operand_text(value, self.exact);
+                    self.spelled(text);
                 }
                 LeafTerm::Reference { target } => self.node(target),
                 LeafTerm::DependencyReference { node } => self.dependency(node),
@@ -9562,7 +10064,10 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         }
     }
     let mut walk = Walk {
-        seen: HashSet::new(),
+        exact,
+        stop: None,
+        seen_text: HashSet::new(),
+        seen_nodes: HashSet::new(),
         operands: Vec::new(),
         keep_text_repeats: retains_bound_text(content),
         keep_repeats: matches!(content.node_tag, NodeTag::Expression | NodeTag::Temporal),
@@ -9618,7 +10123,10 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 Some(Member::TemporalInterval {
                     interval: Some(interval),
                 }) => walk.text(&interval_spelling(*interval)),
-                Some(Member::TimedInterval(timed)) => walk.text(&timed_interval_spelling(timed)),
+                Some(Member::TimedInterval(timed)) => {
+                    let spelling = timed_interval_spelling(timed, walk.exact);
+                    walk.spelled(spelling);
+                }
                 // FSpec FR-322 "Named type arguments": the declaration is the
                 // member's operand, and an alias follows it.
                 Some(Member::TypeArgument { declaration, alias }) => {
@@ -9721,22 +10229,101 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             walk.node(semantic_type);
         }
     }
-    walk.operands
+    match walk.stop {
+        Some(stop) => Err(stop),
+        None => Ok(walk.operands),
+    }
+}
+
+/// An owned key equal to the one `view` borrows, built under the caller's
+/// bounds and live storage owner.
+///
+/// # Errors
+///
+/// The [`Stop`](filament_exact::Stop) of a copy.
+pub fn owned_node_key(
+    view: filament_exact::NodeKeyView<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeKey, filament_exact::Stop> {
+    owned_key(view, super::exact_ops::Exact::new(bounds, storage))
+}
+
+/// An owned key equal to the one `view` borrows, admitted under `exact`'s
+/// bounds. Each nested key open on the way down is a frame on a heap stack,
+/// so the copy's call stack does not grow with the key's nesting depth.
+fn owned_key(
+    view: filament_exact::NodeKeyView<'_>,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<NodeKey, filament_exact::Stop> {
+    use filament_exact::{NodeKeyView, NodePathIter, PathSegment, PathSegmentView};
+    /// A key being copied: its view, its unread segments and the owned
+    /// segments copied so far.
+    struct Frame<'a> {
+        view: NodeKeyView<'a>,
+        segments: NodePathIter<'a>,
+        path: Vec<PathSegment>,
+    }
+    fn open<'a>(
+        view: NodeKeyView<'a>,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Frame<'a>, filament_exact::Stop> {
+        exact.bounds().poll()?;
+        Ok(Frame {
+            view,
+            segments: view.path(),
+            path: Vec::new(),
+        })
+    }
+    let mut frames = Vec::new();
+    let mut current = open(view, exact)?;
+    loop {
+        match current.segments.next() {
+            Some(PathSegmentView::Text(text)) => {
+                current.path.push(PathSegment::Text(text.to_owned()));
+            }
+            Some(PathSegmentView::Node(nested)) => {
+                let nested = open(nested, exact)?;
+                frames.push(std::mem::replace(&mut current, nested));
+            }
+            None => {
+                let key = NodeKey::construct(
+                    current.view.package().to_owned(),
+                    std::mem::take(&mut current.path),
+                    current.view.ordinal(),
+                    exact.bounds(),
+                    exact.storage(),
+                )?;
+                match frames.pop() {
+                    Some(parent) => {
+                        current = parent;
+                        current.path.push(PathSegment::Node(key));
+                    }
+                    None => return Ok(key),
+                }
+            }
+        }
+    }
 }
 
 /// A literal's text as a path operand.
-fn literal_operand_text(value: &LiteralValue) -> String {
-    match value {
+fn literal_operand_text(
+    value: &LiteralValue,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
+    Ok(match value {
         LiteralValue::Boolean(value) => value.to_string(),
-        LiteralValue::Integer(value) => value.to_string(),
+        LiteralValue::Integer(value) => exact.text(value)?,
         LiteralValue::Count(value) => value.to_string(),
         LiteralValue::Rational(value) | LiteralValue::Quantity(value) => {
             // A whole rational reads as its integer, as the wire writes it.
-            let text = value.to_string();
+            let text = exact.rational_text(value)?;
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
-        LiteralValue::ClockBound(value) => super::node_key::quantity_spelling(value),
+        LiteralValue::ClockBound(value) => {
+            super::node_key::quantity_spelling(value, exact.bounds(), exact.storage())?
+        }
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),
         LiteralValue::Float64Bits(bits) => format!("{bits:016x}"),
@@ -9748,7 +10335,7 @@ fn literal_operand_text(value: &LiteralValue) -> String {
         LiteralValue::Timestamp(value) => value.to_string(),
         LiteralValue::Bytes(value) | LiteralValue::JsonObject(value) => value.clone(),
         LiteralValue::None => "none".to_owned(),
-    }
+    })
 }
 
 /// The location of the `declaration` occurrence of the type declared as
@@ -9982,7 +10569,7 @@ fn float_member_scalar(scope: &Scope, node: CheckedNode<'_>) -> Option<&'static 
     if !matches!(node.kind(), NodeKind::Attribute { .. }) {
         return None;
     }
-    match &*scope.facts.lowered_value_type(node) {
+    match scope.facts.lowered_value_type(node) {
         ValueType::Float(float) => Some(match float.width() {
             filament_exact::IeeeWidth::Binary32 => "float32",
             filament_exact::IeeeWidth::Binary64 => "float64",
@@ -10012,9 +10599,6 @@ pub(crate) mod test_support;
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
 
-#[cfg(test)]
-mod funded_diagnostic_tests;
-
 /// FR-356-AC-9: the lowering walks over operands, member terms and map key
 /// types keep the native stack constant, and agree with the recursive walks
 /// they replaced.
@@ -10022,6 +10606,7 @@ mod funded_diagnostic_tests;
 mod stack_safe {
     use super::*;
     use crate::check::family::fixtures::{fixture_source, scope_with};
+    use crate::check::test_exact::{exact, type_environment};
     use crate::small_stack::on_small_stack;
     use filament_checked::CheckedBody;
     use filament_exact::{MapType, PathSegment, Presence};
@@ -10057,7 +10642,7 @@ mod stack_safe {
                         if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) =
                             operand.kind()
                         {
-                            let term = self.integer_literal(value.clone(), operand.location())?;
+                            let term = self.copied_integer_literal(value, operand.location())?;
                             frame.terms.push(CapturedLeaf::atomic(term));
                             return self.next_operand_recursive(frame, frames);
                         }
@@ -10099,7 +10684,8 @@ mod stack_safe {
                         };
                         let identity =
                             self.equality_identity(node, key.clone(), location.clone(), &data)?;
-                        let data = data_at_lowered_types(self.scope, node, data);
+                        let data = data_at_lowered_types(self.scope, node, &data, self.exact())
+                            .map_err(stopped(location))?;
                         self.equality_producer_data
                             .insert((key.clone(), location.clone()), data);
                         self.equality_producer_identities
@@ -10116,7 +10702,6 @@ mod stack_safe {
                             .scope
                             .dispatch_operations()
                             .get(operation_index)
-                            .cloned()
                             .ok_or_else(|| {
                                 fault(
                                     location,
@@ -10124,7 +10709,9 @@ mod stack_safe {
                                         index: operation_index,
                                     },
                                 )
-                            })?;
+                            })?
+                            .checked_copy(self.exact().bounds(), self.exact().storage())
+                            .map_err(stopped(location))?;
                         let table = self
                             .dispatch_tables
                             .get(selected.table)
@@ -10215,9 +10802,10 @@ mod stack_safe {
     }
 
     fn walked_operands_recursive(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
-        use filament_exact::PathSegment;
+        use filament_exact::{PathSegment, PathSegmentView};
         struct Walk {
-            seen: HashSet<PathSegment>,
+            seen_text: HashSet<String>,
+            seen_nodes: HashSet<NodeKey>,
             operands: Vec<PathSegment>,
             /// Whether a repeated text operand is kept: integer and decimal ranges
             /// retain each named bound even when its text equals another bound's,
@@ -10230,7 +10818,11 @@ mod stack_safe {
             fn push(&mut self, segment: PathSegment) {
                 let repeatable = self.keep_repeats
                     || (self.keep_text_repeats && matches!(segment, PathSegment::Text(_)));
-                if repeatable || self.seen.insert(segment.clone()) {
+                let first_sight = match &segment {
+                    PathSegment::Text(text) => self.seen_text.insert(text.clone()),
+                    PathSegment::Node(key) => self.seen_nodes.insert(key.clone()),
+                };
+                if repeatable || first_sight {
                     self.operands.push(segment);
                 }
             }
@@ -10250,18 +10842,29 @@ mod stack_safe {
                 let NodeRef::Admitted(key) = node else {
                     return;
                 };
-                if !self.keep_repeats && !self.seen.insert(PathSegment::Node(key.clone())) {
+                if !self.keep_repeats && !self.seen_nodes.insert(key.clone()) {
                     return;
                 }
                 self.operands
                     .push(PathSegment::Text(key.package().to_owned()));
-                self.operands.extend(key.path());
+                for segment in key.view().path() {
+                    self.operands.push(match segment {
+                        PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+                        PathSegmentView::Node(nested) => PathSegment::Node(
+                            owned_key(nested, crate::check::test_exact::exact())
+                                .expect("within the fixture limits"),
+                        ),
+                    });
+                }
             }
             fn leaf(&mut self, leaf: &LeafTerm) {
                 match leaf {
                     LeafTerm::Literal { ty, value } => {
                         self.node(ty);
-                        self.text(&literal_operand_text(value));
+                        self.text(
+                            &literal_operand_text(value, crate::check::test_exact::exact())
+                                .expect("within the fixture limits"),
+                        );
                     }
                     LeafTerm::Reference { target } => self.node(target),
                     LeafTerm::DependencyReference { node } => self.dependency(node),
@@ -10311,7 +10914,8 @@ mod stack_safe {
             }
         }
         let mut walk = Walk {
-            seen: HashSet::new(),
+            seen_text: HashSet::new(),
+            seen_nodes: HashSet::new(),
             operands: Vec::new(),
             keep_text_repeats: retains_bound_text(content),
             keep_repeats: matches!(content.node_tag, NodeTag::Expression | NodeTag::Temporal),
@@ -10370,9 +10974,10 @@ mod stack_safe {
                     Some(Member::TemporalInterval {
                         interval: Some(interval),
                     }) => walk.text(&interval_spelling(*interval)),
-                    Some(Member::TimedInterval(timed)) => {
-                        walk.text(&timed_interval_spelling(timed))
-                    }
+                    Some(Member::TimedInterval(timed)) => walk.text(
+                        &timed_interval_spelling(timed, exact())
+                            .expect("within the fixture limits"),
+                    ),
                     // FSpec FR-322 "Named type arguments": the declaration is the
                     // member's operand, and an alias follows it.
                     Some(Member::TypeArgument { declaration, alias }) => {
@@ -10492,7 +11097,12 @@ mod stack_safe {
                 LeafTerm::Literal {
                     ty: NodeRef::Admitted(ty),
                     value,
-                } => crate::check::push_timed_literal(out, ty, &literal_operand_text(value)),
+                } => crate::check::push_timed_literal(
+                    out,
+                    ty,
+                    &literal_operand_text(value, crate::check::test_exact::exact())
+                        .expect("within the fixture limits"),
+                ),
                 _ => return None,
             }
             Some(())
@@ -10547,26 +11157,30 @@ mod stack_safe {
     fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
         let owner = SourceOwner::from(&fixture_source());
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut lowering = Lowering::new_with_source_owners(
             scope,
             &owner,
             &std::collections::BTreeMap::new(),
             &[],
             &[],
-            scope.types().units().clone(),
+            scope
+                .types()
+                .units()
+                .checked_copy(exec.bounds(), exec.storage())
+                .expect("within the fixture limits"),
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &mut exec,
             "fixture",
         );
         body(&mut lowering)
     }
 
     fn node_key(name: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![PathSegment::Text(name.to_owned())],
             ordinal,
         )
@@ -10585,17 +11199,27 @@ mod stack_safe {
     /// `operands` are `1` (an integer literal, lowered inline), or `s` (a
     /// string literal, which has a node of its own).
     fn operand_body(operands: &str) -> (CheckedBody, Vec<NodeId>) {
-        let mut nodes = vec![
+        let nodes = vec![
             (
                 NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(1_i64)))),
                 ValueType::Integer,
             ),
             (
-                NodeKind::Literal(CheckedLiteral(Value::String("s".to_owned()))),
+                NodeKind::Literal(CheckedLiteral(
+                    Value::string(
+                        "s",
+                        crate::check::test_exact::bounds(),
+                        crate::check::test_exact::storage(),
+                    )
+                    .expect("within the fixture limits"),
+                )),
                 ValueType::String,
             ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(1_i64)))),
+                ValueType::Integer,
+            ),
         ];
-        nodes.push(nodes[0].clone());
         let ids = operands
             .chars()
             .map(|operand| CheckedBody::id_at(usize::from(operand == 's')))
@@ -10734,7 +11358,7 @@ mod stack_safe {
                 for (group, dependency) in [(false, false), (true, false), (true, true)] {
                     let content = content(tag, nested(depth, group, dependency));
                     assert_eq!(
-                        walked_operands(&content),
+                        walked_operands(&content, exact()).expect("within the fixture limits"),
                         walked_operands_recursive(&content),
                         "{depth} {group} {dependency}"
                     );
@@ -10752,7 +11376,7 @@ mod stack_safe {
         const DEPTH: usize = 100_000;
         on_small_stack(|| {
             let content = content(NodeTag::Expression, nested(DEPTH, false, false));
-            let operands = walked_operands(&content);
+            let operands = walked_operands(&content, exact()).expect("within the fixture limits");
             let node = |level: usize, form: &str| {
                 PathSegment::Node(node_key(&format!("{form}{}", level % 3), 0))
             };
@@ -10776,7 +11400,7 @@ mod stack_safe {
         for depth in 0..=7 {
             for (group, dependency) in [(false, false), (true, false), (false, true)] {
                 let body = nested(depth, group, dependency);
-                let new = timed_body_operands(&body);
+                let new = timed_body_operands(&body, exact()).expect("within the fixture limits");
                 assert_eq!(
                     new,
                     timed_body_operands_recursive(&body),
@@ -10799,7 +11423,9 @@ mod stack_safe {
         const DEPTH: usize = 100_000;
         on_small_stack(|| {
             let body = nested(DEPTH, false, false);
-            let operands = timed_body_operands(&body).expect("the body is closed");
+            let operands = timed_body_operands(&body, exact())
+                .expect("within the fixture limits")
+                .expect("the body is closed");
             let key = |level: usize, form: &str| node_key(&format!("{form}{}", level % 3), 0);
             let mut expected = Vec::new();
             for level in 0..DEPTH {
@@ -10817,9 +11443,7 @@ mod stack_safe {
     // ---- map key types
 
     fn map_of(key: ValueType, values: ValueType) -> ValueType {
-        ValueType::Map(std::sync::Arc::new(
-            MapType::new(key, values, None).expect("a leaf key"),
-        ))
+        crate::check::test_exact::map_of(MapType::new(key, values, None).expect("a leaf key"))
     }
 
     fn record(level: usize, fields: Vec<FieldDeclaration>) -> CompositeDeclaration {
@@ -10912,8 +11536,8 @@ mod stack_safe {
                 ValueType::Integer => self.scalar("integer", location).map(NodeRef::from),
                 ValueType::Int(interval) => {
                     let base = self.scalar("integer", location)?;
-                    let min = self.integer_literal(interval.lower().clone(), location)?;
-                    let max = self.integer_literal(interval.upper().clone(), location)?;
+                    let min = self.copied_integer_literal(interval.lower(), location)?;
+                    let max = self.copied_integer_literal(interval.upper(), location)?;
                     let node = self.bounded(
                         "integer_range",
                         base,
@@ -10921,21 +11545,22 @@ mod stack_safe {
                         location,
                     )?;
                     let key = require_admitted(node.clone(), location)?;
-                    self.graph
-                        .integer_intervals
-                        .insert((interval.lower().clone(), interval.upper().clone()), key);
+                    let interval = interval
+                        .checked_copy(self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(location))?;
+                    self.graph.integer_intervals.insert(interval, key);
                     Ok(node)
                 }
                 ValueType::Rational(domain) => {
                     let base = self.scalar("rational", location)?;
                     let numerator_min =
-                        self.integer_literal(domain.numerator().lower().clone(), location)?;
+                        self.copied_integer_literal(domain.numerator().lower(), location)?;
                     let numerator_max =
-                        self.integer_literal(domain.numerator().upper().clone(), location)?;
+                        self.copied_integer_literal(domain.numerator().upper(), location)?;
                     let denominator_min =
-                        self.integer_literal(domain.denominator().lower().clone(), location)?;
+                        self.copied_integer_literal(domain.denominator().lower(), location)?;
                     let denominator_max =
-                        self.integer_literal(domain.denominator().upper().clone(), location)?;
+                        self.copied_integer_literal(domain.denominator().upper(), location)?;
                     self.bounded(
                         "rational_range",
                         base,
@@ -10950,10 +11575,8 @@ mod stack_safe {
                 }
                 ValueType::Decimal(decimal) => {
                     let base = self.scalar("decimal", location)?;
-                    let coefficient_min =
-                        self.integer_literal(decimal.lower().clone(), location)?;
-                    let coefficient_max =
-                        self.integer_literal(decimal.upper().clone(), location)?;
+                    let coefficient_min = self.copied_integer_literal(decimal.lower(), location)?;
+                    let coefficient_max = self.copied_integer_literal(decimal.upper(), location)?;
                     let scale_min = self
                         .integer_literal(Integer::from(u64::from(decimal.min_scale())), location)?;
                     let scale_max = self
@@ -11077,7 +11700,7 @@ mod stack_safe {
     fn stack_safe_map_key_node_matches_recursive() {
         let point = node_key("r0", 0);
         let scope = scope_with(
-            TypeEnvironment::new(
+            type_environment(
                 [
                     record(
                         0,
@@ -11100,8 +11723,7 @@ mod stack_safe {
                     ),
                 ],
                 [],
-            )
-            .expect("the record admits"),
+            ),
             Vec::new(),
         );
         let keys = [
@@ -11114,7 +11736,7 @@ mod stack_safe {
         let values = [
             ValueType::Integer,
             ValueType::String,
-            ValueType::option(ValueType::Boolean),
+            crate::check::test_exact::option_of(ValueType::Boolean),
             map_of(ValueType::String, ValueType::Integer),
             map_of(
                 ValueType::Integer,
@@ -11125,7 +11747,10 @@ mod stack_safe {
         let mut built = std::collections::BTreeSet::new();
         for key in &keys {
             for value in &values {
-                let whole = map_of(key.clone(), value.clone());
+                let whole = map_of(
+                    crate::check::test_exact::copied(key),
+                    crate::check::test_exact::copied(value),
+                );
                 let (new, old) = with_lowering(&scope, |lowering| {
                     let new = lowering.type_node(&whole, &location);
                     let old = map_node_recursive(lowering, &whole, &location);
@@ -11133,14 +11758,18 @@ mod stack_safe {
                 });
                 assert_eq!(
                     new.as_ref()
-                        .map(ToString::to_string)
+                        .map(|key| exact().key_text(key).expect("within the fixture limits"))
                         .map_err(|e| format!("{e:?}")),
                     old.as_ref()
-                        .map(ToString::to_string)
+                        .map(|key| exact().key_text(key).expect("within the fixture limits"))
                         .map_err(|e| format!("{e:?}")),
                     "{whole:?}"
                 );
-                built.insert(new.expect("the map keys").to_string());
+                built.insert(
+                    exact()
+                        .key_text(&new.expect("the map keys"))
+                        .expect("within the fixture limits"),
+                );
             }
         }
         assert_eq!(built.len(), keys.len() * values.len());
@@ -11173,7 +11802,7 @@ mod stack_safe {
                 )],
             ));
         }
-        let types = TypeEnvironment::new(records, []).expect("the records admit");
+        let types = type_environment(records, []);
         on_small_stack(move || {
             let scope = scope_with(types, Vec::new());
             let top = map_of(

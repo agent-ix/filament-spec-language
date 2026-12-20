@@ -11,18 +11,15 @@
 //! each child, then visit each child), never read back from the code under
 //! test.
 
+use crate::support::route;
+use crate::RouteCopy as _;
 use filament_semantic_value::checking::CheckMode;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    form, Cancel, CancelCause, Decimal, Integer, Meter, Outcome, ScalarLimits, Value, ValueType,
-};
+use filament_exact::{form, Cancel, CancelCause, Integer, Outcome, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckingLimits;
-use filament_semantic_value::declaration::StorageRequest;
 use filament_semantic_value::supplied_membership::{
     InvalidMembershipCause, MembershipPart, PathStep,
 };
@@ -37,20 +34,6 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 const UNIT: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
      function pair using v(a: Sequence<Boolean>[0, 64], b: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
@@ -83,6 +66,8 @@ fn package() -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
     CheckedPackage::link(
@@ -97,7 +82,12 @@ fn package() -> CheckedPackage {
 }
 
 fn name(function: &str) -> QualifiedName {
-    QualifiedName::unqualified(function).expect("an identifier")
+    QualifiedName::unqualified(
+        function,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("an identifier")
 }
 
 /// A `Sequence<Boolean>` of `count` elements, typed as `function`'s
@@ -111,8 +101,12 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     let ValueType::Collection(declared) = &callable.parameters()[index].1 else {
         panic!("a collection parameter");
     };
-    let mut meter = Meter::new(UNLIMITED);
-    match form(declared, vec![Value::Boolean(true); count], &mut meter) {
+    match form(
+        declared,
+        (0..count).map(|_| Value::Boolean(true)).collect(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) {
         Outcome::Completed(value) => value,
         other => panic!("the sequence forms: {other:?}"),
     }
@@ -144,13 +138,29 @@ fn call(
     arguments: Vec<Value>,
     limits: SuppliedLimits,
     cancel: Cancel,
-) -> (
-    Result<filament_eval::Evaluation, CallFailure>,
-    Meter,
-    SuppliedRun,
-) {
-    let mut meter = Meter::new(UNLIMITED);
-    let mut run = SuppliedRun::new(limits, cancel).expect("the run");
+) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
+    call_in(
+        package,
+        function,
+        arguments,
+        limits,
+        filament_exact::Bounds::new(route::LIMITS, cancel),
+    )
+}
+
+/// [`call`] whose supplied run holds `run_bounds`: the kernel value limits
+/// that bound the run's own comparisons.
+fn call_in(
+    package: &CheckedPackage,
+    function: &str,
+    arguments: Vec<Value>,
+    limits: SuppliedLimits,
+    run_bounds: filament_exact::Bounds,
+) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
+    let mut run = SuppliedRun::new(limits, run_bounds, route::builder(route::STORAGE_BYTES))
+        .expect("the run");
     let result = package.call_supplied(
         &name(function),
         arguments,
@@ -158,7 +168,7 @@ fn call(
         &mut meter,
         &mut run,
     );
-    (result, meter, run)
+    (result, run)
 }
 
 fn stop_of(failure: Result<filament_eval::Evaluation, CallFailure>) -> SuppliedStop {
@@ -175,15 +185,6 @@ fn recorded(run: &SuppliedRun) -> &SuppliedStop {
     match run.failure() {
         Some(SuppliedFailure::Stop(stop)) => stop,
         other => panic!("a recorded supplied-phase stop, got {other:?}"),
-    }
-}
-
-/// No evaluation ran: the meter is untouched, so there is no `FunctionCall`
-/// charge and no semantic consumption of any counter.
-fn assert_no_evaluation(meter: &Meter) {
-    assert_eq!(meter.admission_count(), 0, "no charge was admitted");
-    for kind in filament_exact::LimitKind::ALL {
-        assert_eq!(meter.consumed(kind), 0, "{kind:?} consumed nothing");
     }
 }
 
@@ -219,10 +220,10 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
         let exact = u64::try_from(events.len()).unwrap();
         let argument = booleans(&package, "seq", 0, count);
 
-        let (admitted, meter, run) = call(
+        let (admitted, run) = call(
             &package,
             "seq",
-            vec![argument.clone()],
+            vec![argument.route_copy()],
             limits(exact),
             Cancel::new(),
         );
@@ -233,13 +234,12 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
         ));
         assert_eq!(run.admission_spent(), exact, "{count} elements spend A");
         assert_eq!(run.conversion_spent(), 0, "admission spends no H");
-        assert!(meter.admission_count() > 0, "the admitted call evaluated");
 
         for denied in [0, exact - 1] {
-            let (result, meter, run) = call(
+            let (result, run) = call(
                 &package,
                 "seq",
-                vec![argument.clone()],
+                vec![argument.route_copy()],
                 limits(denied),
                 Cancel::new(),
             );
@@ -256,7 +256,6 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
             assert_eq!(limit.next_charge, 1);
             assert_eq!(limit.counter, AttemptedCount::Count(denied + 1));
             assert_eq!(run.admission_spent(), denied);
-            assert_no_evaluation(&meter);
         }
     }
 }
@@ -271,7 +270,7 @@ fn a_denied_event_names_its_rooted_locus() {
     let argument = booleans(&package, "seq", 0, 3);
     let exact = u64::try_from(admission_events(3).len()).unwrap();
     // The last event visits the third element.
-    let (result, _, _) = call(
+    let (result, _) = call(
         &package,
         "seq",
         vec![argument],
@@ -304,17 +303,17 @@ fn the_admission_budget_is_cumulative_across_arguments() {
         booleans(&package, "pair", 1, second),
     ];
 
-    let (admitted, _, run) = call(
+    let (admitted, run) = call(
         &package,
         "pair",
-        arguments.clone(),
+        arguments.route_copy(),
         limits(total),
         Cancel::new(),
     );
     admitted.expect("the summed ceiling admits both");
     assert_eq!(run.admission_spent(), total);
 
-    let (result, meter, run) = call(
+    let (result, run) = call(
         &package,
         "pair",
         arguments,
@@ -338,7 +337,6 @@ fn the_admission_budget_is_cumulative_across_arguments() {
         "the last event of the second argument"
     );
     assert_eq!(run.admission_spent(), total - 1);
-    assert_no_evaluation(&meter);
 }
 
 /// FR-277: H and A are two budgets: a generous H does not rescue an
@@ -352,7 +350,7 @@ fn the_conversion_ceiling_does_not_pay_for_admission() {
     let generous = SuppliedLimits::default()
         .with_admission_work_units(exact - 1)
         .with_conversion_work_units(u64::MAX);
-    let (result, _, run) = call(&package, "seq", vec![argument], generous, Cancel::new());
+    let (result, run) = call(&package, "seq", vec![argument], generous, Cancel::new());
     let stop = stop_of(result);
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(run.conversion_spent(), 0);
@@ -369,10 +367,10 @@ fn a_handle_cancelled_before_admission_stops_it_with_its_original_cause() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let (result, meter, run) = call(
+        let (result, run) = call(
             &package,
             "seq",
-            vec![argument.clone()],
+            vec![argument.route_copy()],
             SuppliedLimits::default(),
             cancel,
         );
@@ -388,76 +386,6 @@ fn a_handle_cancelled_before_admission_stops_it_with_its_original_cause() {
         assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
         assert_eq!(stop.context.consumed, 0);
         assert_eq!(run.admission_spent(), 0);
-        assert_no_evaluation(&meter);
-    }
-}
-
-/// A handle that cancels itself with `cause` at its `at`-th poll, and the
-/// count of polls the handle has seen.
-fn cancelling_at(at: u64, cause: CancelCause) -> (Cancel, Arc<AtomicU64>) {
-    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let polls = Arc::new(AtomicU64::new(0));
-    let (watch_slot, watch_polls) = (Arc::clone(&slot), Arc::clone(&polls));
-    let cancel = Cancel::observing(move || {
-        let seen = watch_polls.fetch_add(1, Ordering::Relaxed) + 1;
-        if seen == at {
-            if let Some(handle) = watch_slot.get() {
-                handle.cancel(cause);
-            }
-        }
-    });
-    slot.set(cancel.clone()).expect("set once");
-    (cancel, polls)
-}
-
-/// FR-277-AC-5: cancellation at a later argument remains cancellation with
-/// its original cause and the cumulative spend, never a limit and never a
-/// fresh handle: the handle that stops argument 1 is the one that served
-/// argument 0.
-#[trace("TC-830", "FR-277-AC-5")]
-#[test]
-fn a_cancellation_during_a_later_argument_keeps_its_cause_and_the_spend() {
-    let package = package();
-    let arguments = vec![
-        booleans(&package, "pair", 0, 2),
-        booleans(&package, "pair", 1, 2),
-    ];
-    // Polls the handle sees admitting the first argument alone, measured
-    // through the handle itself.
-    let (counting, polls) = cancelling_at(u64::MAX, CancelCause::Requested);
-    let (_, _, _) = call(
-        &package,
-        "seq",
-        vec![booleans(&package, "seq", 0, 2)],
-        SuppliedLimits::default(),
-        counting,
-    );
-    let first_argument_polls = polls.load(Ordering::Relaxed);
-    assert!(first_argument_polls > 0);
-
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let (cancel, _) = cancelling_at(first_argument_polls + 2, cause);
-        let (result, meter, run) = call(
-            &package,
-            "pair",
-            arguments.clone(),
-            SuppliedLimits::default(),
-            cancel,
-        );
-        assert!(
-            matches!(result, Err(CallFailure::Cancelled(original)) if original == cause),
-            "the existing cancelled failure with its original cause: {result:?}"
-        );
-        let stop = recorded(&run);
-        assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
-        assert_eq!(stop.context.parameter, Some(1));
-        assert!(
-            stop.context.consumed >= u64::try_from(admission_events(2).len()).unwrap(),
-            "the first argument's spend is kept: {}",
-            stop.context.consumed
-        );
-        assert_eq!(stop.context.consumed, run.admission_spent());
-        assert_no_evaluation(&meter);
     }
 }
 
@@ -468,7 +396,7 @@ fn a_cancellation_during_a_later_argument_keeps_its_cause_and_the_spend() {
 #[test]
 fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
     let package = package();
-    let (result, meter, run) = call(
+    let (result, run) = call(
         &package,
         "seq",
         vec![Value::Boolean(true)],
@@ -500,7 +428,6 @@ fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
         "the visit that found the fault was a successful event"
     );
     assert_eq!(run.admission_spent(), 1);
-    assert_no_evaluation(&meter);
 }
 
 /// FR-277-AC-4: the public `call` is `call_supplied` at the default
@@ -509,7 +436,8 @@ fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
 #[test]
 fn the_plain_call_runs_at_the_default_ceilings() {
     let package = package();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
             &name("seq"),
@@ -531,23 +459,31 @@ fn the_plain_call_runs_at_the_default_ceilings() {
 fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     let package = package();
     let call = |limits: SuppliedLimits, coefficient: i64| {
-        let mut meter = Meter::new(UNLIMITED);
-        let mut run = SuppliedRun::new(limits, Cancel::new()).expect("the run");
-        let result = package.call_supplied(
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
+        let mut run = SuppliedRun::new(
+            limits,
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the run");
+        package.call_supplied(
             &name("money"),
-            vec![Value::Decimal(Decimal::new(Integer::from(coefficient), 2))],
+            vec![Value::Decimal(crate::support::kernel::decimal(
+                Integer::from(coefficient),
+                2,
+            ))],
             &ObjectEnvironment::default(),
             &mut meter,
             &mut run,
-        );
-        (result, meter)
+        )
     };
-    let (admitted, _) = call(SuppliedLimits::default(), 150);
+    let admitted = call(SuppliedLimits::default(), 150);
     assert!(matches!(
         admitted.expect("a decimal is admitted").outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ));
-    let (starved, meter) = call(
+    let starved = call(
         SuppliedLimits::default().with_numeric_magnitude_bits(1),
         150,
     );
@@ -561,9 +497,8 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     assert_eq!(limit.counter, AttemptedCount::Count(limit.next_charge));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
     assert_eq!(stop.context.consumed, 0);
-    assert_no_evaluation(&meter);
     // A value outside the declared domain is the ordinary input refusal.
-    let (outside, _) = call(SuppliedLimits::default(), 1_000_000);
+    let outside = call(SuppliedLimits::default(), 1_000_000);
     assert!(matches!(
         outside,
         Err(CallFailure::Input(InputRefusal::WrongValueKind {
@@ -587,20 +522,28 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
         panic!("a collection parameter");
     };
-    let mut meter = Meter::new(UNLIMITED);
     let Outcome::Completed(argument) = form(
         declared,
-        vec![Value::Integer(Integer::from(3_i64)); 8],
-        &mut meter,
+        (0..8)
+            .map(|_| Value::Integer(Integer::from(3_i64)))
+            .collect(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) else {
         panic!("the sequence forms");
     };
     let call = |limits: SuppliedLimits| {
-        let mut meter = Meter::new(UNLIMITED);
-        let mut run = SuppliedRun::new(limits, Cancel::new()).expect("the run");
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
+        let mut run = SuppliedRun::new(
+            limits,
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the run");
         package.call_supplied(
             &name("digits"),
-            vec![argument.clone()],
+            vec![argument.route_copy()],
             &ObjectEnvironment::default(),
             &mut meter,
             &mut run,
@@ -619,8 +562,9 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
     assert_eq!(stop.context.consumed, least - 1);
 
-    // The endpoint 9 has 4 bits: the element type chain's charged
-    // type-comparison stops first, on the expected upper endpoint.
+    // The endpoint 9 has 4 bits. The element type chain is compared under
+    // the run's kernel bounds; B bounds each element's value-in-domain
+    // comparison, which stops on the declared upper endpoint.
     let Err(CallFailure::Supplied(stop)) =
         call(SuppliedLimits::default().with_numeric_magnitude_bits(3))
     else {
@@ -630,26 +574,30 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 3);
     assert_eq!(limit.next_charge, 4);
-    assert_eq!(
-        limit.operand.map(|operand| operand.as_str()),
-        Some("type-link-expected-upper")
-    );
-    assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
-    assert_eq!(stop.context.consumed, 0);
+    assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     assert!(
         call(SuppliedLimits::default().with_numeric_magnitude_bits(4)).is_ok(),
         "B = 4 admits every operand"
     );
 }
 
-/// FR-277-AC-4 (TC-906), IR-798: a Decimal retained type link is bounded by B
-/// on each of its four coefficient endpoints. The stop is the typed `limit`
-/// cause naming the endpoint, the measured bits and B, charged on the
-/// type-comparison event with zero evaluation consumption; B equal to the
-/// measured bits admits.
+/// FR-277-AC-4 (TC-906), IR-798: a Decimal retained type link is bounded on
+/// each of its four coefficient endpoints by the run's kernel magnitude
+/// bound. The stop is the typed magnitude `limit` cause with the measured
+/// bits and the bound, on the type-comparison event before the call; a
+/// bound equal to the measured bits admits.
 #[trace("TC-906", "FR-277-AC-4")]
 #[test]
-fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
+fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
+    let run_bounds = |bits: u64| {
+        filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: bits,
+                ..route::LIMITS
+            },
+            Cancel::new(),
+        )
+    };
     let package = package();
     let empty = |function: &str| {
         let callable = package
@@ -660,133 +608,99 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
             panic!("a collection parameter");
         };
-        let mut meter = Meter::new(UNLIMITED);
-        match form(declared, Vec::new(), &mut meter) {
+        match form(
+            declared,
+            Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ) {
             Outcome::Completed(value) => value,
             other => panic!("the sequence forms: {other:?}"),
         }
     };
-    // (function called, function whose type the value carries, B, operand,
-    // measured bits). 100 has 7 bits; 100000 has 17.
+    // (function called, function whose type the value carries, endpoint,
+    // bound, measured bits). 100 has 7 bits; 100000 has 17.
     let cases = [
-        (
-            "moneys",
-            "moneys",
-            6_u64,
-            "type-link-expected-upper-coefficient",
-            7_u64,
-        ),
-        (
-            "wide_lower",
-            "wide_lower",
-            16,
-            "type-link-expected-lower-coefficient",
-            17,
-        ),
-        (
-            "moneys",
-            "wide_lower",
-            16,
-            "type-link-actual-lower-coefficient",
-            17,
-        ),
-        (
-            "moneys",
-            "wide_upper",
-            16,
-            "type-link-actual-upper-coefficient",
-            17,
-        ),
+        ("moneys", "moneys", "expected upper", 6_u64, 7_u64),
+        ("wide_lower", "wide_lower", "expected lower", 16, 17),
+        ("moneys", "wide_lower", "actual lower", 16, 17),
+        ("moneys", "wide_upper", "actual upper", 16, 17),
     ];
-    for (function, carried, bits, operand, measured) in cases {
-        let (result, meter, _) = call(
+    for (function, carried, endpoint, bits, measured) in cases {
+        let (result, _) = call_in(
             &package,
             function,
             vec![empty(carried)],
-            SuppliedLimits::default().with_numeric_magnitude_bits(bits),
-            Cancel::new(),
+            SuppliedLimits::default(),
+            run_bounds(bits),
         );
         let Err(CallFailure::Supplied(stop)) = result else {
-            panic!("{operand}: B = {bits} denies");
+            panic!("{endpoint}: a bound of {bits} bits denies: {result:?}");
         };
         let limit = stop.limit().expect("a limit");
-        assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
-        assert_eq!(limit.limit, bits, "{operand}");
-        assert_eq!(limit.next_charge, measured, "{operand}");
-        assert_eq!(limit.counter, AttemptedCount::Count(measured), "{operand}");
         assert_eq!(
-            limit.operand.map(|found| found.as_str()),
-            Some(operand),
-            "{operand}"
+            limit.limit_kind,
+            SuppliedLimitKind::Value(filament_exact::LimitKind::IntegerBits)
         );
+        assert_eq!(limit.limit, bits, "{endpoint}");
+        assert_eq!(limit.next_charge, measured, "{endpoint}");
         assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
-        assert_eq!(stop.context.consumed, 0, "{operand}");
-        assert_no_evaluation(&meter);
     }
-    // B at the measured bits admits every endpoint.
+    // A bound at the measured bits admits every endpoint.
     for (function, carried) in [("moneys", "moneys"), ("wide_lower", "wide_lower")] {
-        let (result, _, _) = call(
+        let (result, _) = call_in(
             &package,
             function,
             vec![empty(carried)],
-            SuppliedLimits::default().with_numeric_magnitude_bits(17),
-            Cancel::new(),
+            SuppliedLimits::default(),
+            run_bounds(17),
         );
-        assert!(result.is_ok(), "{function}: B = 17 admits");
+        assert!(result.is_ok(), "{function}: a bound of 17 bits admits");
     }
 }
 
-/// One `call_supplied` of `seq` over three booleans whose admission
-/// reservations are answered by `permit`.
-fn seq_with_permit(
+/// One `call_supplied` of `seq` over three booleans whose supplied run holds
+/// `bytes` of storage.
+fn seq_with_storage(
     package: &CheckedPackage,
-    permit: impl Fn(StorageRequest) -> bool + 'static,
-) -> (Result<filament_eval::Evaluation, CallFailure>, Meter) {
-    let mut meter = Meter::new(UNLIMITED);
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
-        .expect("the run")
-        .with_reservation_permit(permit);
-    let result = package.call_supplied(
+    bytes: u64,
+) -> Result<filament_eval::Evaluation, CallFailure> {
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(bytes),
+    )
+    .expect("the run");
+    package.call_supplied(
         &name("seq"),
         vec![booleans(package, "seq", 0, 3)],
         &ObjectEnvironment::default(),
-        &mut meter,
+        &mut ctx,
         &mut run,
-    );
-    (result, meter)
+    )
 }
 
-/// FR-277-AC-5 (TC-906, TC-907): a denied admission reservation is the typed
-/// `Storage` (Allocation) stop, distinct from Capacity, invalid input, a
-/// limit and a cancellation, with zero evaluation consumption and no
-/// `FunctionCall` charge; the same input then admits with a sufficient
-/// permit. The denial is injected only through the test-support seam.
+/// FR-277-AC-5 (TC-906, TC-907): a short storage budget for admission is the
+/// typed `Storage` (Allocation) stop, distinct from Capacity, invalid input, a
+/// limit and a cancellation; the same input then admits with sufficient
+/// storage.
 #[trace("TC-906", "FR-277-AC-5")]
 #[test]
 fn a_denied_reservation_is_a_typed_allocation_stop_and_the_retry_admits() {
     let package = package();
-    let seen = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&seen);
-    let (result, meter) = seq_with_permit(&package, move |request| {
-        assert!(request.amount() > 0);
-        counted.fetch_add(1, Ordering::SeqCst);
-        false
-    });
-    assert!(seen.load(Ordering::SeqCst) > 0, "the permit was consulted");
+    let result = seq_with_storage(&package, 0);
     let stop = stop_of(result);
     let SuppliedCause::Storage(storage) = &stop.cause else {
         panic!("a typed Allocation stop, got {:?}", stop.cause);
     };
     assert!(storage.requested > 0);
-    assert!(matches!(
-        storage.unit,
-        SuppliedStorageUnit::AdditionalElements | SuppliedStorageUnit::Bytes
-    ));
+    assert!(matches!(storage.unit, SuppliedStorageUnit::Bytes));
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(stop.context.parameter, Some(0));
     assert!(stop.limit().is_none());
-    assert_no_evaluation(&meter);
 
-    let (retry, _) = seq_with_permit(&package, |_| true);
+    let retry = seq_with_storage(&package, route::STORAGE_BYTES);
     assert!(retry.is_ok(), "a sufficient permit admits the same input");
 }

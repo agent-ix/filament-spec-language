@@ -47,7 +47,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
             // Its opaque native owner already certifies the exact canonical
             // bytes used by ordering. Borrow that immutable projection;
             // comparisons below still charge every examined byte.
-            self.scope.work(1)?;
+            self.scope.poll()?;
             return Ok(OrderBytes::Prepared(Arc::clone(value)));
         }
         self.encode_node(node).map(OrderBytes::Owned)
@@ -56,14 +56,12 @@ impl<'s, 'a> Bounded<'s, 'a> {
 
 impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
     #[implements("FR-120-AC-42")]
-    pub(in super::super::super) fn new(
+    pub(in super::super::super) fn new<'k>(
         system: &'s ModelSystem<'m>,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &impl KeyRoute<'k>,
     ) -> Result<Self, ModelKeyError> {
-        let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
-        scope.work(1)?;
+        Scope::admitted(identity, ctx).poll()?;
         Ok(Self {
             system,
             identity,
@@ -71,26 +69,20 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
         })
     }
 
-    /// Encode the current state's original raw key under this call's admission.
+    /// Encode the current state's original raw key under the route's bounds.
     ///
-    /// Temporary fragments never invoke emitted-result admission; final emitted
-    /// chunks retain the explicit purpose's original callback and units.
     /// # Errors
-    /// The original work, representation, storage, identity or cancellation stop.
+    /// The kernel stop of a storage bound or cancellation, or an identity or
+    /// encoding refusal.
     #[implements("FR-120-AC-4", "FR-120-AC-42")]
-    pub fn encode(
+    pub fn encode<'k>(
         &mut self,
         state: &ModelSimState,
-        purpose: ModelKeyPurpose<'_>,
-        cancel: &Cancel,
+        ctx: &crate::context::EvalContext<'k>,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        let budget = match purpose {
-            ModelKeyPurpose::Temporary(budget) => AdmittedBudget::Existing(budget),
-            ModelKeyPurpose::Emitted(budget) => AdmittedBudget::Emitted(budget),
-        };
-        let scope = Scope::admitted(self.identity, budget, cancel);
+        let scope = Scope::admitted(self.identity, ctx);
         let mut sink = Bounded::with_fragments(&scope, &self.fragments);
-        scope.work(1)?;
+        scope.poll()?;
         projection::project_model_state(
             &mut sink,
             &self.system.model,
@@ -98,7 +90,7 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
             self.system.typing(),
         )?;
         scope.poll()?;
-        sink.finish_preordered_bytes_using(OutputPurpose::Final)
+        sink.finish_preordered_bytes()
     }
 }
 
@@ -126,6 +118,8 @@ struct Fragment {
     node: String,
     object: Option<String>,
     value: Arc<CanonicalValue>,
+    /// The builder bytes this entry keeps live.
+    _lease: filament_exact::StorageLease,
 }
 
 pub(super) struct Fragments(Vec<Fragment>);
@@ -139,21 +133,21 @@ impl Fragments {
     ) -> Result<Option<Arc<CanonicalValue>>, ModelKeyError> {
         let (kind, package, node, object) = key.parts();
         for entry in &self.0 {
-            scope.work(1)?;
+            scope.poll()?;
             if entry.kind != kind
                 || !scope.text_equal(&entry.package, package)?
                 || !scope.text_equal(&entry.node, node)?
             {
                 continue;
             }
-            scope.work(1)?;
+            scope.poll()?;
             let same = match (entry.object.as_deref(), object) {
                 (None, None) => true,
                 (Some(left), Some(right)) => scope.text_equal(left, right)?,
                 _ => false,
             };
             if same {
-                scope.work(1)?;
+                scope.poll()?;
                 return Ok(Some(Arc::clone(&entry.value)));
             }
         }
@@ -168,37 +162,44 @@ impl Fragments {
         scope: &Scope<'_>,
     ) -> Result<Arc<CanonicalValue>, ModelKeyError> {
         let (kind, package, node, object) = key.parts();
-        let package = retained_text(scope, package)?;
-        let node = retained_text(scope, node)?;
-        let object = object
-            .map(|value| retained_text(scope, value))
-            .transpose()?;
-        let bytes = super::super::super::retained::arc_allocation(&value);
-        if bytes == usize::MAX {
-            return Err(ModelKeyError::SizeOverflow);
-        }
-        scope.admit(bytes)?;
-        scope.initialize(bytes)?;
-        scope.work(1)?;
+        let arc = super::super::super::retained::arc_allocation(&value);
+        let retained = [
+            package.len(),
+            node.len(),
+            object.map_or(0, str::len),
+            arc,
+            size_of::<Fragment>(),
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .filter(|_| arc != usize::MAX)
+        .ok_or(ModelKeyError::SizeOverflow)?;
+        // The lease is held by the entry, so the cache pays for what it keeps
+        // for as long as it keeps it.
+        let lease = scope.retain(retained)?;
+        let package = retained_text(package)?;
+        let node = retained_text(node)?;
+        let object = object.map(retained_text).transpose()?;
         let value = Arc::new(value);
-        scope.reserve(&mut self.0, 1)?;
-        scope.work(1)?;
+        self.0
+            .try_reserve(1)
+            .map_err(|_| EncodingRefusal::Allocation {
+                requested: size_of::<Fragment>(),
+            })?;
         self.0.push(Fragment {
             kind,
             package,
             node,
             object,
             value: Arc::clone(&value),
+            _lease: lease,
         });
         Ok(value)
     }
 }
 
 #[implements("FR-120-AC-42")]
-fn retained_text(scope: &Scope<'_>, value: &str) -> Result<String, ModelKeyError> {
-    scope.work(value.len() as u64)?;
-    scope.initialize(value.len())?;
-    scope.admit(value.len())?;
+fn retained_text(value: &str) -> Result<String, ModelKeyError> {
     let mut text = String::new();
     text.try_reserve_exact(value.len())
         .map_err(|_| EncodingRefusal::Allocation {
@@ -210,19 +211,16 @@ fn retained_text(scope: &Scope<'_>, value: &str) -> Result<String, ModelKeyError
 
 impl Bounded<'_, '_> {
     #[implements("FR-120-AC-42")]
-    fn finish_preordered_bytes_using(
-        &self,
-        purpose: OutputPurpose,
-    ) -> Result<Vec<u8>, ModelKeyError> {
+    fn finish_preordered_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
         let root = self
             .root
             .ok_or(ModelKeyError::Unsupported("identity root"))?;
-        self.scope.canonical_preordered_using(purpose, |writer| {
+        self.scope.canonical_preordered(|writer| {
             write_arena_using(self.scope, &self.nodes, root, writer, true)
         })
     }
 
-    /// Prepare through the same native writer and original temporary admission.
+    /// Prepare through the same native writer under the same bounds.
     #[implements("FR-120-AC-42")]
     fn certified(&self) -> Result<CanonicalValue, ModelKeyError> {
         let root = self
@@ -235,8 +233,7 @@ impl Bounded<'_, '_> {
                     .checked_add(bytes.len())
                     .ok_or(ModelKeyError::SizeOverflow)?;
                 self.scope.bytes(needed)?;
-                self.scope.work(bytes.len() as u64)?;
-                self.scope.initialize(bytes.len())?;
+                self.scope.poll()?;
                 if needed <= capacity {
                     return Ok(capacity);
                 }
@@ -287,15 +284,13 @@ impl Bounded<'_, '_> {
 
 impl Scope<'_> {
     #[implements("FR-120-AC-42")]
-    fn canonical_preordered_using(
+    fn canonical_preordered(
         &self,
-        purpose: OutputPurpose,
         encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         let mut output = Output {
             scope: self,
             bytes: Vec::new(),
-            purpose,
         };
         let mut reservation = Provision(self);
         let mut writer = Writer::in_order_with_reservation(

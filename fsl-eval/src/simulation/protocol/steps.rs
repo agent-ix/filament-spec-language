@@ -14,6 +14,7 @@
 //! counter of a thread that is no longer running leaves it (PS-6). The key
 //! is then a function of what the protocol can still do (PS-8).
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +22,7 @@ use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::Value;
+use filament_exact::{Stop, StorageBox, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -47,14 +48,13 @@ use super::{
     undetermined, Bound, Instance, Parallel, ParallelKey, PendingAccess, ProtocolRefusal,
     ProtocolState, ProtocolSystem, ProtocolThreadDisposition, Thread,
 };
-use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
-use crate::simulation::model::FootprintError;
 use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::model::{
     Applied, CandidateCount, ClauseEvaluationVerdict, ClauseOutcome, FirstApplication,
-    ModelFinding, ModelSimState, Observed, ObservedIdentities, OperationRef, EXHAUSTED,
+    ModelFinding, ModelSimState, Observed, ObservedIdentities, OperationRef,
 };
 use crate::simulation::subject::Cut;
 
@@ -66,12 +66,20 @@ struct Observation<'o, 's> {
     read: Option<ReadChoice>,
 }
 
+/// What one protocol state's expansion observes once for all its threads:
+/// its weak accesses and the identities of its model state.
+#[derive(Clone, Copy)]
+struct Observing<'a, 's> {
+    accesses: &'a StateWeakAccesses,
+    identities: &'a ObservedIdentities<'s>,
+}
+
 /// A control step owned by one protocol thread.
 #[derive(Clone, Copy)]
-struct ThreadStep<'a> {
-    ordinal: u64,
-    path: &'a ThreadPath,
-    node: ProtocolNodeId,
+pub(super) struct ThreadStep<'a> {
+    pub(super) ordinal: u64,
+    pub(super) path: &'a ThreadPath,
+    pub(super) node: ProtocolNodeId,
 }
 
 /// One successor of a protocol state.
@@ -140,14 +148,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn transition_identities(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
-        let expansion = self.expand_bounded(state)?.0;
+        let expansion = self.expand_bounded(state, ctx)?.0;
         let mut identities: Vec<ProtocolTransition> = expansion
             .successors
             .iter()
             .map(|(identity, _)| identity.clone())
             .collect();
-        let model_identities = self.model.transition_identities(&state.model)?;
+        let model_identities = self.model.transition_identities(&state.model, ctx)?;
         for instance in state.instances.values() {
             for (path, thread) in &instance.threads {
                 if thread.disposition != ProtocolThreadDisposition::Running {
@@ -170,9 +179,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if application.operation() != operation {
                         continue;
                     }
-                    let Some(receiver) = application
-                        .receiver()
-                        .and_then(super::super::model::encode::parse_reference)
+                    let Some(receiver) = application.receiver() else {
+                        return Err(super::broken());
+                    };
+                    let Some(receiver) = super::super::model::encode::parse_reference(
+                        receiver,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionStop::from_stop)?
                     else {
                         return Err(super::broken());
                     };
@@ -207,8 +222,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn terminal_class_for_state(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::simulation::model::TerminalClass, ExpansionStop> {
-        self.successors_and_terminal(state)
+        self.successors_and_terminal(state, ctx)
             .map(|(_, terminal)| terminal)
     }
 
@@ -218,9 +234,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub fn successors_and_terminal(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<super::ProtocolSuccessorsAndTerminal<M>, ExpansionStop> {
-        let (expansion, cut) = self.expand_bounded(state)?;
-        let terminal = self.classify(state, &expansion, cut)?;
+        let (expansion, cut) = self.expand_bounded(state, ctx)?;
+        let terminal = self.classify(state, &expansion, cut, ctx)?;
         Ok((expansion, terminal))
     }
 
@@ -275,8 +292,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub(super) fn expand_bounded(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(ProtocolExpansion<M>, Cut), ExpansionStop> {
-        self.expand_bounded_with_identity(state, super::identity_limits())
+        self.expand_bounded_with_identity(state, super::identity_limits(), ctx)
             .map_err(default_expansion_stop)
     }
 
@@ -285,10 +303,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Keyed<M>, ModelKeyExpansionError> {
         let mut budget = self.model.budget();
         let identities = ObservedIdentities::new(&state.model);
-        let accesses = self.state_accesses_observing(state, &mut budget, &identities)?;
+        let accesses = self.state_accesses_observing(state, &mut budget, &identities, ctx)?;
         let access_findings = accesses
             .shared()
             .iter()
@@ -299,7 +318,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             identity,
             budget,
             successors: Vec::new(),
-            findings: self.model.invariant_findings(&state.model)?,
+            findings: self.model.invariant_findings(&state.model, ctx)?,
             cut: Cut::default(),
         };
         gathered
@@ -325,14 +344,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             match thread.rest {
                 Rest::Fork(node) => {
                     if self.gate(state, path, GatedStep::Fork) {
-                        self.fork(state, ordinal, path, node, &mut gathered)?;
+                        self.fork(state, ordinal, path, node, &mut gathered, ctx)?;
                     }
                 }
                 Rest::Join(node) => {
-                    if self.join_enabled(instance, path, node, &mut gathered.findings)?
+                    if self.join_enabled(instance, path, node, &mut gathered.findings, ctx)?
                         && self.gate(state, path, GatedStep::Join)
                     {
-                        self.join(state, ordinal, path, node, &mut gathered)?;
+                        self.join(state, ordinal, path, node, &mut gathered, ctx)?;
                     }
                 }
                 Rest::Node(node) => {
@@ -350,9 +369,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                     node,
                                 },
                                 Cursor::Exit(node),
-                                &accesses,
-                                &identities,
+                                Observing {
+                                    accesses: &accesses,
+                                    identities: &identities,
+                                },
                                 gathered,
+                                ctx,
                             )
                         },
                     )?;
@@ -367,6 +389,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         path,
                         Cursor::Enter(awaited.timeout),
                         &mut gathered.findings,
+                        ctx,
                     )? {
                         self.normalize(&mut next, ordinal)?;
                         gathered.successors.push((
@@ -388,14 +411,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                     node: awaited.event,
                                 },
                                 Cursor::Enter(awaited.then),
-                                &accesses,
-                                &identities,
+                                Observing {
+                                    accesses: &accesses,
+                                    identities: &identities,
+                                },
                                 gathered,
+                                ctx,
                             )
                         },
                     )?;
                 }
-                Rest::Finish => self.finish(state, ordinal, path, &mut gathered)?,
+                Rest::Finish => self.finish(state, ordinal, path, &mut gathered, ctx)?,
                 Rest::Compensate(index) | Rest::Retry(index) => {
                     self.by_owner_with_identity(
                         instance,
@@ -403,7 +429,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         Some(&[StepKind::CAttempt, StepKind::CFail, StepKind::CTimeout]),
                         &mut gathered,
                         |gathered| {
-                            self.compensation(state, ordinal, path, thread.rest, gathered)
+                            self.compensation(state, ordinal, path, thread.rest, gathered, ctx)
                                 .map_err(Into::into)
                         },
                     )?;
@@ -412,9 +438,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
         }
         for (ordinal, instance) in &state.instances {
-            self.role_steps(state, *ordinal, instance, &mut gathered)?;
+            self.role_steps(state, *ordinal, instance, &mut gathered, ctx)?;
         }
-        gathered.cut.instances = self.activate_steps(state, &mut gathered)?;
+        gathered.cut.instances = self.activate_steps(state, &mut gathered, ctx)?;
         self.channel_steps(state, &mut gathered)?;
         for step in self.memory.internal_steps(&state.memory, &state.model) {
             let mut next = state.clone();
@@ -446,8 +472,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         budget: &mut CandidateCount,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StateWeakAccesses, ExpansionStop> {
-        self.state_accesses_observing(state, budget, &ObservedIdentities::new(&state.model))
+        self.state_accesses_observing(state, budget, &ObservedIdentities::new(&state.model), ctx)
     }
 
     /// [`Self::state_accesses`], each observation of `state`'s model
@@ -458,6 +485,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         budget: &mut CandidateCount,
         identities: &ObservedIdentities<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StateWeakAccesses, ExpansionStop> {
         let mut applications = Vec::new();
         let mut readers = Vec::new();
@@ -490,7 +518,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 Self::bind(&mut preview, *bound_node, &child, bound.clone());
                             }
                             if let super::settle::Settled::Rest(Rest::Node(reader)) = self
-                                .settle(&mut preview, &child, Cursor::Enter(*body), &state.model)
+                                .settle(
+                                    &mut preview,
+                                    &child,
+                                    Cursor::Enter(*body),
+                                    &state.model,
+                                    ctx,
+                                )
                                 .map_err(ExpansionStop::from)?
                             {
                                 if self.program.events.contains_key(&reader)
@@ -529,7 +563,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         self.memory
                             .observe(&state.memory, &observation_path, &state.model),
                         identities,
-                    );
+                        ctx,
+                    )?;
                     let mut reads_at: BTreeMap<&Location, Vec<Observed<'_>>> = BTreeMap::new();
                     for node in attempt_nodes.iter().copied() {
                         let Some(attempt) = self.program.attempts.get(&node) else {
@@ -564,8 +599,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 location,
                                 reads
                                     .into_iter()
-                                    .map(|read| self.model.observed_from(read.observed, identities))
-                                    .collect(),
+                                    .map(|read| {
+                                        self.model.observed_from(read.observed, identities, ctx)
+                                    })
+                                    .collect::<Result<_, _>>()?,
                             );
                         }
                         let mut observations = vec![(&probe, None)];
@@ -591,30 +628,36 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 .is_some_and(|control| control.constraint.is_some());
                             let enabled: Vec<(ModelTransition, Option<Value>)> =
                                 if attempt.constraint.is_some() || package_constraint {
-                                    self.model
-                                        .apply_attempt(
-                                            &format!("{node:?}"),
-                                            observed,
-                                            &operation,
-                                            &select,
-                                            selected_transitions,
-                                            budget,
-                                        )?
-                                        .successors
-                                        .iter()
-                                        .map(|applied| {
-                                            (applied.transition.clone(), applied.result.clone())
-                                        })
-                                        .collect()
+                                    let applications = self.model.apply_attempt(
+                                        &format!("{node:?}"),
+                                        observed,
+                                        &operation,
+                                        (&select, selected_transitions),
+                                        budget,
+                                        ctx,
+                                    )?;
+                                    let mut enabled =
+                                        Vec::with_capacity(applications.successors.len());
+                                    for applied in &applications.successors {
+                                        let result = applied
+                                            .result
+                                            .as_ref()
+                                            .map(|result| {
+                                                result.checked_copy(ctx.bounds(), ctx.builder())
+                                            })
+                                            .transpose()?;
+                                        enabled.push((applied.transition.clone(), result));
+                                    }
+                                    enabled
                                 } else {
                                     self.model
                                         .enabled_attempt(
                                             &format!("{node:?}"),
                                             observed,
                                             &operation,
-                                            &select,
-                                            selected_transitions,
+                                            (&select, selected_transitions),
                                             budget,
+                                            ctx,
                                         )?
                                         .into_iter()
                                         .map(|transition| (transition, None))
@@ -644,21 +687,23 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                     continue;
                                 }
                                 if attempt.constraint.is_some() || package_constraint {
-                                    let mut frame = self.frame(instance, &observation_path, node);
+                                    let mut frame =
+                                        self.frame(instance, &observation_path, node, ctx)?;
                                     if let (Some(slot), Some(result)) =
-                                        (self.program.binder_of.get(&node), &result)
+                                        (self.program.binder_of.get(&node), result)
                                     {
                                         if let Some(entry) = frame.get_mut(*slot) {
-                                            *entry = Some(result.clone());
+                                            *entry = Some(result);
                                         }
                                     }
                                     let verdict = if let Some(constraint) = attempt.constraint {
-                                        self.evaluate_observed(constraint, frame, observed)?
+                                        self.evaluate_observed(constraint, frame, observed, ctx)?
                                     } else {
                                         self.evaluate_package_control(
                                             node,
                                             frame,
                                             observed.state(),
+                                            ctx,
                                         )?
                                         .unwrap_or(ClauseEvaluationVerdict::True)
                                     };
@@ -666,7 +711,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                         continue;
                                     }
                                 }
-                                let footprint = self.model_footprint(node, attempt, &transition)?;
+                                let footprint =
+                                    self.model_footprint(node, attempt, &transition, ctx)?;
                                 applications.push(EnabledApplication {
                                     key: ThreadAttempt {
                                         instance: *instance_ordinal,
@@ -706,9 +752,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 protocol,
                 &self.program,
                 &self.weak_ancestors,
-                &state.model,
-                applications,
-                readers,
+                super::access::EnabledState {
+                    observed: &state.model,
+                    applications,
+                    readers,
+                },
+                ctx,
             )
         } else {
             let orderings = self
@@ -730,10 +779,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &self.model,
                 &self.program,
                 &self.weak_ancestors,
-                &state.model,
-                applications,
-                readers,
+                super::access::EnabledState {
+                    observed: &state.model,
+                    applications,
+                    readers,
+                },
                 &orderings,
+                ctx,
             )
         };
         classified.map_err(ExpansionStop::from)
@@ -747,7 +799,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         attempt: &super::program::Attempt<'_>,
         transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
     ) -> Result<Arc<super::ModelFootprint>, ProtocolRefusal> {
+        ctx.bounds().poll()?;
         let footprints = || {
             self.model_footprints
                 .lock()
@@ -760,15 +814,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let node_name = self.program.text(node)?;
         let footprint = self
             .model
-            .footprint_selecting(transition, Some(&attempt.contracts))
-            .map_err(|error| match error {
-                FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
-                    node: node_name.to_owned(),
-                    refusal,
-                },
-                FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
-                    ProtocolRefusal::fault("an-attempt-transition-has-a-footprint")
-                }
+            .footprint_selecting(transition, Some(&attempt.contracts), ctx)
+            .map_err(|error| {
+                super::footprint_refusal(error, node_name, "an-attempt-transition-has-a-footprint")
             })?;
         let model_only = |locations: BTreeSet<Location>| -> BTreeSet<Location> {
             locations
@@ -809,29 +857,29 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         step: ThreadStep<'_>,
         after: Cursor,
-        accesses: &StateWeakAccesses,
-        identities: &ObservedIdentities<'_>,
+        observing: Observing<'_, '_>,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
         match self.program.control(step.node)?.step {
             ControlStep::Attempt => {
                 if self.gate(state, step.path, GatedStep::Attempt) {
-                    self.attempt(state, step, after, accesses, identities, gathered)?;
+                    self.attempt(state, step, after, observing, gathered, ctx)?;
                 }
             }
             ControlStep::Send => {
                 if self.gate(state, step.path, GatedStep::Send) {
-                    self.send(state, step.ordinal, step.path, step.node, after, gathered)?;
+                    self.send(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Receive => {
                 if self.gate(state, step.path, GatedStep::Receive) {
-                    self.receive(state, step.ordinal, step.path, step.node, after, gathered)?;
+                    self.receive(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Event if self.program.recommendations.contains_key(&step.node) => {
                 if self.gate(state, step.path, GatedStep::Attempt) {
-                    self.recommend(state, step, after, gathered)?;
+                    self.recommend(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Event => self.event(
@@ -840,13 +888,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 step.path,
                 step.node,
                 after,
-                accesses,
+                observing.accesses,
                 gathered,
+                ctx,
             )?,
             ControlStep::Fence => {
                 let ordering = self.program.fence_ordering(step.node)?;
                 if self.gate(state, step.path, GatedStep::Fence(ordering)) {
-                    self.fence(state, step.ordinal, step.path, step.node, after, gathered)?;
+                    self.fence(state, step, after, gathered, ctx)?;
                 }
             }
             ControlStep::Sequence
@@ -877,6 +926,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         cursor: Cursor,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let ProtocolState {
             model,
@@ -887,7 +937,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let instance = instances
             .get_mut(&ordinal)
             .ok_or_else(|| ProtocolRefusal::fault("a-stepped-instance-is-live"))?;
-        match self.settle(instance, path, cursor, model)? {
+        match self.settle(instance, path, cursor, model, ctx)? {
             Settled::Undecided(finding) => {
                 if instance.loop_proof_violation.is_some() {
                     // Report the undecided guard at the reached state, so it
@@ -908,6 +958,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(true)
             }
         }
+    }
+
+    /// The binding of an attempt's `result`: a copy retained under `ctx`.
+    ///
+    /// # Errors
+    /// The stop of copying or retaining the value under `ctx`.
+    fn result_binding(&self, result: &Value, ctx: &EvalContext<'_>) -> Result<Bound, Stop> {
+        let enc = value_enc(result, self.model.typing());
+        Bound::retained(result.checked_copy(ctx.bounds(), ctx.builder())?, enc, ctx)
     }
 
     /// Bind the binder of `node` of the thread `path` to `bound` (PS-5): the
@@ -934,24 +993,24 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         reader: Reader<'_>,
         constraint: Option<&CheckedBody>,
-        slot: usize,
-        record: &Value,
+        (slot, record): (usize, &Value),
         observed: &ModelSimState,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let Reader {
             instance,
             path,
             node,
         } = reader;
-        let mut frame = self.frame(instance, path, node);
+        let mut frame = self.frame(instance, path, node, ctx)?;
         if let Some(entry) = frame.get_mut(slot) {
-            *entry = Some(record.clone());
+            *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
         }
         let verdict = if let Some(constraint) = constraint {
-            self.evaluate(constraint, frame, observed)?
+            self.evaluate(constraint, frame, observed, ctx)?
         } else {
-            self.evaluate_package_control(node, frame, observed)?
+            self.evaluate_package_control(node, frame, observed, ctx)?
                 .unwrap_or(ClauseEvaluationVerdict::True)
         };
         Ok(match verdict {
@@ -980,19 +1039,20 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         record: Option<&Value>,
         observed: &ModelSimState,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let Some(clauses) = self.program.related.get(&node) else {
             return Ok(true);
         };
         let text = self.program.text(node)?;
         for (index, clause) in clauses.iter().enumerate() {
-            let mut frame = self.frame(instance, path, node);
+            let mut frame = self.frame(instance, path, node, ctx)?;
             if let (Some(slot), Some(record)) = (slot, record) {
                 if let Some(entry) = frame.get_mut(slot) {
-                    *entry = Some(record.clone());
+                    *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
                 }
             }
-            let [first, second] = self.related_values(&clause.ends, frame, observed)?;
+            let [first, second] = self.related_values(&clause.ends, frame, observed, ctx)?;
             let source = match first {
                 Ok(Value::Reference(reference)) => reference,
                 Ok(_) => return Ok(false),
@@ -1031,54 +1091,73 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Replay uses this only after expansion reports that the transition is
     /// not enabled, so a node-constraint or control-flow refusal keeps its
     /// ordinary cause instead of being mislabeled as a relationship failure.
+    ///
+    /// # Errors
+    /// The stop of evaluating a constraint or relationship end under `ctx`.
     pub fn related_by_failure(
         &self,
         state: &ProtocolState<M>,
         transition: &ProtocolTransition,
-    ) -> Option<String> {
-        let path = transition.node()?;
-        let thread = transition.thread()?;
-        let node = *self
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<String>, ExpansionStop> {
+        let (Some(path), Some(thread)) = (transition.node(), transition.thread()) else {
+            return Ok(None);
+        };
+        let Some((&node, _)) = self
             .program
             .controls
             .iter()
-            .find(|(_, control)| control.text == path)?
-            .0;
-        let clauses = self.program.related.get(&node)?;
-        let instance = state.instances.get(&thread.instance)?;
+            .find(|(_, control)| control.text == path)
+        else {
+            return Ok(None);
+        };
+        let (Some(clauses), Some(instance)) = (
+            self.program.related.get(&node),
+            state.instances.get(&thread.instance),
+        ) else {
+            return Ok(None);
+        };
+        let at_node = |instance: &Instance| {
+            instance.threads.get(thread).is_some_and(|running| {
+                running.disposition == ProtocolThreadDisposition::Running
+                    && running.rest == Rest::Node(node)
+            })
+        };
         if let Some(message) = self.program.messages.get(&node) {
-            let running = instance.threads.get(thread)?;
-            if running.disposition != ProtocolThreadDisposition::Running
-                || running.rest != Rest::Node(node)
-            {
-                return None;
+            if !at_node(instance) {
+                return Ok(None);
             }
-            if !instance.pending_sends.contains_key(&(thread.clone(), node))
-                && !self
-                    .admits(
-                        Reader {
-                            instance,
-                            path: thread,
-                            node,
-                        },
-                        message.record.constraint,
-                        message.record.slot,
-                        transition.binder_record()?,
-                        &state.model,
-                        &mut Vec::new(),
-                    )
-                    .ok()?
-            {
-                return None;
+            if !instance.pending_sends.contains_key(&(thread.clone(), node)) {
+                let Some(record) = transition.binder_record() else {
+                    return Ok(None);
+                };
+                let reader = Reader {
+                    instance,
+                    path: thread,
+                    node,
+                };
+                let constraint = message.record.constraint;
+                let slot = message.record.slot;
+                let admitted = self.admits(
+                    reader,
+                    constraint,
+                    (slot, record),
+                    &state.model,
+                    &mut Vec::new(),
+                    ctx,
+                )?;
+                if !admitted {
+                    return Ok(None);
+                }
             }
         }
-        let mut frame = self.frame(instance, thread, node);
+        let mut frame = self.frame(instance, thread, node, ctx)?;
         if let (Some(slot), Some(record)) = (
             self.program.binder_of.get(&node).copied(),
             transition.binder_record(),
         ) {
             if let Some(entry) = frame.get_mut(slot) {
-                *entry = Some(record.clone());
+                *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
             }
         }
         if let Some(attempt) = self
@@ -1087,31 +1166,26 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .get(&node)
             .filter(|_| self.weak_parallel_paths.is_empty())
         {
-            let running = instance.threads.get(thread)?;
-            if running.disposition != ProtocolThreadDisposition::Running
-                || running.rest != Rest::Node(node)
-            {
-                return None;
+            if !at_node(instance) {
+                return Ok(None);
             }
+            let frame = super::copy_frame(&frame, ctx)?;
             let verdict = if let Some(constraint) = attempt.constraint {
-                self.evaluate(constraint, frame.clone(), &state.model)
-                    .ok()?
+                self.evaluate(constraint, frame, &state.model, ctx)?
             } else {
-                self.evaluate_package_control(node, frame.clone(), &state.model)
-                    .ok()?
+                self.evaluate_package_control(node, frame, &state.model, ctx)?
                     .unwrap_or(ClauseEvaluationVerdict::True)
             };
             if !matches!(verdict, ClauseEvaluationVerdict::True) {
-                return None;
+                return Ok(None);
             }
         }
         for clause in clauses {
-            let [first, second] = self
-                .related_values(&clause.ends, frame.clone(), &state.model)
-                .ok()?;
+            let ends = super::copy_frame(&frame, ctx)?;
+            let [first, second] = self.related_values(&clause.ends, ends, &state.model, ctx)?;
             let (Ok(Value::Reference(source)), Ok(Value::Reference(target))) = (first, second)
             else {
-                return Some(clause.alias.to_owned());
+                return Ok(Some(clause.alias.to_owned()));
             };
             let holds = state.model.state().extents.iter().any(|extent| {
                 extent.relationship == clause.relationship
@@ -1121,10 +1195,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .any(|instance| instance.source == source && instance.target == target)
             });
             if !holds {
-                return Some(clause.alias.to_owned());
+                return Ok(Some(clause.alias.to_owned()));
             }
         }
-        None
+        Ok(None)
     }
 
     /// ST-2: for a domain `event` or `commit` node, one step per record of
@@ -1145,6 +1219,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         after: Cursor,
         accesses: &StateWeakAccesses,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let record = self
             .program
@@ -1236,7 +1311,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     continue;
                 }
                 for read in reads {
-                    let value = read.observed.cell(cell).cloned();
+                    let value = read.observed.retained_cell(cell).cloned();
                     let access = Access {
                         class: AccessClass::Load,
                         ordering: Some(AccessOrdering::Relaxed),
@@ -1281,7 +1356,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for (observed, committed, component, choices, records, race) in observations {
             let values = self
                 .model
-                .values_of(&record.record_type, &observed, &mut gathered.budget)?
+                .values_of(&record.record_type, &observed, &mut gathered.budget, ctx)?
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-type-is-bounded"))?;
             for value in values {
                 if !self.admits(
@@ -1291,10 +1366,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         node,
                     },
                     record.constraint,
-                    record.slot,
-                    &value,
+                    (record.slot, &value),
                     &observed,
                     &mut gathered.findings,
+                    ctx,
                 )? {
                     continue;
                 }
@@ -1306,9 +1381,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     Some(&value),
                     &observed,
                     gathered,
+                    ctx,
                 )? {
                     continue;
                 }
+                let value = StorageBox::admitted(value, ctx.bounds(), ctx.builder())?;
                 let enc = value_enc(&value, self.model.typing());
                 let mut next = state.clone();
                 next.model = committed.clone();
@@ -1331,8 +1408,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         enc: enc.clone(),
                     },
                 );
-                if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                    && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+                if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                    && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
                 {
                     self.normalize(&mut next, ordinal)?;
                     let mut transition = ProtocolTransition::record(
@@ -1381,12 +1458,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     fn fence(
         &self,
         state: &ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
-        node: ProtocolNodeId,
+        step: ThreadStep<'_>,
         after: Cursor,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let text = self.program.text(node)?.to_owned();
         let ordering = self.program.fence_ordering(node)?;
         let mut next = state.clone();
@@ -1396,7 +1477,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         };
         next.memory = memory;
-        if self.place(&mut next, ordinal, path, after, &mut gathered.findings)? {
+        if self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)? {
             self.normalize(&mut next, ordinal)?;
             gathered.successors.push((
                 ProtocolTransition::fence(path.clone(), text, ordering),
@@ -1448,6 +1529,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let join = self
             .program
@@ -1478,13 +1560,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for (bound_node, bound) in &inherited {
                 Self::bind(instance, *bound_node, child, bound.clone());
             }
-            let rest = match self.settle(instance, child, Cursor::Enter(*body), &state.model)? {
-                Settled::Rest(rest) => rest,
-                Settled::Undecided(finding) => {
-                    gathered.findings.push(*finding);
-                    return Ok(());
-                }
-            };
+            let rest =
+                match self.settle(instance, child, Cursor::Enter(*body), &state.model, ctx)? {
+                    Settled::Rest(rest) => rest,
+                    Settled::Undecided(finding) => {
+                        gathered.findings.push(*finding);
+                        return Ok(());
+                    }
+                };
             let disposition = if rest == Rest::End {
                 ProtocolThreadDisposition::Completed
             } else {
@@ -1594,6 +1677,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let join = self
             .program
@@ -1614,20 +1698,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .into_iter()
                 .map(|label| Value::Boolean(is_completed(label)))
                 .collect();
-            let mut meter = self.model.fresh_meter();
             let evaluation = self
                 .evaluator
-                .evaluate_join_predicate(function, arguments, &mut meter)
+                .evaluate_join_predicate(function, arguments, &mut *ctx)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
             return match super::evaluation_verdict(&self.model, evaluation)? {
                 ClauseEvaluationVerdict::True => Ok(true),
                 ClauseEvaluationVerdict::False => Ok(false),
-                ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                    Err(ExpansionStop {
-                        allocation_requested: None,
-                        cause: EXHAUSTED,
-                        limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                    })
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop)) => {
+                    Err(ExpansionStop::from_stop(stop))
                 }
                 ClauseEvaluationVerdict::Undecided(outcome) => {
                     findings.push(undetermined(self.program.text(node)?, outcome));
@@ -1656,6 +1735,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let join = self
             .program
@@ -1724,6 +1804,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             path,
             Cursor::Exit(node),
             &mut gathered.findings,
+            ctx,
         )? {
             self.normalize(&mut next, ordinal)?;
             gathered
@@ -1758,6 +1839,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         step: ThreadStep<'_>,
         after: Cursor,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let recommendation = self
             .program
@@ -1771,9 +1853,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         let select = |clause| recommendation.contracts.contains(&clause);
         let observed = self.memory.observe(&state.memory, step.path, &state.model);
-        let applications =
-            self.model
-                .recommend_operation(&observed, &operation, &select, &mut gathered.budget)?;
+        let applications = self.model.recommend_operation(
+            &observed,
+            &operation,
+            &select,
+            &mut gathered.budget,
+            ctx,
+        )?;
         gathered
             .findings
             .extend(applications.findings.iter().cloned());
@@ -1781,11 +1867,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         }
         let instance = Self::instance(state, step.ordinal)?;
-        let frame = self.frame(instance, step.path, step.node);
+        let frame = self.frame(instance, step.path, step.node, ctx)?;
         let constraint = if let Some(constraint) = recommendation.constraint {
-            self.evaluate(constraint, frame, &observed)?
+            self.evaluate(constraint, frame, &observed, ctx)?
         } else {
-            self.evaluate_package_control(step.node, frame, &observed)?
+            self.evaluate_package_control(step.node, frame, &observed, ctx)?
                 .unwrap_or(ClauseEvaluationVerdict::True)
         };
         match constraint {
@@ -1799,7 +1885,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
         }
         if !self.related_admits(
-            instance, step.path, step.node, None, None, &observed, gathered,
+            instance, step.path, step.node, None, None, &observed, gathered, ctx,
         )? {
             return Ok(());
         }
@@ -1812,6 +1898,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 step.path,
                 after,
                 &mut gathered.findings,
+                ctx,
             )? {
                 self.normalize(&mut next, step.ordinal)?;
                 gathered.successors.push((
@@ -1844,10 +1931,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         step: ThreadStep<'_>,
         after: Cursor,
-        accesses: &StateWeakAccesses,
-        identities: &ObservedIdentities<'_>,
+        observing: Observing<'_, '_>,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
+        let Observing {
+            accesses,
+            identities,
+        } = observing;
         let ThreadStep {
             ordinal,
             path,
@@ -1873,7 +1964,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .any(|location| !pending.reads.contains_key(location))
             {
                 self.read_pending_access(
-                    state, ordinal, path, node, &text, accesses, pending, gathered,
+                    state, ordinal, path, node, &text, accesses, pending, gathered, ctx,
                 )?;
                 return Ok(());
             }
@@ -1893,15 +1984,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let probe = self
             .model
-            .observed_from(Cow::Owned(probe_state), identities);
+            .observed_from(Cow::Owned(probe_state), identities, ctx)?;
         let attempt_tag = format!("{node:?}");
         let probe_applications = self.model.apply_attempt(
             &attempt_tag,
             &probe,
             &operation,
-            &select,
-            None,
+            (&select, None),
             &mut gathered.budget,
+            ctx,
         )?;
         gathered
             .findings
@@ -1937,7 +2028,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             if !multi_reads.is_empty() {
                 for pending in multi_reads {
                     self.read_pending_access(
-                        state, ordinal, path, node, &text, accesses, &pending, gathered,
+                        state, ordinal, path, node, &text, accesses, &pending, gathered, ctx,
                     )?;
                 }
                 return Ok(());
@@ -1959,7 +2050,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 for candidate in locked {
                     self.locked_multi_attempt(
                         state, ordinal, path, node, after, &text, accesses, &candidate, identities,
-                        gathered,
+                        gathered, ctx,
                     )?;
                 }
                 return Ok(());
@@ -1974,15 +2065,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let reads = reads
                     .into_iter()
                     .map(|read| {
-                        (
-                            self.model.observed_from(read.observed, identities),
+                        Ok((
+                            self.model.observed_from(read.observed, identities, ctx)?,
                             read.choice,
-                        )
+                        ))
                     })
-                    .collect();
-                (location, reads)
+                    .collect::<Result<_, ExpansionStop>>()?;
+                Ok((location, reads))
             })
-            .collect();
+            .collect::<Result<_, ExpansionStop>>()?;
         let mut read_applications = Vec::new();
         for (location, reads) in &reading {
             for (observed, choice) in reads {
@@ -1990,9 +2081,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     &attempt_tag,
                     observed,
                     &operation,
-                    &select,
-                    None,
+                    (&select, None),
                     &mut gathered.budget,
+                    ctx,
                 )?;
                 gathered
                     .findings
@@ -2045,10 +2136,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let bound = attempt
                 .binds
                 .and(applied.result.as_ref())
-                .map(|result| Bound {
-                    value: Some(result.clone()),
-                    enc: value_enc(result, self.model.typing()),
-                });
+                .map(|result| self.result_binding(result, ctx))
+                .transpose()?;
             if attempt.constraint.is_some()
                 || self
                     .package_program
@@ -2056,16 +2145,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .and_then(|package| package.controls.get(&node))
                     .is_some_and(|control| control.constraint.is_some())
             {
-                let mut frame = self.frame(instance, path, node);
+                let mut frame = self.frame(instance, path, node, ctx)?;
                 if let (Some(slot), Some(bound)) = (self.program.binder_of.get(&node), &bound) {
                     if let Some(entry) = frame.get_mut(*slot) {
-                        *entry = bound.value.clone();
+                        *entry = super::frame_value(bound.value.as_ref(), ctx)?;
                     }
                 }
                 let verdict = if let Some(constraint) = attempt.constraint {
-                    self.evaluate_observed(constraint, frame, observed)?
+                    self.evaluate_observed(constraint, frame, observed, ctx)?
                 } else {
-                    self.evaluate_package_control(node, frame, observed.state())?
+                    self.evaluate_package_control(node, frame, observed.state(), ctx)?
                         .unwrap_or(ClauseEvaluationVerdict::True)
                 };
                 match verdict {
@@ -2082,9 +2171,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 path,
                 node,
                 self.program.binder_of.get(&node).copied(),
-                bound.as_ref().and_then(|bound| bound.value.as_ref()),
+                bound.as_ref().and_then(|bound| bound.value.as_deref()),
                 observed.state(),
                 gathered,
+                ctx,
             )? {
                 continue;
             }
@@ -2233,8 +2323,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if let Some(bound) = bound.clone() {
                     Self::bind(Self::instance_mut(&mut next, ordinal)?, node, path, bound);
                 }
-                if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                    && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+                if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                    && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
                 {
                     self.normalize(&mut next, ordinal)?;
                     gathered.successors.push((identity, next));
@@ -2260,6 +2350,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         accesses: &StateWeakAccesses,
         pending: &super::PendingAccess,
         gathered: &mut Gathered<M>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let Some(location) = pending
             .locations
@@ -2289,7 +2380,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .memory
             .reads(&state.memory, path, &state.model, &shared);
         for read in reads {
-            let value = read.observed.cell(cell).cloned();
+            let value = read
+                .observed
+                .cell(cell)
+                .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                .transpose()?
+                .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
+                .transpose()?;
             let encoded = value
                 .as_ref()
                 .map(|value| {
@@ -2401,6 +2498,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         candidate: &ModelTransition,
         identities: &ObservedIdentities<'_>,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let key = ThreadAttempt {
             instance: ordinal,
@@ -2434,11 +2532,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let Some(latest) = latest else {
                 return Ok(());
             };
-            observation.set_cell(cell, latest.observed.cell(cell).cloned());
+            observation.set_cell(cell, latest.observed.retained_cell(cell).cloned());
         }
         let observed = self
             .model
-            .observed_from(Cow::Owned(observation), identities);
+            .observed_from(Cow::Owned(observation), identities, ctx)?;
         let attempt = self
             .program
             .attempts
@@ -2450,9 +2548,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             &format!("{node:?}"),
             &observed,
             &operation,
-            &select,
-            None,
+            (&select, None),
             &mut gathered.budget,
+            ctx,
         )?;
         gathered
             .findings
@@ -2473,19 +2571,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .and_then(|package| package.controls.get(&node))
                     .is_some_and(|control| control.constraint.is_some())
             {
-                let mut frame = self.frame(instance, path, node);
+                let mut frame = self.frame(instance, path, node, ctx)?;
                 if let (Some(slot), Some(result)) = (
                     self.program.binder_of.get(&node),
                     attempt.binds.and(applied.result.as_ref()),
                 ) {
                     if let Some(entry) = frame.get_mut(*slot) {
-                        *entry = Some(result.clone());
+                        *entry = Some(result.checked_copy(ctx.bounds(), ctx.builder())?);
                     }
                 }
                 let verdict = if let Some(constraint) = attempt.constraint {
-                    self.evaluate_observed(constraint, frame, &observed)?
+                    self.evaluate_observed(constraint, frame, &observed, ctx)?
                 } else {
-                    self.evaluate_package_control(node, frame, observed.state())?
+                    self.evaluate_package_control(node, frame, observed.state(), ctx)?
                         .unwrap_or(ClauseEvaluationVerdict::True)
                 };
                 match verdict {
@@ -2517,7 +2615,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .iter()
                         .map(|value| value_enc(value, self.model.typing()))
                         .collect(),
-                    attempt.binds.and(applied.result.as_ref()).cloned(),
+                    attempt
+                        .binds
+                        .and(applied.result.as_ref())
+                        .map(|result| super::retained_copy(result, ctx))
+                        .transpose()?,
                 )
                 .choosing(chosen.choice);
                 for location in reads {
@@ -2566,10 +2668,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let bound = attempt
                     .binds
                     .and(applied.result.as_ref())
-                    .map(|result| Bound {
-                        value: Some(result.clone()),
-                        enc: value_enc(result, self.model.typing()),
-                    })
+                    .map(|result| self.result_binding(result, ctx))
+                    .transpose()?
                     .or_else(|| {
                         self.program.effected(node).then(|| Bound {
                             value: None,
@@ -2594,8 +2694,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if let Some(bound) = bound {
                     Self::bind(Self::instance_mut(&mut next, ordinal)?, node, path, bound);
                 }
-                if self.fold(&mut next, ordinal, path, node, &mut gathered.findings)?
-                    && self.place(&mut next, ordinal, path, after, &mut gathered.findings)?
+                if self.fold(&mut next, ordinal, path, node, &mut gathered.findings, ctx)?
+                    && self.place(&mut next, ordinal, path, after, &mut gathered.findings, ctx)?
                 {
                     self.normalize(&mut next, ordinal)?;
                     gathered.successors.push((identity, next));
@@ -3021,6 +3121,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         ordinal: u64,
         path: &ThreadPath,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let instance = state
             .instances
@@ -3034,15 +3135,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let (slot, record_type) = &finish.binder;
         let records = self
             .model
-            .values_of(record_type, &state.model, &mut gathered.budget)?
+            .values_of(record_type, &state.model, &mut gathered.budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-type-is-bounded"))?;
         for record in records {
             let admitted = if self.package_program.is_some() {
-                let mut frame = self.frame(instance, path, finish.node);
+                let mut frame = self.frame(instance, path, finish.node, ctx)?;
                 if let Some(value) = frame.get_mut(*slot) {
-                    *value = Some(record.clone());
+                    *value = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
                 }
-                match self.evaluate_package_finish(frame, &state.model)? {
+                match self.evaluate_package_finish(frame, &state.model, ctx)? {
                     Some(ClauseEvaluationVerdict::True) | None => true,
                     Some(ClauseEvaluationVerdict::False) => false,
                     Some(ClauseEvaluationVerdict::Undecided(outcome)) => {
@@ -3058,10 +3159,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         node: finish.node,
                     },
                     finish.constraint,
-                    *slot,
-                    &record,
+                    (*slot, &record),
                     &state.model,
                     &mut gathered.findings,
+                    ctx,
                 )?
             };
             if !admitted {
@@ -3074,7 +3175,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     path.clone(),
                     finish.text.clone(),
                     value_enc(&record, self.model.typing()),
-                    record,
+                    StorageBox::admitted(record, ctx.bounds(), ctx.builder())?,
                     recovery_summary,
                 ),
                 next,
@@ -3210,8 +3311,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         prefix: &[&ProtocolTransition],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<BlockedThread>, ExpansionStop> {
-        self.blocked_threads_with_identity(state, prefix, super::identity_limits())
+        self.blocked_threads_with_identity(state, prefix, super::identity_limits(), ctx)
             .map_err(default_expansion_stop)
     }
 
@@ -3221,8 +3323,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         prefix: &[&ProtocolTransition],
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<BlockedThread>, ModelKeyExpansionError> {
-        let (expansion, _) = self.expand_bounded_with_identity(state, identity)?;
+        let (expansion, _) = self.expand_bounded_with_identity(state, identity, ctx)?;
         let stepping: BTreeSet<&ThreadPath> = expansion
             .successors
             .iter()
@@ -3237,7 +3340,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     continue;
                 }
                 let Some(cause) =
-                    self.wait_cause(state, instance, path, thread.rest, prefix, identity)?
+                    self.wait_cause(state, instance, (path, thread.rest), prefix, identity, ctx)?
                 else {
                     continue;
                 };
@@ -3286,10 +3389,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         instance: &Instance,
-        path: &ThreadPath,
-        rest: Rest,
+        (path, rest): (&ThreadPath, Rest),
         prefix: &[&ProtocolTransition],
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<WaitCause>, ModelKeyExpansionError> {
         // ADR-027 PD-4: a node a replicated role owns is `NoRoleInstance`
         // first, before the memory model's gate.
@@ -3304,7 +3407,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             Rest::Join(node) => {
                 // A finding the predicate yields is gathered at the join's step
                 // expansion, not here.
-                if !self.join_enabled(instance, path, node, &mut Vec::new())? {
+                if !self.join_enabled(instance, path, node, &mut Vec::new(), ctx)? {
                     let join = self
                         .program
                         .joins
@@ -3327,14 +3430,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if !self.gate(state, path, GatedStep::Attempt) {
                         WaitCause::Gate
                     } else {
-                        self.attempt_cause(state, path, node)?
+                        self.attempt_cause(state, path, node, ctx)?
                     }
                 }
                 ControlStep::Send => {
                     if !self.gate(state, path, GatedStep::Send) {
                         WaitCause::Gate
                     } else {
-                        self.send_cause(state, instance, path, node)?
+                        self.send_cause(state, instance, path, node, ctx)?
                     }
                 }
                 ControlStep::Receive => {
@@ -3364,7 +3467,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 node: self.program.text(node)?.to_owned(),
             },
             Rest::Compensate(template) => {
-                self.compensation_cause(state, instance, path, template)?
+                self.compensation_cause(state, instance, path, template, ctx)?
             }
             // `cend` is always enabled at a retry point.
             Rest::Retry(_) => return Ok(None),
@@ -3397,6 +3500,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         path: &ThreadPath,
         node: ProtocolNodeId,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WaitCause, ExpansionStop> {
         let attempt = self
             .program
@@ -3409,15 +3513,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         Ok(
             match self
                 .model
-                .first_application(&observed, &operation, &select)?
+                .first_application(&observed, &operation, &select, ctx)?
             {
                 FirstApplication::Precondition(clause) => WaitCause::Precondition { clause },
                 FirstApplication::None => WaitCause::NoPostState,
                 FirstApplication::Enabled(transition) => {
                     let mut budget = self.model.budget();
-                    let applications =
-                        self.model
-                            .apply_operation(&observed, &operation, &select, &mut budget)?;
+                    let applications = self.model.apply_operation(
+                        &observed,
+                        &operation,
+                        &select,
+                        &mut budget,
+                        ctx,
+                    )?;
                     if applications
                         .successors
                         .iter()
@@ -3436,9 +3544,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
     /// Pull only the original initial roots needed by the numeric selector.
     ///
-    /// Original engine/model/scalar bounds govern root construction. The
-    /// supplied budget admits the new prefix's pull/inspection work before
-    /// invoking the original iterator; it does not fund engine internals.
+    /// The route's bounds govern root construction; cancellation is observed
+    /// between pulls.
     ///
     /// # Errors
     /// Original initial construction, resource and typed cancellation refusals.
@@ -3446,30 +3553,17 @@ impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
     pub fn initial_at_for_prefix_with_budget(
         &self,
         selected: usize,
-        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<super::ProtocolState<M>>, crate::simulation::model::ModelKeyExpansionError>
     {
-        let poll = || {
-            cancel.poll();
-            cancel.tripped().map_or(Ok(()), |cause| {
-                Err(crate::simulation::model::ModelKeyError::Cancelled(cause))
-            })
-        };
-        poll()?;
-        filament_exact::IntegerDecimalBudget::work(budget, 1)
-            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
-        poll()?;
+        use crate::simulation::explore::InitialStream;
+        let poll = |ctx: &EvalContext<'_>| ctx.bounds().poll();
+        poll(ctx)?;
         let mut initial = crate::simulation::TransitionSystem::initial_iter(self);
         for ordinal in 0..=selected {
-            poll()?;
-            filament_exact::IntegerDecimalBudget::work(budget, 1)
-                .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
-            let next = match initial.next() {
-                Some(Err(refusal)) => return Err(refusal.into()),
-                other => other,
-            };
-            poll()?;
+            poll(ctx)?;
+            let next = initial.next_with(ctx);
+            poll(ctx)?;
             match next {
                 None => return Ok(None),
                 Some(Err(refusal)) => return Err(refusal.into()),
@@ -3491,27 +3585,14 @@ impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
         &self,
         state: &super::ProtocolState<M>,
         identity: IdentityLimits,
-        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<
         crate::simulation::subject::Bounded<ProtocolTransition, super::ProtocolState<M>>,
         crate::simulation::model::ModelKeyExpansionError,
     > {
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
-        }
-        filament_exact::IntegerDecimalBudget::work(budget, 1)
-            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
-        }
-        let result = self.expand_bounded_with_identity(state, identity)?;
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
-        }
+        ctx.bounds().poll()?;
+        let result = self.expand_bounded_with_identity(state, identity, ctx)?;
+        ctx.bounds().poll()?;
         Ok(result)
     }
 }

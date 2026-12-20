@@ -106,6 +106,7 @@ fn a_let_depends_on_the_binder_node_its_body_reads() {
 #[trace("FR-093-AC-68", "FSpec-FR-322-AC-512", "TC-3137")]
 #[test]
 fn an_unread_binder_is_a_dependency_and_its_annotation_is_part_of_the_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = |annotation: &str| {
         format!(
             "function f using v(x: Int[0, 999]): Boolean pure \
@@ -140,10 +141,11 @@ fn an_unread_binder_is_a_dependency_and_its_annotation_is_part_of_the_identity()
 
         // Operand indices are local to each emitted graph. Resolve them before
         // comparing structural identities across independently emitted packages.
-        let graph = WireGraph::of_node_values(nodes(document)).expect("the emitted graph");
+        let graph = WireGraph::of_node_values(nodes(document), &bounds, &storage)
+            .expect("the emitted graph");
         let key = |node: &Value| {
             graph
-                .key_of_value(&node["node_id"])
+                .key_of_value(&node["node_id"], &bounds, &storage)
                 .expect("a structural key")
         };
         identities.push((key(application), key(binder), key(annotation)));

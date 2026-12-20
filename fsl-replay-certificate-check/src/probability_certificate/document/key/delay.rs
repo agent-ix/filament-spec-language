@@ -2,12 +2,9 @@
 //! The native syntax-only finite Delay accumulator encoder.
 
 use filament_canonical::{Encode, Error, Sink, Writer};
-use filament_exact::{
-    Cancel, Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, NodeKey,
-    Rational, Reservation, ReservationDenied,
-};
+use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -15,67 +12,31 @@ use serde_json::Value;
 use super::{ModelKeyScope, WINDOW_DELAY_WEIGHT};
 use crate::{DigitalProductKeyInput, ProbabilityProductKey};
 
-struct Decimal<'a, 'b> {
-    scope: &'a ModelKeyScope<'b>,
-    stopped: Option<ModelKeyError>,
-}
-
-impl Decimal<'_, '_> {
-    fn retain(&mut self, result: Result<(), ModelKeyError>) -> Result<(), ReservationDenied> {
-        result.map_err(|error| {
-            self.stopped = Some(error);
-            ReservationDenied
-        })
-    }
-
-    #[implements("FR-920-AC-15")]
-    fn text(&mut self, integer: &Integer) -> Result<String, ModelKeyError> {
-        self.scope.poll()?;
-        let admitted = self.scope.budget.borrow_mut().integer(integer);
-        self.scope.poll()?;
-        admitted.map_err(|_| ModelKeyError::Denied)?;
-        let limit = usize::try_from(self.scope.identity.input_bytes)
-            .map_err(|_| ModelKeyError::SizeOverflow)?;
-        let result = integer.try_to_decimal_string_with_budget(limit, self);
-        self.scope.poll()?;
-        result.map_err(|error| match error {
-            IntegerDecimalBudgetError::Denied => {
-                self.stopped.take().unwrap_or(ModelKeyError::Denied)
-            }
-            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation { requested }) => {
-                ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
-            }
-            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit {
+/// The canonical decimal text of `integer` under the scope's integer bound,
+/// route bounds and storage, refused past the identity byte bound.
+#[implements("FR-920-AC-15")]
+fn decimal_text(scope: &ModelKeyScope<'_>, integer: &Integer) -> Result<String, ModelKeyError> {
+    scope.integer(integer)?;
+    let text = integer.to_decimal_text(scope.bounds(), scope.storage())?;
+    let required = u128::try_from(text.as_str().len()).unwrap_or(u128::MAX);
+    if required > u128::from(scope.identity.input_bytes) {
+        return Err(ModelKeyError::Encoding(EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                scope.identity.input_bytes,
                 required,
-                limit,
-            }) => ModelKeyError::Encoding(EncodingRefusal::Limit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::IdentityInputBytes,
-                    u64::try_from(limit).unwrap_or(u64::MAX),
-                    required as u128,
-                ),
-            )),
-            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::OutputSizeOverflow) => {
-                ModelKeyError::SizeOverflow
-            }
+            ),
+        )));
+    }
+    scope.reserve(text.as_str().len())?;
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.as_str().len()).map_err(|_| {
+        ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: text.as_str().len(),
         })
-    }
-}
-
-impl Reservation for Decimal<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let result = self.scope.reserve(bytes);
-        self.retain(result)
-    }
-}
-
-impl IntegerDecimalBudget for Decimal<'_, '_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        let result = usize::try_from(units)
-            .map_err(|_| ModelKeyError::SizeOverflow)
-            .and_then(|units| self.scope.work(units));
-        self.retain(result)
-    }
+    })?;
+    owned.push_str(text.as_str());
+    Ok(owned)
 }
 
 struct WithDelay<'a> {
@@ -132,25 +93,20 @@ pub fn digital_probability_product_key_with_delay(
     true_sum: &Rational,
     total_sum: &Rational,
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
     scope.poll()?;
     if input.window.is_none() || input.accumulator.is_some() {
         return Err(ModelKeyError::Unsupported(
             "Delay accumulator requires an empty window slot",
         ));
     }
-    let mut decimal = Decimal {
-        scope: &scope,
-        stopped: None,
-    };
     let amounts = [
-        decimal.text(true_sum.numerator())?,
-        decimal.text(true_sum.denominator())?,
-        decimal.text(total_sum.numerator())?,
-        decimal.text(total_sum.denominator())?,
+        decimal_text(&scope, true_sum.numerator())?,
+        decimal_text(&scope, true_sum.denominator())?,
+        decimal_text(&scope, total_sum.numerator())?,
+        decimal_text(&scope, total_sum.denominator())?,
     ];
     let product = crate::probability_certificate::digital_product_members(input, Some(&scope))
         .map_err(|error| match error {
@@ -184,7 +140,7 @@ mod tests {
         digital_probability_product_key, DigitalClockKey, DigitalTail, ProbabilityDocumentError,
         ProbabilityDocumentLimit, ProbabilityKeyAdmission,
     };
-    use filament_exact::{CancelCause, Meter};
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -229,16 +185,29 @@ mod tests {
         }
     }
 
+    fn limits(visits: u64, scalar_bits: u64) -> crate::ProbabilityDocumentLimits {
+        crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: 1024,
+            edges: 1024,
+            scalar_bits,
+            state_edge_visits: visits,
+        }
+    }
+
     fn funded<T>(
         bound: u64,
         work: u64,
         cancel: &Cancel,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = Meter::new(crate::spine::default_accounting()).with_cancel(cancel.clone());
+        let bounds_limits = limits(work, 1 << 20);
+        let bounds = ProbabilityBounds::new(&bounds_limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
         let result = {
-            let mut budget = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, cancel);
+            let mut budget = ProbabilityKeyAdmission::new(&meter, &mut storage, bound, cancel);
             operation(&mut budget).map_err(|error| budget.refusal(error))
         };
         (result, storage)
@@ -318,7 +287,7 @@ mod tests {
         let cancel = Cancel::new();
         assert!(matches!(
             encode(1, u64::MAX, 0, &cancel).0,
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
         cancel.cancel(CancelCause::Deadline);
         let (result, used) = encode(1, u64::MAX, u64::MAX, &cancel);
@@ -376,11 +345,11 @@ mod tests {
         });
         let value: Value = serde_json::from_slice(key.unwrap().as_bytes()).unwrap();
         assert_eq!(value[6][3][0], digits);
-        let mut accounting = crate::spine::default_accounting();
-        accounting.integer_bits = 64;
-        let mut meter = Meter::new(accounting);
+        let narrow = limits(u64::MAX, 64);
+        let narrow_bounds = ProbabilityBounds::new(&narrow, &cancel);
+        let meter = ProbabilityCheck::start(&narrow_bounds);
         let mut used = 0;
-        let mut budget = ProbabilityKeyAdmission::new(&mut meter, &mut used, u64::MAX, &cancel);
+        let mut budget = ProbabilityKeyAdmission::new(&meter, &mut used, u64::MAX, &cancel);
         let result = digital_probability_product_key_with_delay(
             input(1),
             &crate::fixture_node(2),
@@ -391,7 +360,7 @@ mod tests {
             &cancel,
         );
         let error = budget.refusal(result.unwrap_err());
-        assert!(matches!(error, ProbabilityDocumentError::Accounting(_)));
+        assert!(matches!(error, ProbabilityDocumentError::Stopped(_)));
         assert_eq!(used, 0, "scalar denial precedes decimal buffer retention");
         let (result, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
             digital_probability_product_key_with_delay(

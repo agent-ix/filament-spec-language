@@ -5,10 +5,10 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 
 use filament_contract_model::{
-    CheckedLiteralRead, CheckedLiteralReadError, CheckedNodeComparisonError, CheckedNodeId,
-    CheckedNodeKind, CheckedPackageV2, CheckedTerm, NativeJoinChargeKind, NativeJoinLocus,
-    NativeJoinLocusSource,
+    CheckedLiteralRead, CheckedNodeComparisonError, CheckedNodeId, CheckedNodeKind,
+    CheckedPackageV2, CheckedTerm, NativeJoinLocus, NativeJoinLocusSource,
 };
+use crate::native_row::NativeChargeKind;
 use filament_exact::{EffectiveId, NodeKey, UnitId, ValueType};
 use ix_trace_rs::implements;
 use fsl_semantics::model::state::StateModel;
@@ -71,6 +71,34 @@ pub(crate) trait NativeTypeProvision {
     fn copy_node(&self, value: &NodeKey) -> Result<NodeKey, TypeError>;
     fn growth(&self, length: usize, capacity: usize, width: usize) -> Result<usize, TypeError>;
     fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError>;
+    /// Run a kernel construction under the invocation's bounds and storage
+    /// owner. A stop is this provision's first failure.
+    fn exact(
+        &self,
+        construct: &mut dyn FnMut(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<(), filament_exact::Stop>,
+    ) -> Result<(), TypeError>;
+}
+
+/// `construct`'s value, built under `native`'s bounds and storage owner.
+pub(crate) fn exact_with<T>(
+    native: &dyn NativeTypeProvision,
+    construct: impl FnOnce(
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
+    ) -> Result<T, filament_exact::Stop>,
+) -> Result<T, TypeError> {
+    let mut construct = Some(construct);
+    let mut built = None;
+    native.exact(&mut |bounds, storage| {
+        if let Some(construct) = construct.take() {
+            built = Some(construct(bounds, storage)?);
+        }
+        Ok(())
+    })?;
+    built.ok_or(TypeError::Preparation)
 }
 
 /// Only a loan of the original invocation and its first typed failure.
@@ -350,62 +378,6 @@ impl<'a> NativeTypePreparation<'a> {
         self.apply(|_| Err(InputPreparationFailure::Codec(error)))
     }
 
-    #[implements("FR-226-AC-13")]
-    pub(crate) fn value_funding(
-        &self,
-        request: filament_exact::ValueFundingRequest,
-    ) -> Result<(), TypeError> {
-        use filament_exact::ValueFundingRequest::*;
-        match request {
-            Work { units } => self.apply(|input| input.work(u128::from(units)).map_err(Into::into)),
-            InitializePayload {
-                retention,
-                initialized_bytes,
-            } => match retention {
-                filament_exact::ValueRetention::Temporary => {
-                    self.apply(|input| input.work(initialized_bytes as u128).map_err(Into::into))
-                }
-                filament_exact::ValueRetention::Kept => {
-                    self.storage(initialized_bytes, initialized_bytes)
-                }
-            },
-            Reserve { bytes } => self.permit(bytes),
-            InitializeInteger {
-                previous_limbs32,
-                initialized_limbs32,
-            } => {
-                let bytes = previous_limbs32
-                    .checked_add(initialized_limbs32)
-                    .and_then(|after| after.div_ceil(2).checked_sub(previous_limbs32.div_ceil(2)))
-                    .and_then(|limbs| limbs.checked_mul(8));
-                match bytes {
-                    Some(bytes) => self.storage(bytes, bytes),
-                    None => self.codec(WireGraphPreparationError::SizeOverflow),
-                }
-            }
-        }
-    }
-
-    pub(crate) fn value_result<T>(
-        &self,
-        result: Result<T, filament_exact::ValueFundingError<TypeError>>,
-    ) -> Result<T, TypeError> {
-        use filament_exact::IdentityCopyError::*;
-        match result {
-            Ok(value) => Ok(value),
-            Err(Policy(original)) => Err(original),
-            Err(Allocation { requested }) => {
-                self.codec(WireGraphPreparationError::IdentityCopy(Allocation {
-                    requested,
-                }))
-            }
-            Err(Capacity { requested }) => {
-                self.codec(WireGraphPreparationError::IdentityCopy(Capacity {
-                    requested,
-                }))
-            }
-        }
-    }
 }
 
 struct RowFunding<'a, 'input>(&'a NativeTypePreparation<'input>);
@@ -416,7 +388,7 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for ComparisonFund
     fn row_charge(
         &mut self,
         _at: NativeJoinLocus,
-        _kind: NativeJoinChargeKind,
+        _kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error> {
         self.0.apply(|input| input.work(amount).map_err(Into::into))
@@ -428,14 +400,14 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
     fn row_charge(
         &mut self,
         _at: NativeJoinLocus,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error> {
         self.0.apply(|input| match kind {
-            NativeJoinChargeKind::Work => input.work(amount).map_err(Into::into),
+            NativeChargeKind::Work => input.work(amount).map_err(Into::into),
             // Preserve the original row policy's logical ownership units;
             // allocator bytes are not substituted for that native policy.
-            NativeJoinChargeKind::Storage => input.storage(amount, 0).map_err(Into::into),
+            NativeChargeKind::Storage => input.storage(amount, 0).map_err(Into::into),
         })
     }
 }
@@ -463,42 +435,23 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError> {
-        use filament_exact::{
-            Integer, IntegerParseError, IntegerReserveError, Reservation, ReservationDenied,
-        };
-        struct Limbs<'a, 'input>(&'a mut InputPreparation<'input>);
-        impl Reservation for Limbs<'_, '_> {
-            #[implements("FR-940-AC-67", "FR-940-AC-77")]
-            fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-                // The original parser initializes every requested zeroed
-                // limb byte. These are initialized entries, not capacity.
-                self.0
-                    .storage(1 + bytes as u128, bytes as u128)
-                    .map_err(|_| ReservationDenied)?;
-                self.0.reserve(bytes)
-            }
-        }
-        self.work(1)?;
-        self.work(text.len())?;
-        let work = super::integer_parse_work(text.len()).ok_or_else(|| {
-            self.overflow();
-            TypeError::Preparation
-        })?;
-        self.work(work)?;
-        self.storage(1, std::mem::size_of::<Integer>())?;
-        self.apply(
-            |input| match Integer::parse_reserved(text, &mut Limbs(input)) {
+        use filament_exact::{Integer, SemanticStop, Stop};
+        self.apply(|input| {
+            match Integer::parse_canonical(text, input.bounds(), input.storage_owner()) {
                 Ok(value) => Ok(Some(value)),
-                Err(IntegerParseError::NonCanonical(_)) => Ok(None),
-                Err(IntegerParseError::Reserve(IntegerReserveError::Denied)) => Err(input
-                    .first_stop()
-                    .expect("native reservation preserves its original stop")
-                    .into()),
-                Err(IntegerParseError::Reserve(original)) => Err(InputPreparationFailure::Codec(
-                    WireGraphPreparationError::Integer(original),
-                )),
-            },
-        )
+                Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
+                Err(stop) => Err(stop.into()),
+            }
+        })
+    }
+    fn exact(
+        &self,
+        construct: &mut dyn FnMut(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<(), filament_exact::Stop>,
+    ) -> Result<(), TypeError> {
+        self.apply(|input| Ok(construct(input.bounds(), input.storage_owner())?))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn work(&self, units: usize) -> Result<(), TypeError> {
@@ -513,16 +466,10 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
         })
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn permit(&self, bytes: usize) -> Result<(), TypeError> {
-        use filament_exact::Reservation;
-        self.apply(|input| {
-            input.reserve(bytes).map_err(|_| {
-                input
-                    .first_stop()
-                    .expect("denied native permission retains its stop")
-                    .into()
-            })
-        })
+    fn permit(&self, _bytes: usize) -> Result<(), TypeError> {
+        // The bytes the copy owns are reserved by its storage request; an
+        // allocation step observes cancellation.
+        self.apply(|input| input.work(0).map_err(Into::into))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn allocation(
@@ -568,20 +515,8 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
         term: &'a CheckedTerm,
     ) -> Result<Option<CheckedLiteralRead<'a>>, TypeError> {
         self.apply(|input| {
-            term.literal_read_with_budget(input, locus())
-                .map_err(|original| match original {
-                    CheckedLiteralReadError::Budget(stop) => stop.into(),
-                    CheckedLiteralReadError::Integer(original) => {
-                        InputPreparationFailure::Codec(WireGraphPreparationError::Literal(
-                            CheckedLiteralReadError::Integer(original),
-                        ))
-                    }
-                    CheckedLiteralReadError::Buffer { requested } => {
-                        InputPreparationFailure::Codec(WireGraphPreparationError::Literal(
-                            CheckedLiteralReadError::Buffer { requested },
-                        ))
-                    }
-                })
+            term.literal_read(input.bounds(), input.storage_owner())
+                .map_err(Into::into)
         })
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -605,9 +540,10 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError> {
-        self.storage(1, std::mem::size_of::<ValueType>())?;
         self.apply(|input| {
-            input.value_with_funding(|mut before| value.try_clone_with_funding(&mut before))
+            value
+                .checked_copy(input.bounds(), input.storage_owner())
+                .map_err(Into::into)
         })
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -615,21 +551,7 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
         self.work(1)?;
         self.storage(1, std::mem::size_of::<EffectiveId>())?;
         fsl_package_base::internal::native_row::effective(&mut RowFunding(self), locus(), value)?;
-        value
-            .try_clone_with(&mut |bytes| self.permit(bytes))
-            .map_err(|error| match error {
-                filament_exact::IdentityCopyError::Policy(original) => original,
-                filament_exact::IdentityCopyError::Allocation { requested } => self
-                    .codec::<()>(WireGraphPreparationError::IdentityCopy(
-                        filament_exact::IdentityCopyError::Allocation { requested },
-                    ))
-                    .expect_err("original allocation retained"),
-                filament_exact::IdentityCopyError::Capacity { requested } => self
-                    .codec::<()>(WireGraphPreparationError::IdentityCopy(
-                        filament_exact::IdentityCopyError::Capacity { requested },
-                    ))
-                    .expect_err("original identity capacity failure retained"),
-            })
+        self.apply(|input| input.copy_effective(value))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn copy_unit(&self, value: &UnitId) -> Result<UnitId, TypeError> {

@@ -15,9 +15,8 @@ pub use plan::PlanSynthesisReadFailure;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
-use crate::bare_term::{fault, walk_failure};
+use crate::bare_term::walk_failure;
 use crate::internal::plan_candidate::{binding, reference};
-use crate::protocol_selection::SlotSelectionFailure;
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
 
@@ -152,9 +151,14 @@ impl BarePackage<'_> {
     pub fn project_value_synthesis(
         &self,
         declaration: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSynthesis<ValueType>, BareSelectionFailure> {
         let package = self.package();
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = wire_graph(package, bounds, storage).map_err(
+            crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+        )?;
+        let bad = || malformed(&graph, declaration, bounds, storage);
         let nodes: BTreeMap<_, _> = package
             .resolved_graph()
             .nodes
@@ -168,32 +172,35 @@ impl BarePackage<'_> {
                 package.node_kind(&node.node_id)
                     == Some(CheckedNodeKind::Claim(ClaimForm::SynthesisRequest))
             })
-            .ok_or_else(|| malformed(package, declaration))?;
-        let domain_id = reference(
-            binding(&node.body, "domain").ok_or_else(|| malformed(package, declaration))?,
-        )
-        .ok_or_else(|| malformed(package, declaration))?;
-        let grammar_id = binding(&node.body, "grammar")
-            .and_then(reference)
-            .ok_or_else(|| malformed(package, declaration))?;
-        let candidate_id = reference(
-            binding(&node.body, "candidate").ok_or_else(|| malformed(package, declaration))?,
-        )
-        .ok_or_else(|| malformed(package, declaration))?;
-        let satisfies_id = reference(
-            binding(&node.body, "satisfies").ok_or_else(|| malformed(package, declaration))?,
-        )
-        .ok_or_else(|| malformed(package, declaration))?;
-        let candidate = graph
-            .key(candidate_id)
-            .map_err(|_| fault("bare-package-has-structural-keys"))?;
+            .ok_or_else(bad)?;
+        let domain_id = reference(binding(&node.body, "domain").ok_or_else(bad)?).ok_or_else(bad)?;
+        let grammar_id = binding(&node.body, "grammar").and_then(reference).ok_or_else(bad)?;
+        let candidate_id =
+            reference(binding(&node.body, "candidate").ok_or_else(bad)?).ok_or_else(bad)?;
+        let satisfies_id =
+            reference(binding(&node.body, "satisfies").ok_or_else(bad)?).ok_or_else(bad)?;
+        let candidate =
+            graph
+                .key(candidate_id, bounds, storage)
+                .map_err(crate::BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))?;
         if nodes.get(candidate_id).map(|node| &node.semantic_type) != Some(domain_id) {
-            return Err(malformed(package, declaration));
+            return Err(bad());
         }
-        let satisfies_key = graph
-            .key(satisfies_id)
-            .map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let satisfies_key =
+            graph
+                .key(satisfies_id, bounds, storage)
+                .map_err(crate::BareSelectionFailure::wire(
+                    "bare-package-has-structural-keys",
+                ))?;
         let candidate_key = candidate.clone();
+        let type_failure = |error| match error {
+            crate::reader_protocol_projection::TypeError::Stopped(stop) => {
+                BareSelectionFailure::stopped("bare-synthesis-type")(stop)
+            }
+            _ => bad(),
+        };
         let (_supply, identities) = self.witness()?;
         let walker = BareWalker::new(
             package,
@@ -201,11 +208,15 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         let domain = walker
             .declared_type(domain_id)
-            .map_err(|_| malformed(package, declaration))?;
+            .map_err(type_failure)?;
         let owner = ExpressionOwner::Expression;
         let satisfies = walker
             .project_term(
@@ -216,15 +227,28 @@ impl BarePackage<'_> {
             .map_err(walk_failure)?;
         let candidate_slot = satisfies
             .local_slot(&candidate)
-            .ok_or_else(|| malformed(package, declaration))?;
-        let world = self.world()?;
+            .ok_or_else(bad)?;
+        let world = self.world(bounds, storage)?;
         let grammar = walker
             .declared_type(grammar_id)
-            .map_err(|_| malformed(package, declaration))?;
-        if !fsl_semantics::check::synthesis_domain_converts(world.types(), &domain, &grammar) {
-            return Err(malformed(package, declaration));
+            .map_err(type_failure)?;
+        if !fsl_semantics::check::synthesis_domain_converts(
+            world.types(),
+            &domain,
+            &grammar,
+            bounds,
+            storage,
+        )
+        .map_err(BareSelectionFailure::stopped("bare-synthesis-domain"))?
+        {
+            return Err(bad());
         }
-        if satisfies.has_unrepresented_types(world.types()) {
+        if satisfies
+            .has_unrepresented_types(world.types(), bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped(
+                "bare-type-representation",
+            ))?
+        {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 crate::reader_protocol_projection::UnsupportedView::missing_type(
                     package.name(),
@@ -232,31 +256,38 @@ impl BarePackage<'_> {
                 ),
             )));
         }
-        let objective = parse_objective(&node.body)
-            .map(|(direction, text, root)| {
-                let is_candidate = root == candidate_id;
-                let root_key = graph
-                    .key(root)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?;
-                let expression = walker
-                    .project_term(&root_key, std::slice::from_ref(&candidate), owner)
-                    .map_err(walk_failure)?;
-                if expression.has_unrepresented_types(world.types()) {
-                    return Err(BareSelectionFailure::Unsupported(Box::new(
-                        crate::reader_protocol_projection::UnsupportedView::missing_type(
-                            package.name(),
-                            root_key,
-                        ),
-                    )));
-                }
-                Ok(BareSynthesisObjective {
-                    direction: direction.to_owned(),
-                    text: text.to_owned(),
-                    is_candidate,
-                    expression,
+        let objective =
+            parse_objective(&node.body, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("bare-synthesis-objective"))?
+                .map(|(direction, text, root)| {
+                    let is_candidate = root == candidate_id;
+                    let root_key = graph.key(root, bounds, storage).map_err(
+                        crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
+                    )?;
+                    let expression = walker
+                        .project_term(&root_key, std::slice::from_ref(&candidate), owner)
+                        .map_err(walk_failure)?;
+                    if expression
+                        .has_unrepresented_types(world.types(), bounds, storage)
+                        .map_err(crate::BareSelectionFailure::stopped(
+                            "bare-type-representation",
+                        ))?
+                    {
+                        return Err(BareSelectionFailure::Unsupported(Box::new(
+                            crate::reader_protocol_projection::UnsupportedView::missing_type(
+                                package.name(),
+                                root_key,
+                            ),
+                        )));
+                    }
+                    Ok(BareSynthesisObjective {
+                        direction: direction.to_owned(),
+                        text: text.to_owned(),
+                        is_candidate,
+                        expression,
+                    })
                 })
-            })
-            .transpose()?;
+                .transpose()?;
         Ok(BareSynthesis {
             candidate: candidate_key,
             candidate_slot,
@@ -305,33 +336,49 @@ fn is_plan_grammar(node_tag: &str, semantic_form: &str) -> bool {
     )
 }
 
-fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
-    let objective = binding(term, "objective")?;
-    let direction = binding(objective, "direction")?
-        .literal_read()
-        .and_then(|literal| match literal.value {
-            filament_contract_model::CheckedLiteralValue::Text(value) => Some(value),
+/// The objective's direction, text and root expression; `None` when the
+/// term carries no well-formed objective.
+fn parse_objective<'t>(
+    term: &'t CheckedTerm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<(&'t str, &'t str, &'t CheckedNodeId)>, filament_exact::Stop> {
+    let text = |name: &str| -> Result<Option<&'t str>, filament_exact::Stop> {
+        let Some(term) = binding(term, "objective").and_then(|objective| binding(objective, name))
+        else {
+            return Ok(None);
+        };
+        Ok(match term.literal_read(bounds, storage)?.map(|literal| literal.value) {
+            Some(filament_contract_model::CheckedLiteralValue::Text(value)) => Some(value),
             _ => None,
-        })?;
-    let text = binding(objective, "text")?
-        .literal_read()
-        .and_then(|literal| match literal.value {
-            filament_contract_model::CheckedLiteralValue::Text(value) => Some(value),
-            _ => None,
-        })?;
-    let root = binding(objective, "expression").and_then(reference)?;
-    Some((direction, text, root))
+        })
+    };
+    let (Some(direction), Some(text)) = (text("direction")?, text("text")?) else {
+        return Ok(None);
+    };
+    let Some(root) = binding(term, "objective")
+        .and_then(|objective| binding(objective, "expression"))
+        .and_then(reference)
+    else {
+        return Ok(None);
+    };
+    Ok(Some((direction, text, root)))
 }
 
 /// Turns an absent selected slot into its typed malformed refusal.
-fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
+fn malformed(
+    graph: &crate::wire_id::WireGraph,
+    declaration: &CheckedNodeId,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> BareSelectionFailure {
     use crate::protocol_selection::SlotSelectionFailure;
-    let key = crate::read::wire_graph(package)
-        .ok()
-        .and_then(|graph| graph.key(declaration).ok());
-    match key {
-        Some(key) => SlotSelectionFailure::MalformedNode(key).into(),
-        None => BareSelectionFailure::from(SlotSelectionFailure::Fault(
+    match graph.key(declaration, bounds, storage) {
+        Ok(key) => SlotSelectionFailure::MalformedNode(key).into(),
+        Err(crate::wire_id::WireIdError::Stopped(stop)) => {
+            BareSelectionFailure::stopped("bare-synthesis-declaration")(stop)
+        }
+        Err(_) => BareSelectionFailure::from(SlotSelectionFailure::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "bare-synthesis",
                 "bare-package-has-structural-keys",

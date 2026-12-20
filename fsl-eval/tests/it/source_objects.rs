@@ -9,11 +9,12 @@ mod imported_dispatch_locations;
 mod reader_dispatch;
 mod temporal_dispatch;
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -31,20 +32,6 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 const MODEL: &str = "test/orders";
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 /// TC-1408 fixture S's object declarations.
 const OBJECTS: &str = "\
@@ -314,18 +301,34 @@ impl Unit {
         Self::with_model_document(twin, profiles, extra, package, &document())
     }
 
-    fn with_model_document(twin: Twin, profiles: &str, extra: &str, package: &str, model: &[u8]) -> Self {
+    fn with_model_document(
+        twin: Twin,
+        profiles: &str,
+        extra: &str,
+        package: &str,
+        model: &[u8],
+    ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
             Twin::Source => (ModelPackageInput::new(), "", OBJECTS, ""),
             Twin::Mixed => (
-                fsl_model_intake::package_input([model]).expect("fixture D admits"),
+                fsl_model_intake::package_input(
+                    [model],
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 OBJECTS,
                 "",
             ),
             Twin::Model => (
-                fsl_model_intake::package_input([model]).expect("fixture D admits"),
+                fsl_model_intake::package_input(
+                    [model],
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 "",
                 "M::",
@@ -351,6 +354,8 @@ impl Unit {
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the model selection admits");
         let mut declarations = PackageDeclarations::assemble(
@@ -359,10 +364,16 @@ impl Unit {
             built,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap_or_else(|refusal| panic!("the unit assembles: {:?}", refusal.errors()));
         let pending = declarations
-            .link_dispatch(ModelNormalizationLimits::default())
+            .link_dispatch(
+                ModelNormalizationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("dispatch links");
         let graph: SourceCheckedGraph = declarations
             .check(
@@ -519,9 +530,18 @@ impl Unit {
             context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: crate::kernel::built(
+                    operation
+                        .declaration()
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+                ),
             }),
-            operations: self.graph().scope().operations().clone(),
+            operations: crate::kernel::built(
+                self.graph()
+                    .scope()
+                    .operations()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
@@ -539,6 +559,8 @@ impl Unit {
                 input,
             },
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     }
 
@@ -567,29 +589,24 @@ impl Unit {
         )
     }
 
-    /// The outcome and the ordered charge log of the clause `name`.
-    fn evaluate(
-        &self,
-        name: &str,
-        observations: &AdmittedObservations,
-    ) -> (FamilyOutcome<Value>, Vec<String>) {
-        let mut meter = Meter::new(UNLIMITED);
-        let outcome = self
-            .package
+    /// The outcome of the clause `name`.
+    fn evaluate(&self, name: &str, observations: &AdmittedObservations) -> FamilyOutcome<Value> {
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
+        self.package
             .evaluate_clause(
-                &QualifiedName::unqualified(name).expect("a name"),
+                &QualifiedName::unqualified(
+                    name,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("a name"),
                 observations,
                 &mut meter,
             )
             .expect("the observations evaluate")
             .evaluation
-            .outcome;
-        let log = meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| format!("{charge:?}"))
-            .collect();
-        (outcome, log)
+            .outcome
     }
 }
 
@@ -600,7 +617,7 @@ fn holds(outcome: &FamilyOutcome<Value>) -> bool {
     }
 }
 
-/// V1: `I` over `o1` gives the same outcome and charge log over S and D.
+/// V1: `I` over `o1` gives the same outcome over S and D.
 #[trace("FR-569-AC-10", "TC-1408")]
 #[test]
 fn v1_an_invariant_over_a_source_object_matches_its_model_twin() {
@@ -618,25 +635,23 @@ fn v1_an_invariant_over_a_source_object_matches_its_model_twin() {
                 twin == Twin::Source
             )
         });
-        let (outcome, log) = unit.evaluate("I", &admitted);
+        let outcome = unit.evaluate("I", &admitted);
         assert!(holds(&outcome));
-        assert!(!log.is_empty(), "the evaluation is charged");
-        results.push((format!("{outcome:?}"), log));
+        results.push(crate::support::family_text(&outcome));
     }
     assert_eq!(results[0], results[1], "S and D agree on I");
 }
 
-/// Both twins, each evaluated by `run`: the outcomes and charge logs must be
-/// equal, and the outcome is returned for the oracle to judge.
-fn on_both(run: impl Fn(&mut Unit) -> (FamilyOutcome<Value>, Vec<String>)) -> bool {
+/// Both twins, each evaluated by `run`: the outcomes must be equal, and the
+/// outcome is returned for the oracle to judge.
+fn on_both(run: impl Fn(&mut Unit) -> FamilyOutcome<Value>) -> bool {
     let results: Vec<_> = [Twin::Source, Twin::Model]
         .into_iter()
         .map(|twin| {
             let mut unit = Unit::new(twin, "");
-            let (outcome, log) = run(&mut unit);
+            let outcome = run(&mut unit);
             let decided = holds(&outcome);
-            assert!(!log.is_empty(), "the evaluation is charged");
-            (decided, format!("{outcome:?}"), log)
+            (decided, crate::support::family_text(&outcome))
         })
         .collect();
     assert_eq!(results[0], results[1], "S and D agree");
@@ -732,27 +747,46 @@ fn neutral(text: &str) -> String {
 }
 
 /// V6 helper: the frame check of the invocation `invocation` of `Order::bump`:
-/// the verdict, the witness and the ordered charge log.
-fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>, Vec<String>) {
+/// the verdict and the witness.
+fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>) {
     use filament_exact::Identifier;
     use fsl_eval::value::FrameEvaluation;
     use fsl_semantics::model::observation::{admit_frame_invocation, FrameFacts};
 
-    let name = |text: &str| Identifier::new(text).expect("an identifier");
+    let name = |text: &str| {
+        Identifier::construct(
+            text.to_owned(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("an identifier")
+    };
     let graph = unit.graph();
     let selection = match unit.twin {
         Twin::Source | Twin::Mixed => graph.resolve_source_operation(&name("Order"), &name("bump")),
         Twin::Model => graph.resolve_operation(&name("M"), &name("Order"), &name("bump")),
     }
     .expect("the operation resolves");
-    let (context, operation_frame) = graph.operation_frame(&selection).expect("the frame node");
+    let (context, operation_frame) = graph
+        .operation_frame(
+            &selection,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the frame node forms within the route bounds")
+        .expect("the frame node");
     let frame = operation_frame.frame();
     let facts = FrameFacts {
         context,
         frame: frame.clone(),
         operation: OperationFacts {
             declaring: operation_frame.operation().declaring().clone(),
-            declaration: operation_frame.operation().declaration().clone(),
+            declaration: crate::kernel::built(
+                operation_frame
+                    .operation()
+                    .declaration()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
         },
     };
     let admitted = admit_frame_invocation(
@@ -767,9 +801,12 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         },
         invocation,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the invocation admits");
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let FrameEvaluation {
         evaluation,
         witness,
@@ -777,21 +814,15 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         .package
         .evaluate_frame(frame, &admitted, &mut meter)
         .expect("the frame evaluates");
-    let log = meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| format!("{charge:?}"))
-        .collect();
     (
-        format!("{:?}", evaluation.outcome),
+        crate::support::family_text(&evaluation.outcome),
         witness.map(|witness| neutral(&format!("{witness:?}"))),
-        log,
     )
 }
 
 /// V6: an invocation of `bump` on `o1` that also changes `o2.total` violates
 /// the frame, which grants `o1.total` only; one that changes `o1.total`
-/// alone does not. S and D give the same verdict, witness and charge log.
+/// alone does not. S and D give the same verdict and witness.
 #[trace("FR-569-AC-10", "TC-1408")]
 #[test]
 fn v6_a_frame_check_matches_its_model_twin() {
@@ -1060,7 +1091,7 @@ fn a_source_clause_reads_only_the_source_objects_in_a_mixed_snapshot() {
     let admitted = unit
         .current("Small", &snapshot, "o1")
         .expect("the mixed snapshot admits");
-    let (outcome, _) = unit.evaluate("Small", &admitted);
+    let outcome = unit.evaluate("Small", &admitted);
     assert!(
         holds(&outcome),
         "the source clause does not see the model's object of total 8"
@@ -1079,7 +1110,7 @@ fn a_source_clause_reads_only_the_source_objects_in_a_mixed_snapshot() {
     let admitted = unit
         .admit("SmallModel", model_self)
         .expect("the model clause admits");
-    let (outcome, _) = unit.evaluate("SmallModel", &admitted);
+    let outcome = unit.evaluate("SmallModel", &admitted);
     assert!(
         !holds(&outcome),
         "the control clause over M::orders reads the object of total 8"
@@ -1119,7 +1150,7 @@ fn a_source_member_of_a_model_type_is_admitted_by_that_types_bound() {
     let admitted = unit
         .admit("ZI", select(&within))
         .expect("t = 3 is within M::Total's bound");
-    let (outcome, _) = unit.evaluate("ZI", &admitted);
+    let outcome = unit.evaluate("ZI", &admitted);
     assert!(holds(&outcome), "ZI holds for t = 3");
     let beyond = unit.snapshot_of("beyond", zs(99));
     assert_eq!(
@@ -1200,8 +1231,14 @@ fn a_model_owned_anchor_selects_no_source_operation_clause() {
         name: "Qs".to_owned(),
     };
     assert_eq!(
-        fsl_package::select_source_operation_clause(&unit.package, &anchor, &clause)
-            .err(),
+        fsl_package::select_source_operation_clause(
+            &unit.package,
+            &anchor,
+            &clause,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .err(),
         Some(SlotSelectionFailure::MalformedNode(anchor))
     );
 }

@@ -45,6 +45,7 @@ const SOURCE_POPULATION_CLAUSE: &str =
 #[trace("FR-569-AC-6", "FR-569-AC-11", "FR-531-AC-65", "TC-1408")]
 #[test]
 fn fixtures_s_s_r_and_s_p_emit_source_objects() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let variants = [
         ("S", String::new()),
         (
@@ -55,11 +56,11 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
     ];
     for (name, extra) in variants {
         let text = format!("{HEADER}{S}{extra}");
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
         let mut declarations =
             assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
         let pending = declarations
-            .link_dispatch(Default::default())
+            .link_dispatch(Default::default(), &bounds, &storage)
             .unwrap_or_else(|refusals| panic!("{name}: {refusals:?}"));
         let graph = declarations
             .check(
@@ -100,7 +101,12 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
                 .find(|clause| clause.name() == "V4")
                 .expect("the original V4 clause");
             let original_key = clause.identity().clone();
-            let graph = WireGraph::read_package_bytes(emission.package().bytes()).unwrap();
+            let graph = WireGraph::of_package_value(
+                &serde_json::from_slice(emission.package().bytes()).expect("the package is JSON"),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
             let position = graph.index_of(&original_key).unwrap_or_else(|| {
                 let id = node_id(&original_key);
                 let omission = emission.omitted().iter().find(|entry| entry.node == id);
@@ -160,6 +166,7 @@ use super::tc235_k2 as correspondence_fixture;
 #[trace("FR-569-AC-6", "TC-1408")]
 #[test]
 fn fixture_s_m_emits_the_selected_and_source_object_routes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "{HEADER}profile Pp = \"filament.protocol.finite-global/v1\";\n\
@@ -188,6 +195,8 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
         fsl_foundation::Span { start: 0, end: 1 },
         orders_model::model_package(false),
         fsl_semantics::model::accounting::ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
     )
     .expect("the model admits");
     let mut declarations = PackageDeclarations::assemble(
@@ -196,10 +205,12 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
         unit,
         selected,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("S-M assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -285,6 +296,7 @@ fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>)
 }
 
 fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPackage, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use correspondence_fixture::{construct, declaration, domain_document, field, id};
 
     let mut types = vec![
@@ -344,13 +356,13 @@ fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPac
         )],
     ))
     .expect("the TC-195 domain package encodes");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let packages = crate::emit::tests::model_input([document.as_slice()])
         .expect("the TC-195 model package admits");
     let text = format!("{HEADER}{declarations}");
     let mut declarations = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles against the TC-195 package");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -365,18 +377,19 @@ fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPac
 
 /// Emit a selected model backed by an arbitrary domain-package view.
 fn unit_over_types(types: Vec<Value>, construct: Value, source: &str) -> (Emission, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = crate::emit::tests::wire_bytes(&correspondence_fixture::domain_document(
         types,
         vec![construct],
     ))
     .expect("the domain package encodes");
     let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the model package admits");
+        crate::emit::tests::model_input([document.as_slice()]).expect("the model package admits");
     let text = format!("{HEADER}{source}");
     let mut declarations = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles against the model package");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -639,17 +652,18 @@ fn tc195_reader_admits_correspondence_rows_in_any_order() {
 }
 
 fn effective_id_json(identity: &filament_exact::EffectiveId) -> Value {
-    let owner = identity
-        .owner_effective_type()
-        .map(|owner| effective_id_json(&owner))
-        .unwrap_or(Value::Null);
-    json!({
-        "owner_effective_type": owner,
-        "original": {
-            "package": identity.original().package(),
-            "node": identity.original().node(),
-        },
-    })
+    identity
+        .owner_chain()
+        .iter()
+        .fold(Value::Null, |owner, original| {
+            json!({
+                "owner_effective_type": owner,
+                "original": {
+                    "package": original.package(),
+                    "node": original.node(),
+                },
+            })
+        })
 }
 
 fn preimages_for_original<'a>(
@@ -664,6 +678,7 @@ fn preimages_for_original<'a>(
 #[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
 #[test]
 fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, document) = correspondence_fixture(false);
     assert_compact_correspondence_members(&wire(&emission));
     let rows = read_correspondence(&emission, &document);
@@ -672,7 +687,7 @@ fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
         panic!("N01 exposes type A once")
     };
     assert_eq!(
-        effective_id_json(&a.identity()),
+        effective_id_json(&a.identity(&bounds, &storage).unwrap()),
         json!({
             "owner_effective_type": null,
             "original": {"package": "test/orders", "node": "ix://test/orders/A"},
@@ -683,7 +698,7 @@ fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
         panic!("N01 exposes type B once")
     };
     assert_eq!(
-        effective_id_json(&b.identity()),
+        effective_id_json(&b.identity(&bounds, &storage).unwrap()),
         json!({
             "owner_effective_type": null,
             "original": {"package": "test/orders", "node": "ix://test/orders/B"},
@@ -702,7 +717,7 @@ fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
         panic!("N01 exposes member (B, A/x) once")
     };
     assert_eq!(
-        effective_id_json(&b_ax.identity()),
+        effective_id_json(&b_ax.identity(&bounds, &storage).unwrap()),
         json!({
             "owner_effective_type": {
                 "owner_effective_type": null,
@@ -712,7 +727,7 @@ fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
         })
     );
     assert_eq!(
-        effective_id_json(&b_ax.identity())
+        effective_id_json(&b_ax.identity(&bounds, &storage).unwrap())
             .as_object()
             .expect("identity is an object")
             .keys()
@@ -726,6 +741,7 @@ fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
 #[trace("FR-400-AC-14", "FSpec-TC-195")]
 #[test]
 fn tc195_n02_checked_package_reader_retains_one_diamond_member_with_direct_links() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, document) = correspondence_fixture(true);
     let rows = read_correspondence(&emission, &document);
     let d_rows = preimages_for_original(&rows, "ix://test/orders/D");
@@ -733,7 +749,7 @@ fn tc195_n02_checked_package_reader_retains_one_diamond_member_with_direct_links
         panic!("N02 exposes type D once")
     };
     assert_eq!(
-        effective_id_json(&d.identity()),
+        effective_id_json(&d.identity(&bounds, &storage).unwrap()),
         json!({
             "owner_effective_type": null,
             "original": {"package": "test/orders", "node": "ix://test/orders/D"},
@@ -751,7 +767,7 @@ fn tc195_n02_checked_package_reader_retains_one_diamond_member_with_direct_links
         panic!("N02 exposes member (D, A/x) exactly once")
     };
     assert_eq!(
-        effective_id_json(&d_ax.identity()),
+        effective_id_json(&d_ax.identity(&bounds, &storage).unwrap()),
         json!({
             "owner_effective_type": {
                 "owner_effective_type": null,
@@ -912,19 +928,22 @@ fn two_aliases_of_one_package_read_back_each_row_once() {
 /// emission refuses it rather than leaving its declarations out.
 #[test]
 fn a_selected_view_without_a_model_root_refuses() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let emit = |rootless: bool| {
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
         let text = format!("{HEADER}function keep(): Boolean pure {{ true }}\n");
         let mut declarations =
             assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
         let pending = declarations
-            .link_dispatch(Default::default())
+            .link_dispatch(Default::default(), &bounds, &storage)
             .unwrap_or_else(|refusals| panic!("{refusals:?}"));
         if rootless {
             let fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) =
                 fsl_semantics::model::normalize::normalize(
                     &orders_model::model_package(false),
                     fsl_semantics::model::accounting::ModelNormalizationLimits::UNLIMITED,
+                    &bounds,
+                    &storage,
                 )
             else {
                 panic!("fixture D normalizes");
@@ -1054,7 +1073,7 @@ fn fixture_e_s() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (text, document) = tc1070_source::source_node();
     let bytes = crate::emit::tests::wire_bytes(&document).expect("the document encodes");
     let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("E-S's domain package admits");
+        crate::emit::tests::model_input([bytes.as_slice()]).expect("E-S's domain package admits");
     (text, packages)
 }
 
@@ -1062,10 +1081,11 @@ fn fixture_e_s() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
 #[trace("FR-569-AC-6", "FR-383-AC-67", "TC-1407")]
 #[test]
 fn fixture_e_s_checks_and_emits_object_node() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (text, packages) = fixture_e_s();
     let mut declarations = assemble_with_models(text.as_bytes(), &packages).expect("E-S assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -1084,12 +1104,13 @@ fn fixture_e_s_checks_and_emits_object_node() {
 
 /// Fixture S checked and linked, ready for S4.
 pub(in crate::emit) fn fixture_s_package() -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = format!("{HEADER}{S}");
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -1228,9 +1249,10 @@ fn fixture_s_emits_source_object_and_operation_rows_and_bodies() {
 #[trace("FR-569-AC-6", "FR-569-AC-8", "FR-569-AC-16", "TC-1408")]
 #[test]
 fn source_object_identity_rows_roundtrip_through_qc30_intake() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source =
         format!("{HEADER}record Point {{ x: Integer; }}\nobject Order {{ point: Point; }}\n");
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations = assemble_with_models(source.as_bytes(), &packages).unwrap();
     let graph = declarations
         .check(
@@ -1259,7 +1281,9 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
         &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
     )
     .expect("source identity rows join");
-    let bytes = rows.to_bytes(&package).expect("identity rows encode");
+    let bytes = rows
+        .to_bytes(&package, &bounds, &storage)
+        .expect("identity rows encode");
     let constructed = crate::ReadIdentityRows::of_rows_with_source_rows(
         &package,
         rows.declarations().to_vec(),
@@ -1273,7 +1297,7 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     );
     assert_eq!(
         constructed
-            .to_bytes(&package)
+            .to_bytes(&package, &bounds, &storage)
             .expect("public constructor encodes"),
         bytes
     );
@@ -1335,7 +1359,7 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     )
     .expect("QC-30 reads source identity rows");
     assert_eq!(read, rows);
-    assert_eq!(read.to_bytes(&package).unwrap(), bytes);
+    assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
     assert_eq!(read.source_objects().len(), 1);
     assert!(read
         .source_objects()
@@ -1395,10 +1419,11 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
 #[trace("FR-569-AC-16", "TC-1408")]
 #[test]
 fn source_object_operations_roundtrip_through_qc30_intake() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = format!(
         "{HEADER}record Point {{ x: Integer; }}\nobject Order {{ point: Point; operation size(): Integer; operation bump(): Boolean modifies self.point; }}\nobject Sub extends Order {{ operation size(): Integer redefines Order::size; }}\n"
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations = assemble_with_models(source.as_bytes(), &packages).unwrap();
     let graph = declarations
         .check(
@@ -1427,7 +1452,9 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
         &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
     )
     .expect("source identity rows join");
-    let bytes = rows.to_bytes(&package).expect("identity rows encode");
+    let bytes = rows
+        .to_bytes(&package, &bounds, &storage)
+        .expect("identity rows encode");
     let identity_json: Value = serde_json::from_slice(&bytes).expect("identity JSON parses");
     let objects = identity_json["source_objects"].as_array().expect("rows");
     let row = |name: &str| {
@@ -1471,7 +1498,7 @@ fn source_object_rows_carry_their_own_operations_and_query_flag() {
     let source = format!(
         "{HEADER}object Order identity (total) {{\n  total: Int[0, 9];\n  note: Text[0, 8; nfc]?;\n  population orders;\n  operation size(): Integer;\n  operation count(): Integer;\n  operation scaled(n: Integer): Integer;\n  operation bump(): Boolean modifies self.total;\n}}\nobject Sub extends Order {{\n  operation size(): Integer redefines Order::size;\n  operation scaled(m: Integer): Integer redefines Order::scaled;\n}}\nabstract object Shape {{ population shapes; }}\n"
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations = assemble_with_models(source.as_bytes(), &packages).unwrap();
     let graph = declarations
         .check(
@@ -1542,6 +1569,7 @@ fn source_object_rows_carry_their_own_operations_and_query_flag() {
 #[trace("FR-569-AC-16", "TC-1408")]
 #[test]
 fn fixture_d_emission_has_no_source_object_operations() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "{HEADER}model M = \"test/orders\";\nfunction f using P (x: Boolean): Boolean pure {{ x }}\n"
@@ -1561,6 +1589,8 @@ fn fixture_d_emission_has_no_source_object_operations() {
         fsl_foundation::Span { start: 0, end: 1 },
         orders_model::model_package(false),
         fsl_semantics::model::accounting::ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
     )
     .expect("the model admits");
     let declarations = PackageDeclarations::assemble(
@@ -1569,6 +1599,8 @@ fn fixture_d_emission_has_no_source_object_operations() {
         unit,
         selected,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("D assembles");
     let graph = declarations
@@ -1591,7 +1623,7 @@ fn source_spelling_registry_changes_do_not_change_emitted_package_bytes() {
             "{HEADER}model {spelling} = \"example/config-version\";\nfunction f(x: {spelling}::ConfigVersion): Boolean pure {{ true }}\n"
         );
         let model = super::admission_corpus::config_version_unit::DOMAIN_PACKAGE;
-        let packages = fsl_model_intake::package_input([model.as_bytes()]).unwrap();
+        let packages = crate::emit::tests::model_input([model.as_bytes()]).unwrap();
         let declarations = assemble_with_models(text.as_bytes(), &packages)
             .expect("the spelling variant assembles");
         let graph = declarations
@@ -1618,7 +1650,7 @@ fn source_spelling_registry_changes_do_not_change_emitted_package_bytes() {
 fn source_object_node_identity_tracks_only_the_object_declaration_identity() {
     let node_id = |body: &str, name: &str| {
         let text = format!("{HEADER}{body}");
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
         let declarations = assemble_with_models(text.as_bytes(), &packages)
             .unwrap_or_else(|error| panic!("source assembles: {error:?}"));
         let graph = declarations
@@ -1650,6 +1682,7 @@ fn source_object_node_identity_tracks_only_the_object_declaration_identity() {
 #[trace("FR-569-AC-7", "TC-1408")]
 #[test]
 fn source_object_node_identity_differs_from_selected_model_node_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let emit_with_model = |text: String| {
         let parsed = fsl_cst::parse(
@@ -1667,6 +1700,8 @@ fn source_object_node_identity_differs_from_selected_model_node_identity() {
             fsl_foundation::Span { start: 0, end: 1 },
             orders_model::model_package(false),
             fsl_semantics::model::accounting::ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
         )
         .expect("selected model admits");
         let mut declarations = PackageDeclarations::assemble(
@@ -1675,10 +1710,12 @@ fn source_object_node_identity_differs_from_selected_model_node_identity() {
             unit,
             selected,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("S-M assembles");
         let pending = declarations
-            .link_dispatch(Default::default())
+            .link_dispatch(Default::default(), &bounds, &storage)
             .unwrap_or_else(|refusals| panic!("{refusals:?}"));
         let graph = declarations
             .check(
@@ -1769,6 +1806,7 @@ fn an_object_type_node_with_a_source_owner_and_no_declaration_is_malformed_wire(
 /// Fixture S with a protocol whose `over`, role and attempt name the source
 /// `Order`.
 fn fixture_s_protocol_package() -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = format!(
         "{HEADER}profile Pp = \"filament.protocol.finite-global/v1\";\n{S}\
          protocol Sell using Pp over (view: Order) on origin {{\n\
@@ -1779,11 +1817,11 @@ fn fixture_s_protocol_package() -> CheckedPackage {
            finish Done as (d: Boolean) {{ true }};\n\
          }}\n"
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -1884,10 +1922,13 @@ fn owner_identity(wire: &Value, name: &str) -> String {
 #[trace("FR-995-AC-1", "TC-2816")]
 #[test]
 fn source_owner_key_uses_its_identity_qualified_ix_spelling() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package = fixture_s_package();
     let graph = package.checker_record();
-    let source_keys = fsl_semantics::check::source_declarations_from_graph(graph)
-        .expect("actual checked source-owner declarations");
+    let source_keys =
+        fsl_semantics::check::source_declarations_from_graph(graph, &bounds, &storage)
+            .expect("the source declarations read")
+            .expect("actual checked source-owner declarations");
     let node = graph
         .semantic_graph()
         .nodes()
@@ -1900,10 +1941,19 @@ fn source_owner_key_uses_its_identity_qualified_ix_spelling() {
         .checked()
         .resolve_declaration(&node.key())
         .expect("Order retains its original declaration key");
-    let identity = filament_exact::EffectiveId::new(
+    let identity = filament_exact::EffectiveId::construct(
         None,
-        filament_exact::OriginalDeclarationKey::new(&original.package, &original.node),
-    );
+        filament_exact::OriginalDeclarationKey::construct(
+            original.package.to_string(),
+            original.node.to_string(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
 
     let emitted = super::super::checked_effective_id(&identity, &source_keys)
         .expect("a source-owned declaration key is emitted");
@@ -1923,12 +1973,13 @@ fn source_owner_key_uses_its_identity_qualified_ix_spelling() {
 #[trace("FR-996-AC-1", "TC-2818")]
 #[test]
 fn source_clock_place_keys_use_the_source_owner_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = "language \"ix:native\" edition \"1-draft\";\n\
         profile P = \"filament.temporal.complete/v1\";\n\
         dimension Time; unit ms : Time = rational(1, 1); time Order dense unit ms;\n\
         record W { c: Clock; }\n\
         object Order { w: W; }\n";
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("source-only package input");
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("actual source declarations")
@@ -1938,8 +1989,10 @@ fn source_clock_place_keys_use_the_source_owner_identity() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("source clock place checks: {refusals:?}"));
-    let source_keys = fsl_semantics::check::source_declarations_from_graph(&graph)
-        .expect("checked source declaration context");
+    let source_keys =
+        fsl_semantics::check::source_declarations_from_graph(&graph, &bounds, &storage)
+            .expect("the source declarations read")
+            .expect("checked source declaration context");
     let row = graph
         .timed_model_facts()
         .first()
@@ -2061,7 +2114,7 @@ time O dense unit ms;
 
 fn timed_source_package() -> CheckedPackage {
     let text = format!("{HEADER}{TIMED}");
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2354,8 +2407,9 @@ fn a_forged_source_operation_body_row_refuses() {
 /// The emitted wire, the strictly read package and the `identities.json` bytes
 /// S4 writes for `unit`.
 fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = format!("{HEADER}{unit}");
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2375,7 +2429,9 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
         &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
     )
     .expect("source identity rows join");
-    let bytes = rows.to_bytes(&package).expect("identity rows encode");
+    let bytes = rows
+        .to_bytes(&package, &bounds, &storage)
+        .expect("identity rows encode");
     (wire, package, bytes)
 }
 
@@ -2642,7 +2698,7 @@ fn a_source_clock_parameter_emits_its_constraint_and_reset() {
          pre G using T on O::arm {{ x <= 3 ms }}\n\
          post R using T on O::arm {{ x = 0 ms }}\n"
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2672,7 +2728,7 @@ fn a_source_clock_parameter_emits_its_constraint_and_reset() {
 #[test]
 fn a_source_tuple_and_union_clock_place_keep_the_source_spelling() {
     let text = format!("{HEADER}{CLOCK_ENTRIES}");
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2745,15 +2801,16 @@ fn a_source_operation_declares_its_effective_precondition_function() {
 #[trace("TC-1408", "FR-569-AC-6")]
 #[test]
 fn a_source_clause_function_is_located_at_the_declaration_it_is_declared_by() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = format!(
         "{HEADER}{S}pre Qs2 using P on Sub::measure {{ self.total >= 1 }}\n\
          body T using P on Order::tally() {{ 3 }}\n"
     );
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -3031,6 +3088,7 @@ fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
 #[trace("FR-569-AC-11", "FR-531-AC-65", "FSpec-FR-322-AC-52")]
 #[test]
 fn source_population_declaration_retains_its_defining_unit_and_original_name_once() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let primary = format!("{HEADER}function unrelated(): Integer pure {{ 1 }}\n");
     let later = format!(
         "{HEADER}// café 🦀 before the original population\n{S}{SOURCE_POPULATION_CLAUSE}{}",
@@ -3046,9 +3104,11 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
         if reversed {
             sources.reverse();
         }
-        let inputs = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let inputs = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
         let mut declarations = assemble_units_with_models(&sources, "population.native", &inputs);
-        let pending = declarations.link_dispatch(Default::default()).unwrap();
+        let pending = declarations
+            .link_dispatch(Default::default(), &bounds, &storage)
+            .unwrap();
         let graph = declarations
             .check(
                 CheckMode::Linked,

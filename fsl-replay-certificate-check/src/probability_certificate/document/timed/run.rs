@@ -40,14 +40,14 @@ pub(super) struct RunSubject<'a, 'm, 's> {
 pub(super) struct StepsWatch<'a> {
     from: &'a filament_checked::model::probabilistic::CheckedPredicate,
     until: &'a filament_checked::model::probabilistic::CheckedPredicate,
-    threshold: Rational,
+    threshold: &'a Rational,
     at_least: bool,
 }
 
 /// The independently replayed state of an interval measure under its
 /// per-instance activation guard. `started` is the guard's first true
 /// position and anchors the measure's bounded clock.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum StepsPhase {
     NotActivated,
     Waiting { started: Rational },
@@ -58,6 +58,31 @@ enum StepsPhase {
 }
 
 impl StepsPhase {
+    /// A bounded copy of the phase.
+    fn copy(&self, meter: &ProbabilityCheck<'_>) -> Result<Self, ProbabilityDocumentError> {
+        Ok(match self {
+            Self::NotActivated => Self::NotActivated,
+            Self::Waiting { started } => Self::Waiting {
+                started: meter.copy(started)?,
+            },
+            Self::Active { count, started } => Self::Active {
+                count: *count,
+                started: meter.copy(started)?,
+            },
+            Self::Complete { count, started } => Self::Complete {
+                count: *count,
+                started: meter.copy(started)?,
+            },
+            Self::Censored { count, started } => Self::Censored {
+                count: *count,
+                started: meter.copy(started)?,
+            },
+            Self::FinishedUnactivated { started } => Self::FinishedUnactivated {
+                started: meter.copy(started)?,
+            },
+        })
+    }
+
     fn key_phase(&self) -> Phase {
         match self {
             Self::NotActivated | Self::Waiting { .. } | Self::FinishedUnactivated { .. } => {
@@ -82,17 +107,31 @@ impl StepsPhase {
 }
 
 impl StepsWatch<'_> {
+    /// Whether the count `count` meets the bound.
+    ///
+    /// # Errors
+    ///
+    /// The check's stop record when the comparison reaches a bound.
+    fn meets(&self, count: u64, meter: &ProbabilityCheck<'_>) -> Result<bool, ProbabilityDocumentError> {
+        let value = meter.from_integer(&Integer::from(count))?;
+        if self.at_least {
+            meter.ge(&value, self.threshold)
+        } else {
+            meter.le(&value, self.threshold)
+        }
+    }
+
+    /// # Errors
+    ///
+    /// The check's stop record when the comparison reaches a bound.
     #[implements("FR-204-AC-30", "FR-204-AC-38")]
-    fn outcome(&self, phase: &StepsPhase) -> Option<bool> {
-        match phase {
-            StepsPhase::Complete { count, .. } => {
-                let value = Rational::from_integer((*count).into());
-                Some(if self.at_least {
-                    value >= self.threshold
-                } else {
-                    value <= self.threshold
-                })
-            }
+    fn outcome(
+        &self,
+        phase: &StepsPhase,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Option<bool>, ProbabilityDocumentError> {
+        Ok(match phase {
+            StepsPhase::Complete { count, .. } => Some(self.meets(*count, meter)?),
             // A run that ends open ends at a time-lock, which pays the censored
             // value; the graph prices only the keys that are locked.
             StepsPhase::Censored { .. }
@@ -100,36 +139,47 @@ impl StepsWatch<'_> {
             | StepsPhase::Active { .. }
             | StepsPhase::Waiting { .. } => Some(false),
             StepsPhase::NotActivated => None,
-        }
+        })
     }
 
+    /// # Errors
+    ///
+    /// The check's stop record when the comparison reaches a bound.
     #[implements("FR-204-AC-52", "FR-204-AC-53", "FR-875-AC-11")]
-    fn outcome_key(&self, key: &Keyed) -> Option<bool> {
-        let monitor = key.monitor.as_ref()?.as_array()?;
-        if monitor.first()?.as_str()? != "measure" {
-            return None;
+    fn outcome_key(
+        &self,
+        key: &Keyed,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Option<bool>, ProbabilityDocumentError> {
+        let Some(monitor) = key.monitor.as_ref().and_then(JsonValue::as_array) else {
+            return Ok(None);
+        };
+        if monitor.first().and_then(JsonValue::as_str) != Some("measure") {
+            return Ok(None);
         }
-        match monitor.get(2)?.as_str()? {
-            "censored" | "unactivated" | "active" | "inactive" => Some(false),
-            "complete" => {
-                let [kind, _, amount] = key.accumulator.as_ref()?.as_array()?.as_slice() else {
-                    return None;
+        match monitor.get(2).and_then(JsonValue::as_str) {
+            Some("censored" | "unactivated" | "active" | "inactive") => Ok(Some(false)),
+            Some("complete") => {
+                let Some([kind, _, amount]) = key
+                    .accumulator
+                    .as_ref()
+                    .and_then(JsonValue::as_array)
+                    .map(Vec::as_slice)
+                else {
+                    return Ok(None);
                 };
-                if kind.as_str()? != "steps" {
-                    return None;
+                if kind.as_str() != Some("steps") {
+                    return Ok(None);
                 }
                 if amount == &json!(["above-bound"]) {
-                    return Some(self.at_least);
+                    return Ok(Some(self.at_least));
                 }
-                let value =
-                    Rational::from_integer(Integer::from(amount.as_str()?.parse::<u64>().ok()?));
-                Some(if self.at_least {
-                    value >= self.threshold
-                } else {
-                    value <= self.threshold
-                })
+                let Some(count) = amount.as_str().and_then(|text| text.parse::<u64>().ok()) else {
+                    return Ok(None);
+                };
+                Ok(Some(self.meets(count, meter)?))
             }
-            _ => None,
+            _ => Ok(None),
         }
     }
 }
@@ -156,8 +206,8 @@ pub(super) fn steps_watch(claim: &CheckedProbabilisticClaim) -> Option<StepsWatc
         return None;
     };
     let (threshold, at_least) = match bound {
-        Bound::AtLeast(threshold) => (threshold.clone(), true),
-        Bound::AtMost(threshold) => (threshold.clone(), false),
+        Bound::AtLeast(threshold) => (threshold, true),
+        Bound::AtMost(threshold) => (threshold, false),
     };
     Some(StepsWatch {
         from,
@@ -168,7 +218,6 @@ pub(super) fn steps_watch(claim: &CheckedProbabilisticClaim) -> Option<StepsWatc
 }
 
 /// One concrete state of a run.
-#[derive(Clone)]
 struct Reached {
     timed: TimedState,
     /// The state key of the discrete state.
@@ -182,7 +231,46 @@ struct Reached {
     steps: Option<StepsPhase>,
 }
 
+/// A bounded copy of an optional exact value.
+///
+/// # Errors
+///
+/// The check's stop record when the copy reaches a bound.
+fn copy_option(
+    value: Option<&Rational>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Option<Rational>, ProbabilityDocumentError> {
+    value.map(|value| meter.copy(value)).transpose()
+}
+
+/// A bounded copy of an optional Steps phase.
+///
+/// # Errors
+///
+/// The check's stop record when the copy reaches a bound.
+fn copy_steps(
+    phase: Option<&StepsPhase>,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Option<StepsPhase>, ProbabilityDocumentError> {
+    phase.map(|phase| phase.copy(meter)).transpose()
+}
+
 impl Reached {
+    /// A bounded copy of the reached state.
+    ///
+    /// # Errors
+    ///
+    /// The check's stop record when a copy reaches a bound.
+    fn copy(&self, meter: &ProbabilityCheck<'_>) -> Result<Self, ProbabilityDocumentError> {
+        Ok(Self {
+            timed: self.timed.clone(),
+            discrete: self.discrete.clone(),
+            claim: copy_option(self.claim.as_ref(), meter)?,
+            elapsed: meter.copy(&self.elapsed)?,
+            steps: copy_steps(self.steps.as_ref(), meter)?,
+        })
+    }
+
     #[implements("FR-204-AC-30", "FR-204-AC-38")]
     fn same(&self, other: &Self) -> bool {
         self.discrete == other.discrete
@@ -280,19 +368,31 @@ impl Keyed {
     /// member says it runs: a deadline clock never resets, an elapsed
     /// measure's starts at zero where the key first holds it. `None` for an
     /// elapsed clock the key has stopped holding.
+    ///
+    /// # Errors
+    ///
+    /// The check's stop record when the clock reaches a bound.
     #[implements("FR-204-AC-38")]
-    fn claim_after(&self, before: Option<&Rational>, elapsed: &Rational) -> Option<ClaimClockAt> {
+    fn claim_after(
+        &self,
+        before: Option<&Rational>,
+        elapsed: &Rational,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Option<ClaimClockAt>, ProbabilityDocumentError> {
         if self.claim().is_none() {
-            return Some(ClaimClockAt(None));
+            return Ok(Some(ClaimClockAt(None)));
         }
-        let advanced = before.map(|clock| clock.add(elapsed));
-        match (self.claim_kind()?, self.claim_active()) {
-            ("deadline", _) => Some(ClaimClockAt(advanced)),
-            ("elapsed", true) => Some(ClaimClockAt(Some(advanced.unwrap_or_else(zero)))),
-            ("elapsed", false) if before.is_none() => Some(ClaimClockAt(None)),
-            ("window", true) => Some(ClaimClockAt(Some(advanced.unwrap_or_else(zero)))),
+        let advanced = before.map(|clock| meter.add(clock, elapsed)).transpose()?;
+        let started = |advanced: Option<Rational>| match advanced {
+            Some(clock) => Ok(clock),
+            None => meter.integer(0),
+        };
+        Ok(match (self.claim_kind(), self.claim_active()) {
+            (Some("deadline"), _) => Some(ClaimClockAt(advanced)),
+            (Some("elapsed" | "window"), true) => Some(ClaimClockAt(Some(started(advanced)?))),
+            (Some("elapsed"), false) if before.is_none() => Some(ClaimClockAt(None)),
             _ => None,
-        }
+        })
     }
 }
 
@@ -300,7 +400,7 @@ impl Keyed {
 fn activation_holds(
     subject: &RunSubject<'_, '_, '_>,
     state: &ModelSimState,
-    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let Some(instance) = subject.activation_binding else {
         return Ok(true);
@@ -310,16 +410,16 @@ fn activation_holds(
     };
     let readings = subject
         .system
-        .state_predicates_bound_with_cancel(
+        .state_predicates_bound(
             state,
             &[(
                 guard,
                 subject.binding,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],
-            cancel,
+            &mut meter.ctx_mut(),
         )
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        .map_err(|stop| expansion_stop(meter, stop))?;
     match readings.as_slice() {
         [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
         [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
@@ -334,16 +434,16 @@ fn steps_phase(
     state: &ModelSimState,
     elapsed: &Rational,
     stepped: bool,
-    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<StepsPhase, ProbabilityDocumentError> {
     let Some(watch) = &subject.steps else {
-        return Ok(previous.clone());
+        return previous.copy(meter);
     };
     let holds = |predicate| -> Result<bool, ProbabilityDocumentError> {
         let readings = subject
             .system
-            .state_predicates_with_cancel(state, &[(predicate, subject.binding)], cancel)
-            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+            .state_predicates(state, &[(predicate, subject.binding)], &mut meter.ctx_mut())
+            .map_err(|stop| expansion_stop(meter, stop))?;
         match readings.as_slice() {
             [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
             [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
@@ -352,16 +452,16 @@ fn steps_phase(
     };
     let (waiting, started, count) = match previous {
         StepsPhase::NotActivated => {
-            if !activation_holds(subject, state, cancel)? {
+            if !activation_holds(subject, state, meter)? {
                 return Ok(StepsPhase::NotActivated);
             }
-            (true, elapsed.clone(), None)
+            (true, meter.copy(elapsed)?, None)
         }
-        StepsPhase::Waiting { started } => (true, started.clone(), None),
-        StepsPhase::Active { count, started } => (false, started.clone(), Some(*count)),
+        StepsPhase::Waiting { started } => (true, meter.copy(started)?, None),
+        StepsPhase::Active { count, started } => (false, meter.copy(started)?, Some(*count)),
         StepsPhase::Complete { .. }
         | StepsPhase::Censored { .. }
-        | StepsPhase::FinishedUnactivated { .. } => return Ok(previous.clone()),
+        | StepsPhase::FinishedUnactivated { .. } => return previous.copy(meter),
     };
     if waiting {
         if !holds(watch.from)? {
@@ -387,25 +487,23 @@ fn steps_after_delay(
     subject: &RunSubject<'_, '_, '_>,
     phase: &StepsPhase,
     elapsed: &Rational,
-) -> StepsPhase {
-    match phase {
-        StepsPhase::Waiting { started }
-            if elapsed.sub(started).mul(&whole(subject.grid)) > whole(subject.bound) =>
-        {
-            StepsPhase::FinishedUnactivated {
-                started: started.clone(),
-            }
-        }
-        StepsPhase::Active { count, started }
-            if elapsed.sub(started).mul(&whole(subject.grid)) > whole(subject.bound) =>
-        {
-            StepsPhase::Censored {
-                count: *count,
-                started: started.clone(),
-            }
-        }
-        _ => phase.clone(),
-    }
+    meter: &ProbabilityCheck<'_>,
+) -> Result<StepsPhase, ProbabilityDocumentError> {
+    let past = |started: &Rational| -> Result<bool, ProbabilityDocumentError> {
+        let since = meter.sub(elapsed, started)?;
+        let scaled = meter.mul(&since, &whole(meter, subject.grid)?)?;
+        meter.gt(&scaled, &whole(meter, subject.bound)?)
+    };
+    Ok(match phase {
+        StepsPhase::Waiting { started } if past(started)? => StepsPhase::FinishedUnactivated {
+            started: meter.copy(started)?,
+        },
+        StepsPhase::Active { count, started } if past(started)? => StepsPhase::Censored {
+            count: *count,
+            started: meter.copy(started)?,
+        },
+        _ => phase.copy(meter)?,
+    })
 }
 
 /// The claim clock a step leaves: `None` inside while inactive.
@@ -425,8 +523,8 @@ enum Operations {
     Tied(Vec<crate::Schedule>),
 }
 
-fn whole(value: u64) -> Rational {
-    Rational::from_integer(Integer::from_big(BigInt::from(value)))
+fn whole(meter: &ProbabilityCheck<'_>, value: u64) -> Result<Rational, ProbabilityDocumentError> {
+    meter.from_integer(&Integer::from(value))
 }
 
 /// Whether `operation` has a `discrete` delay distribution that holds
@@ -458,7 +556,7 @@ fn operations(
     tail: &str,
 ) -> Option<Operations> {
     use crate::ProductAction;
-    let positive = step.elapsed > zero();
+    let positive = is_positive(&step.elapsed);
     let instant = step.elapsed.is_zero();
     let silent = step.action.is_none() && step.transition.is_none() && step.draw.is_none();
     if step.action.is_some() != step.transition.is_some()
@@ -533,8 +631,8 @@ fn operations(
                 .collect::<Option<Vec<_>>>()?;
             let delays = || row.given.iter().chain(&free);
             let least = delays().map(|(_, delay)| *delay).min()?;
-            let stated = whole(least).div(&whole(grid))?;
-            if !(workload && running && silent && step.elapsed == stated) {
+            // The stated delay is `least` ticks of `1/grid` exactly.
+            if !(workload && running && silent && time_units(&step.elapsed, grid) == Some(least)) {
                 return None;
             }
             Some(Operations::Tied(
@@ -692,7 +790,7 @@ fn class_row_operations(
     row: &crate::FreeDelayActionRow,
     post: &Keyed,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<Operations>, ProbabilityDocumentError> {
     let (before, from) = predecessor;
     if subject.route != TimedProbabilityRoute::Region
@@ -801,8 +899,8 @@ fn class_row_operations(
         |_, state| {
             subject
                 .system
-                .actions_with_cancel(state, cancel)
-                .map_err(|_| ProbabilityDocumentError::Unsupported)?
+                .actions(state, &mut meter.ctx_mut())
+                .map_err(|stop| expansion_stop(meter, stop))?
                 .map_err(|_| ProbabilityDocumentError::Unsupported)
         },
         |_, declaring, name, expected| {
@@ -865,30 +963,34 @@ fn class_row_operations(
     let Some(timer_place) = selected.places().last().copied() else {
         return Ok(None);
     };
-    let elapsed = step.elapsed.mul(&whole(base));
+    let elapsed = meter.mul(&step.elapsed, &whole(meter, base)?)?;
     let timer_matches = match timer_place {
-        crate::ClockPlace::Integer(value) => elapsed == whole(value),
+        crate::ClockPlace::Integer(value) => elapsed == whole(meter, value)?,
         crate::ClockPlace::Open { integer, .. } => {
-            elapsed > whole(integer) && elapsed < whole(integer.saturating_add(1))
+            meter.gt(&elapsed, &whole(meter, integer)?)? && meter.lt(&elapsed, &whole(meter, integer.saturating_add(1))?)?
         }
-        crate::ClockPlace::Saturated => elapsed > whole(timer),
+        crate::ClockPlace::Saturated => meter.gt(&elapsed, &whole(meter, timer)?)?,
     };
     if !timer_matches {
         return Ok(None);
     }
     let Some(delayed) = subject
         .timed
-        .delay(&from.timed, &step.elapsed)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .delay(&from.timed, &step.elapsed, &mut meter.ctx_mut())
+        .map_err(|stop| timed_stop_error(meter, stop))?
     else {
         return Ok(None);
     };
     let reached = Reached {
         timed: delayed,
         discrete: from.discrete.clone(),
-        claim: from.claim.as_ref().map(|claim| claim.add(&step.elapsed)),
-        elapsed: from.elapsed.add(&step.elapsed),
-        steps: from.steps.clone(),
+        claim: from
+            .claim
+            .as_ref()
+            .map(|claim| meter.add(claim, &step.elapsed))
+            .transpose()?,
+        elapsed: meter.add(&from.elapsed, &step.elapsed)?,
+        steps: copy_steps(from.steps.as_ref(), meter)?,
     };
     let phase = if before.claim_kind() == Some("deadline") {
         Phase::Pending
@@ -897,7 +999,7 @@ fn class_row_operations(
     } else {
         Phase::Unmeasured
     };
-    let actual = region_state_key(subject, &reached, phase)?;
+    let actual = region_state_key(subject, &reached, phase, meter)?;
     let Some(actual) = Keyed::read(&actual) else {
         return Ok(None);
     };
@@ -932,26 +1034,27 @@ fn class_row_operations(
     let phase = monitor
         .and_then(|monitor| monitor.get(2))
         .and_then(JsonValue::as_str);
+    let claimed = from
+        .claim
+        .as_ref()
+        .map(|elapsed| meter.add(elapsed, &step.elapsed))
+        .transpose()?;
+    let within = rational_units(subject.bound, subject.grid, meter)?;
     let deadline_expired = before.claim_kind() == Some("deadline")
         && !matches!(
             subject.claim.scheduler(),
             filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         )
         && matches!(phase, Some("accept" | "reject"))
-        && from.claim.as_ref().is_some_and(|elapsed| {
-            rational_units(subject.bound, subject.grid)
-                .is_ok_and(|bound| elapsed.add(&step.elapsed) > bound)
-        });
+        && match &claimed {
+            Some(elapsed) => meter.gt(elapsed, &within)?,
+            None => false,
+        };
     if phase == Some("censored") || deadline_expired {
-        let Some(elapsed) = from
-            .claim
-            .as_ref()
-            .map(|elapsed| elapsed.add(&step.elapsed))
-        else {
+        let Some(elapsed) = claimed else {
             return Ok(None);
         };
-        let within = rational_units(subject.bound, subject.grid)?;
-        return Ok((elapsed > within
+        return Ok((meter.gt(&elapsed, &within)?
             && step.action.is_none()
             && step.transition.is_none()
             && step.draw.is_none())
@@ -991,15 +1094,10 @@ fn discrete_of(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<JsonValue, ProbabilityDocumentError> {
     charge_work(meter, cancel, 1)?;
-    let (bytes, _) = system
-        .state_key(
-            state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-        .map_err(ProbabilityDocumentError::KeyEncoding)?;
+    let bytes = discrete_key(system, state, meter)?;
     serde_json::from_slice(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)
 }
 
@@ -1011,7 +1109,7 @@ fn records(
     state: &ModelSimState,
     discrete: &JsonValue,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     Ok(state.anchor() == step.post.anchor()
         && state.reached_by() == step.post.reached_by()
@@ -1024,25 +1122,28 @@ fn digital_state_key(
     subject: &RunSubject<'_, '_, '_>,
     reached: &Reached,
     phase: Phase,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     // A value above `limit` ticks saturates one tick above it.
-    let ticks = |value: &Rational, limit: u64| -> Option<u64> {
-        let scaled = value.mul(&whole(subject.grid));
-        if scaled > whole(limit) {
-            return limit.checked_add(1);
+    let ticks = |value: &Rational, limit: u64| -> Result<Option<u64>, ProbabilityDocumentError> {
+        if meter.gt(value, &rational_units(limit, subject.grid, meter)?)? {
+            return Ok(limit.checked_add(1));
         }
-        time_units(value, subject.grid)
+        Ok(time_units(value, subject.grid))
     };
     let caps = place_caps(subject.timed, subject.grid)?;
-    let mut clocks = Vec::with_capacity(caps.len());
+    let mut clocks = Vec::new();
+    clocks
+        .try_reserve_exact(caps.len())
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
     for (value, cap) in reached.timed.clocks().values().iter().zip(&caps) {
-        let Some(units) = ticks(value, cap.saturating_sub(1)) else {
+        let Some(units) = ticks(value, cap.saturating_sub(1))? else {
             return Ok(None);
         };
-        clocks.push(rational_units(units, subject.grid)?);
+        clocks.push(rational_units(units, subject.grid, meter)?);
     }
     let elapsed = match &reached.claim {
-        Some(claim) => match ticks(claim, subject.bound) {
+        Some(claim) => match ticks(claim, subject.bound)? {
             Some(units) => units,
             None => return Ok(None),
         },
@@ -1051,7 +1152,7 @@ fn digital_state_key(
     let state = RegionState {
         timed: TimedState::new(
             reached.timed.discrete().clone(),
-            ClockValuation::new(clocks),
+            ClockValuation::new(clocks, meter.bounds(), meter.storage()).map_err(|stop| meter.stop_error(stop))?,
         ),
         elapsed,
         phase: phase.clone(),
@@ -1068,9 +1169,10 @@ fn digital_state_key(
         subject.bound,
         // Concrete run matching derives only non-window phases.
         None,
+        meter,
     )?;
     if let Some(watch) = &subject.steps {
-        return timed_steps_key(subject, reached, watch, key).map(Some);
+        return timed_steps_key(subject, reached, watch, key, meter).map(Some);
     }
     Ok(Some(key))
 }
@@ -1081,6 +1183,7 @@ fn timed_steps_key(
     reached: &Reached,
     watch: &StepsWatch<'_>,
     key: ProbabilityProductKey,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let phase = reached
         .steps
@@ -1112,7 +1215,7 @@ fn timed_steps_key(
         return Ok(ProbabilityProductKey::from_canonical_bytes(bytes));
     }
     let elapsed = match phase.started() {
-        Some(started) => time_units(&reached.elapsed.sub(started), subject.grid)
+        Some(started) => time_units(&meter.sub(&reached.elapsed, started)?, subject.grid)
             .ok_or(ProbabilityDocumentError::Unsupported)?,
         None => 0,
     };
@@ -1140,7 +1243,7 @@ fn timed_steps_key(
         StepsPhase::Active { count, .. }
         | StepsPhase::Complete { count, .. }
         | StepsPhase::Censored { count, .. } => {
-            let above = Rational::from_integer(Integer::from(*count)) > watch.threshold;
+            let above = meter.gt(&meter.from_integer(&Integer::from(*count))?, watch.threshold)?;
             (
                 true,
                 if above {
@@ -1176,18 +1279,23 @@ fn region_state_key(
     subject: &RunSubject<'_, '_, '_>,
     reached: &Reached,
     phase: Phase,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let (base, subdivisions) = region_scale_parts(subject.timed, subject.claim, subject.grid)?;
-    let parts = reached
-        .timed
-        .clocks()
-        .values()
-        .iter()
-        .chain(&reached.claim)
-        .fold(BigInt::from(1_u8), |parts, value| {
-            parts.lcm(value.mul(&whole(base)).denominator().as_big())
-        });
-    let parts = u64::try_from(parts).map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    // The parts of a unit of `1/base` that hold every clock exactly: the
+    // least common multiple of each clock's denominator once scaled by
+    // `base`. Each of them divides the result, so each fits `u64`.
+    let mut parts = 1_u64;
+    for value in reached.timed.clocks().values().iter().chain(&reached.claim) {
+        let denominator = value
+            .denominator()
+            .to_u64()
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        let scaled = denominator / num_integer::gcd(denominator, base);
+        parts = (parts / num_integer::gcd(parts, scaled))
+            .checked_mul(scaled)
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+    }
     let scale = base
         .checked_mul(parts)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
@@ -1216,6 +1324,7 @@ fn region_state_key(
         parts,
         scale,
         bound,
+        meter,
     )
 }
 
@@ -1233,7 +1342,7 @@ fn holds(
     post: &Keyed,
     reached: &Reached,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::BoundedMeasure;
     use filament_checked::model::probabilistic::Event;
@@ -1260,8 +1369,8 @@ fn holds(
         return Ok(false);
     }
     let key = match subject.route {
-        TimedProbabilityRoute::Digital => digital_state_key(subject, reached, phase)?,
-        TimedProbabilityRoute::Region => Some(region_state_key(subject, reached, phase)?),
+        TimedProbabilityRoute::Digital => digital_state_key(subject, reached, phase, meter)?,
+        TimedProbabilityRoute::Region => Some(region_state_key(subject, reached, phase, meter)?),
     };
     let Some(reached_key) = key.as_ref().and_then(Keyed::read) else {
         return Ok(false);
@@ -1334,6 +1443,27 @@ struct Taking {
     steps: Option<StepsPhase>,
 }
 
+/// The identities `taken` with `identity` after them, copied under the check.
+///
+/// # Errors
+///
+/// The check's stop record when a copy reaches a bound.
+fn taken_with(
+    taken: &[ScheduledIdentity],
+    identity: &ScheduledIdentity,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<ScheduledIdentity>, ProbabilityDocumentError> {
+    let mut copies = Vec::new();
+    copies
+        .try_reserve_exact(taken.len().saturating_add(1))
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    for held in taken {
+        copies.push(super::super::refutation::copy_scheduled(held, meter)?);
+    }
+    copies.push(super::super::refutation::copy_scheduled(identity, meter)?);
+    Ok(copies)
+}
+
 /// Every state one more admitted operation reaches from `from`.
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
 fn apply(
@@ -1342,10 +1472,9 @@ fn apply(
     step: &super::super::super::ProbabilityWitnessStep,
     from: &Taking,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Taking>, ProbabilityDocumentError> {
     let system = subject.system;
-    let stop = |_| ProbabilityDocumentError::Unsupported;
     let first = from.taken.is_empty();
     let admitted = |identity: &ScheduledIdentity| {
         if from.taken.contains(identity) {
@@ -1362,11 +1491,11 @@ fn apply(
         }
     };
     let actions = system
-        .actions_with_cancel(from.state.discrete(), cancel)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .actions(from.state.discrete(), &mut meter.ctx_mut())
+        .map_err(|stop| expansion_stop(meter, stop))?
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let mut clocked = Vec::new();
-    for (operation, target) in subject.timed.steps(&from.state).map_err(stop)? {
+    for (operation, target) in subject.timed.steps(&from.state, &mut meter.ctx_mut()).map_err(|stop| timed_stop_error(meter, stop))? {
         let discrete = discrete_of(system, target.discrete(), cancel, meter)?;
         clocked.push((operation, target, discrete));
     }
@@ -1401,8 +1530,7 @@ fn apply(
                     if operation.transition() != transition || *discrete != wanted {
                         continue;
                     }
-                    let mut taken = from.taken.clone();
-                    taken.push(action.identity.clone());
+                    let taken = taken_with(&from.taken, &action.identity, meter)?;
                     let steps = from
                         .steps
                         .as_ref()
@@ -1413,7 +1541,7 @@ fn apply(
                                 target.discrete(),
                                 &from.elapsed,
                                 true,
-                                cancel,
+                                meter,
                             )
                         })
                         .transpose()?;
@@ -1421,7 +1549,7 @@ fn apply(
                         state: target.clone(),
                         discrete: discrete.clone(),
                         taken,
-                        elapsed: from.elapsed.clone(),
+                        elapsed: meter.copy(&from.elapsed)?,
                         steps,
                     });
                 }
@@ -1468,8 +1596,7 @@ fn apply(
                     {
                         continue;
                     }
-                    let mut taken = from.taken.clone();
-                    taken.push(action.clone());
+                    let taken = taken_with(&from.taken, action, meter)?;
                     let steps = from
                         .steps
                         .as_ref()
@@ -1480,7 +1607,7 @@ fn apply(
                                 target.discrete(),
                                 &from.elapsed,
                                 true,
-                                cancel,
+                                meter,
                             )
                         })
                         .transpose()?;
@@ -1488,7 +1615,7 @@ fn apply(
                         state: target.clone(),
                         discrete: discrete.clone(),
                         taken,
-                        elapsed: from.elapsed.clone(),
+                        elapsed: meter.copy(&from.elapsed)?,
                         steps,
                     });
                 }
@@ -1509,7 +1636,7 @@ fn follow(
     step: &super::super::super::ProbabilityWitnessStep,
     post: &Keyed,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
     if let crate::ProductAction::FreeDelays(rows) = &step.choice {
         if rows.iter().any(|row| {
@@ -1559,21 +1686,22 @@ fn follow_operations(
     post: &Keyed,
     operations: Operations,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
-    let elapsed = from.elapsed.add(&step.elapsed);
+    let elapsed = meter.add(&from.elapsed, &step.elapsed)?;
     let steps = match (&subject.steps, &from.steps) {
-        (Some(_), Some(phase)) => Some(steps_after_delay(subject, phase, &elapsed)),
+        (Some(_), Some(phase)) => Some(steps_after_delay(subject, phase, &elapsed, meter)?),
         (Some(_), None) => return Ok(Vec::new()),
         (None, _) => None,
     };
-    let Some(ClaimClockAt(claim)) = post.claim_after(from.claim.as_ref(), &step.elapsed) else {
+    let Some(ClaimClockAt(claim)) = post.claim_after(from.claim.as_ref(), &step.elapsed, meter)?
+    else {
         return Ok(Vec::new());
     };
     let Some(delayed) = subject
         .timed
-        .delay(&from.timed, &step.elapsed)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .delay(&from.timed, &step.elapsed, &mut meter.ctx_mut())
+        .map_err(|stop| timed_stop_error(meter, stop))?
     else {
         return Ok(Vec::new());
     };
@@ -1581,13 +1709,13 @@ fn follow_operations(
     let mut keep = |state: &TimedState,
                     discrete: &JsonValue,
                     steps: Option<StepsPhase>,
-                    meter: &mut filament_exact::Meter|
+                    meter: &ProbabilityCheck<'_>|
      -> Result<(), ProbabilityDocumentError> {
         let reached = Reached {
             discrete: discrete.clone(),
             timed: state.clone(),
-            claim: claim.clone(),
-            elapsed: elapsed.clone(),
+            claim: copy_option(claim.as_ref(), meter)?,
+            elapsed: meter.copy(&elapsed)?,
             steps,
         };
         if !holds(subject, post, &reached, cancel, meter)? {
@@ -1607,7 +1735,7 @@ fn follow_operations(
         state: delayed,
         discrete,
         taken: Vec::new(),
-        elapsed: elapsed.clone(),
+        elapsed: meter.copy(&elapsed)?,
         steps,
     };
     // A step records an operation, or states a row of tied ones, only when
@@ -1620,7 +1748,7 @@ fn follow_operations(
                 start.state.discrete(),
                 &elapsed,
                 false,
-                cancel,
+                meter,
             )?),
             (Some(_), None) => return Ok(Vec::new()),
             (None, _) => None,
@@ -1676,7 +1804,8 @@ fn follow_operations(
             }
         }
         for taking in &next {
-            keep(&taking.state, &taking.discrete, taking.steps.clone(), meter)?;
+            let steps = copy_steps(taking.steps.as_ref(), meter)?;
+            keep(&taking.state, &taking.discrete, steps, meter)?;
         }
         frontier = next;
     }
@@ -1717,7 +1846,7 @@ pub(super) fn paths_run(
     witness: &super::super::super::ProbabilisticCounterexample,
     kept: &[usize],
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     paths_run_clocks(subject, witness, kept, cancel, meter, None)
 }
@@ -1731,10 +1860,10 @@ pub(super) fn paths_run_clocks(
     witness: &super::super::super::ProbabilisticCounterexample,
     kept: &[usize],
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     mut finals: Option<&mut Vec<Vec<Rational>>>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let initial = subject.timed.initial()?;
+    let initial = subject.timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))?;
     if initial.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -1743,10 +1872,9 @@ pub(super) fn paths_run_clocks(
     };
     // A deadline clock starts at zero; an elapsed one only where the key
     // holds it.
-    let claim = (key.claim_kind() == Some("deadline")
+    let claim_starts = key.claim_kind() == Some("deadline")
         || key.claim_kind() == Some("window")
-        || key.claim_active())
-    .then(zero);
+        || key.claim_active();
     let stated = &witness.initial;
     let stated_discrete = discrete_of(subject.system, stated, cancel, meter)?;
     let mut selected = None;
@@ -1766,17 +1894,21 @@ pub(super) fn paths_run_clocks(
                 subject,
                 &StepsPhase::NotActivated,
                 initial.discrete(),
-                &zero(),
+                &meter.integer(0)?,
                 false,
-                cancel,
+                meter,
             )?),
             None => None,
         };
         let reached = Reached {
             discrete,
             timed: initial,
-            claim: claim.clone(),
-            elapsed: zero(),
+            claim: if claim_starts {
+                Some(meter.integer(0)?)
+            } else {
+                None
+            },
+            elapsed: meter.integer(0)?,
             steps,
         };
         if holds(subject, &key, &reached, cancel, meter)? {
@@ -1793,7 +1925,7 @@ pub(super) fn paths_run_clocks(
         };
         // More than one state can match a step's key; the path runs when one
         // of them takes every later step.
-        let mut frontier = vec![first.clone()];
+        let mut frontier = vec![first.copy(meter)?];
         let mut predecessor = key.clone();
         for step in &path.steps {
             poll(cancel)?;
@@ -1823,17 +1955,28 @@ pub(super) fn paths_run_clocks(
             predecessor = post;
         }
         if let Some(finals) = finals.as_deref_mut() {
+            finals
+                .try_reserve(frontier.len())
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
             for reached in &frontier {
-                finals.push(
-                    subject
+                let mut live = Vec::new();
+                for (place, clock) in subject
+                    .timed
+                    .places()
+                    .iter()
+                    .zip(reached.timed.clocks().values())
+                {
+                    let held = subject
                         .timed
-                        .places()
-                        .iter()
-                        .zip(reached.timed.clocks().values())
-                        .filter(|(place, _)| subject.timed.live(place, reached.timed.discrete()))
-                        .map(|(_, clock)| clock.clone())
-                        .collect(),
-                );
+                        .live(place, reached.timed.discrete(), &meter.ctx())
+                        .map_err(|stop| expansion_stop(meter, stop))?;
+                    if held {
+                        live.try_reserve(1)
+                            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                        live.push(meter.copy(clock)?);
+                    }
+                }
+                finals.push(live);
             }
         }
         if let Some(watch) = &subject.steps {
@@ -1841,17 +1984,20 @@ pub(super) fn paths_run_clocks(
                 Some(step) => Keyed::read(&step.post_key),
                 None => Keyed::read(&witness.initial_key),
             };
-            let Some(expected) = terminal.as_ref().and_then(|key| watch.outcome_key(key)) else {
+            let Some(terminal) = terminal else {
                 return Ok(false);
             };
-            if frontier.iter().any(|reached| {
-                reached
-                    .steps
-                    .as_ref()
-                    .and_then(|phase| watch.outcome(phase))
-                    != Some(expected)
-            }) {
+            let Some(expected) = watch.outcome_key(&terminal, meter)? else {
                 return Ok(false);
+            };
+            for reached in &frontier {
+                let outcome = match &reached.steps {
+                    Some(phase) => watch.outcome(phase, meter)?,
+                    None => None,
+                };
+                if outcome != Some(expected) {
+                    return Ok(false);
+                }
             }
         }
     }
@@ -1868,7 +2014,9 @@ mod class_row_successor_tests {
     fn original_support_timer_cap_preserves_later_classes_and_every_given_boundary() {
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let source =
             region::CheckerRegion::from_places(&[1], &[crate::ClockPlace::Integer(0)]).unwrap();
         // Original available supports reach 9 even when this row's drawn G is 1.
@@ -1879,7 +2027,7 @@ mod class_row_successor_tests {
             4,
             1,
             &mut chain,
-            || charge_work(&mut meter, &cancel, 1),
+            || charge_work(meter, &cancel, 1),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1902,7 +2050,7 @@ mod class_row_successor_tests {
             4,
             1,
             &mut conditioned_cap,
-            || charge_work(&mut meter, &cancel, 1),
+            || charge_work(meter, &cancel, 1),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1921,7 +2069,7 @@ mod class_row_successor_tests {
             0,
             9,
             &mut given,
-            || charge_work(&mut meter, &cancel, 1),
+            || charge_work(meter, &cancel, 1),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1999,7 +2147,9 @@ mod class_row_successor_tests {
         assert!(chain.is_empty() && chain.capacity() == 0);
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             class_row_successors(
@@ -2008,7 +2158,7 @@ mod class_row_successor_tests {
                 0,
                 0,
                 &mut chain,
-                || charge_work(&mut meter, &cancel, 1),
+                || charge_work(meter, &cancel, 1),
                 |_| panic!("original cancellation precedes successor allocation"),
                 |_, _| panic!("original cancellation precedes chain allocation")
             ),

@@ -61,6 +61,8 @@ pub(crate) enum StageDenial {
     MissingModel(String),
     /// A staged-admission read was refused.
     Pending(PendingFieldFailure),
+    /// A bounded read stopped.
+    Stopped(filament_exact::Stop),
 }
 
 impl From<NormalizationIncomplete> for StageDenial {
@@ -80,6 +82,7 @@ impl From<ParentSlotFailure> for StageDenial {
         match failure {
             ParentSlotFailure::Incomplete(incomplete) => Self::Incomplete(incomplete),
             ParentSlotFailure::Pending(failure) => Self::Pending(failure),
+            ParentSlotFailure::Stopped(stop) => Self::Stopped(stop),
         }
     }
 }
@@ -98,7 +101,7 @@ fn lineage_parents(
         return Ok(vec![target.clone()]);
     };
     let mut parents: Vec<DeclarationKey> = model
-        .parent_slots(staged, owner, target, ancestor_steps)?
+        .parent_slots(staged, owner, target, ancestor_steps, |_| Ok(()))?
         .into_iter()
         .map(|slot| slot.key.unwrap_or_else(|| target.clone()))
         .collect();
@@ -123,9 +126,13 @@ fn append(
     member: &DeclarationKey,
     parent: &DeclarationKey,
     failures: &mut Vec<ModelConformanceFailure>,
-) -> Result<(), NormalizationIncomplete> {
+) -> Result<(), StageDenial> {
     let axes = match outcome {
-        ConformanceCheckOutcome::Incomplete(incomplete) => return Err(incomplete),
+        ConformanceCheckOutcome::Incomplete(incomplete) => {
+            return Err(StageDenial::Incomplete(incomplete))
+        }
+        // A stop is the observed cause, never a conformance failure.
+        ConformanceCheckOutcome::Stopped(stop) => return Err(StageDenial::Stopped(stop)),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => return Ok(()),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(axes)) => axes,
         ConformanceCheckOutcome::Refused(refusal) => vec![conformance::AxisFailure {
@@ -169,6 +176,7 @@ pub(crate) fn check(
     forms: &[StateClauseDeclaration],
     checked: &[TypedStateClause],
     mut pending: Option<&mut PendingTypeEnvironment>,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<(), StageDenial> {
     let mut failures = Vec::new();
     let mut canonical: Vec<&SelectedModel> = selected.iter().collect();
@@ -202,13 +210,12 @@ pub(crate) fn check(
                             append(
                                 selection,
                                 conformance::check_field_redefinition(
-                                    index, &field.key, parent, meter,
+                                    index, &field.key, parent, meter, exact.bounds(), exact.storage()
                                 ),
                                 &field.key,
                                 parent,
                                 &mut failures,
-                            )
-                            .map_err(StageDenial::Incomplete)?;
+                            )?;
                             conformance::charge_refinement_axis(meter)
                                 .map_err(StageDenial::Incomplete)?;
                             failures.extend(checked_refinement_failures(model, &field.key, parent, forms, checked)
@@ -226,12 +233,11 @@ pub(crate) fn check(
                     for parent in &field.subsets {
                         append(
                             selection,
-                            conformance::check_subsetting(index, &field.key, parent, meter),
+                            conformance::check_subsetting(index, &field.key, parent, meter, exact.bounds(), exact.storage()),
                             &field.key,
                             parent,
                             &mut failures,
-                        )
-                        .map_err(StageDenial::Incomplete)?;
+                        )?;
                     }
                 }
                 DomainPackageRecord::OperationMember(operation) => {
@@ -242,13 +248,12 @@ pub(crate) fn check(
                                 index,
                                 &operation.key,
                                 parent,
-                                meter,
+                                meter, exact.bounds(), exact.storage()
                             ),
                             &operation.key,
                             parent,
                             &mut failures,
-                        )
-                        .map_err(StageDenial::Incomplete)?;
+                        )?;
                     }
                 }
                 _ => {}
@@ -336,6 +341,8 @@ mod tests {
             fsl_foundation::Span { start: 0, end: 1 },
             package(),
             limits,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("the real structural producer admits both member pairs");
         let SelectedModelsParts {
@@ -343,10 +350,15 @@ mod tests {
             meter,
             ..
         } = group.into_parts();
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let exact = crate::check::exact_ops::Exact::new(&bounds, &storage);
         let models = selected
             .iter()
-            .map(|selection| AdmittedModel::from_view(&selection.view))
-            .collect();
+            .map(|selection| {
+                AdmittedModel::from_view(&selection.view, exact.bounds(), exact.storage())
+            })
+            .collect::<Result<_, _>>()
+            .expect("the selected views admit under the test bounds");
         (selected, meter, models)
     }
 
@@ -356,7 +368,7 @@ mod tests {
         let (selected, mut meter, models) = admitted(ModelNormalizationLimits::UNLIMITED);
         let before = meter.consumed(NormalizationLimitKind::WorkUnits);
         let Err(StageDenial::Refused(failures)) =
-            check(&selected, &mut meter, &models, &[], &[], None)
+            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
         else {
             panic!("both actual fields fail both static axes");
         };
@@ -407,7 +419,7 @@ mod tests {
             ..ModelNormalizationLimits::UNLIMITED
         });
         let Err(StageDenial::Incomplete(incomplete)) =
-            check(&selected, &mut meter, &models, &[], &[], None)
+            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
         else {
             panic!("the second pair's owning type charge is unavailable");
         };

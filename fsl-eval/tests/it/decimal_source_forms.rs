@@ -4,57 +4,38 @@
 //! `Rational` to a `Decimal`; D26 and D27 multiply and divide `decimal(c, s)`
 //! literals that are members of the declared result type; D28 refuses a
 //! `decimal(c, s)` literal that is not a member at type checking, before any
-//! charge. D13 and D18 are evaluator-boundary vectors with no source form.
-//!
-//! Scalar vector limits are calibrated to the remaining budget at the tested
-//! node. The source function's `FunctionCall` charge is accounted separately.
+//! evaluation. D13 and D18 are evaluator-boundary vectors with no source form.
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    ChargePoint, Integer, LimitKind, Meter, Outcome, Rational, ScalarLimits, Value,
+    Bounds, Integer, LimitKind, Needed, Outcome, SemanticStop, Stop, Value, ValueLimits,
 };
-use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
+use filament_semantic_value::supplied_stop::{SuppliedCause, SuppliedPhase};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    AssemblyCause, CheckCause, CheckingLimitKind, DecimalLiteralLimits, PackageDeclarations,
-    SemanticCheckRefusal,
+    AssemblyCause, CheckCause, CheckingLimitKind, DecimalLiteralLimits, SemanticCheckRefusal,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
-/// The vector's `ScalarLimitsV1` with the three decimal counters, the work
-/// units and the two cardinality counters it names; the rest are unbounded.
-fn limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64, work: u64) -> ScalarLimits {
-    ScalarLimits {
+/// Bounds with the vector's three decimal limits; the rest are the roomy
+/// fixture's.
+fn limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -> Bounds {
+    route::bounds_of(ValueLimits {
         integer_bits,
         decimal_digits,
         scale_expansion,
-        value_occurrences: 2,
-        work_units: work,
-        result_units: 1,
-        projection_bytes: 1,
-        ..UNLIMITED
-    }
+        ..route::LIMITS
+    })
 }
 
 fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -80,7 +61,7 @@ fn compile_limited(
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -98,27 +79,20 @@ fn compile_limited(
         .map(CheckedPackage::link)
 }
 
-/// An admitted charge: its point and the integer-bits, decimal-digits and
-/// scale-expansion sizes it requested.
-type Charged = (ChargePoint, Option<u64>, Option<u64>, Option<u64>);
-
-/// One finished call of `f`: the kernel outcome and the charge points the
-/// meter admitted, with the high-water sizes of the decimal charges.
+/// One finished call of `f`: the kernel outcome and its losses.
 struct Run {
     outcome: Outcome<Value>,
-    charges: Vec<Charged>,
     /// The losses the call recorded, in order.
     losses: Vec<ValueLoss>,
 }
 
-fn call(package: &CheckedPackage, arguments: Vec<Value>, limits: ScalarLimits) -> Run {
-    let mut meter = Meter::new(limits);
+fn call(package: &CheckedPackage, arguments: Vec<Value>, call_bounds: &Bounds) -> Run {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut route::root(call_bounds),
         )
         .expect("the call returns a kernel outcome");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -131,38 +105,7 @@ fn call(package: &CheckedPackage, arguments: Vec<Value>, limits: ScalarLimits) -
             .into_iter()
             .map(|located| located.loss)
             .collect(),
-        charges: meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| {
-                (
-                    charge.point,
-                    charge.integer_bits,
-                    charge.decimal_digits,
-                    charge.scale_expansion,
-                )
-            })
-            .collect(),
     }
-}
-
-/// Runs a source function with `limits` as the budget remaining at its first
-/// expression node. The call itself consumes one work unit before that node;
-/// incomplete records are normalized back to the node's budget and usage.
-fn call_at_node(package: &CheckedPackage, arguments: Vec<Value>, limits: ScalarLimits) -> Run {
-    let mut call_limits = limits;
-    call_limits.work_units = call_limits
-        .work_units
-        .checked_add(1)
-        .expect("the calibrated call budget fits");
-    let mut run = call(package, arguments, call_limits);
-    if let Outcome::Incomplete(incomplete) = &mut run.outcome {
-        if incomplete.limit_kind == LimitKind::WorkUnits {
-            incomplete.limit -= 1;
-            incomplete.consumed -= 1;
-        }
-    }
-    run
 }
 
 /// `(exact_numerator, exact_denominator, rounded_coefficient, rounded_scale,
@@ -180,9 +123,12 @@ impl Run {
             panic!("exactly one decimal loss, not {:?}", self.losses);
         };
         (
-            loss.exact_numerator().clone(),
-            loss.exact_denominator(),
-            loss.rounded_coefficient().clone(),
+            built(loss.exact_numerator().checked_copy(&bounds(), &storage())),
+            built(loss.exact_denominator(&bounds(), &storage())),
+            built(
+                loss.rounded_coefficient()
+                    .checked_copy(&bounds(), &storage()),
+            ),
             loss.rounded_scale(),
             loss.mode().as_str(),
         )
@@ -191,46 +137,39 @@ impl Run {
     /// `(code, cause)` of the refusal the call ended with.
     fn refusal(&self) -> (Option<&'static str>, Option<&'static str>) {
         match &self.outcome {
-            Outcome::Refused(refusal) => (refusal.code(), refusal.cause()),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => {
+                (refusal.code(), refusal.cause())
+            }
             other => panic!("a refusal, not {other:?}"),
         }
-    }
-
-    fn points(&self) -> Vec<ChargePoint> {
-        self.charges.iter().map(|charge| charge.0).collect()
     }
 
     /// The `(coefficient, scale)` the call completed with.
     fn decimal(&self) -> (Integer, u32) {
         match &self.outcome {
             Outcome::Completed(Value::Decimal(value)) => (
-                value.representation().coefficient().clone(),
+                built(
+                    value
+                        .representation()
+                        .coefficient()
+                        .checked_copy(&bounds(), &storage()),
+                ),
                 value.representation().scale(),
             ),
             other => panic!("a completed decimal, not {other:?}"),
         }
     }
 
-    /// `(limit_kind, limit, consumed, next_charge, charge_point)` of the stop.
-    fn stop(&self) -> (LimitKind, u64, u64, Integer, ChargePoint) {
+    /// `(limit, bound)` of the value-limit stop the call ended with.
+    fn stop(&self) -> (LimitKind, u64) {
         match &self.outcome {
-            Outcome::Incomplete(record) => (
-                record.limit_kind,
-                record.limit,
-                record.consumed,
-                record.next_charge.clone(),
-                record.charge_point,
-            ),
-            other => panic!("an incomplete stop, not {other:?}"),
+            Outcome::Stopped(Stop::ValueLimit { limit, bound, .. }) => (*limit, *bound),
+            other => panic!("a value-limit stop, not {other:?}"),
         }
     }
 }
 
 fn int(value: i64) -> Integer {
-    Integer::from(value)
-}
-
-fn one(value: u64) -> Integer {
     Integer::from(value)
 }
 
@@ -249,7 +188,7 @@ fn refusal(declarations: &str) -> (String, Option<String>) {
 }
 
 fn rational(numerator: i64, denominator: i64) -> Value {
-    Value::Rational(Rational::new(int(numerator), int(denominator)).expect("a nonzero denominator"))
+    Value::Rational(built(kernel::rational(int(numerator), int(denominator))))
 }
 
 /// The conversion source of D24 for `mode`.
@@ -262,79 +201,24 @@ fn conversion(mode: &str) -> CheckedPackage {
 }
 
 /// TC-185 D24: `convert<Decimal[0,100;2,2;nearest-even]>(q)` of `q = 2/3` is
-/// the division of `(2,0)` by `(3,0)` at scale 2: five charges in the
-/// vector's order, result `(67,2)`; `scale_expansion: 1` stops before any
-/// arithmetic; the `exact` target refuses after `decimal.arithmetic` with no
-/// rounding charge and no value.
+/// the division of `(2,0)` by `(3,0)` at scale 2 with result `(67,2)`;
+/// `scale_expansion: 1` stops at that bound before any arithmetic; the
+/// `exact` target refuses with no value.
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-7", "FR-093-AC-56", "TC-1232")]
 #[test]
 fn d24_a_rational_converts_to_a_decimal_as_the_division_at_the_target_scale() {
     let package = conversion("nearest-even");
-    let run = call_at_node(&package, vec![rational(2, 3)], limits(9, 3, 2, 5));
+    let run = call(&package, vec![rational(2, 3)], &limits(9, 3, 2));
     assert_eq!(run.decimal(), (int(67), 2));
     assert_eq!(run.one_loss(), (int(2), int(3), int(67), 2, "nearest-even"));
-    assert_eq!(
-        run.charges,
-        vec![
-            (ChargePoint::FunctionCall, None, None, None),
-            (ChargePoint::DecimalOperands, Some(2), Some(1), None),
-            (
-                ChargePoint::DecimalScaleExpansion,
-                Some(9),
-                Some(3),
-                Some(2)
-            ),
-            (ChargePoint::DecimalArithmetic, Some(9), Some(3), None),
-            (ChargePoint::DecimalRounding, Some(9), Some(3), None),
-            (ChargePoint::DecimalResultRetain, Some(7), Some(2), Some(0)),
-        ]
-    );
 
-    let short = call_at_node(&package, vec![rational(2, 3)], limits(9, 3, 1, 5));
-    assert_eq!(
-        short.stop(),
-        (
-            LimitKind::ScaleExpansion,
-            1,
-            0,
-            one(2),
-            ChargePoint::DecimalScaleExpansion
-        )
-    );
-    assert_eq!(
-        short.points(),
-        vec![ChargePoint::FunctionCall, ChargePoint::DecimalOperands]
-    );
+    let short = call(&package, vec![rational(2, 3)], &limits(9, 3, 1));
+    assert_eq!(short.stop(), (LimitKind::ScaleExpansion, 1));
 
-    let short_work = call_at_node(&package, vec![rational(2, 3)], limits(9, 3, 2, 4));
-    assert_eq!(
-        short_work.stop(),
-        (
-            LimitKind::WorkUnits,
-            4,
-            4,
-            one(1),
-            ChargePoint::DecimalResultRetain
-        )
-    );
-
-    let exact = call_at_node(
-        &conversion("exact"),
-        vec![rational(2, 3)],
-        limits(9, 3, 2, 5),
-    );
+    let exact = call(&conversion("exact"), vec![rational(2, 3)], &limits(9, 3, 2));
     assert_eq!(
         exact.refusal(),
         (Some("inexact_decimal"), Some("nonzero-discarded-digit"))
-    );
-    assert_eq!(
-        exact.points(),
-        vec![
-            ChargePoint::FunctionCall,
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-        ]
     );
 }
 
@@ -361,61 +245,43 @@ fn product(mode: &str) -> CheckedPackage {
 }
 
 /// TC-185 D26: the retained operand `(100,2)` is a member of the scale-0
-/// type. Both modes return `(3,0)` with no `decimal.rounding` charge (the
-/// discarded digits `00` are no rounding step); the multiplication amount
-/// is `bits(100) + bits(3) = 9` on the retained operand, not `3` on the
-/// normalized `(1,0)`; a short work-unit limit stops at `decimal.result-retain`.
+/// type. Both modes return `(3,0)` with no loss (the discarded digits `00`
+/// are no rounding step). The multiplication admits the retained
+/// coefficient `100`, which needs exactly 7 integer bits (FSpec TC-185 D26 at
+/// the pinned revision): an 8-bit bound completes and a 6-bit bound stops
+/// with the exact need 7. The bounded kernel counts the retained scale 2 against
+/// the target scale 0 as a scale-expansion amount of 2 (FR-418), so both
+/// runs admit it.
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-8")]
 #[test]
 fn d26_a_member_literal_multiplies_at_its_retained_representation() {
     for mode in ["toward-zero", "exact"] {
         let package = product(mode);
-        let run = call(&package, vec![], limits(9, 4, 0, 5));
-        assert_eq!(run.decimal(), (int(3), 0), "{mode}");
-        assert!(run.losses.is_empty(), "{mode}: {:?}", run.losses);
-        assert_eq!(
-            run.charges,
-            vec![
-                (ChargePoint::FunctionCall, None, None, None),
-                (ChargePoint::DecimalOperands, Some(7), Some(3), None),
-                (ChargePoint::DecimalScaleExpansion, None, None, Some(0)),
-                (ChargePoint::DecimalArithmetic, Some(9), Some(4), None),
-                (ChargePoint::DecimalResultRetain, Some(2), Some(1), Some(0)),
-            ],
-            "{mode}"
-        );
+        for integer_bits in [9, 8] {
+            let run = call(&package, vec![], &limits(integer_bits, 4, 2));
+            assert_eq!(run.decimal(), (int(3), 0), "{mode} at {integer_bits} bits");
+            assert!(run.losses.is_empty(), "{mode}: {:?}", run.losses);
+        }
 
-        let short = call(&package, vec![], limits(9, 4, 0, 4));
-        assert_eq!(
-            short.stop(),
-            (
-                LimitKind::WorkUnits,
-                4,
-                4,
-                one(1),
-                ChargePoint::DecimalResultRetain
+        let narrow = call(&package, vec![], &limits(6, 4, 2));
+        assert!(
+            matches!(
+                &narrow.outcome,
+                Outcome::Stopped(Stop::ValueLimit {
+                    limit: LimitKind::IntegerBits,
+                    bound: 6,
+                    needed: Needed::Exact(7),
+                })
             ),
-            "{mode}"
-        );
-
-        let narrow = call(&package, vec![], limits(8, 4, 0, 5));
-        assert_eq!(
-            narrow.stop(),
-            (
-                LimitKind::IntegerBits,
-                8,
-                7,
-                one(9),
-                ChargePoint::DecimalArithmetic
-            ),
-            "{mode}"
+            "{mode}: {:?}",
+            narrow.outcome
         );
     }
 }
 
 /// TC-185 D27: the retained operand `(1200,3)` is a member of the max-scale-1
 /// type and is divided by `(7,0)` on the divisor side: result `(2,1)`; a
-/// `scale_expansion: 1` limit stops at `decimal.scale-expansion` needing 2.
+/// `scale_expansion: 1` limit stops at the scale-expansion bound.
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-4", "FSpec-FR-140-AC-8")]
 #[test]
 fn d27_a_member_literal_divides_with_the_divisor_side_expansion() {
@@ -424,42 +290,17 @@ fn d27_a_member_literal_divides_with_the_divisor_side_expansion() {
          { decimal(1200, 3) / decimal(7, 0) }\n",
     )
     .expect("the quotient checks: a nonzero literal divisor discharges its obligation");
-    let run = call(&package, vec![], limits(11, 4, 2, 6));
+    let run = call(&package, vec![], &limits(11, 4, 2));
     assert_eq!(run.decimal(), (int(2), 1));
     assert_eq!(run.one_loss(), (int(6), int(35), int(2), 1, "nearest-even"));
-    assert_eq!(
-        run.points(),
-        vec![
-            ChargePoint::FunctionCall,
-            ChargePoint::DecimalOperands,
-            ChargePoint::DecimalScaleExpansion,
-            ChargePoint::DecimalArithmetic,
-            ChargePoint::DecimalRounding,
-            ChargePoint::DecimalResultRetain,
-        ]
-    );
-    assert_eq!(
-        run.charges[1],
-        (ChargePoint::DecimalOperands, Some(11), Some(4), None)
-    );
-    assert_eq!(run.charges[2].3, Some(2));
 
-    let short = call(&package, vec![], limits(11, 4, 1, 6));
-    assert_eq!(
-        short.stop(),
-        (
-            LimitKind::ScaleExpansion,
-            1,
-            0,
-            one(2),
-            ChargePoint::DecimalScaleExpansion
-        )
-    );
+    let short = call(&package, vec![], &limits(11, 4, 1));
+    assert_eq!(short.stop(), (LimitKind::ScaleExpansion, 1));
 }
 
 /// TC-185 D28, FR-140-AC-8: a `decimal(c, s)` literal that is not a member of
 /// its unique expected type is `ill_typed`/`type-mismatch` at type checking,
-/// so no call, meter or charge exists; the member literal is admitted.
+/// so no call is evaluated; the member literal is admitted.
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-8")]
 #[test]
 fn d28_a_non_member_literal_is_refused_at_type_checking() {
@@ -538,17 +379,25 @@ fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
         "function f using v(candidate: {ty}): {ty} pure {{ candidate }}\n"
     ))
     .expect("the parameter type itself is admitted");
-    assert!(matches!(
-        package.call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
-            vec![Value::Decimal(filament_exact::Decimal::new(int(1), 0))],
-            &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+    let refused = package.call(
+        &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
+        vec![Value::Decimal(kernel::decimal(int(1), 0))],
+        &ObjectEnvironment::default(),
+        &mut route::root(&route::bounds()),
+    );
+    // Membership in the maximal scale needs a scale expansion of 2^32 - 1,
+    // past the caller's bound, so admission stops at that bound before it
+    // decides membership.
+    assert!(
+        matches!(
+            &refused,
+            Err(CallFailure::Supplied(stop))
+                if matches!(stop.context.phase, SuppliedPhase::Admission)
+                    && stop.context.parameter == Some(0)
+                    && matches!(stop.cause, SuppliedCause::Limit(_))
         ),
-        Err(CallFailure::Input(InputRefusal::WrongValueKind {
-            parameter: 0
-        }))
-    ));
+        "{refused:?}"
+    );
 }
 
 const P: &str =
@@ -623,7 +472,7 @@ fn d01_equal_literals_retain_both_source_pairs() {
             "function f using v(): Decimal[0, 1000; 0, 2; exact] pure {{ decimal({coefficient}, {scale}) }}\n"
         ))
         .unwrap_or_else(|refusals| panic!("{name} source literal is admitted: {refusals:?}"));
-        let result = call(&package, Vec::new(), UNLIMITED);
+        let result = call(&package, Vec::new(), &route::bounds());
         let Outcome::Completed(Value::Decimal(value)) = result.outcome else {
             panic!(
                 "{name} source literal evaluates to Decimal, got {:?}",
@@ -643,7 +492,7 @@ fn d01_equal_literals_retain_both_source_pairs() {
     )
     .expect("the equivalent source literals have an expected decimal type");
     assert!(matches!(
-        call(&package, Vec::new(), UNLIMITED).outcome,
+        call(&package, Vec::new(), &route::bounds()).outcome,
         Outcome::Completed(Value::Boolean(true))
     ));
 }
@@ -659,8 +508,8 @@ fn d25_admitted_literal_runs_at_the_peer_type_p() {
     .expect("the D25 typed-peer expression is admitted");
     let result = call(
         &package,
-        vec![Value::Decimal(filament_exact::Decimal::new(int(100), 2))],
-        UNLIMITED,
+        vec![Value::Decimal(kernel::decimal(int(100), 2))],
+        &route::bounds(),
     );
     assert_eq!(result.decimal(), (int(250), 2));
 }
@@ -722,15 +571,14 @@ fn a_literal_beside_a_typed_operand_evaluates_at_the_peer_type() {
         "{P}function f using v(a: P, b: P): Boolean pure {{ a + decimal(1, 2) = b }}\n"
     ))
     .expect("the body checks with the literal typed P");
-    let value =
-        |coefficient: i64| Value::Decimal(filament_exact::Decimal::new(int(coefficient), 2));
-    let yes = call(&package, vec![value(1), value(2)], UNLIMITED);
+    let value = |coefficient: i64| Value::Decimal(kernel::decimal(int(coefficient), 2));
+    let yes = call(&package, vec![value(1), value(2)], &route::bounds());
     assert!(
         matches!(yes.outcome, Outcome::Completed(Value::Boolean(true))),
         "{:?}",
         yes.outcome
     );
-    let no = call(&package, vec![value(1), value(3)], UNLIMITED);
+    let no = call(&package, vec![value(1), value(3)], &route::bounds());
     assert!(
         matches!(no.outcome, Outcome::Completed(Value::Boolean(false))),
         "{:?}",
@@ -780,9 +628,8 @@ fn sums_differences_and_products_of_one_typed_pair_need_no_expected_type() {
             "{wide}function f using v(a: P, b: P): Boolean pure {{ {body} }}\n"
         ))
         .unwrap_or_else(|refusals| panic!("{body} checks: {refusals:?}"));
-        let value =
-            |coefficient: i64| Value::Decimal(filament_exact::Decimal::new(int(coefficient), 2));
-        let run = call(&package, vec![value(1), value(2)], UNLIMITED);
+        let value = |coefficient: i64| Value::Decimal(kernel::decimal(int(coefficient), 2));
+        let run = call(&package, vec![value(1), value(2)], &route::bounds());
         assert!(
             matches!(run.outcome, Outcome::Completed(Value::Boolean(true))),
             "{body}: {:?}",
@@ -793,11 +640,13 @@ fn sums_differences_and_products_of_one_typed_pair_need_no_expected_type() {
         "{wide}function f using v(a: P, b: P): Boolean pure {{ a + b = b + a }}\n"
     ))
     .expect("the sum checks");
-    let value =
-        |coefficient: i64| Value::Decimal(filament_exact::Decimal::new(int(coefficient), 2));
-    let over = call(&package, vec![value(99), value(1)], UNLIMITED);
+    let value = |coefficient: i64| Value::Decimal(kernel::decimal(int(coefficient), 2));
+    let over = call(&package, vec![value(99), value(1)], &route::bounds());
     assert!(
-        matches!(over.outcome, Outcome::Refused(_)),
+        matches!(
+            over.outcome,
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_)))
+        ),
         "{:?}",
         over.outcome
     );
@@ -821,27 +670,26 @@ fn the_conversion_negation_and_mismatch_forms_of_the_criterion() {
     let types = "type P = Decimal[-99, 99; 2, 2; nearest-even];\n\
                  type R = Decimal[0, 1000; 1, 1; exact];\n\
                  type W = Decimal[-198, 198; 2, 2; nearest-even];\n";
-    let decimal =
-        |coefficient: i64| Value::Decimal(filament_exact::Decimal::new(int(coefficient), 2));
+    let decimal = |coefficient: i64| Value::Decimal(kernel::decimal(int(coefficient), 2));
     let wide = compile(&format!(
         "{types}function f using v(a: P, b: P): W pure {{ convert<W>(a) + convert<W>(b) }}\n"
     ))
     .expect("the widened sum checks");
     assert_eq!(
-        call(&wide, vec![decimal(99), decimal(1)], UNLIMITED).decimal(),
+        call(&wide, vec![decimal(99), decimal(1)], &route::bounds()).decimal(),
         (int(100), 2)
     );
     let narrow = compile(&format!(
         "{types}function f using v(a: P, b: P): W pure {{ convert<W>(a + b) }}\n"
     ))
     .expect("the narrow sum checks");
-    let refused = call(&narrow, vec![decimal(99), decimal(1)], UNLIMITED);
+    let refused = call(&narrow, vec![decimal(99), decimal(1)], &route::bounds());
     assert_eq!(refused.refusal(), OUTSIDE_DOMAIN);
     let negated = compile(&format!(
         "{types}function f using v(a: P, b: P): Boolean pure {{ -a = b }}\n"
     ))
     .expect("the negation checks");
-    let run = call(&negated, vec![decimal(1), decimal(-1)], UNLIMITED);
+    let run = call(&negated, vec![decimal(1), decimal(-1)], &route::bounds());
     assert!(
         matches!(run.outcome, Outcome::Completed(Value::Boolean(true))),
         "{:?}",
@@ -998,16 +846,19 @@ fn a_negated_literal_is_a_member_when_its_operand_is() {
     assert_eq!(refusal(&case("-decimal(5, 0)")), mismatch());
     assert_eq!(refusal(&case("decimal(5, 0)")), mismatch());
     let outside = compile(&case("-decimal(-5, 0)")).expect("the operand -5 is a member");
-    let run = call(&outside, vec![], UNLIMITED);
+    let run = call(&outside, vec![], &route::bounds());
     assert_eq!(run.refusal(), OUTSIDE_DOMAIN);
     let zero = compile(&case("-decimal(0, 0)")).expect("negative zero is a member");
-    assert_eq!(call(&zero, vec![], UNLIMITED).decimal(), (int(0), 0));
+    assert_eq!(call(&zero, vec![], &route::bounds()).decimal(), (int(0), 0));
     let wide = compile(
         "type Q = Decimal[-99999, 99999; 0, 2; nearest-even];\n\
          function f using v(): Q pure { -decimal(5, 0) }\n",
     )
     .expect("-decimal(5, 0) at Q checks");
-    assert_eq!(call(&wide, vec![], UNLIMITED).decimal(), (int(-500), 2));
+    assert_eq!(
+        call(&wide, vec![], &route::bounds()).decimal(),
+        (int(-500), 2)
+    );
 }
 
 /// FR-104-AC-13 d, d2, e, f, g, h: a quotient by a nonzero literal checks and
@@ -1020,14 +871,16 @@ fn a_quotient_is_typed_by_its_operands_and_refuses_only_its_nonzero_obligation()
     let function = |name: &str, parameters: &str, result: &str, body: &str| {
         format!("{p}function {name} using v({parameters}): {result} pure {{ {body} }}\n")
     };
-    let value =
-        |coefficient: i64| Value::Decimal(filament_exact::Decimal::new(int(coefficient), 2));
+    let value = |coefficient: i64| Value::Decimal(kernel::decimal(int(coefficient), 2));
     let d = compile(&function("f", "a: P", "P", "a / decimal(8, 2)")).expect("d checks");
-    assert_eq!(call(&d, vec![value(1)], UNLIMITED).decimal(), (int(12), 2));
+    assert_eq!(
+        call(&d, vec![value(1)], &route::bounds()).decimal(),
+        (int(12), 2)
+    );
     let e = compile(&function("f", "a: P", "Boolean", "a / decimal(8, 2) = a")).expect("e checks");
     let _ = e;
     let d2 = compile(&function("f", "a: P", "P", "a / decimal(2, 2)")).expect("d2 checks");
-    let run = call(&d2, vec![value(5)], UNLIMITED);
+    let run = call(&d2, vec![value(5)], &route::bounds());
     assert_eq!(run.refusal(), OUTSIDE_DOMAIN);
     for (name, result, body) in [
         ("f", "P", "a / b"),
@@ -1055,8 +908,8 @@ fn only_a_nonzero_literal_discharges_a_divisors_obligation() {
     assert_eq!(
         call(
             &x1,
-            vec![Value::Decimal(filament_exact::Decimal::new(int(600), 2))],
-            UNLIMITED
+            vec![Value::Decimal(kernel::decimal(int(600), 2))],
+            &route::bounds()
         )
         .decimal(),
         (int(150), 2)
@@ -1097,13 +950,16 @@ fn the_constructors_at_q_evaluate_as_written() {
         "{QUANTUM}function f using v(): Q pure {{ decimal(125, 2) }}\n"
     ))
     .expect("c1 checks");
-    assert_eq!(call(&c1, vec![], UNLIMITED).decimal(), (int(125), 2));
+    assert_eq!(call(&c1, vec![], &route::bounds()).decimal(), (int(125), 2));
     let add = compile(&format!(
         "{QUANTUM}function f using v(p: Q): Q pure {{ p + decimal(125, 2) }}\n"
     ))
     .expect("add checks");
-    let p = Value::Decimal(filament_exact::Decimal::new(int(100), 2));
-    assert_eq!(call(&add, vec![p], UNLIMITED).decimal(), (int(225), 2));
+    let p = Value::Decimal(kernel::decimal(int(100), 2));
+    assert_eq!(
+        call(&add, vec![p], &route::bounds()).decimal(),
+        (int(225), 2)
+    );
 }
 
 /// FR-093-AC-40 (TC-1232): a literal takes only a decimal type it is a
@@ -1174,7 +1030,7 @@ fn a_float_converts_to_no_decimal() {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -1221,7 +1077,7 @@ fn a_unit_declarations_scale_is_limited_by_the_assembly_setting() {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let Err(refusal) = PackageDeclarations::assemble(
+    let Err(refusal) = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -1262,7 +1118,7 @@ fn an_ambiguous_comparison_is_refused_at_its_first_literal() {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,

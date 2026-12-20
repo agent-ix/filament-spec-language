@@ -3,8 +3,9 @@
 
 use super::PackageSelectionNotRead;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
-use filament_exact::{Meter, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, SourceIdentity, Span};
 use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
@@ -34,19 +35,43 @@ pub struct PackageSubjectContext<'a, 'p> {
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 }
 
+/// The selected clause a [`PackageSubjectContext`] binds: every field of the
+/// context but the occurrence and region the binding reads.
+pub struct PackageSubjectSelection<'a, 'p> {
+    /// The original admitted package and dependency views.
+    pub package: &'a fsl_package::BarePackage<'p>,
+    /// The original sealed source or admitted-package evaluator.
+    pub evaluator: &'a dyn fsl_eval::simulation::model::ModelEvaluator,
+    /// The selected checked clause.
+    pub clause: &'a CheckedTemporalClause,
+    /// Its original node key.
+    pub key: &'a NodeKey,
+    /// Its selected declaration name.
+    pub name: &'a str,
+    /// The caller's original admitted source texts.
+    pub sources: &'a [Source],
+    /// The original cumulative native-join ledger, when present.
+    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+}
+
 impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     /// Bind the same selected package occurrence before evaluation.
     #[implements("FR-531-AC-65", "FR-531-AC-70")]
     pub fn new(
-        package: &'a fsl_package::BarePackage<'p>,
-        evaluator: &'a dyn fsl_eval::simulation::model::ModelEvaluator,
-        clause: &'a CheckedTemporalClause,
-        key: &'a NodeKey,
-        name: &'a str,
-        sources: &'a [Source],
-        native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+        selection: PackageSubjectSelection<'a, 'p>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, PackageSelectionNotRead> {
-        let (claim, declaration) = super::package_subject_binding(package, key, name)?;
+        let PackageSubjectSelection {
+            package,
+            evaluator,
+            clause,
+            key,
+            name,
+            sources,
+            native_join_budget,
+        } = selection;
+        let (claim, declaration) =
+            super::package_subject_binding(package, key, name, ctx.bounds(), ctx.builder())?;
         Ok(Self {
             package,
             evaluator,
@@ -132,6 +157,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     fn project_at_slot(
         &self,
         slot: &filament_contract_model::CheckedUseLocationSlot,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<fsl_package::BareClauseTerm>, PackageSelectionNotRead> {
         use filament_contract_model::CheckedUseLocationSlot as Slot;
         if self.native_join_budget.is_none() {
@@ -140,14 +166,21 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                     let position = usize::try_from(*formula_ordinal).map_err(|_| {
                         self.use_failure_at_slot(UseSourceRefusal::SizeOverflow, slot)
                     })?;
-                    self.package.project_holds(self.key, position).map(Some)
+                    self.package
+                        .project_holds(self.key, position, ctx.bounds(), ctx.builder())
+                        .map(Some)
                 }
-                Slot::ActivationGuard => self.package.project_guard(self.key),
+                Slot::ActivationGuard => {
+                    self.package
+                        .project_guard(self.key, ctx.bounds(), ctx.builder())
+                }
                 Slot::Capture { index } => {
                     let index = usize::try_from(*index).map_err(|_| {
                         self.use_failure_at_slot(UseSourceRefusal::SizeOverflow, slot)
                     })?;
-                    self.package.project_capture(self.key, index).map(Some)
+                    self.package
+                        .project_capture(self.key, index, ctx.bounds(), ctx.builder())
+                        .map(Some)
                 }
                 _ => {
                     return Err(self.use_failure_at_slot(
@@ -156,8 +189,11 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                     ))
                 }
             };
-            return selected.map_err(|_| {
-                self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot)
+            return selected.map_err(|failure| {
+                super::selection_stop(&failure).map_or_else(
+                    || self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot),
+                    PackageSelectionNotRead::Stopped,
+                )
             });
         }
         let mut budget = self.budget_owner()?.lock().map_err(|_| {
@@ -191,8 +227,11 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             fsl_package::BareUseProjectionRefusal::Use(reason) => {
                 self.use_failure_at_slot(reason, slot)
             }
-            fsl_package::BareUseProjectionRefusal::Selection(_) => {
-                self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot)
+            fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                super::selection_stop(&failure).map_or_else(
+                    || self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot),
+                    PackageSelectionNotRead::Stopped,
+                )
             }
         })
     }
@@ -204,18 +243,18 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
         &self,
         evaluation: filament_eval::Evaluation,
         slot: &filament_contract_model::CheckedUseLocationSlot,
-        _meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<CallOutcome, PackageSelectionNotRead> {
         let selected = (|| {
             let Some(location) = &evaluation.location else {
                 return Ok(None);
             };
-            let term = self.project_at_slot(slot)?.ok_or_else(|| {
+            let term = self.project_at_slot(slot, ctx)?.ok_or_else(|| {
                 self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownOccurrence.into(), slot)
             })?;
             let region = term
                 .projection()
-                .source_at_location(self.package, location)
+                .source_at_location(self.package, location, ctx.bounds(), ctx.builder())
                 .map_err(|reason| self.use_failure_at_slot(reason.into(), slot))?
                 .ok_or_else(|| {
                     self.use_failure_at_slot(OccurrenceSourceRefusal::MissingRegion.into(), slot)
@@ -235,6 +274,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             evaluation,
             |_| region.clone(),
             self.sources,
+            ctx.route(),
         ) {
             Ok(outcome) => Ok(outcome),
             Err(mut refusal) => {
@@ -251,11 +291,12 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
         &self,
         atom: usize,
         mut visit: impl FnMut(fsl_package::occurrence_source::OccurrenceSource) -> bool,
+        ctx: &EvalContext<'_>,
     ) -> Result<usize, PackageSelectionNotRead> {
         if self.native_join_budget.is_none() {
             let sources = self
                 .package
-                .temporal_atom_sources(&self.claim, atom)
+                .temporal_atom_sources(&self.claim, atom, ctx.bounds(), ctx.builder())
                 .map_err(|reason| self.attribution(atom, reason))?;
             let mut count = 0;
             for source in sources {
@@ -310,12 +351,17 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     pub fn render_atom(
         &self,
         atom: FormulaNodeId,
+        ctx: &EvalContext<'_>,
     ) -> Result<crate::source_atom::RenderedClauseAtom, PackageSelectionNotRead> {
         let mut selected = None;
-        self.visit_atom_sources(atom.index(), |candidate| {
-            selected = Some(candidate.region);
-            false
-        })?;
+        self.visit_atom_sources(
+            atom.index(),
+            |candidate| {
+                selected = Some(candidate.region);
+                false
+            },
+            ctx,
+        )?;
         let region = selected.ok_or_else(|| {
             self.attribution(
                 atom.index(),
@@ -331,11 +377,12 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     pub fn project_holds(
         &self,
         position: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<fsl_package::BareClauseTerm, PackageSelectionNotRead> {
         let formula_ordinal = u64::try_from(position)
             .map_err(|_| self.use_failure(UseSourceRefusal::SizeOverflow))?;
         let slot = filament_contract_model::CheckedUseLocationSlot::Holds { formula_ordinal };
-        self.project_at_slot(&slot)?.ok_or_else(|| {
+        self.project_at_slot(&slot, ctx)?.ok_or_else(|| {
             self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownOccurrence.into(), &slot)
         })
     }
@@ -344,18 +391,33 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     /// Read the selected original guard projection.
     pub fn project_guard(
         &self,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<fsl_package::BareClauseTerm>, PackageSelectionNotRead> {
-        self.project_at_slot(&filament_contract_model::CheckedUseLocationSlot::ActivationGuard)
+        self.project_at_slot(
+            &filament_contract_model::CheckedUseLocationSlot::ActivationGuard,
+            ctx,
+        )
     }
 
     /// Read the existing checked atom-attribution classes in formula order.
-    pub fn classes(&self) -> Result<Vec<usize>, PackageSelectionNotRead> {
+    pub fn classes(&self, ctx: &EvalContext<'_>) -> Result<Vec<usize>, PackageSelectionNotRead> {
         let id = self
             .package
-            .temporal_clause_node(self.key)
-            .map_err(|_| self.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
-        let view = fsl_package::checked_views::temporal_subject(self.package.package(), id)
-            .map_err(|_| self.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
+            .temporal_clause_node(self.key, ctx.bounds(), ctx.builder())
+            .map_err(|refusal| match refusal {
+                fsl_package::BareClauseRefusal::Stopped(stop) => {
+                    PackageSelectionNotRead::Stopped(stop)
+                }
+                _ => self.attribution(0, OccurrenceSourceRefusal::UnknownNode),
+            })?;
+        let view = fsl_package::checked_views::temporal_subject(
+            self.package.package(),
+            id,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(PackageSelectionNotRead::Stopped)?
+        .map_err(|_| self.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
         let uses = view.formula_graph();
         Ok(uses
             .iter()
@@ -369,11 +431,19 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             .collect())
     }
 
+    /// FR-531: the refused call outcome of `evaluation`, attributed to the
+    /// one source region its location selects among the clause's `holds`
+    /// atoms.
+    ///
+    /// # Errors
+    ///
+    /// A not-read selection when the region is ambiguous or unattributable,
+    /// or the route stops while projecting.
     #[implements("FR-531-AC-66", "FR-531-AC-69")]
     pub fn refused(
         &self,
         evaluation: filament_eval::Evaluation,
-        _meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<CallOutcome, PackageSelectionNotRead> {
         let mut selected = None;
         if let Some(location) = &evaluation.location {
@@ -381,11 +451,13 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                 if !matches!(node, FormulaNode::Holds) {
                     continue;
                 }
-                let term = self.project_holds(index)?;
+                let term = self.project_holds(index, ctx)?;
                 match term.projection().source_at_location_within(
                     self.package,
                     location,
                     &self.declaration,
+                    ctx.bounds(),
+                    ctx.builder(),
                 ) {
                     Ok(Some(region)) => {
                         if selected.as_ref().is_some_and(|held| held != &region) {
@@ -404,6 +476,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                                     evaluation,
                                     |_| None,
                                     &[],
+                                    ctx.route(),
                                 )
                                 .ok();
                         }
@@ -416,6 +489,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             evaluation,
             |_| selected.clone(),
             self.sources,
+            ctx.route(),
         ) {
             Ok(outcome) => Ok(outcome),
             Err(mut refusal) => {

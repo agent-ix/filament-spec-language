@@ -26,12 +26,12 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::Stop;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{
     Capacities, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
 };
-use fsl_eval::simulation::ExpansionLimit;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::protocol_view::ViewRefusal;
 use fsl_replay_base::proof_result::protocol_causes::{
@@ -185,6 +185,7 @@ pub trait RealizabilityOperations {
         root: &Self::Root,
         counterexample: &RealizabilityCounterexample,
         owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), RealizabilityDisagreement>, RealizabilityRefusal<Self::ComparisonError>>
     where
         'model: 'system;
@@ -298,7 +299,6 @@ where
     max_depth: u64,
     max_history: u64,
     budget: RunBudget,
-    cancel: Cancel,
 }
 
 fn exceeds(count: usize, bound: u64) -> bool {
@@ -310,6 +310,16 @@ fn charge(count: usize, limit: ModelCheckLimit, value: u64) -> Result<(), RunLim
         Err(RunLimit { limit, value })
     } else {
         Ok(())
+    }
+}
+
+/// A route stop met while the analysis runs: cancellation is the caller's
+/// `cancelled`, any other stop is carried as the stop it is.
+#[implements("FR-276-AC-7")]
+fn stopped<E: std::error::Error + 'static>(stop: Stop) -> RealizabilityRefusal<E> {
+    match stop {
+        Stop::Cancelled { cause } => RealizabilityRefusal::Cancelled(cause),
+        stop => RealizabilityRefusal::Stopped(fsl_eval::simulation::ExpansionStop::from_stop(stop)),
     }
 }
 
@@ -326,15 +336,8 @@ where
     'a: 's,
 {
     #[implements("FR-276-AC-7")]
-    fn poll_cancel(&self) -> Result<(), OperationsRefusal<O>> {
-        if self.cancel.poll() {
-            return Err(RealizabilityRefusal::Cancelled(
-                self.cancel
-                    .cause()
-                    .expect("a cancelled handle records its cancellation cause"),
-            ));
-        }
-        Ok(())
+    fn poll_cancel(&self, ctx: &EvalContext<'_>) -> Result<(), OperationsRefusal<O>> {
+        ctx.bounds().poll().map_err(stopped)
     }
 
     fn too_long(&self, seen: &O::History) -> bool {
@@ -347,6 +350,7 @@ where
     fn explore(
         &self,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Node>, RunLimit>, OperationsRefusal<O>> {
         let mut nodes: Vec<Node> = Vec::new();
         let mut edges = 0usize;
@@ -357,7 +361,7 @@ where
         let mut stack: Vec<PendingNode<O::History>> = self
             .operations
             .system(&self.arena)
-            .try_initial()
+            .try_initial(ctx)
             .map_err(RealizabilityRefusal::Protocol)?
             .into_iter()
             .enumerate()
@@ -368,7 +372,7 @@ where
         // a child's id is larger than its parent's.
         while let Some((state, parent, initial, depth, seen)) = stack.pop() {
             let id = nodes.len();
-            self.poll_cancel()?;
+            self.poll_cancel(ctx)?;
             if let Err(limit) = charge(id + 1, ModelCheckLimit::MaxStates, self.budget.max_states) {
                 return Ok(Err(limit));
             }
@@ -382,11 +386,11 @@ where
             let instance_bound_reached = self
                 .operations
                 .system(&self.arena)
-                .instance_limited(&state)?;
+                .instance_limited(&state, ctx)?;
             let (expansion, terminal) = self
                 .operations
                 .system(&self.arena)
-                .successors_and_terminal(&state)?;
+                .successors_and_terminal(&state, ctx)?;
             let mut node = Node {
                 parent,
                 initial,
@@ -423,7 +427,7 @@ where
             } else {
                 node.leaf = false;
                 edges += expansion.successors.len();
-                self.poll_cancel()?;
+                self.poll_cancel(ctx)?;
                 if let Err(limit) = charge(
                     edges,
                     ModelCheckLimit::MaxTransitions,
@@ -606,6 +610,7 @@ fn admit<'a, O: RealizabilityOperations>(
     package: &CheckedPackageV2,
     request: &'a RealizabilityRequest<'a>,
     native_binding: bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Admitted<'a, O>, OperationsRefusal<O>> {
     let mut premises = operations.premises(package, &request.protocol)?;
     if native_binding {
@@ -727,14 +732,14 @@ fn admit<'a, O: RealizabilityOperations>(
             member: "capacities",
         }))
     } else {
-        let model = ModelSystem::new(request.subject.model.simulation.clone())
+        let model = ModelSystem::new(request.subject.model.simulation.clone(), ctx)
             .map_err(|failure| RealizabilityRefusal::Admission(Box::new(failure)))?;
         let system = match protocol {
             fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
-                ProtocolSystem::new(model, &request.subject, Sc)
+                ProtocolSystem::new(model, &request.subject, Sc, ctx)
             }
             fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
-                ProtocolSystem::new_package(model, &request.subject, Sc)
+                ProtocolSystem::new_package(model, &request.subject, Sc, ctx)
             }
         };
         match system {
@@ -764,23 +769,23 @@ fn admit<'a, O: RealizabilityOperations>(
 ///
 /// # Errors
 ///
-/// [`RealizabilityRefusal`] for a request the engine refuses at admission or
-/// if the caller cancels while the run is charging its work budget.
+/// [`RealizabilityRefusal`] for a request the engine refuses at admission,
+/// a route stop, or the caller's cancellation, carried as it was met.
 #[implements("FR-276-AC-7")]
 pub fn realize<O: RealizabilityOperations>(
     operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
-    cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     realize_accounted(
         operations,
         package,
         request,
-        cancel,
         &mut |_| {},
         output_admission,
+        ctx,
     )
 }
 
@@ -791,21 +796,29 @@ pub fn realize_accounted<O: RealizabilityOperations>(
     operations: &O,
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
-    cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     decide(
         operations,
         package,
         &request,
-        cancel,
-        &|_| {},
-        capture,
-        output_admission,
-        false,
+        (&|_| {}, capture),
+        (output_admission, false),
+        ctx,
     )
 }
+
+/// The native realizability completion, or its refusal, with the run budget
+/// the analysis retained.
+type NativeRealization<'r, 'p> = (
+    Result<
+        super::ProtocolAnalysisResult<'r, 'p, RealizabilityWitness, RealizabilityCounterexample>,
+        RealizabilityRefusal<fsl_replay_engine::execute::ReplayRefusal>,
+    >,
+    Option<RunBudget>,
+);
 
 /// Execute the fixed native arena once, retaining its original checked request.
 ///
@@ -816,29 +829,26 @@ pub fn realize_accounted<O: RealizabilityOperations>(
 pub fn realize_native<'r, 'p>(
     package: &'p CheckedPackageV2,
     request: &'r RealizabilityRequest<'p>,
-    cancel: &'r Cancel,
     route: &dyn RealizabilityRoutePreparation,
     output: &mut fsl_foundation::budget::OutputAdmission,
-) -> (
-    Result<
-        super::ProtocolAnalysisResult<'r, 'p, RealizabilityWitness, RealizabilityCounterexample>,
-        RealizabilityRefusal<fsl_replay_engine::execute::ReplayRefusal>,
-    >,
-    Option<RunBudget>,
-) {
+    ctx: &mut EvalContext<'r>,
+) -> NativeRealization<'r, 'p> {
     let mut budget = None;
     let outcome = decide(
         &native::ProtocolRealizabilityOperations { route },
         package,
         request,
-        cancel,
-        &|_| {},
-        &mut |value| budget = Some(value),
-        output,
-        true,
+        (&|_| {}, &mut |value| budget = Some(value)),
+        (output, true),
+        ctx,
     )
     .map(|observations| {
-        super::ProtocolAnalysisResult::realizability(package, request, cancel, observations)
+        super::ProtocolAnalysisResult::realizability(
+            package,
+            request,
+            ctx.bounds().cancel(),
+            observations,
+        )
     });
     (outcome, budget)
 }
@@ -857,73 +867,40 @@ pub fn realize_tampered<O: RealizabilityOperations>(
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     decide(
         operations,
         package,
         &request,
-        &Cancel::new(),
-        edit,
-        &mut |_| {},
-        output_admission,
-        false,
+        (edit, &mut |_| {}),
+        (output_admission, false),
+        ctx,
     )
 }
 
-/// `settled`, with an evaluation-meter stop settled `failed`, naming the
-/// counter and the value in force, as every run limit is (PA-14).
-fn metered<E: std::error::Error + 'static>(
-    meter: &ScalarLimits,
-    settled: Result<Settled, RealizabilityRefusal<E>>,
-) -> Result<Settled, RealizabilityRefusal<E>> {
-    match settled {
-        Err(RealizabilityRefusal::Stopped(stop)) => match stop.limit {
-            Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(Settled::Failed(RunLimit {
-                limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: fsl_replay_base::model_check::limits::meter_bound(meter, counter),
-            })),
-            _ => Err(RealizabilityRefusal::Stopped(stop)),
-        },
-        other => other,
-    }
-}
+/// The refutation editor and the run-budget capture of one decision.
+type Hooks<'h> = (
+    &'h dyn Fn(&mut RealizabilityCounterexample),
+    &'h mut dyn FnMut(RunBudget),
+);
 
 #[implements("FR-276-AC-7")]
 fn decide<O: RealizabilityOperations>(
     operations: &O,
     package: &CheckedPackageV2,
     request: &RealizabilityRequest<'_>,
-    cancel: &Cancel,
-    edit: &dyn Fn(&mut RealizabilityCounterexample),
-    capture: &mut dyn FnMut(RunBudget),
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    native_binding: bool,
+    hooks: Hooks<'_>,
+    (output_admission, native_binding): (&mut fsl_foundation::budget::OutputAdmission, bool),
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
-    if cancel.poll() {
-        return Err(RealizabilityRefusal::Cancelled(
-            cancel
-                .cause()
-                .expect("a cancelled handle records its cancellation cause"),
-        ));
-    }
+    ctx.bounds().poll().map_err(stopped)?;
     let budget = request.budget;
-    let meter = request.subject.model.simulation.limits.meter;
-    let admitted = admit(operations, package, request, native_binding)?;
+    let admitted = admit(operations, package, request, native_binding, ctx)?;
     let key = admitted.key.clone();
     Ok(result(
         &key,
-        metered(
-            &meter,
-            search(
-                operations,
-                admitted,
-                budget,
-                cancel,
-                edit,
-                capture,
-                output_admission,
-            ),
-        )?,
+        search(operations, admitted, budget, hooks, output_admission, ctx)?,
     ))
 }
 
@@ -932,10 +909,9 @@ fn search<O: RealizabilityOperations>(
     operations: &O,
     admitted: Admitted<'_, O>,
     budget: RunBudget,
-    cancel: &Cancel,
-    edit: &dyn Fn(&mut RealizabilityCounterexample),
-    capture: &mut dyn FnMut(RunBudget),
+    (edit, capture): Hooks<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Settled, OperationsRefusal<O>> {
     let key = &admitted.key;
     let root = &admitted.root;
@@ -951,9 +927,8 @@ fn search<O: RealizabilityOperations>(
         max_depth: admitted.max_depth,
         max_history: admitted.max_history,
         budget,
-        cancel: cancel.clone(),
     };
-    let nodes = match game.explore(output_admission)? {
+    let nodes = match game.explore(output_admission, ctx)? {
         Ok(nodes) => nodes,
         Err(limit) => return Ok(Settled::Failed(limit)),
     };
@@ -967,7 +942,7 @@ fn search<O: RealizabilityOperations>(
             return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
         };
         edit(&mut counterexample);
-        return game.replayed(key, root, counterexample, output_admission);
+        return game.replayed(key, root, counterexample, output_admission, ctx);
     }
     let mut strategies = Vec::new();
     let mut unforced = false;
@@ -989,7 +964,7 @@ fn search<O: RealizabilityOperations>(
             } else if let Some((a, b)) = forced_pair(&held) {
                 let mut counterexample = indistinguishable(&nodes, &game, key, root, role, a, b)?;
                 edit(&mut counterexample);
-                return game.replayed(key, root, counterexample, output_admission);
+                return game.replayed(key, root, counterexample, output_admission, ctx);
             } else {
                 unforced = true;
             }
@@ -1005,7 +980,12 @@ fn search<O: RealizabilityOperations>(
     if unforced {
         return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
     }
-    game.gate(key, strategies, admitted.open_range, output_admission)
+    game.gate(
+        key,
+        strategies,
+        (admitted.open_range, output_admission),
+        ctx,
+    )
 }
 
 /// Settle the strategy table of `witness` over the request's arena by the
@@ -1025,13 +1005,13 @@ pub fn replay_strategy<O: RealizabilityOperations>(
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     let budget = request.budget;
-    let meter = request.subject.model.simulation.limits.meter;
-    let admitted = admit(operations, package, &request, false)?;
+    let admitted = admit(operations, package, &request, false, ctx)?;
     let key = admitted.key.clone();
     let settled = match admitted.system {
-        Err(outcome) => Ok(outcome),
+        Err(outcome) => outcome,
         Ok(system) => {
             let arena = operations.arena(&system, admitted.names);
             let game = Game {
@@ -1040,17 +1020,16 @@ pub fn replay_strategy<O: RealizabilityOperations>(
                 max_depth: admitted.max_depth,
                 max_history: admitted.max_history,
                 budget,
-                cancel: Cancel::new(),
             };
             game.gate(
                 &key,
                 witness.strategies.clone(),
-                admitted.open_range,
-                output_admission,
-            )
+                (admitted.open_range, output_admission),
+                ctx,
+            )?
         }
     };
-    Ok(result(&key, metered(&meter, settled)?))
+    Ok(result(&key, settled))
 }
 
 /// Replay `counterexample` over the request's arena by the arm [`realize`]
@@ -1067,8 +1046,9 @@ pub fn replay_counterexample<O: RealizabilityOperations>(
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Result<(), RealizabilityDisagreement>>, OperationsRefusal<O>> {
-    let admitted = admit(operations, package, &request, false)?;
+    let admitted = admit(operations, package, &request, false, ctx)?;
     let Ok(system) = admitted.system else {
         return Ok(None);
     };
@@ -1079,6 +1059,7 @@ pub fn replay_counterexample<O: RealizabilityOperations>(
         &admitted.root,
         counterexample,
         output_admission,
+        ctx,
     )?))
 }
 
@@ -1219,6 +1200,7 @@ where
         root: &O::Root,
         counterexample: RealizabilityCounterexample,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Settled, OperationsRefusal<O>> {
         Ok(
             match self.operations.replay_counterexample(
@@ -1227,6 +1209,7 @@ where
                 root,
                 &counterexample,
                 output_admission,
+                ctx,
             )? {
                 Ok(()) => Settled::Refuted(counterexample),
                 Err(_) => Settled::Inconclusive(InconclusiveCause::ReplayDisagreed),
@@ -1240,10 +1223,10 @@ where
         &self,
         key: &ProtocolAnalysisKey,
         strategies: Vec<RoleStrategy>,
-        open_range: bool,
-        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        (open_range, output_admission): (bool, &mut fsl_foundation::budget::OutputAdmission),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Settled, OperationsRefusal<O>> {
-        let closure = match self.walk(&strategies, output_admission)? {
+        let closure = match self.walk(&strategies, output_admission, ctx)? {
             Ok(closure) => closure,
             Err(WalkFailure::Limit(limit)) => return Ok(Settled::Failed(limit)),
             Err(WalkFailure::NotShown) => {
@@ -1271,6 +1254,7 @@ where
         &self,
         strategies: &[RoleStrategy],
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Closure, WalkFailure>, OperationsRefusal<O>> {
         let roles = self.operations.names(&self.arena).roles().len();
         let mut plays = 0u64;
@@ -1280,7 +1264,7 @@ where
         let initial = self
             .operations
             .system(&self.arena)
-            .try_initial()
+            .try_initial(ctx)
             .map_err(RealizabilityRefusal::Protocol)?;
         let mut stack: Vec<(ProtocolState<Sc>, usize, O::History)> = Vec::new();
         for state in initial.into_iter().rev() {
@@ -1288,7 +1272,7 @@ where
         }
         while let Some((state, depth, seen)) = stack.pop() {
             visited += 1;
-            self.poll_cancel()?;
+            self.poll_cancel(ctx)?;
             if let Err(limit) = charge(visited, ModelCheckLimit::MaxStates, self.budget.max_states)
             {
                 return Ok(Err(WalkFailure::Limit(limit)));
@@ -1299,7 +1283,7 @@ where
             let (expansion, terminal) = self
                 .operations
                 .system(&self.arena)
-                .successors_and_terminal(&state)?;
+                .successors_and_terminal(&state, ctx)?;
             if finding_value(self.operations.finding_value(&expansion.findings)).is_some()
                 || self.too_long(&seen)
             {
@@ -1385,47 +1369,6 @@ mod tests {
             not_lost: not_lost.into(),
             fixed: true,
         }
-    }
-
-    /// PA-14: an evaluation-meter stop of the arena is the result's own
-    /// `failed` outcome, naming the counter and the value in force; any
-    /// other stop stays a refusal.
-    #[ix_trace_rs::trace("TC-1413", "FR-573-AC-5")]
-    #[test]
-    fn an_evaluation_meter_stop_fails_the_run_naming_the_counter() {
-        let meter = ScalarLimits {
-            integer_bits: 1,
-            decimal_digits: 1,
-            scale_expansion: 1,
-            text_input_bytes: 1,
-            text_scalars: 1,
-            normalized_scalars: 1,
-            unit_edges: 1,
-            value_occurrences: 1,
-            work_units: 7,
-            result_units: 1,
-            projection_bytes: 1,
-        };
-        let stop = |limit| {
-            Err(RealizabilityRefusal::<std::convert::Infallible>::Stopped(
-                fsl_eval::simulation::ExpansionStop {
-                    allocation_requested: None,
-                    cause: filament_semantic_value::catalog::CatalogCode::new(
-                        "resource_exhausted",
-                        "insufficient-next-charge",
-                    ),
-                    limit,
-                },
-            ))
-        };
-        let counter = filament_exact::LimitKind::WorkUnits;
-        assert!(
-            matches!(metered(&meter, stop(Some(ExpansionLimit::EvaluationMeter(counter)))).ok(), Some(Settled::Failed(RunLimit { limit: ModelCheckLimit::EvaluationMeter { counter: actual }, value: 7 })) if actual == counter)
-        );
-        assert!(matches!(
-            metered(&meter, stop(Some(ExpansionLimit::MaxCandidates))),
-            Err(RealizabilityRefusal::Stopped(_))
-        ));
     }
 
     /// PA-18 (i): disjoint winning sets force a refutation only when the

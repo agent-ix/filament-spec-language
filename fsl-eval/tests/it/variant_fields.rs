@@ -10,35 +10,22 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    CollectionKind, CollectionType, FieldValue, IllTypedCause, Integer, Meter, Outcome,
-    ScalarLimits, Value, ValueType,
+    CollectionKind, CollectionType, FieldValue, IllTypedCause, Integer, Outcome, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+use crate::support::kernel::{self, bounds, built, same_value, storage};
+use crate::support::route;
+
 #[path = "../../../fsl-semantics/tests/support/variant_fields.rs"]
 mod fixture;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// The FR-360 package linked as model `alias`, in a unit that declares only
 /// a function naming no variant type.
@@ -59,7 +46,8 @@ fn package_over(document: &serde_json::Value, alias: &str) -> CheckedPackage {
 fn package_functions(document: &serde_json::Value, alias: &str, functions: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()], &bounds(), &storage()).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -77,13 +65,13 @@ fn package_functions(document: &serde_json::Value, alias: &str, functions: &str)
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source unit");
-    let selected = admit_unit(
+    let selected = kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the fixture package");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -107,7 +95,7 @@ fn package() -> CheckedPackage {
 }
 
 /// Selected model enums evaluate actual values from source and the bytes-only
-/// carrier, preserving aliases, canonical ranks and equality charge sequences.
+/// carrier, preserving aliases and canonical ranks.
 #[trace(
     "FR-531-AC-8",
     "FR-531-AC-42",
@@ -125,7 +113,9 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
         &["Gold Plus", "Café", "2x"],
     )]);
     let document_bytes = serde_json::to_vec(&document).unwrap();
-    let models = fsl_model_intake::package_input([document_bytes.as_slice()]).unwrap();
+    let models =
+        fsl_model_intake::package_input([document_bytes.as_slice()], &bounds(), &storage())
+            .unwrap();
     let mut first = std::collections::BTreeMap::new();
     for alias in ["M", "Renamed"] {
         let functions = format!("function pick using v(): {alias}::Tier pure {{ {alias}::Tier::Gold }}\nfunction same using v(): Boolean pure {{ pick() = {alias}::Tier::Gold }}\nfunction other using v(): Boolean pure {{ pick() = {alias}::Tier::Standard }}\nfunction different using v(): Boolean pure {{ pick() != {alias}::Tier::Standard }}\nfunction not_same using v(): Boolean pure {{ pick() != {alias}::Tier::Gold }}\nfunction pass using v(t: {alias}::Tier): {alias}::Tier pure {{ t }}\nfunction forwarded using v(): {alias}::Tier pure {{ pass({alias}::Tier::Standard) }}");
@@ -148,14 +138,23 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
         .expect("source route admits the same package");
         let identities =
             fsl_package::identity_rows(&emission, read.admitted(), &mut budget()).unwrap();
-        let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
+        let identity_bytes = identities
+            .to_bytes(read.admitted(), &bounds(), &storage())
+            .unwrap();
         let identities =
             ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut budget()).unwrap();
         let equality =
             fsl_package::equality_witness(&emission, read.admitted(), &mut budget()).unwrap();
-        let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
-        let equality =
-            fsl_package::ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
+        let equality_bytes = equality
+            .to_bytes(read.admitted(), &bounds(), &storage())
+            .unwrap();
+        let equality = fsl_package::ReadEqualityRows::read(
+            &equality_bytes,
+            read.admitted(),
+            &bounds(),
+            &storage(),
+        )
+        .unwrap();
         let bare = BarePackage::new(read.admitted())
             .with_supply(
                 BareSupply {
@@ -173,20 +172,15 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
             ("different", Some(true)),
             ("not_same", Some(false)),
         ] {
+            let function = QualifiedName::unqualified(name, &bounds(), &storage()).unwrap();
             let call = |route: &dyn CheckedPackageEvaluation| {
-                let mut meter = Meter::new(UNLIMITED);
-                let evaluation = route
-                    .call(
-                        &QualifiedName::unqualified(name).unwrap(),
-                        vec![],
-                        &ObjectEnvironment::default(),
-                        &mut meter,
-                    )
-                    .expect("enum function evaluates");
-                (evaluation, meter)
+                route::with_ctx(|ctx| {
+                    route.call(&function, vec![], &ObjectEnvironment::default(), ctx)
+                })
+                .expect("enum function evaluates")
             };
-            let (source, source_meter) = call(&package);
-            let (bytes, bytes_meter) = call(&bare);
+            let source = call(&package);
+            let bytes = call(&bare);
             let FamilyOutcome::Evaluated(Outcome::Completed(source_value)) = source.outcome else {
                 panic!("source value")
             };
@@ -218,11 +212,6 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
                 }
                 first.insert(name, member.clone());
             }
-            assert_eq!(
-                source_meter.admitted_charges(),
-                bytes_meter.admitted_charges(),
-                "{alias}::{name}: semantic charge sequence"
-            );
         }
     }
 }
@@ -282,7 +271,7 @@ fn evaluate_as(
         .check_expression(
             parameters
                 .iter()
-                .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
+                .map(|(name, value_type)| ((*name).to_owned(), copy_type(value_type)))
                 .collect(),
             expression,
             expected,
@@ -290,15 +279,10 @@ fn evaluate_as(
             CheckingLimits::default(),
         )
         .unwrap_or_else(|refusal| panic!("the expression checks: {refusal:?}"));
-    let mut meter = Meter::new(UNLIMITED);
-    let evaluation = package
-        .evaluate(
-            &checked,
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
-        .unwrap_or_else(|failure| panic!("the expression runs: {failure:?}"));
+    let evaluation = route::with_ctx(|ctx| {
+        package.evaluate(&checked, arguments, &ObjectEnvironment::default(), ctx)
+    })
+    .unwrap_or_else(|failure| panic!("the expression runs: {failure:?}"));
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
         other => panic!("a completed value, not {other:?}"),
@@ -312,9 +296,14 @@ fn holds(package: &CheckedPackage, expression: &Expression) -> bool {
     }
 }
 
-/// Whether two values are one value by the kernel's canonical key order.
-fn same_value(left: &Value, right: &Value) -> bool {
-    filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
+/// A copy of `value` under the roomy fixture limits.
+fn copy(value: &Value) -> Value {
+    built(value.checked_copy(&bounds(), &storage()))
+}
+
+/// A copy of `value_type` under the roomy fixture limits.
+fn copy_type(value_type: &ValueType) -> ValueType {
+    built(value_type.checked_copy(&bounds(), &storage()))
 }
 
 fn settings(package: &CheckedPackage, tier: Value, size: i64) -> Value {
@@ -339,13 +328,15 @@ fn settings_in(package: &CheckedPackage, alias: &str, tier: Value, size: i64) ->
                     FieldValue::Present(Value::Integer(Integer::from(size))),
                 ),
             ],
+            &bounds(),
+            &storage(),
         )
         .unwrap_or_else(|refusal| panic!("Settings constructs: {refusal:?}"))
 }
 
 fn elements(value: &Value) -> Vec<Value> {
     match value {
-        Value::Collection(collection) => collection.elements().to_vec(),
+        Value::Collection(collection) => collection.elements().iter().map(copy).collect(),
         other => panic!("a collection, not {other:?}"),
     }
 }
@@ -505,7 +496,7 @@ fn a_case_read_from_a_field_equals_the_literal() {
         let found = evaluate(
             &package,
             &parameters,
-            vec![value.clone()],
+            vec![copy(&value)],
             &equal(read, case(literal)),
         );
         assert!(
@@ -534,21 +525,21 @@ fn records_compare_their_variant_fields_by_case() {
             .unwrap()
             .key(),
     );
-    let parameters = [("a", settings_type.clone()), ("b", settings_type)];
+    let parameters = [("a", copy_type(&settings_type)), ("b", settings_type)];
     for (left, right, expected) in [
         (
-            settings(&package, gold.clone(), 1),
-            settings(&package, gold.clone(), 1),
+            settings(&package, copy(&gold), 1),
+            settings(&package, copy(&gold), 1),
             true,
         ),
         (
-            settings(&package, gold.clone(), 1),
-            settings(&package, standard.clone(), 1),
+            settings(&package, copy(&gold), 1),
+            settings(&package, copy(&standard), 1),
             false,
         ),
         (
-            settings(&package, gold.clone(), 1),
-            settings(&package, gold.clone(), 2),
+            settings(&package, copy(&gold), 1),
+            settings(&package, copy(&gold), 2),
             false,
         ),
     ] {
@@ -571,11 +562,11 @@ fn a_set_of_cases_holds_each_case_once_in_case_name_byte_order() {
     let package = package();
     let gold = evaluate(&package, &[], Vec::new(), &case("Tier::Gold"));
     let standard = evaluate(&package, &[], Vec::new(), &case("Tier::Standard"));
-    let set_type = ValueType::collection(CollectionType::new(
+    let set_type = kernel::collection_type(
         CollectionKind::Set,
         variant_type(&package, "Config", "Tier"),
         None,
-    ));
+    );
     let set = |cases: &[&str]| {
         evaluate_as(
             &package,
@@ -618,11 +609,11 @@ fn a_set_orders_cases_by_name_bytes_not_declaration_order() {
             )
         })
         .collect();
-    let set_type = ValueType::collection(CollectionType::new(
+    let set_type = kernel::collection_type(
         CollectionKind::Set,
         variant_type(&package, "Config", "Grade"),
         None,
-    ));
+    );
     let set = evaluate_as(
         &package,
         &[],
@@ -650,20 +641,20 @@ fn a_set_orders_cases_by_name_bytes_not_declaration_order() {
 
 /// A collection of `kind` over `tier` holding `cases`, formed by the kernel.
 fn formed(kind: CollectionKind, tier: &ValueType, cases: &[&Value]) -> Value {
-    let collection_type = CollectionType::new(kind, tier.clone(), None);
+    let collection_type = CollectionType::new(kind, copy_type(tier), None);
     filament_exact::form_collection(
         &collection_type,
-        cases.iter().map(|value| (*value).clone()).collect(),
-        &mut Meter::new(UNLIMITED),
+        cases.iter().map(|value| copy(value)).collect(),
+        &bounds(),
+        &storage(),
     )
-    .unwrap()
     .completed()
     .unwrap()
 }
 
 /// `left = right` over two parameters of type `value_type`.
 fn equals(package: &CheckedPackage, value_type: &ValueType, left: Value, right: Value) -> bool {
-    let parameters = [("a", value_type.clone()), ("b", value_type.clone())];
+    let parameters = [("a", copy_type(value_type)), ("b", copy_type(value_type))];
     match evaluate(
         package,
         &parameters,
@@ -684,7 +675,7 @@ fn a_sequence_of_cases_compares_by_case_in_supply_order() {
     let gold = evaluate(&package, &[], Vec::new(), &case("Tier::Gold"));
     let standard = evaluate(&package, &[], Vec::new(), &case("Tier::Standard"));
     let kind = CollectionKind::Sequence;
-    let sequence_type = ValueType::collection(CollectionType::new(kind, tier.clone(), None));
+    let sequence_type = kernel::collection_type(kind, copy_type(&tier), None);
     for (left, right, expected) in [
         (&[&gold, &standard], &[&gold, &standard], true),
         (&[&gold, &standard], &[&standard, &gold], false),
@@ -711,7 +702,7 @@ fn a_set_of_cases_compares_by_case_whatever_its_build_order() {
     let gold = evaluate(&package, &[], Vec::new(), &case("Tier::Gold"));
     let standard = evaluate(&package, &[], Vec::new(), &case("Tier::Standard"));
     let kind = CollectionKind::Set;
-    let set_type = ValueType::collection(CollectionType::new(kind, tier.clone(), None));
+    let set_type = kernel::collection_type(kind, copy_type(&tier), None);
     for (left, right, expected) in [
         (&[&gold, &standard][..], &[&standard, &gold][..], true),
         (&[&gold, &gold, &standard], &[&gold, &standard], true),
@@ -739,9 +730,16 @@ fn an_option_of_a_case_compares_by_case() {
     let tier = variant_type(&package, "Config", "Tier");
     let gold = evaluate(&package, &[], Vec::new(), &case("Tier::Gold"));
     let standard = evaluate(&package, &[], Vec::new(), &case("Tier::Standard"));
-    let option_type = ValueType::option(tier.clone());
+    let option_type = kernel::option_type(copy_type(&tier));
     let held = |value: Option<&Value>| {
-        filament_exact::OptionValue::from_admitted(tier.clone(), value.cloned())
+        filament_exact::OptionValue::construct(
+            copy_type(&tier),
+            value.map(copy),
+            &bounds(),
+            &storage(),
+        )
+        .completed()
+        .expect("an option of a case builds")
     };
     for (left, right, expected) in [
         (None, None, true),
@@ -784,16 +782,16 @@ fn equality_over_non_identifier_cases_is_by_the_exact_name() {
                 .iter()
                 .position(|case| case.name() == *name)
                 .expect("the case is declared");
-            Value::Enum(filament_exact::EnumMember::new(
+            Value::Enum(kernel::enum_member(
                 declared.cases()[rank].variant(),
                 u32::try_from(rank).unwrap(),
             ))
         })
         .collect();
-    let parameters = [("a", odd.clone()), ("b", odd)];
+    let parameters = [("a", copy_type(&odd)), ("b", odd)];
     for (left, a) in values.iter().enumerate() {
         for (right, b) in values.iter().enumerate() {
-            let arguments = || vec![a.clone(), b.clone()];
+            let arguments = || vec![copy(a), copy(b)];
             let equals = evaluate(
                 &package,
                 &parameters,
@@ -842,7 +840,7 @@ fn non_identifier_variant_set_uses_utf8_case_order() {
             .iter()
             .find(|case| case.name() == name)
             .expect("case is declared");
-        Value::Enum(filament_exact::EnumMember::new(
+        Value::Enum(kernel::enum_member(
             case.variant(),
             u32::try_from(
                 declaration
@@ -909,7 +907,9 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
     use fsl_semantics::library::LibraryName;
     let document = payload_union_document();
     let document_bytes = serde_json::to_vec(&document).unwrap();
-    let models = fsl_model_intake::package_input([document_bytes.as_slice()]).unwrap();
+    let models =
+        fsl_model_intake::package_input([document_bytes.as_slice()], &bounds(), &storage())
+            .unwrap();
     let functions = "function circle using v(): M::Shape pure { M::Shape::Circle(3) }\n\
         function empty using v(): M::Shape pure { M::Shape::Empty }\n\
         function pass using v(s: M::Shape): M::Shape pure { s }\n\
@@ -938,7 +938,9 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
     )
     .expect("source route admits the same package");
     let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget()).unwrap();
-    let identity_bytes = identities.to_bytes(read.admitted()).unwrap();
+    let identity_bytes = identities
+        .to_bytes(read.admitted(), &bounds(), &storage())
+        .unwrap();
     let identities =
         ReadIdentityRows::read(&identity_bytes, read.admitted(), &mut budget()).unwrap();
     // Native metadata, not the canonical value, tells a Clock payload from a
@@ -973,8 +975,16 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
     }
     let equality =
         fsl_package::equality_witness(&emission, read.admitted(), &mut budget()).unwrap();
-    let equality_bytes = equality.to_bytes(read.admitted()).unwrap();
-    let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, read.admitted()).unwrap();
+    let equality_bytes = equality
+        .to_bytes(read.admitted(), &bounds(), &storage())
+        .unwrap();
+    let equality = fsl_package::ReadEqualityRows::read(
+        &equality_bytes,
+        read.admitted(),
+        &bounds(),
+        &storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -996,22 +1006,22 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         ("differs", vec![], Some(false)),
         ("square", vec![square_argument], None),
         ("idle", vec![], None),
-        ("pass_phase", vec![armed.clone()], None),
+        ("pass_phase", vec![copy(&armed)], None),
     ] {
+        let function = QualifiedName::unqualified(name, &bounds(), &storage()).unwrap();
         let call = |route: &dyn CheckedPackageEvaluation| {
-            let mut meter = Meter::new(UNLIMITED);
-            let evaluation = route
-                .call(
-                    &QualifiedName::unqualified(name).unwrap(),
-                    arguments.clone(),
+            route::with_ctx(|ctx| {
+                route.call(
+                    &function,
+                    arguments.iter().map(copy).collect(),
                     &ObjectEnvironment::default(),
-                    &mut meter,
+                    ctx,
                 )
-                .expect("union function evaluates");
-            (evaluation, meter)
+            })
+            .expect("union function evaluates")
         };
-        let (source, source_meter) = call(&package);
-        let (bytes, bytes_meter) = call(&bare);
+        let source = call(&package);
+        let bytes = call(&bare);
         let FamilyOutcome::Evaluated(Outcome::Completed(source_value)) = source.outcome else {
             panic!("{name}: source value")
         };
@@ -1050,11 +1060,6 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
                 }
             }
         }
-        assert_eq!(
-            source_meter.admitted_charges(),
-            bytes_meter.admitted_charges(),
-            "{name}: semantic charge sequence"
-        );
     }
 }
 
@@ -1075,10 +1080,13 @@ fn phase_case(package: &CheckedPackage, case: &str) -> Value {
         .iter()
         .find(|member| member.identifier() == case)
         .expect("the case is declared");
-    filament_exact::union(
+    filament_exact::evaluate_union(
         member.positions(),
         member.member().expect("a sealed case").clone(),
         Vec::new(),
+        &bounds(),
+        &storage(),
     )
+    .completed()
     .expect("a Clock case holds no data payload")
 }

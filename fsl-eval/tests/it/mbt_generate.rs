@@ -20,26 +20,45 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let generated_partitions;
     {
-        let system = system(&world, vec![initial], &["c1", "c2"], UNLIMITED);
+        let system = system(&world, vec![initial], &["c1", "c2"]);
         let sampler = sampler();
 
-        let generated =
-            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5)
-                .expect("the finite model produces a trace");
-        let repeated =
-            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5)
-                .expect("the same request produces a trace");
+        let generated = fsl_eval::simulation::model::sample_model(
+            &system,
+            10_000,
+            &sampler,
+            42,
+            0,
+            5,
+            &mut route::root(&route::bounds()),
+        )
+        .expect("the finite model produces a trace");
+        let repeated = fsl_eval::simulation::model::sample_model(
+            &system,
+            10_000,
+            &sampler,
+            42,
+            0,
+            5,
+            &mut route::root(&route::bounds()),
+        )
+        .expect("the same request produces a trace");
 
         assert_model_trace_matches(&system, &generated, &repeated);
         generated_partitions = generated.boundary_partitions.clone();
         assert_eq!(generated.trace.steps.len(), 5);
         assert_eq!(generated.effects.len(), 5);
-        let counter_domain = IntegerInterval::new(0_i64.into(), 5_i64.into())
-            .expect("the fixture has a nonempty counter domain");
+        let counter_domain = IntegerInterval::construct(
+            0_i64.into(),
+            5_i64.into(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the fixture has a nonempty counter domain");
         let partitions: Vec<_> = generated
             .boundary_partitions
             .iter()
-            .filter(|partition| partition.domain == counter_domain)
+            .filter(|partition| *partition.domain == counter_domain)
             .collect();
         assert_eq!(
             partitions
@@ -57,7 +76,7 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
         assert_eq!(
             partitions
                 .iter()
-                .map(|partition| partition.value.to_string())
+                .map(|partition| crate::kernel::integer_text(&partition.value))
                 .collect::<Vec<_>>(),
             ["-1", "0", "5", "6"],
         );
@@ -83,16 +102,27 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             &system,
             &generated.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            |actual, recorded| system.findings_equal(actual, recorded),
+            |actual, recorded| system.findings_equal(
+                actual,
+                recorded,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            ),
+            &mut route::root(&route::bounds()),
         )
         .is_ok());
     }
 
-    let counter_domain = IntegerInterval::new(0_i64.into(), 5_i64.into())
-        .expect("the fixture has a nonempty counter domain");
+    let counter_domain = IntegerInterval::construct(
+        0_i64.into(),
+        5_i64.into(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the fixture has a nonempty counter domain");
     for partition in generated_partitions
         .into_iter()
-        .filter(|partition| partition.domain == counter_domain)
+        .filter(|partition| *partition.domain == counter_domain)
         .filter(|partition| {
             matches!(
                 partition.kind,
@@ -100,22 +130,17 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             )
         })
     {
-        let outside = partition
-            .value
-            .to_string()
+        let outside = crate::kernel::integer_text(&partition.value)
             .parse::<i64>()
             .expect("the fixture's adjacent boundary fits in i64");
         let initial = world.start(
             &format!("outside-{outside}"),
             &[Obj("c1", outside, 0, None)],
         );
-        let failure = fsl_eval::simulation::model::ModelSystem::new(request(
-            &world,
-            vec![initial],
-            universe(&["c1", "c2"]),
-            UNLIMITED,
-            1_000_000,
-        ))
+        let failure = fsl_eval::simulation::model::ModelSystem::new(
+            request(&world, vec![initial], universe(&["c1", "c2"]), 1_000_000),
+            &mut route::root(&route::bounds()),
+        )
         .err();
         assert_eq!(
             refusal_of(failure),

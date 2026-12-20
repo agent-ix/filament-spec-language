@@ -4,7 +4,6 @@
 use super::*;
 use crate::simulation::model::{ModelCheckInput, PackageModelInput};
 use filament_exact::LimitKind;
-use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
 fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
@@ -73,7 +72,8 @@ fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
     }
     let bytes = serde_json::to_vec(&document).expect("authored native model document");
     let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("native model intake");
+        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()])
+            .expect("native model intake");
     super::super::source_tests::with_source(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -106,14 +106,18 @@ protocol Flow using p over (input: Boolean) on origin {
                     expansion: ExpansionLimits {
                         max_candidates: 10_000,
                     },
-                    meter: LIMITS,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             };
             run(
                 "source",
-                ModelSystem::new_for_initial_domain(request.clone())
-                    .expect("original finite product"),
+                ModelSystem::new_for_initial_domain(
+                    request.clone(),
+                    &mut crate::simulation::test_route::root(
+                        &crate::simulation::test_route::bounds(),
+                    ),
+                )
+                .expect("original finite product"),
             );
             let read = fsl_package::read_evaluation_package(
                 source,
@@ -145,14 +149,24 @@ protocol Flow using p over (input: Boolean) on origin {
                     &mut V2ReadLimits::fixture().native_join_budget(),
                 )
                 .expect("strict Bare supply");
-            let input =
-                PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
-                    .expect("original Bare model context");
+            let input = PackageModelInput::of(
+                &bare,
+                &packages,
+                ModelNormalizationLimits::default(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("original Bare model context");
             let mut request = request;
             request.input = input.input();
             run(
                 "bare",
-                ModelSystem::new_for_initial_domain(request).expect("original Bare finite product"),
+                ModelSystem::new_for_initial_domain(
+                    request,
+                    &mut crate::simulation::test_route::root(
+                        &crate::simulation::test_route::bounds(),
+                    ),
+                )
+                .expect("original Bare finite product"),
             );
         },
     );
@@ -166,15 +180,17 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         // nonempty Text. No private stage/domain/value or error is installed.
         let ordinary = model
             .generated_initial()
-            .next()
+            .pull(&crate::simulation::test_route::root(
+                &crate::simulation::test_route::bounds(),
+            ))
             .expect("original nonempty finite product")
             .expect("fixture native state generation succeeds");
         assert!(ordinary.state().populations.values().flat_map(|rows| rows.values())
-            .flat_map(|object| object.fields.values()).any(|value| matches!(value, filament_exact::Value::Text(text) if !text.payload().as_str().is_empty())));
+            .flat_map(|object| object.fields.values()).any(|value| matches!(&**value, filament_exact::Value::Text(text) if !text.payload().as_str().is_empty())));
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(
             100_000_000,
-            filament_exact::ScalarLimits {
+            filament_exact::ValueLimits {
                 text_input_bytes: 0,
                 ..LIMITS
             },
@@ -201,24 +217,22 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         drop(model);
         owner.cancel(CancelCause::Deadline);
         assert_eq!(owner.usage(), prefix);
-        let Err(super::super::native::Stop::Evaluation(evaluation)) = result else {
-            panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
-        };
-        let DiagnosticEvaluation::Stopped {
-            cause:
-                DiagnosticStop::KernelAccounting {
-                    record,
-                    configured_limit,
-                },
-            location: None,
-            locus: None,
-        } = *evaluation
+        // The stop is the diagnostic owner's own, moved unchanged out of the
+        // failed construction rather than wrapped in an evaluation.
+        let Err(super::super::native::Stop::Projection(
+            super::super::admission::ProjectionStop::Owned(
+                fsl_foundation::budget::BudgetStop::Kernel(filament_exact::Stop::ValueLimit {
+                    limit,
+                    bound,
+                    ..
+                }),
+            ),
+        )) = result
         else {
-            panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
+            panic!("{route}: the owner's Text limit stop is preserved: {result:?}");
         };
-        assert_eq!(record.limit_kind, LimitKind::TextInputBytes);
-        assert_eq!(record.limit, 0);
-        assert_eq!(configured_limit, 0);
+        assert_eq!(limit, LimitKind::TextInputBytes);
+        assert_eq!(bound, 0);
         assert_eq!(request.tripped(), None);
     });
 }

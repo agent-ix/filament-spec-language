@@ -31,7 +31,7 @@ impl SendHistory {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         for (held_start, held_node, held_produced) in &mut self.entries {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if *held_start == start && *held_node == node {
                 *held_produced = produced;
                 return Ok(());
@@ -49,7 +49,7 @@ impl SendHistory {
         owner: &DiagnosticBudget,
     ) -> Result<Option<bool>, ProjectionStop> {
         for (held_start, held_node, produced) in &self.entries {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if *held_start == start && *held_node == node {
                 return Ok(Some(*produced));
             }
@@ -77,11 +77,11 @@ impl SendHistory {
         // Fund and resolve the whole plan before mutating native-history facts.
         let mut keep = driver::capacity(self.entries.len(), owner)?;
         for (start, _, _) in &self.entries {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             let ready = live(*start)?;
             driver::push_ready(&mut keep, ready, 1, owner)?;
         }
-        driver::work(owner, self.entries.len())?;
+        driver::work(owner)?;
         let mut index = 0;
         self.entries.retain(|_| {
             let retained = keep[index];

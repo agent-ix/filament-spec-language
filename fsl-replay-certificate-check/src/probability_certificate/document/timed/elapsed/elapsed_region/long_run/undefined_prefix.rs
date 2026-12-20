@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::probability_certificate::document::ProbabilityDocumentLimits;
-use filament_exact::{Cancel, Meter};
+use crate::probability_certificate::ProbabilityCheck;
+use filament_exact::Cancel;
 use ix_trace_rs::implements;
 
 /// A sufficient first-race proof. The initial point is independently obtained
@@ -25,7 +26,7 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     selected: &ScheduledIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, Error> {
     if !matches!(
@@ -66,10 +67,15 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let pending = timed
             .system()
-            .pending_key_bytes_with_budget(selected, &[], identity, &mut admission, cancel)
+            .pending_key_bytes_with_budget(selected, &[], identity, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
-        Schedule::read_pending_with_budget(&pending, identity, &mut admission, cancel)
-            .map_err(|error| admission.refusal(error))?
+        Schedule::read_pending_with_budget(
+            &pending,
+            identity,
+            admission.meter().bounds(),
+            admission.meter().storage(),
+        )
+        .map_err(|error| admission.refusal(error))?
     };
     let plans = plans::enumerate(
         &ready,

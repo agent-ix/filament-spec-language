@@ -2,10 +2,14 @@
 //! FR-230's place/v2 grammar. Declaration authentication belongs to the
 //! checked-source and admitted-package adapters, not to decoded strings.
 
+use std::cell::RefCell;
+
 use decoding::{Access, Decoder};
 use encoding::{IdentityEncoding, IdentityWriter};
-use filament_canonical::{Encode, Limits, Node, NodeRef, Sink, Writer};
-use filament_exact::Integer;
+use filament_canonical::{
+    Encode, Limits, Node, NodeRef, Reservation, ReservationDenied, ReservationRequest, Sink, Writer,
+};
+use filament_exact::{Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 mod decoding;
@@ -29,30 +33,58 @@ impl Decimal {
         Ok(Self(text.to_owned()))
     }
 
-    /// Copy the original admitted spelling under the caller's existing owner.
+    /// Copy the admitted spelling with its bytes reserved against `storage`.
     /// No selector parsing, normalization or numeric conversion is repeated.
     ///
     /// # Errors
-    /// The original caller denial or allocation failure before owned growth.
+    /// The kernel stop of cancellation, the storage bound or the allocator.
     #[implements("FR-230-AC-43", "FR-226-AC-13")]
     pub fn try_clone_with_budget(
         &self,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, IdentityError> {
-        encoding::copy_text(self.as_str(), &std::cell::RefCell::new(budget)).map(Self)
+        let admission = Admission::new(bounds, storage)?;
+        admission.finish(encoding::copy_text(self.as_str(), &admission).map(Self))
     }
 
-    /// Format an actual native selector through the same original decimal
-    /// writer, with its output admitted before allocation.
+    /// Format a native selector through the identity decimal writer, with its
+    /// output reserved against `storage` before allocation.
     ///
     /// # Errors
-    /// The original caller denial or allocation failure before owned growth.
+    /// The kernel stop of cancellation, the storage bound or the allocator.
     #[implements("FR-230-AC-43", "FR-226-AC-13")]
     pub fn from_u64_with_budget(
         value: u64,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, IdentityError> {
-        encoding::unsigned(value, Some(&std::cell::RefCell::new(budget))).map(Self)
+        let admission = Admission::new(bounds, storage)?;
+        admission.finish(encoding::unsigned(value, Some(&admission)).map(Self))
+    }
+
+    /// Retain an exact nonnegative selector without a machine-integer ceiling,
+    /// rendered by the kernel under the caller's bounds and storage. The
+    /// containing identity's encoder applies its canonical byte limit.
+    ///
+    /// # Errors
+    /// [`IdentityError::Malformed`] for a negative selector; the kernel stop
+    /// of rendering it.
+    pub fn from_integer(
+        value: &Integer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, IdentityError> {
+        if value.is_negative() {
+            return Err(IdentityError::Malformed);
+        }
+        let text = value.to_decimal_text(bounds, storage)?;
+        let mut owned = String::new();
+        owned
+            .try_reserve_exact(text.len())
+            .map_err(|_| allocation(text.len()))?;
+        owned.push_str(text.as_str());
+        Ok(Self(owned))
     }
 
     /// The canonical decimal spelling.
@@ -67,16 +99,144 @@ impl From<u64> for Decimal {
     }
 }
 
-impl TryFrom<&Integer> for Decimal {
-    type Error = IdentityError;
+/// The allocator's refusal of `requested_bytes`.
+fn allocation(requested_bytes: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation { requested_bytes })
+}
 
-    /// Retain an exact nonnegative selector without a machine-integer ceiling.
-    /// The containing identity's encoder applies its canonical byte limit.
-    fn try_from(value: &Integer) -> Result<Self, Self::Error> {
-        if value.is_negative() {
-            return Err(IdentityError::Malformed);
+/// A size this platform cannot represent.
+fn unrepresentable() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
+}
+
+/// The caller's bounds and storage owner for one identity codec call. One
+/// growing lease covers every temporary and output the call builds, released
+/// when the call returns. The shared canonical codec's refusal carries no
+/// cause, so the first kernel stop is kept here and restored by
+/// [`Admission::finish`].
+pub(in crate::model::clock_reference) struct Admission<'a> {
+    bounds: &'a Bounds,
+    lease: RefCell<StorageLease>,
+    stop: RefCell<Option<Stop>>,
+}
+
+impl<'a> Admission<'a> {
+    pub(in crate::model::clock_reference) fn new(
+        bounds: &'a Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            bounds,
+            lease: RefCell::new(storage.reserve(0)?),
+            stop: RefCell::new(None),
+        })
+    }
+
+    /// Poll the caller's cancellation.
+    fn poll(&self) -> Result<(), Stop> {
+        self.bounds.poll()
+    }
+
+    /// Reserve `bytes` more before an allocation of that size.
+    fn grow(&self, bytes: usize) -> Result<(), Stop> {
+        let mut lease = self.lease.borrow_mut();
+        let total = u64::try_from(bytes)
+            .ok()
+            .and_then(|bytes| lease.bytes().checked_add(bytes))
+            .ok_or_else(unrepresentable)?;
+        lease.resize(total)
+    }
+
+    /// Reserve and allocate room for `additional` more elements of `T`.
+    fn reserve_vec<T>(&self, values: &mut Vec<T>, additional: usize) -> Result<(), Stop> {
+        let required = values
+            .len()
+            .checked_add(additional)
+            .ok_or_else(unrepresentable)?;
+        if required <= values.capacity() {
+            return Ok(());
         }
-        Ok(Self(value.to_string()))
+        let bytes = (required - values.capacity())
+            .checked_mul(core::mem::size_of::<T>())
+            .ok_or_else(unrepresentable)?;
+        self.grow(bytes)?;
+        values
+            .try_reserve_exact(additional)
+            .map_err(|_| allocation(bytes))
+    }
+
+    /// Reserve and allocate room for `additional` more bytes of `text`.
+    fn reserve_text(&self, text: &mut String, additional: usize) -> Result<(), Stop> {
+        let required = text
+            .len()
+            .checked_add(additional)
+            .ok_or_else(unrepresentable)?;
+        if required <= text.capacity() {
+            return Ok(());
+        }
+        self.grow(required - text.capacity())?;
+        text.try_reserve_exact(additional)
+            .map_err(|_| allocation(additional))
+    }
+
+    /// Keep the first stop for [`Admission::finish`] and refuse the
+    /// canonical codec's current event.
+    fn refuse(&self, stop: Stop) -> filament_canonical::Error {
+        let mut kept = self.stop.borrow_mut();
+        if kept.is_none() {
+            *kept = Some(stop);
+        }
+        filament_canonical::Error::ReservationDenied { requested: 0 }
+    }
+
+    /// The canonical codec's view of a kernel result.
+    fn admit(&self, result: Result<(), Stop>) -> Result<(), filament_canonical::Error> {
+        result.map_err(|stop| self.refuse(stop))
+    }
+
+    /// Restore a kept kernel stop as the cause of a failed codec call.
+    pub(in crate::model::clock_reference) fn finish<T>(
+        &self,
+        result: Result<T, IdentityError>,
+    ) -> Result<T, IdentityError> {
+        result.map_err(|error| self.cause(error))
+    }
+
+    /// The kept kernel stop in place of the codec error it caused.
+    fn cause(&self, error: IdentityError) -> IdentityError {
+        match self.stop.borrow_mut().take() {
+            Some(stop) => IdentityError::Stopped(stop),
+            None => error,
+        }
+    }
+}
+
+/// The shared canonical reader's and writer's growth requests, reserved
+/// against the call's [`Admission`].
+struct CodecReservation<'r, 'a>(&'r Admission<'a>);
+
+impl Reservation for CodecReservation<'_, '_> {
+    #[implements("FR-226-AC-13")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        let admission = self.0;
+        admission
+            .admit(admission.poll().and_then(|()| admission.grow(bytes)))
+            .map_err(|_| ReservationDenied)
+    }
+
+    fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
+        match request {
+            ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            ReservationRequest::Work { .. } => {
+                self.0.admit(self.0.poll()).map_err(|_| ReservationDenied)
+            }
+            // Initialized data lives in capacity already reserved above.
+            ReservationRequest::Initialized { .. } => Ok(()),
+            // A request kind this adapter does not know is refused unread.
+            _ => Err(ReservationDenied),
+        }
     }
 }
 
@@ -250,12 +410,11 @@ pub struct PlaceIdentity {
     pub indices: Vec<SlotIndex>,
 }
 
-/// A malformed identity or the existing canonical reader/writer's refusal.
+/// A malformed identity, the shared canonical reader/writer's refusal, or
+/// the kernel stop of the caller's bounds and storage. A stop is never a
+/// malformed identity: cancellation stays cancellation.
 #[derive(Debug, thiserror::Error)]
-pub enum IdentityError<P: core::error::Error = core::convert::Infallible> {
-    /// The original preparation policy refused the next operation.
-    #[error(transparent)]
-    Preparation(P),
+pub enum IdentityError {
     /// The text or decoded component shape violates the place/v2 grammar.
     #[error("malformed canonical clock-place identity")]
     Malformed,
@@ -265,45 +424,46 @@ pub enum IdentityError<P: core::error::Error = core::convert::Infallible> {
     /// The shared flat JSON reader refused, retaining its resource cause.
     #[error(transparent)]
     Read(#[from] filament_canonical::ReadError),
+    /// The caller's bounds or storage stopped the codec.
+    #[error("clock-place identity codec stopped: {0:?}")]
+    Stopped(Stop),
 }
 
-impl IdentityError {
-    pub(super) fn prepare<P: core::error::Error>(self) -> IdentityError<P> {
-        match self {
-            Self::Malformed => IdentityError::Malformed,
-            Self::Canonical(error) => IdentityError::Canonical(error),
-            Self::Read(error) => IdentityError::Read(error),
-            Self::Preparation(never) => match never {},
-        }
+impl From<Stop> for IdentityError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
+/// The decimal spelling of a path position, reserved against `storage`.
 #[implements("FR-226-AC-13")]
-pub(super) fn position_with_preparation<
-    B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
->(
+pub(super) fn position_with_preparation(
     position: usize,
-    budget: &mut B,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<String, IdentityError> {
-    encoding::position_prepared(position, &std::cell::RefCell::new(budget))
+    let admission = Admission::new(bounds, storage)?;
+    admission.finish(encoding::position_prepared(position, &admission))
 }
 
 impl PlaceIdentity {
     /// Encode the complete canonical text under the caller's byte ceiling.
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
     pub fn encode(&self, limits: Limits) -> Result<String, IdentityError> {
-        encoding::encode::<dyn filament_exact::IntegerDecimalBudget>(self, limits, None)
+        encoding::encode(self, limits, None)
     }
 
-    /// Encode through the SAME original writer under the actual preparation
-    /// owner's native work / initialized LEN / physical permission schedule.
+    /// Encode through the same writer with cancellation polled and every
+    /// temporary and output reserved against `storage`.
     #[implements("FR-230-AC-43", "FR-226-AC-13")]
     pub(super) fn encode_with_preparation(
         &self,
         limits: Limits,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<String, IdentityError> {
-        encoding::encode_prepared(self, limits, &std::cell::RefCell::new(budget))
+        let admission = Admission::new(bounds, storage)?;
+        admission.finish(encoding::encode_prepared(self, limits, &admission))
     }
 
     /// Decode only v2, preserving exact decimal strings and requiring a byte
@@ -314,19 +474,21 @@ impl PlaceIdentity {
         Decoder::new(decoding::Plain).decode(text, limits)
     }
 
-    /// Decode with the original caller's work, initialization and allocation owner.
+    /// Decode with cancellation polled and every temporary and output
+    /// reserved against `storage`.
     ///
     /// # Errors
-    /// The first original preparation refusal or canonical grammar error.
+    /// The kernel stop of the caller's bounds or storage, or the canonical
+    /// grammar error.
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
-    pub fn decode_with_budget<B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized>(
+    pub fn decode_with_budget(
         text: &str,
         limits: Limits,
-        budget: &mut B,
-    ) -> Result<Self, IdentityError<crate::model::object_environment::ReferenceOriginProjectionError>>
-    {
-        let owner = std::cell::RefCell::new(budget);
-        Decoder::new(decoding::Funded(&owner)).decode(text, limits)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, IdentityError> {
+        let admission = Admission::new(bounds, storage)?;
+        admission.finish(Decoder::new(decoding::Bounded(&admission)).decode(text, limits))
     }
 
     fn validate_indices(&self) -> Result<(), IdentityError> {
@@ -419,7 +581,7 @@ impl DeclarationScope {
     fn read<A: decoding::Access>(
         node: NodeRef<'_>,
         reader: &Decoder<A>,
-    ) -> Result<Self, IdentityError<A::Error>> {
+    ) -> Result<Self, IdentityError> {
         let parts = reader.array(node)?;
         Self::read_parts_using(
             &parts,
@@ -440,7 +602,7 @@ impl DeclarationScope {
             copy,
             |left, right| Ok(left == right),
             |node| string(node).map_err(Into::into),
-            || IdentityError::<core::convert::Infallible>::Malformed.into(),
+            || IdentityError::Malformed.into(),
         )
     }
 
@@ -527,9 +689,9 @@ impl CollectionShape {
         minimum: NodeRef<'_>,
         maximum: NodeRef<'_>,
         decoder: &Decoder<A>,
-    ) -> Result<Self, IdentityError<A::Error>> {
+    ) -> Result<Self, IdentityError> {
         Ok(Self {
-            kind: CollectionKind::read(decoder.string(kind)?).map_err(IdentityError::prepare)?,
+            kind: CollectionKind::read(decoder.string(kind)?)?,
             minimum: decoder.decimal(decoder.string(minimum)?)?,
             maximum: if matches!(maximum.node(), Node::Null) {
                 None
@@ -587,13 +749,10 @@ impl IdentityEncoding for Carrier {
 impl Carrier {
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read<A: Access>(
-        mut node: NodeRef<'_>,
-        decoder: &Decoder<A>,
-    ) -> Result<Self, IdentityError<A::Error>> {
+    fn read<A: Access>(mut node: NodeRef<'_>, decoder: &Decoder<A>) -> Result<Self, IdentityError> {
         let mut layers = Vec::new();
         loop {
-            decoder.work(1)?;
+            decoder.poll()?;
             let parts = decoder.array(node)?;
             let leaf = match parts.as_slice() {
                 [tag, next] if decoder.string(*tag)? == "option" => {
@@ -685,11 +844,8 @@ impl IdentityEncoding for Path<'_> {
 impl PathEntry {
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read<A: Access>(
-        node: NodeRef<'_>,
-        decoder: &Decoder<A>,
-    ) -> Result<Self, IdentityError<A::Error>> {
-        decoder.work(1)?;
+    fn read<A: Access>(node: NodeRef<'_>, decoder: &Decoder<A>) -> Result<Self, IdentityError> {
+        decoder.poll()?;
         let parts = decoder.array(node)?;
         match parts.as_slice() {
             [tag, declaring, member, carrier] if decoder.string(*tag)? == "field" => {
@@ -751,11 +907,8 @@ impl IdentityEncoding for Indices<'_> {
 impl SlotIndex {
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read<A: Access>(
-        node: NodeRef<'_>,
-        decoder: &Decoder<A>,
-    ) -> Result<Self, IdentityError<A::Error>> {
-        decoder.work(1)?;
+    fn read<A: Access>(node: NodeRef<'_>, decoder: &Decoder<A>) -> Result<Self, IdentityError> {
+        decoder.poll()?;
         let parts = decoder.array(node)?;
         match parts.as_slice() {
             [tag, position, index] if decoder.string(*tag)? == "slot" => Ok(Self {
@@ -801,16 +954,26 @@ mod tests {
         }
     }
 
-    /// Typed selectors retain exact integers and the identity writer's budget.
+    /// Typed selectors retain exact integers and the identity writer's byte limit.
     #[trace("TC-3084", "FR-230-AC-43", "FR-230-AC-45", "FR-062-AC-6")]
     #[test]
     fn typed_integer_selectors_preserve_unbounded_values_and_identity_byte_limits() {
-        assert_eq!(Decimal::try_from(&Integer::zero()).unwrap().as_str(), "0");
-        let huge = Integer::one().shifted_left(128);
-        let decimal = Decimal::try_from(&huge).expect("an unbounded nonnegative selector");
-        assert_eq!(decimal.as_str(), "340282366920938463463374607431768211456");
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        assert_eq!(
+            Decimal::from_integer(&Integer::zero(), &bounds, &storage)
+                .unwrap()
+                .as_str(),
+            "0"
+        );
+        let spelling = "340282366920938463463374607431768211456";
+        let huge = Integer::parse_canonical(spelling, &bounds, &storage).expect("2^128");
+        let decimal = Decimal::from_integer(&huge, &bounds, &storage)
+            .expect("an unbounded nonnegative selector");
+        assert_eq!(decimal.as_str(), spelling);
+        let negative =
+            Integer::parse_canonical(&format!("-{spelling}"), &bounds, &storage).expect("-2^128");
         assert!(matches!(
-            Decimal::try_from(&huge.neg()),
+            Decimal::from_integer(&negative, &bounds, &storage),
             Err(IdentityError::Malformed)
         ));
         let mut identity = vector();

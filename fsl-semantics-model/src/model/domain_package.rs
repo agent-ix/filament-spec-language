@@ -16,7 +16,10 @@ use crate::model::origin::JsonValue;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_exact::{Presence, RationalDomain, TextType, ValueType};
+use filament_exact::{
+    Bounds, DecimalType, Integer, Presence, Rational, RationalDomain, Stop, StorageBox, StorageBudget,
+    TextType, ValueType,
+};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
 use ix_trace_rs::implements;
@@ -374,7 +377,7 @@ pub enum ValueTypeRef {
     /// members are normalized before the unit's type namespace is complete;
     /// assembly replaces their temporary model refs with this exact type
     /// before model conformance reads the retained view.
-    Resolved(Box<ValueType>),
+    Resolved(StorageBox<ValueType>),
 }
 
 impl ValueTypeRef {
@@ -387,21 +390,20 @@ impl ValueTypeRef {
             Self::Package(key) => Some(key),
         }
     }
-}
 
-impl std::fmt::Display for ValueTypeRef {
     /// The value type's own identity string, exactly as a `typeRef`
-    /// resolving to it would spell it on the wire.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Clock => f.write_str("ix://filament/native/Clock"),
-            Self::Native(native) => write!(f, "ix://filament/native/{}", native.as_str()),
-            Self::Package(key) => f.write_str(&key.node),
-            Self::Unit(name) => write!(f, "ix://filament/unit/{name}"),
+    /// resolving to it would spell it on the wire. A resolved value type
+    /// is rendered under the caller's `bounds` and `storage`.
+    pub fn identity(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
+        Ok(match self {
+            Self::Clock => "ix://filament/native/Clock".to_owned(),
+            Self::Native(native) => format!("ix://filament/native/{}", native.as_str()),
+            Self::Package(key) => key.node.clone(),
+            Self::Unit(name) => format!("ix://filament/unit/{name}"),
             Self::Resolved(value_type) => {
-                f.write_str(&super::spelling::identity_spelling(value_type))
+                super::spelling::identity_spelling(value_type, bounds, storage)?
             }
-        }
+        })
     }
 }
 
@@ -467,12 +469,12 @@ pub enum ScalarValueDomain {
     },
     /// An exact bounded Decimal value type from a filament-core-data policy
     /// and the constraints on its resolution walk (FR-056).
-    Decimal(filament_exact::DecimalType),
+    Decimal(StorageBox<DecimalType>),
     /// A bounded or unbounded exact Rational value type (FR-505), optionally
     /// carrying a nominal unit. An absent domain is the unbounded Rational.
     Rational {
         /// Exact numerator and positive-denominator bounds, when bounded.
-        domain: Option<RationalDomain>,
+        domain: Option<StorageBox<RationalDomain>>,
         /// Unit name in the package's unit namespace, when authored.
         unit: Option<String>,
     },
@@ -557,7 +559,7 @@ pub struct ValueBoundRecord {
     pub upper: bool,
     /// The bound, an exact rational number: of the model's time unit for a
     /// clock, never negative; of the unit for a unit.
-    pub value: filament_exact::Rational,
+    pub value: StorageBox<Rational>,
 }
 
 /// The type `value_type` names through the package's aliases and sequence
@@ -934,7 +936,7 @@ pub struct PackageDimensionRecord {
     pub base: bool,
     /// A derived dimension's terms: each named dimension's original FCD
     /// identity and its exponent, in authored order.
-    pub terms: Vec<(DeclarationKey, filament_exact::Integer)>,
+    pub terms: Vec<(DeclarationKey, StorageBox<Integer>)>,
 }
 
 /// A domain package's unit edge, retained for owner-qualified time-unit

@@ -21,7 +21,7 @@ fn input_replay(replayed: Category, value: Option<EvaluatedValue>) -> ReplayResu
         value,
         WitnessCheck::Agrees(None),
         Vec::new(),
-        fsl_replay_base::limits::spine_limits::default_accounting(),
+        fsl_replay_base::limits::spine_limits::default_accounting(0),
     ))
 }
 
@@ -77,7 +77,7 @@ fn plugin_counterexample_settles_by_its_replay() {
     let witness = ReplayResult::Witness(WitnessArmResult::settle_range_violation(
         None,
         Vec::new(),
-        fsl_replay_base::limits::spine_limits::default_accounting(),
+        fsl_replay_base::limits::spine_limits::default_accounting(0),
     ));
     let record = record_plugin_replay(index, plugin(), Ok(witness));
     assert!(matches!(record.value(), TerminalValue::Failed));
@@ -116,7 +116,7 @@ fn reproduced_non_violation_settles_failed() {
             Some(EvaluatedValue::Boolean(true)),
             WitnessCheck::Agrees(None),
             Vec::new(),
-            fsl_replay_base::limits::spine_limits::default_accounting(),
+            fsl_replay_base::limits::spine_limits::default_accounting(0),
         ));
         let record = record_plugin_replay(
             RequestIndex::new(0),
