@@ -54,7 +54,7 @@ struct Graph {
 
 fn graph() -> Graph {
     let package = domain_document();
-    let packages = fsl_model_intake::package_input([package.as_slice()]).unwrap();
+    let packages = super::bounded_package_input([package.as_slice()]);
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n{MODEL_PROFILE}\
          model M = {PACKAGE:?};\n\
@@ -195,7 +195,7 @@ impl Graph {
 
     fn witness(&self, function: &str, value: &WitnessValue) -> ReplayRequestWire {
         let parameter = self.parameter(function);
-        let text = value.to_value_text().unwrap();
+        let text = super::bounded_witness_text(&value);
         let transcript = format!(
             "<<<assertion|{function}|c|{}={text}>>>",
             fsl_replay_base::test_support::pn(&parameter)
@@ -378,7 +378,11 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     assert_eq!(named.identity(), &labels());
     assert_eq!(&read_object_environment(&named.to_value()).unwrap(), named);
     let again = fsl_replay_certificate_check::request::decoder::decode(
-        fsl_replay_certificate_check::request::decoder::to_wire(&request)
+        fsl_replay_certificate_check::request::decoder::to_wire(
+            &request,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("the request has an external replay target"),
         ReplayLimits::default(),
     )
@@ -452,9 +456,7 @@ fn reference_text(universe: &str, object_type: &str, identity: &str) -> String {
 fn decode_entry(text: &str) -> Result<Vec<WitnessValue>, DecodeRefusal> {
     let parameter = fsl_replay_base::test_support::fixture_node(9);
     let transcript = format!("<<<assertion|f|c|{}={text}>>>", fsl_replay_base::test_support::pn(&parameter));
-    Witness::parse(transcript)
-        .unwrap()
-        .decode(&[WitnessBinding {
+    super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[WitnessBinding {
             parameter,
             value_type: WitnessValueType::Canonical,
         }])

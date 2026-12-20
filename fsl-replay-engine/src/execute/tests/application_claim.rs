@@ -68,7 +68,7 @@ fn declaration(compiled: &ComposedUnit, function: &str) -> OccurrenceKey {
         .callable(function)
         .expect("declared")
         .identity();
-    OccurrenceKey::new(identity.clone(), Origin::new(Role::new("declaration"), 0))
+    OccurrenceKey::new(identity.clone(), super::test_origin("declaration", 0))
 }
 
 /// A request for `function` at `key` carrying `source`.
@@ -427,16 +427,19 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
     let r_application = record(&compiled, &source, "r", "10 mod x", 0);
     let no_node = OccurrenceKey::new(
         fsl_replay_base::test_support::fixture_node(0x11),
-        Origin::new(Role::new("expression"), 0),
+        super::test_origin("expression", 0),
     );
     // The narrow that wraps `inc`'s `x + 1` is located with the application
     // but holds no record.
     let graph = compiled.package.checker_record();
     let inc_application = record(&compiled, &source, "inc", "x + 1", 0);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let narrows: Vec<OccurrenceKey> = graph
-        .occurrences()
+        .occurrences(&bounds, exec.storage().budget())
+        .unwrap()
         .filter(|(_, origin, location)| {
-            origin.role() == &Role::new("expression")
+            origin.role().as_str() == "expression"
                 && graph.region(location).is_some_and(|region| {
                     let (start, end) = (region.start() as usize, region.end() as usize);
                     source.get(start..end) == Some("x + 1")

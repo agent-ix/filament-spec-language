@@ -203,13 +203,77 @@ fn replay_materialization_preserves_typed_resource_failures() {
 /// A supplied-value run at the default ceilings over a handle nobody cancels.
 fn default_run() -> filament_semantic_value::supplied_stop::SuppliedRun {
     let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     filament_semantic_value::supplied_stop::SuppliedRun::new(
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         bounds,
-        exec.storage().budget().clone(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("a run")
+}
+
+/// Construct a test occurrence under the bounded fixture route.
+fn test_origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let role = filament_exact::Role::construct(
+        role.to_owned(),
+        &bounds,
+        exec.storage().budget(),
+    )
+    .expect("fixture role is bounded");
+    filament_exact::Origin::construct(role, ordinal, &bounds, exec.storage().budget())
+        .expect("fixture occurrence is bounded")
+}
+
+/// Admit test package documents under a bounded fixture route.
+fn bounded_package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> fsl_semantics::model::intake::ModelPackageInput {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    fsl_model_intake::package_input(documents, &bounds, exec.storage().budget())
+        .expect("fixture package input is bounded")
+}
+
+/// Construct a qualified fixture name under bounded test identity limits.
+fn test_name(name: &str) -> fsl_foundation::QualifiedName {
+    fsl_foundation::QualifiedName::unqualified(
+        name,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture name is bounded")
+}
+
+/// Encode a witness fixture with the route's bounded identity and storage owners.
+fn bounded_witness_text(value: &WitnessValue) -> String {
+    value
+        .to_value_text(
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture witness value encodes")
+}
+
+/// Decode a fixture witness using a bounded test route.
+fn decode_test_witness(
+    witness: &Witness,
+    bindings: &[WitnessBinding],
+) -> Result<Vec<WitnessValue>, DecodeRefusal> {
+    witness.decode(
+        bindings,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
+}
+
+/// Read a witness value text under bounded fixture limits.
+fn parse_test_witness_value(text: &str) -> Result<WitnessValue, DecodeRefusal> {
+    WitnessValue::from_value_text(
+        text,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
 }
 
 /// The parameter an input refusal of a stopped conversion names, whether it
@@ -762,7 +826,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
     use fsl_replay_base::target::{ReplayTarget, TargetMember};
     let frame = ReplayTarget::FrameOperation(FrameOperation {
         object: name(&["Config", "ConfigVersion"]),
-        operation: Identifier::from("attemptUpdate"),
+        operation: fsl_replay_base::test_support::fixture_identifier("attemptUpdate"),
     });
     let clause = ReplayTarget::state_clause(name(&["VersionUnchanged"]));
     for (target, pointer) in [
@@ -816,8 +880,9 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
 
         // With the source's entry removed, decode's byte-provision rule
         // refuses first.
-        wire.byte_provision.clear();
-        let refusal = replay(wire, ReplayLimits::default()).unwrap_err();
+        let mut incomplete = small(7);
+        incomplete.byte_provision.clear();
+        let refusal = replay(incomplete, ReplayLimits::default()).unwrap_err();
         assert!(
             matches!(
                 refusal,
@@ -950,16 +1015,18 @@ fn tc_444_a_witness_decodes_by_parameter_node_id() {
         parameter: x.clone(),
         value_type: WitnessValueType::I128,
     }];
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
     let well_formed = witness(format!("{}=8", fsl_replay_base::test_support::pn(&x)));
     assert_eq!(
-        well_formed.decode(&binding).unwrap(),
+        well_formed.decode(&binding, &bounds, &storage).unwrap(),
         vec![WitnessValue::Integer(8)]
     );
 
     let missing = witness(String::new());
     assert!(
         matches!(
-            missing.decode(&binding),
+            missing.decode(&binding, &bounds, &storage),
             Err(DecodeRefusal::Missing(ref missing)) if *missing == x
         ),
         "expected a missing entry"
@@ -967,7 +1034,7 @@ fn tc_444_a_witness_decodes_by_parameter_node_id() {
     let unbound = witness("x=8".to_owned());
     assert!(
         matches!(
-            unbound.decode(&binding),
+            unbound.decode(&binding, &bounds, &storage),
             Err(DecodeRefusal::Unbound(name)) if name == "x"
         ),
         "expected an unbound entry"
@@ -1005,13 +1072,15 @@ fn tc_444_disagreement_inputs_refuse_without_source_observation() {
 #[trace("TC-444", "FR-098-AC-2")]
 #[test]
 fn tc_444_nested_function_request_joins_input_then_refuses() {
-    let wire = p(1);
-    let control = function_control(wire.clone()).expect("function source and target select");
+    let control = function_control(p(1)).expect("function source and target select");
     assert_eq!(
         joined_arguments(&control).expect("parameter node id joins"),
         vec![WitnessValue::Integer(1)]
     );
-    assert_public_replay_refuses_before_parse(|wire| replay(wire, ReplayLimits::default()), wire);
+    assert_public_replay_refuses_before_parse(
+        |wire| replay(wire, ReplayLimits::default()),
+        p(1),
+    );
 }
 
 /// The result-settlement helper retains disagreement semantics; public
@@ -1026,7 +1095,6 @@ fn tc_444_disagreement_settlement_is_retained_below_the_replay_gate() {
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
         Vec::new(),
-        UNLIMITED,
     );
     let ReplayResult::Input(result) = result else {
         panic!("an Input source retains the Input result arm");
@@ -1056,7 +1124,7 @@ fn tc_444_a_domain_package_comes_from_the_byte_provision() {
     );
     let compiled = spine(
         &source,
-        &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+        &bounded_package_input([document.as_slice()]),
     );
     let wire = || {
         request(
@@ -1143,18 +1211,23 @@ fn tc_166_case_variant_function_names_select_distinct_declarations() {
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     for function in ["small", "Small"] {
-        let wire = request(
+        let control_wire = request(
             source.as_bytes(),
             &compiled,
             name(&[function]),
             input(parameter(&compiled, function, 0), 7),
         );
-        let control = function_control(wire.clone()).expect("exact function name selects");
+        let control = function_control(control_wire).expect("exact function name selects");
         assert_eq!(
             control.selected.name,
-            fsl_foundation::QualifiedName::unqualified(function).unwrap()
+            test_name(function)
         );
-        function_replay_refuses_without_source_observation(wire);
+        function_replay_refuses_without_source_observation(request(
+            source.as_bytes(),
+            &compiled,
+            name(&[function]),
+            input(parameter(&compiled, function, 0), 7),
+        ));
     }
 }
 
@@ -1178,7 +1251,12 @@ fn tc_444_an_arity_mismatch_refuses() {
             name(&["small"]),
             ReplaySource::Input(assignments),
         );
-        function_replay_refuses_without_source_observation(wire.clone());
+        function_replay_refuses_without_source_observation(request(
+            source.as_bytes(),
+            &compiled,
+            name(&["small"]),
+            ReplaySource::Input(Vec::new()),
+        ));
         let control =
             function_control(wire).expect("function and claim resolve before argument joining");
         joined_arguments(&control).unwrap_err()
@@ -1239,7 +1317,13 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
             name(&[function]),
             typed_input(parameter(&compiled, function, 0), value),
         );
-        function_replay_refuses_without_source_observation(wire.clone());
+        let refusal_wire = request(
+            source.as_bytes(),
+            &compiled,
+            name(&[function]),
+            ReplaySource::Input(Vec::new()),
+        );
+        function_replay_refuses_without_source_observation(refusal_wire);
         replay_function_control(wire, ReplayLimits::default())
             .expect_err("argument kind or S6a domain admission must refuse before evaluation")
     };
@@ -1269,10 +1353,20 @@ fn tc_444_a_boolean_parameter_decodes_from_witness_and_input() {
     );
     let b = parameter(&compiled, "flag", 0);
     let flag = |source_of: ReplaySource| {
-        let wire = request(source.as_bytes(), &compiled, name(&["flag"]), source_of);
-        let control = function_control(wire.clone()).expect("flag function selects");
+        let control = function_control(request(
+            source.as_bytes(),
+            &compiled,
+            name(&["flag"]),
+            source_of,
+        ))
+        .expect("flag function selects");
         let values = joined_arguments(&control).expect("flag argument decodes");
-        function_replay_refuses_without_source_observation(wire);
+        function_replay_refuses_without_source_observation(request(
+            source.as_bytes(),
+            &compiled,
+            name(&["flag"]),
+            ReplaySource::Input(Vec::new()),
+        ));
         values
     };
     let witness = |bit: u8| {
@@ -1318,12 +1412,26 @@ fn tc_444_arguments_follow_declared_parameter_order() {
             },
         ]),
     );
-    let control = function_control(wire.clone()).expect("function and parameters select");
+    let control = function_control(wire).expect("function and parameters select");
     assert_eq!(
         joined_arguments(&control).expect("parameters join by node id"),
         vec![WitnessValue::Integer(5), WitnessValue::Integer(3)]
     );
-    function_replay_refuses_without_source_observation(wire);
+    function_replay_refuses_without_source_observation(request(
+        source.as_bytes(),
+        &compiled,
+        name(&["lt"]),
+        ReplaySource::Input(vec![
+            CanonicalAssignment {
+                parameter: parameter(&compiled, "lt", 1),
+                value: WitnessValue::Integer(3),
+            },
+            CanonicalAssignment {
+                parameter: parameter(&compiled, "lt", 0),
+                value: WitnessValue::Integer(5),
+            },
+        ]),
+    ));
 }
 
 /// FR-098-AC-4: an `s1.input_bytes` entry above `replay.input_bytes`
@@ -1595,8 +1703,10 @@ impl Importing {
 fn tc_444_a_package_with_a_dependency_recompiles() {
     let importing = Importing::new();
     let wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
-    recompile_wire(wire.clone()).expect("dependency source reaches the recompiled package");
-    function_replay_refuses_without_source_observation(wire);
+    recompile_wire(wire).expect("dependency source reaches the recompiled package");
+    function_replay_refuses_without_source_observation(
+        importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]),
+    );
 }
 
 /// The request must carry C's source even though A's lock selects only B.
@@ -1698,8 +1808,10 @@ fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
 
     let mut wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
     wire.source = input(node.clone(), 3);
-    recompile_wire(wire.clone()).expect("call_site parameter key reaches the recompiled request");
-    function_replay_refuses_without_source_observation(wire);
+    recompile_wire(wire).expect("call_site parameter key reaches the recompiled request");
+    let mut refusal_wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
+    refusal_wire.source = input(node.clone(), 3);
+    function_replay_refuses_without_source_observation(refusal_wire);
 
     let refusal = locate(&fsl_replay_spine::spine::DependencyInput::default())
         .expect_err("no library is supplied as test/units");
@@ -2129,10 +2241,10 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     };
     let owner = view.type_identities().get(&owner_key).unwrap().clone();
     let model = AdmittedModel::new(&domain, &view).unwrap();
-    let reference = filament_exact::ObjectReference::new(
+    let reference = fsl_replay_base::test_support::fixture_object_reference(
         fsl_replay_base::test_support::fixture_universe(0),
         owner.clone(),
-        filament_exact::ObjectId::new("receiver").unwrap(),
+        "receiver",
     );
     let types = |value_type| {
         TypeEnvironment::new(
@@ -2214,7 +2326,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
         let arguments = vec![Value::Reference(reference.clone())];
         let result = if call {
             package.call(
-                &QualifiedName::unqualified("Compare").unwrap(),
+                &test_name("Compare"),
                 arguments,
                 &objects,
                 &mut ctx,
@@ -2378,7 +2490,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         );
         let failure = if call {
             package.call(
-                &QualifiedName::unqualified("Count").unwrap(),
+                &test_name("Count"),
                 vec![argument.clone()],
                 &objects,
                 &mut ctx,
@@ -2499,12 +2611,12 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             filament_eval::StorageLimits::default(),
         );
         let arguments = vec![
-            Value::Enum(EnumMember::new(left.variant(), 0)),
-            Value::Enum(EnumMember::new(right.variant(), 1)),
+            Value::Enum(EnumMember::construct(left.variant(), 0, &bounds, ctx.builder()).unwrap()),
+            Value::Enum(EnumMember::construct(right.variant(), 1, &bounds, ctx.builder()).unwrap()),
         ];
         let failure = if call {
             package.call(
-                &QualifiedName::unqualified("Compare").unwrap(),
+                &test_name("Compare"),
                 arguments,
                 &objects,
                 &mut ctx,
@@ -2646,7 +2758,7 @@ fn non_function_targets() -> [(fsl_replay_base::target::ReplayTarget, &'static s
         (
             fsl_replay_base::target::ReplayTarget::FrameOperation(fsl_replay_base::witness::FrameOperation {
                 object: name(&["Config", "ConfigVersion"]),
-                operation: Identifier::new("attemptUpdate").unwrap(),
+                operation: fsl_replay_base::test_support::fixture_identifier("attemptUpdate"),
             }),
             "/replay/frame_operation",
         ),
@@ -3101,7 +3213,7 @@ mod operator_arm {
         OperatorClaim {
             node,
             operation,
-            occurrence: filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
+            occurrence: test_origin("expression", 0),
             obligation_kind: "bounded_shadow".to_owned(),
             result_range: range(-150, 150),
             limits: UNLIMITED,
@@ -3667,7 +3779,7 @@ mod operator_arm {
         let base = claim(add(41, 1), completed(42));
         let mut other_key = base.clone();
         other_key.occurrence =
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 1);
+            test_origin("expression", 1);
         {
             let (label, minted_over) = ("occurrence key", other_key);
             let wire = wire_for("inc", &minted_over);
@@ -3738,8 +3850,8 @@ mod operator_arm {
     #[test]
     fn tc_904_an_occurrence_the_node_does_not_have_is_refused() {
         for occurrence in [
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 1),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+            test_origin("expression", 1),
+            test_origin("claim", 0),
         ] {
             let mut claim = claim(add(2, 1), completed(3));
             claim.occurrence = occurrence.clone();
@@ -3905,7 +4017,7 @@ mod operator_arm {
         let zero = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
         let mut huge = claim(add(2, 1), completed(3)).identity(zero.clone());
         huge.occurrence =
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 1_u64 << 60);
+            test_origin("expression", 1_u64 << 60);
         assert!(matches!(
             verify(&huge, zero.clone()),
             Err(fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Encoding(
@@ -3921,7 +4033,7 @@ mod operator_arm {
         // node, so the membership check refuses first, and it still refuses.
         let mut claim = claim(add(2, 1), completed(3));
         claim.occurrence =
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 1_u64 << 60);
+            test_origin("expression", 1_u64 << 60);
         let mut wire = parity("inc", 3);
         wire.obligation_identity = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
         let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
