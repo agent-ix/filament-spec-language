@@ -4,7 +4,7 @@
 use super::polynomial;
 use super::resources::{Resources, Stop};
 use super::source::{Cursor, Head, Instruction, Source};
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, RationalArithmetic};
 use fsl_semantics::check::ArithmeticOp;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
@@ -41,22 +41,29 @@ fn constant<'a>(
                 _ => values.push(None),
             },
             ConstantTask::Negate => {
-                let value = values
-                    .pop()
-                    .expect("constant operand")
-                    .map(|value| value.neg());
+                let value = match values.pop().expect("constant operand") {
+                    Some(value) => Some(resources.numbers().rational_arithmetic(RationalArithmetic::Negate(&value))?),
+                    None => None,
+                };
                 values.push(value);
             }
             ConstantTask::Binary(op) => {
                 let right = values.pop().expect("constant right operand");
                 let left = values.pop().expect("constant left operand");
                 values.push(match (left, right) {
-                    (Some(left), Some(right)) => match op {
-                        ArithmeticOp::Add => Some(left.add(&right)),
-                        ArithmeticOp::Sub => Some(left.sub(&right)),
-                        ArithmeticOp::Mul => Some(left.mul(&right)),
-                        ArithmeticOp::Div => left.div(&right),
-                    },
+                    (Some(left), Some(right)) => {
+                        if op == ArithmeticOp::Div && right.is_zero() {
+                            None
+                        } else {
+                            let operation = match op {
+                                ArithmeticOp::Add => RationalArithmetic::Add(&left, &right),
+                                ArithmeticOp::Sub => RationalArithmetic::Subtract(&left, &right),
+                                ArithmeticOp::Mul => RationalArithmetic::Multiply(&left, &right),
+                                ArithmeticOp::Div => RationalArithmetic::Divide(&left, &right),
+                            };
+                            Some(resources.numbers().rational_arithmetic(operation)?)
+                        }
+                    }
                     _ => None,
                 });
             }
@@ -126,9 +133,11 @@ fn poly_of_inner<'a>(
                 Head::Node(Instruction::Number(value)) => {
                     values.push(Some(polynomial::canonical(vec![value])))
                 }
-                Head::Node(Instruction::Variable(index)) => {
-                    values.push(solved.get(index).cloned().flatten())
-                }
+                Head::Node(Instruction::Variable(index)) => values.push(
+                    solved.get(index).and_then(Option::as_ref)
+                        .map(|polynomial| polynomial.iter().map(|coefficient| resources.numbers().copy_rational(coefficient)).collect::<Result<Vec<_>, _>>())
+                        .transpose()?
+                ),
                 Head::Node(Instruction::Negate(value)) => {
                     pending.push(PolyTask::Negate);
                     pending.push(PolyTask::Read(value));
@@ -141,10 +150,12 @@ fn poly_of_inner<'a>(
                         values.push(None);
                         continue;
                     };
-                    let Some(inverse) = Rational::from_integer(Integer::one()).div(&divisor) else {
+                    if divisor.is_zero() {
                         values.push(None);
                         continue;
-                    };
+                    }
+                    let one = resources.numbers().from_integer(&Integer::one())?;
+                    let inverse = resources.numbers().rational_arithmetic(RationalArithmetic::Divide(&one, &divisor))?;
                     pending.push(PolyTask::Divide(inverse));
                     pending.push(PolyTask::Read(left));
                 }
@@ -218,7 +229,7 @@ fn solution_inner<'a>(
         }
         reads.push(dependencies);
     }
-    let mut solved = vec![None; rates.len()];
+    let mut solved = (0..rates.len()).map(|_| None).collect::<Vec<Option<Vec<Rational>>>>();
     let mut placed = vec![false; rates.len()];
     for _ in 0..rates.len() {
         resources.poll()?;
@@ -232,10 +243,10 @@ fn solution_inner<'a>(
         };
         let rate = poly_of(source, rates[next], &solved, resources)?
             .expect("polynomial form with solved dependencies");
-        let initial = start
-            .get(next)
-            .cloned()
-            .unwrap_or_else(|| Rational::from_integer(Integer::zero()));
+        let initial = match start.get(next) {
+            Some(value) => resources.numbers().copy_rational(value)?,
+            None => resources.numbers().from_integer(&Integer::zero())?,
+        };
         solved[next] = Some(polynomial::integrate(&rate, &initial, resources)?);
         placed[next] = true;
     }
@@ -263,7 +274,9 @@ fn guard_instants_inner<'a>(
     solution: &[Vec<Rational>],
     resources: &Resources<'_>,
 ) -> Result<Option<Vec<Rational>>, Stop> {
-    let solved = solution.iter().cloned().map(Some).collect::<Vec<_>>();
+    let solved = solution.iter().map(|polynomial| {
+        polynomial.iter().map(|coefficient| resources.numbers().copy_rational(coefficient)).collect::<Result<Vec<_>, _>>().map(Some)
+    }).collect::<Result<Vec<_>, _>>()?;
     let mut pending = vec![guard];
     let mut result = Vec::new();
     while let Some(cursor) = pending.pop() {
@@ -295,7 +308,13 @@ fn guard_instants_inner<'a>(
             }
         }
     }
-    result.sort();
+    for index in 1..result.len() {
+        let mut at = index;
+        while at > 0 && resources.numbers().compare(&result[at], &result[at - 1], filament_exact::OrderingOperator::Less)? {
+            result.swap(at, at - 1);
+            at -= 1;
+        }
+    }
     Ok(Some(result))
 }
 
@@ -303,11 +322,12 @@ fn guard_instants_inner<'a>(
 mod tests {
     use super::*;
     use filament_exact::Cancel;
+    use fsl_replay_base::test_support::prelude::*;
     use fsl_semantics::check::{CompareOp, HybridTerm, VariableIndex};
     use ix_trace_rs::trace;
 
     fn q(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+        fixture_rational(value, 1)
     }
 
     #[trace("FR-1019-AC-10")]

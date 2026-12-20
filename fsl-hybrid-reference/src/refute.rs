@@ -6,7 +6,7 @@
 //! leaves a mode at the least rational instant a guard holds, applies the
 //! reset exactly and continues in the target mode.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, OrderingOperator, Rational, RationalArithmetic};
 use fsl_replay::{
     check_hybrid_certificate_for, exact_replay_for, read_hybrid_certificate, ExactCheck,
     ExactInterval, ExactReplay, HybridAnswer, HybridBox, HybridCertificateAcceptance,
@@ -34,8 +34,8 @@ struct Found {
 }
 
 /// What a refutation searches within.
-struct Ctx {
-    cap: Cap,
+struct Ctx<'a> {
+    cap: &'a Cap,
     /// The covered time: candidate instants lie at or before it.
     horizon: Rational,
     /// The most jumps a candidate may take.
@@ -52,64 +52,91 @@ enum Next {
     Irrational,
 }
 
-fn point_box(point: &[Rational]) -> HybridBox {
+fn point_box(point: &[Rational], resources: &crate::model_kernel::Resources<'_>) -> Result<HybridBox, crate::model_kernel::Stop> {
     point
         .iter()
-        .cloned()
-        .map(|value| fsl_replay::HybridInterval {
-            lower: Some(value.clone()),
-            upper: Some(value),
-        })
+        .map(|value| -> Result<_, crate::model_kernel::Stop> { Ok(fsl_replay::HybridInterval {
+            lower: Some(resources.numbers().copy_rational(value)?),
+            upper: Some(resources.numbers().copy_rational(value)?),
+        }) })
         .collect()
 }
 
-fn exact(point: &[Rational]) -> Vec<ExactInterval> {
-    point.iter().cloned().map(ExactInterval::point).collect()
+fn exact(point: &[Rational], resources: &crate::model_kernel::Resources<'_>) -> Result<Vec<ExactInterval>, crate::model_kernel::Stop> {
+    point.iter().map(|value| {
+        Ok(ExactInterval::point(resources.numbers().copy_rational(value)?, resources.bounds(), resources.storage())?)
+    }).collect()
 }
 
-fn exact_box(bx: &HybridBox) -> Vec<ExactInterval> {
-    bx.iter()
-        .map(|x| {
-            ExactInterval::new(
-                x.lower.clone().unwrap_or_else(zero),
-                x.upper.clone().unwrap_or_else(zero),
-            )
-        })
-        .collect()
+fn exact_box(bx: &HybridBox, resources: &crate::model_kernel::Resources<'_>) -> Result<Vec<ExactInterval>, crate::model_kernel::Stop> {
+    bx.iter().map(|x| {
+        let lower = match &x.lower { Some(value) => resources.numbers().copy_rational(value)?, None => zero(resources)? };
+        let upper = match &x.upper { Some(value) => resources.numbers().copy_rational(value)?, None => zero(resources)? };
+        Ok(ExactInterval::new(lower, upper))
+    }).collect()
 }
 
-fn evaluate(coefficients: &[Rational], at: &Rational) -> Rational {
-    coefficients
-        .iter()
-        .rev()
-        .fold(zero(), |acc, c| acc.mul(at).add(c))
+fn exact_copy(value: &ExactInterval, resources: &crate::model_kernel::Resources<'_>) -> Result<ExactInterval, crate::model_kernel::Stop> {
+    Ok(ExactInterval::new(
+        resources.numbers().copy_rational(&value.lower)?,
+        resources.numbers().copy_rational(&value.upper)?,
+    ))
 }
 
-fn state_at(solution: &[Vec<Rational>], at: &Rational) -> Vec<Rational> {
-    solution.iter().map(|c| evaluate(c, at)).collect()
+fn before_copy(value: &TraceBefore, resources: &crate::model_kernel::Resources<'_>) -> Result<TraceBefore, crate::model_kernel::Stop> {
+    Ok(TraceBefore {
+        time: exact_copy(&value.time, resources)?,
+        enclosure: value.enclosure.iter().map(|item| exact_copy(item, resources)).collect::<Result<_, _>>()?,
+    })
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+fn jump_copy(value: &TraceJump, resources: &crate::model_kernel::Resources<'_>) -> Result<TraceJump, crate::model_kernel::Stop> {
+    Ok(TraceJump {
+        transition: value.transition,
+        before: value.before.as_ref().map(|before| before_copy(before, resources)).transpose()?,
+        state: TraceState {
+            mode: value.state.mode,
+            time: exact_copy(&value.state.time, resources)?,
+            enclosure: value.state.enclosure.iter().map(|item| exact_copy(item, resources)).collect::<Result<_, _>>()?,
+        },
+    })
+}
+
+fn evaluate(coefficients: &[Rational], at: &Rational, resources: &crate::model_kernel::Resources<'_>) -> Result<Rational, crate::model_kernel::Stop> {
+    let mut acc = zero(resources)?;
+    for coefficient in coefficients.iter().rev() {
+        let product = resources.numbers().rational_arithmetic(RationalArithmetic::Multiply(&acc, at))?;
+        acc = resources.numbers().rational_arithmetic(RationalArithmetic::Add(&product, coefficient))?;
+    }
+    Ok(acc)
+}
+
+fn state_at(solution: &[Vec<Rational>], at: &Rational, resources: &crate::model_kernel::Resources<'_>) -> Result<Vec<Rational>, crate::model_kernel::Stop> {
+    solution.iter().map(|coefficients| evaluate(coefficients, at, resources)).collect()
+}
+
+fn zero(resources: &crate::model_kernel::Resources<'_>) -> Result<Rational, crate::model_kernel::Stop> {
+    Ok(resources.numbers().from_integer(&Integer::zero())?)
 }
 
 fn trace_of(
     mode: usize,
     point: &[Rational],
-    jumps: Vec<TraceJump>,
-    end: Option<TraceBefore>,
-) -> HybridTrace {
-    HybridTrace {
+    jumps: &[TraceJump],
+    end: Option<&TraceBefore>,
+    resources: &crate::model_kernel::Resources<'_>,
+) -> Result<HybridTrace, crate::model_kernel::Stop> {
+    Ok(HybridTrace {
         start: TraceState {
             mode: ModeIndex::new(mode),
-            time: ExactInterval::point(zero()),
-            enclosure: exact(point),
+            time: ExactInterval::point(zero(resources)?, resources.bounds(), resources.storage())?,
+            enclosure: exact(point, resources)?,
         },
-        jumps,
+        jumps: jumps.iter().map(|jump| jump_copy(jump, resources)).collect::<Result<_, _>>()?,
         delta: None,
         loop_to: None,
-        end,
-    }
+        end: end.map(|value| before_copy(value, resources)).transpose()?,
+    })
 }
 
 fn jump_to(
@@ -118,19 +145,14 @@ fn jump_to(
     at: &Rational,
     before: Vec<ExactInterval>,
     after: Vec<ExactInterval>,
-) -> TraceJump {
-    TraceJump {
+    resources: &crate::model_kernel::Resources<'_>,
+) -> Result<TraceJump, crate::model_kernel::Stop> {
+    let time = ExactInterval::point(resources.numbers().copy_rational(at)?, resources.bounds(), resources.storage())?;
+    Ok(TraceJump {
         transition: transition as u64,
-        before: Some(TraceBefore {
-            time: ExactInterval::point(at.clone()),
-            enclosure: before,
-        }),
-        state: TraceState {
-            mode: ModeIndex::new(target),
-            time: ExactInterval::point(at.clone()),
-            enclosure: after,
-        },
-    }
+        before: Some(TraceBefore { time: ExactInterval::point(resources.numbers().copy_rational(at)?, resources.bounds(), resources.storage())?, enclosure: before }),
+        state: TraceState { mode: ModeIndex::new(target), time, enclosure: after },
+    })
 }
 
 impl Run<'_, '_> {
@@ -151,8 +173,8 @@ impl Run<'_, '_> {
             return Err(Halt::Give);
         };
         let ctx = Ctx {
-            cap: cap.clone(),
-            horizon: pipe.horizon.clone(),
+            cap,
+            horizon: self.reader.resources().numbers().copy_rational(&pipe.horizon)?,
             jumps: pipe.jumps,
         };
         let root = &pipe.starts[pipe.dwells[violating].root];
@@ -164,56 +186,53 @@ impl Run<'_, '_> {
                 });
             }
         }
-        Ok(Self::chain_trace(pipe, violating, step, root))
+        Ok(Self::chain_trace(pipe, violating, step, root, self.reader.resources())?)
     }
 
     /// FR-1019 "Refutations" step 5: the root box, the chain's jump steps
     /// and an `end` at the violating step.
-    fn chain_trace(pipe: &Pipe, violating: usize, step: usize, root: &Start) -> HybridAnswer {
+    fn chain_trace(pipe: &Pipe, violating: usize, step: usize, root: &Start, resources: &crate::model_kernel::Resources<'_>) -> Result<HybridAnswer, crate::model_kernel::Stop> {
         let mut chain = vec![violating];
         while let Some((from, _)) = pipe.dwells[*chain.last().unwrap_or(&violating)].from {
             chain.push(from);
         }
         chain.reverse();
         let interval =
-            |time: &(Rational, Rational)| ExactInterval::new(time.0.clone(), time.1.clone());
-        let jumps = chain
-            .iter()
-            .skip(1)
-            .filter_map(|&d| {
-                let first = &pipe.steps[pipe.dwells[d].first];
-                let (_, transition) = pipe.dwells[d].from?;
-                Some(TraceJump {
-                    transition: transition as u64,
-                    before: None,
-                    state: TraceState {
-                        mode: ModeIndex::new(first.mode),
-                        time: interval(&first.time),
-                        enclosure: exact_box(&first.bx),
-                    },
-                })
-            })
-            .collect();
+            |time: &(Rational, Rational)| -> Result<ExactInterval, crate::model_kernel::Stop> { Ok(ExactInterval::new(resources.numbers().copy_rational(&time.0)?, resources.numbers().copy_rational(&time.1)?)) };
+        let mut jumps = Vec::new();
+        for &d in chain.iter().skip(1) {
+            let first = &pipe.steps[pipe.dwells[d].first];
+            let Some((_, transition)) = pipe.dwells[d].from else { continue; };
+            jumps.push(TraceJump {
+                transition: transition as u64,
+                before: None,
+                state: TraceState {
+                    mode: ModeIndex::new(first.mode),
+                    time: interval(&first.time)?,
+                    enclosure: exact_box(&first.bx, resources)?,
+                },
+            });
+        }
         let at = &pipe.steps[step];
         let trace = HybridTrace {
             start: TraceState {
                 mode: ModeIndex::new(root.mode),
-                time: ExactInterval::point(zero()),
-                enclosure: exact_box(&root.bx),
+                time: ExactInterval::point(zero(resources)?, resources.bounds(), resources.storage())?,
+                enclosure: exact_box(&root.bx, resources)?,
             },
             jumps,
             delta: None,
             loop_to: None,
             end: Some(TraceBefore {
-                time: interval(&at.time),
-                enclosure: exact_box(&at.ap),
+                time: interval(&at.time)?,
+                enclosure: exact_box(&at.ap, resources)?,
             }),
         };
-        HybridAnswer::solved(SolverResult {
+        Ok(HybridAnswer::solved(SolverResult {
             method: SolverMethod::Unclassified,
             outcome: SolverOutcome::Unknown(Some(Box::new(trace))),
             coverage: SolverCoverage::Inductive,
-        })
+        }))
     }
 
     /// Whether the flowpipe of `bx` alone still gets a claim rejection.
@@ -221,7 +240,7 @@ impl Run<'_, '_> {
     fn still_rejects(&mut self, mode: usize, bx: &HybridBox, cap: &Cap) -> Result<bool, Halt> {
         let start = Start {
             mode,
-            bx: box_round(bx, self.set.bits),
+            bx: box_round(bx, self.set.bits, self.reader.resources())?,
             entries: Vec::new(),
         };
         let pipe = match self.pipe(std::slice::from_ref(&start), cap) {
@@ -229,8 +248,8 @@ impl Run<'_, '_> {
             Err(Halt::Give) => return Ok(false),
             Err(stop) => return Err(stop),
         };
-        let coverage = Self::coverage(&pipe, cap);
-        let value = wire::flowpipe(self.req.input.model(), &pipe.steps);
+        let coverage = Self::coverage(&pipe, cap, self.reader.resources())?;
+        let value = wire::flowpipe(self.req.input.model(), &pipe.steps, self.reader.resources())?;
         Ok(self.probe(&value, &coverage)? == Some(fsl_replay::HybridProbeOutcome::ClaimRejected))
     }
 
@@ -242,19 +261,18 @@ impl Run<'_, '_> {
         mode: usize,
         bx: &HybridBox,
         depth: u32,
-        ctx: &Ctx,
+        ctx: &Ctx<'_>,
     ) -> Result<Option<Found>, Halt> {
         if !bounded(bx) {
             return Ok(None);
         }
         let mut points: Vec<Vec<Rational>> = Vec::new();
-        for point in [corner(bx, false), midpoint(bx), corner(bx, true)]
-            .into_iter()
-            .flatten()
-        {
-            if !points.contains(&point) {
-                points.push(point);
-            }
+        for point in [
+            corner(bx, false, self.reader.resources())?,
+            midpoint(bx, self.reader.resources())?,
+            corner(bx, true, self.reader.resources())?,
+        ].into_iter().flatten() {
+            points.push(point);
         }
         for point in points {
             if let Some(found) = self.try_point(entry, mode, &point, ctx)? {
@@ -267,8 +285,12 @@ impl Run<'_, '_> {
         let mut widest: Option<(usize, Rational)> = None;
         for (i, x) in bx.iter().enumerate() {
             if let (Some(l), Some(u)) = (&x.lower, &x.upper) {
-                let width = u.sub(l);
-                if widest.as_ref().is_none_or(|(_, w)| width > *w) {
+                let width = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Subtract(u, l))?;
+                let is_wider = match widest.as_ref() {
+                    Some((_, current)) => self.reader.resources().numbers().compare(&width, current, OrderingOperator::Greater)?,
+                    None => true,
+                };
+                if is_wider {
                     widest = Some((i, width));
                 }
             }
@@ -276,16 +298,16 @@ impl Run<'_, '_> {
         let Some((i, width)) = widest else {
             return Ok(None);
         };
-        if width.is_zero() {
+        if self.reader.resources().numbers().compare(&width, &zero(self.reader.resources())?, OrderingOperator::LessOrEqual)? {
             return Ok(None);
         }
-        let Some(lower) = bx[i].lower.clone() else {
+        let Some(lower) = bx[i].lower.as_ref() else {
             return Ok(None);
         };
-        let middle = lower.add(&half(&width));
-        let mut low = bx.clone();
-        low[i].upper = Some(middle.clone());
-        let mut high = bx.clone();
+        let middle = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(lower, &half(&width, self.reader.resources())?))?;
+        let mut low = self.reader.resources().numbers().copy_box(bx)?;
+        low[i].upper = Some(self.reader.resources().numbers().copy_rational(&middle)?);
+        let mut high = self.reader.resources().numbers().copy_box(bx)?;
         high[i].lower = Some(middle);
         for part in [low, high] {
             if self.still_rejects(mode, &part, &ctx.cap)? {
@@ -304,7 +326,7 @@ impl Run<'_, '_> {
         entry: usize,
         mode: usize,
         point: &[Rational],
-        ctx: &Ctx,
+        ctx: &Ctx<'_>,
     ) -> Result<Option<Found>, Halt> {
         self.tick()?;
         if !self.reader.satisfies_initial(entry, point)? {
@@ -347,43 +369,63 @@ impl Run<'_, '_> {
             let Some(mut instants) = self.reader.guard_instants(mode, t, solution)? else {
                 return Ok(Next::Irrational);
             };
-            if instants.first().is_none_or(|first| !first.is_zero()) {
-                instants.insert(0, zero());
+            let starts_zero = match instants.first() {
+                Some(first) => first.is_zero(),
+                None => false,
+            };
+            if !starts_zero {
+                instants.insert(0, zero(self.reader.resources())?);
             }
-            let two = Rational::from_integer(Integer::from(2_i64));
             let mut tests: Vec<(Rational, bool)> = Vec::new();
             for (i, c) in instants.iter().enumerate() {
-                tests.push((c.clone(), true));
+                tests.push((self.reader.resources().numbers().copy_rational(c)?, true));
                 let after = match instants.get(i + 1) {
-                    Some(next) => c.add(next).div(&two).unwrap_or_else(|| c.clone()),
-                    None => c.add(&Rational::from_integer(Integer::one())),
+                    Some(next) => {
+                        let sum = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(c, next))?;
+                        let half = crate::solver::half(&sum, self.reader.resources())?;
+                        half
+                    }
+                    None => self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(c, &self.reader.resources().numbers().from_integer(&Integer::one())?))?,
                 };
                 tests.push((after, false));
             }
             for (local, exact_instant) in tests {
-                let at = now.add(&local);
-                if at > *horizon {
+                let at = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(now, &local))?;
+                if self.reader.resources().numbers().compare(&at, horizon, OrderingOperator::Greater)? {
                     break;
                 }
-                let pre = point_box(&state_at(solution, &local));
+                let point = state_at(solution, &local, self.reader.resources())?;
+                let pre = point_box(&point, self.reader.resources())?;
                 if self.reader.fire(mode, t, &pre)?.is_none() {
                     continue;
                 }
                 if exact_instant {
-                    if best.as_ref().is_none_or(|(b, _)| at < *b) {
+                    let earlier = match best.as_ref() {
+                        Some((current, _)) => self.reader.resources().numbers().compare(&at, current, OrderingOperator::Less)?,
+                        None => true,
+                    };
+                    if earlier {
                         best = Some((at, t));
                     }
-                } else if doubtful.as_ref().is_none_or(|d| at < *d) {
-                    doubtful = Some(at);
+                } else {
+                    let earlier = match doubtful.as_ref() {
+                        Some(current) => self.reader.resources().numbers().compare(&at, current, OrderingOperator::Less)?,
+                        None => true,
+                    };
+                    if earlier { doubtful = Some(at); }
                 }
                 break;
             }
         }
-        Ok(match (best, doubtful) {
-            (Some((at, _)), Some(open)) if open < at => Next::Irrational,
-            (None, Some(_)) => Next::Irrational,
-            (Some((at, transition)), _) => Next::Take { at, transition },
-            (None, None) => Next::Never,
+        let open_before = match (&best, &doubtful) {
+            (Some((at, _)), Some(open)) => self.reader.resources().numbers().compare(open, at, OrderingOperator::Less)?,
+            _ => false,
+        };
+        Ok(match (best, doubtful, open_before) {
+            (Some(_), Some(_), true) => Next::Irrational,
+            (None, Some(_), _) => Next::Irrational,
+            (Some((at, transition)), _, _) => Next::Take { at, transition },
+            (None, None, _) => Next::Never,
         })
     }
 
@@ -397,12 +439,12 @@ impl Run<'_, '_> {
         &mut self,
         mode: usize,
         point: &[Rational],
-        ctx: &Ctx,
+        ctx: &Ctx<'_>,
     ) -> Result<Option<Found>, Halt> {
         let bits = self.set.bits;
         let mut current = mode;
-        let mut state = point.to_vec();
-        let mut now = zero();
+        let mut state = point.iter().map(|value| self.reader.resources().numbers().copy_rational(value)).collect::<Result<Vec<_>, _>>()?;
+        let mut now = zero(self.reader.resources())?;
         let mut jumps: Vec<TraceJump> = Vec::new();
         loop {
             let Some(solution) = self.reader.polynomial_solution(current, &state)? else {
@@ -414,60 +456,61 @@ impl Run<'_, '_> {
                 Next::Never
             };
             let limit = match &next {
-                Next::Take { at, .. } => at.clone(),
-                Next::Never => ctx.horizon.clone(),
+                Next::Take { at, .. } => self.reader.resources().numbers().copy_rational(at)?,
+                Next::Never => self.reader.resources().numbers().copy_rational(&ctx.horizon)?,
                 Next::Irrational => return Ok(None),
             };
             if let Class::Reproduced(found) =
-                self.classify(&trace_of(mode, point, jumps.clone(), None))
+                self.classify(&trace_of(mode, point, &jumps, None, self.reader.resources())?)
             {
                 return Ok(Some(Found {
                     counterexample: *found,
                     certificate: None,
                 }));
             }
-            let mut low = grid_count(&now, bits);
-            let mut high = grid_count(&limit, bits);
-            if grid_point(&high, bits) > limit {
+            let mut low = grid_count(&now, bits, self.reader.resources().numbers())?;
+            let mut high = grid_count(&limit, bits, self.reader.resources().numbers())?;
+            if self.reader.resources().numbers().compare(&grid_point(&high, bits, self.reader.resources().numbers())?, &limit, OrderingOperator::Greater)? {
                 if high.is_zero() {
                     high = Integer::from(-1_i64);
                 } else {
-                    high = high.sub(&Integer::one());
+                    high = self.reader.resources().numbers().integer(filament_exact::IntegerArithmetic::Subtract(&high, &Integer::one()))?;
                 }
             }
             let mut best: Option<HybridCounterexample> = None;
-            while low <= high {
+            while self.reader.resources().numbers().compare_integer(&low, &high, OrderingOperator::LessOrEqual)? {
                 self.tick()?;
-                let n = mid(&low, &high);
-                let tau = grid_point(&n, bits);
+                let n = mid(&low, &high, self.reader.resources().numbers())?;
+                let tau = grid_point(&n, bits, self.reader.resources().numbers())?;
+                let elapsed = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Subtract(&tau, &now))?;
                 let end = TraceBefore {
-                    time: ExactInterval::point(tau.clone()),
-                    enclosure: exact(&state_at(&solution, &tau.sub(&now))),
+                    time: ExactInterval::point(self.reader.resources().numbers().copy_rational(&tau)?, self.reader.resources().bounds(), self.reader.resources().storage())?,
+                    enclosure: exact(&state_at(&solution, &elapsed, self.reader.resources())?, self.reader.resources())?,
                 };
-                match self.classify(&trace_of(mode, point, jumps.clone(), Some(end))) {
+                match self.classify(&trace_of(mode, point, &jumps, Some(&end), self.reader.resources())?) {
                     Class::Reproduced(found) => {
                         best = Some(*found);
                         if n.is_zero() {
                             break;
                         }
-                        high = n.sub(&Integer::one());
+                        high = self.reader.resources().numbers().integer(filament_exact::IntegerArithmetic::Subtract(&n, &Integer::one()))?;
                     }
-                    Class::Early => low = n.add(&Integer::one()),
+                    Class::Early => low = self.reader.resources().numbers().integer(filament_exact::IntegerArithmetic::Add(&n, &Integer::one()))?,
                     Class::Far => {
                         if n.is_zero() {
                             break;
                         }
-                        high = n.sub(&Integer::one());
+                        high = self.reader.resources().numbers().integer(filament_exact::IntegerArithmetic::Subtract(&n, &Integer::one()))?;
                     }
                 }
             }
             if best.is_none() {
                 let end = TraceBefore {
-                    time: ExactInterval::point(limit.clone()),
-                    enclosure: exact(&state_at(&solution, &limit.sub(&now))),
+                    time: ExactInterval::point(self.reader.resources().numbers().copy_rational(&limit)?, self.reader.resources().bounds(), self.reader.resources().storage())?,
+                    enclosure: exact(&state_at(&solution, &self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Subtract(&limit, &now))?, self.reader.resources())?, self.reader.resources())?,
                 };
                 if let Class::Reproduced(found) =
-                    self.classify(&trace_of(mode, point, jumps.clone(), Some(end)))
+                    self.classify(&trace_of(mode, point, &jumps, Some(&end), self.reader.resources())?)
                 {
                     best = Some(*found);
                 }
@@ -481,15 +524,15 @@ impl Run<'_, '_> {
             let Next::Take { at, transition } = next else {
                 return Ok(None);
             };
-            let pre = state_at(&solution, &at.sub(&now));
+            let pre = state_at(&solution, &self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Subtract(&at, &now))?, self.reader.resources())?;
             let Some(post) = self.reader.reset_point(current, transition, &pre)? else {
                 return Ok(None);
             };
             let target = self.reader.target(current, transition);
-            jumps.push(jump_to(transition, target, &at, exact(&pre), exact(&post)));
+            jumps.push(jump_to(transition, target, &at, exact(&pre, self.reader.resources())?, exact(&post, self.reader.resources())?, self.reader.resources())?);
             current = target;
             state = post;
-            now = at;
+            now = self.reader.resources().numbers().copy_rational(&at)?;
         }
     }
 
@@ -502,7 +545,7 @@ impl Run<'_, '_> {
         &mut self,
         mode: usize,
         point: &[Rational],
-        ctx: &Ctx,
+        ctx: &Ctx<'_>,
     ) -> Result<Option<Found>, Halt> {
         for allowed in [0, ctx.jumps] {
             if allowed == 0 || ctx.jumps > 0 {
@@ -523,47 +566,47 @@ impl Run<'_, '_> {
     ) -> Result<Option<Found>, Halt> {
         let bits = self.set.bits;
         let mut current = mode;
-        let mut bx = point_box(point);
-        let mut now = zero();
+        let mut bx = point_box(point, self.reader.resources())?;
+        let mut now = zero(self.reader.resources())?;
         let mut dwells: Vec<Vec<HybridReferenceWireStep>> = vec![Vec::new()];
         let mut jumps: Vec<TraceJump> = Vec::new();
-        while now <= ctx.horizon {
+        while self.reader.resources().numbers().compare(&now, &ctx.horizon, OrderingOperator::LessOrEqual)? {
             let mut chosen: Option<(Rational, HybridBox, bool)> = None;
-            let mut h = self.set.step.clone();
+            let mut h = self.reader.resources().numbers().copy_rational(&self.set.step)?;
             'shrink: for _ in 0..=self.set.refine_depth {
                 for uncontracted in [false, true] {
                     if let Some(ap) = self.picard(current, &bx, &h, true, uncontracted)? {
-                        chosen = Some((h.clone(), ap, uncontracted));
+                        chosen = Some((self.reader.resources().numbers().copy_rational(&h)?, ap, uncontracted));
                         break 'shrink;
                     }
                 }
-                h = half(&h);
+                h = half(&h, self.reader.resources())?;
             }
             let Some((h, ap, last)) = chosen else {
                 return Ok(None);
             };
-            let next_time = now.add(&h);
+            let next_time = self.reader.resources().numbers().rational_arithmetic(RationalArithmetic::Add(&now, &h))?;
             if let Some(open) = dwells.last_mut() {
                 open.push(HybridReferenceWireStep {
                     mode: current,
-                    time: (now.clone(), next_time.clone()),
-                    bx: bx.clone(),
-                    ap: ap.clone(),
-                    h: h.clone(),
+                    time: (self.reader.resources().numbers().copy_rational(&now)?, self.reader.resources().numbers().copy_rational(&next_time)?),
+                    bx: self.reader.resources().numbers().copy_box(&bx)?,
+                    ap: self.reader.resources().numbers().copy_box(&ap)?,
+                    h: self.reader.resources().numbers().copy_rational(&h)?,
                     from: None,
                 });
             }
-            let value = wire::witness(self.req.input.model(), &dwells);
-            let bare = trace_of(mode, point, jumps.clone(), None);
+            let value = wire::witness(self.req.input.model(), &dwells, self.reader.resources())?;
+            let bare = trace_of(mode, point, &jumps, None, self.reader.resources())?;
             match self.check_witness(&bare, &value) {
                 Some(HybridCertificateOutcome::Accepted(HybridCertificateAcceptance::Witness(
                     decisive,
                 ))) => {
                     let end = TraceBefore {
-                        time: decisive.time.clone(),
-                        enclosure: decisive.enclosure.clone(),
+                        time: exact_copy(&decisive.time, self.reader.resources())?,
+                        enclosure: decisive.enclosure.iter().map(|item| exact_copy(item, self.reader.resources())).collect::<Result<_, _>>()?,
                     };
-                    let trace = trace_of(mode, point, jumps, Some(end));
+                    let trace = trace_of(mode, point, &jumps, Some(&end), self.reader.resources())?;
                     return Ok(match self.check_witness(&trace, &value) {
                         Some(HybridCertificateOutcome::Accepted(_)) => Some(Found {
                             counterexample: HybridCounterexample {
@@ -580,7 +623,7 @@ impl Run<'_, '_> {
                 _ => return Ok(None),
             }
             let rates = self.reader.rates(current, &ap)?;
-            let advanced = box_round(&crate::box_arithmetic::box_advance(&bx, &h, &rates), bits);
+            let advanced = box_round(&crate::box_arithmetic::box_advance(&bx, &h, &rates, self.reader.resources())?, bits, self.reader.resources())?;
             let mut taken = false;
             if jumps.len() < allowed {
                 for t in 0..self.reader.transitions(current) {
@@ -593,15 +636,15 @@ impl Run<'_, '_> {
                     let Some(after) = self.reader.reset_box(current, t, &advanced)? else {
                         continue;
                     };
-                    let after = box_round(&after, bits);
+                    let after = box_round(&after, bits, self.reader.resources())?;
                     let target = self.reader.target(current, t);
                     if let Some(open) = dwells.last_mut() {
                         open.push(HybridReferenceWireStep {
                             mode: current,
-                            time: (next_time.clone(), next_time.clone()),
-                            bx: advanced.clone(),
-                            ap: advanced.clone(),
-                            h: zero(),
+                            time: (self.reader.resources().numbers().copy_rational(&next_time)?, self.reader.resources().numbers().copy_rational(&next_time)?),
+                            bx: self.reader.resources().numbers().copy_box(&advanced)?,
+                            ap: self.reader.resources().numbers().copy_box(&advanced)?,
+                            h: zero(self.reader.resources())?,
                             from: None,
                         });
                     }
@@ -609,9 +652,10 @@ impl Run<'_, '_> {
                         t,
                         target,
                         &next_time,
-                        exact_box(&advanced),
-                        exact_box(&after),
-                    ));
+                        exact_box(&advanced, self.reader.resources())?,
+                        exact_box(&after, self.reader.resources())?,
+                        self.reader.resources(),
+                    )?);
                     dwells.push(Vec::new());
                     current = target;
                     bx = after;
@@ -637,7 +681,7 @@ impl Run<'_, '_> {
             HybridCertificateExpect::Witness(trace),
             value,
         )
-        .ok()?;
+        .ok()?.ok()?;
         let bounds = check_bounds(self.cancel);
         check_hybrid_certificate_for(self.req.input, &certificate, None, Some(trace), &bounds).ok()
     }

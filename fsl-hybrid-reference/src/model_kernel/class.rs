@@ -624,14 +624,14 @@ pub(crate) fn polynomial_class_gap(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Integer, Rational};
+    use fsl_replay_base::test_support::prelude::*;
     use fsl_semantics::check::CompareOp;
     use ix_trace_rs::trace;
 
     use super::*;
 
     fn constant() -> Box<HybridTerm> {
-        Box::new(HybridTerm::Constant(Rational::from_integer(Integer::one())))
+        Box::new(HybridTerm::Constant(fixture_rational(1, 1)))
     }
 
     #[trace("FR-1019-AC-14")]

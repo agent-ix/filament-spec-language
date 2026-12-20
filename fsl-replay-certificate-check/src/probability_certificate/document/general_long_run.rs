@@ -738,7 +738,8 @@ mod tests {
         ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, ProductAction, RegionClock,
         RegionKey,
     };
-    use filament_exact::{Cancel, ObjectId, ObjectReference};
+    use filament_exact::{Cancel, ObjectReference};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -747,11 +748,18 @@ mod tests {
     }
 
     fn reference() -> ObjectReference {
-        ObjectReference::new(
+        fsl_replay_base::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            ObjectId::new("receiver").unwrap(),
+            "receiver",
         )
+    }
+
+    fn parse_action(
+        bytes: &[u8],
+    ) -> Result<Result<ProductAction, crate::ProductActionRefusal>, filament_exact::Stop> {
+        let fixture = FixtureContext::new();
+        ProductAction::parse(bytes, fixture.bounds(), fixture.storage())
     }
 
     fn reference_json() -> Value {
@@ -772,12 +780,18 @@ mod tests {
     }
 
     fn boundary(control: &GeneralLongRunControl) -> RegionKey {
+        let fixture = FixtureContext::new();
         RegionKey {
             binding: Some(reference_json()),
             discrete: serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap(),
             unit: json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(2)).unwrap()
+                fsl_foundation::node_wire::node_key_to_json(
+                    &crate::fixture_node(2),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap()
             ]),
             scale: 1,
             clocks: Vec::new(),
@@ -846,9 +860,18 @@ mod tests {
             assert_eq!(native[2], reference_json());
             let action = ProductAction::PostState(activated.clone());
             let bytes = action.to_bytes().unwrap();
-            assert_eq!(ProductAction::parse(&bytes).unwrap(), action);
             assert_eq!(
-                ProductAction::parse(&bytes).unwrap().to_bytes().unwrap(),
+                parse_action(&bytes)
+                    .expect("bounded action parsing completes")
+                    .expect("the canonical action parses"),
+                action
+            );
+            assert_eq!(
+                parse_action(&bytes)
+                    .expect("bounded action parsing completes")
+                    .expect("the canonical action parses")
+                    .to_bytes()
+                    .unwrap(),
                 bytes
             );
             let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
@@ -931,8 +954,8 @@ mod tests {
         ] {
             let bytes = ProductAction::PostState(malformed).to_bytes().unwrap();
             assert!(matches!(
-                ProductAction::parse(&bytes),
-                Err(crate::ProductActionRefusal::Shape)
+                parse_action(&bytes),
+                Ok(Err(crate::ProductActionRefusal::Shape))
             ));
         }
     }
@@ -1016,7 +1039,12 @@ mod tests {
             );
             let action = ProductAction::PostState(key.clone());
             let bytes = action.to_bytes().unwrap();
-            assert_eq!(ProductAction::parse(&bytes).unwrap(), action);
+            assert_eq!(
+                parse_action(&bytes)
+                    .expect("bounded action parsing completes")
+                    .expect("the canonical action parses"),
+                action
+            );
             let raw: Value = serde_json::from_slice(&bytes).unwrap();
             assert!(
                 raw[1].is_array(),
@@ -1317,13 +1345,8 @@ mod tests {
 
     fn reset_root(key: &ProbabilityProductKey, root: u32, roots: usize) -> ProbabilityProductKey {
         let limits = limits();
-        let cancel = Cancel::new();
-        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
-        let own_check = ProbabilityCheck::start(&own_bounds);
-        let meter = &own_check;
-        let mut storage = 0;
-        let mut admission =
-            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
+        let route = crate::exec_fixture::Root::new();
+        let ctx = route.ctx();
         reset_product_key_with_budget(
             key,
             root,
@@ -1331,8 +1354,7 @@ mod tests {
             filament_semantic_value::identity_limits::IdentityLimits {
                 input_bytes: limits.bytes,
             },
-            &mut admission,
-            &cancel,
+            &ctx,
         )
         .unwrap()
     }
@@ -1367,8 +1389,12 @@ mod tests {
             "[\"post-state\",{}]",
             std::str::from_utf8(first.as_bytes()).unwrap()
         );
-        assert!(ProductAction::parse(post.as_bytes()).is_err());
-        assert!(ProductAction::parse(br#"{"type":"reset"}"#).is_err());
+        assert!(parse_action(post.as_bytes())
+            .expect("bounded action parsing completes")
+            .is_err());
+        assert!(parse_action(br#"{"type":"reset"}"#)
+            .expect("bounded action parsing completes")
+            .is_err());
         let mut document = envelope_document(
             LongRunOptimization::Minimum,
             ProbabilityLimitReading::Liminf,
@@ -1495,7 +1521,7 @@ mod tests {
         let component = &mut document.certificate.components[0];
         component.zero_weight = Some(super::super::LongRunClassPair {
             value: crate::exec_fixture::copy_rational(&component.value),
-            gain: filament_exact::Rational::from_integer(0_u64.into()),
+            gain: fixture_rational(0, 1),
             bias: component.bias.clone(),
             policy: component.policy.clone().unwrap(),
         });
@@ -1819,7 +1845,7 @@ mod tests {
             .iter()
             .map(|state| ExactProbabilityValue {
                 state: state.clone(),
-                value: filament_exact::Rational::from_integer(1_u64.into()),
+                value: fixture_rational(1, 1),
             })
             .collect();
         expected.ranking = keys.iter().map(|state| (state.clone(), 0)).collect();

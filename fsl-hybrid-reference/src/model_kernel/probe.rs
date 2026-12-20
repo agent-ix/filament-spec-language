@@ -5,7 +5,7 @@
 //! omitted, while every preceding flowpipe rule still gates claim rejection.
 
 use filament_checked::model::function::CheckedFunctions;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, RationalArithmetic, OrderingOperator};
 use fsl_replay::{
     BoundDimension, HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
     HybridCertificateStep, HybridInterval, HybridProbeOutcome, HybridProofCoverage, HybridTri,
@@ -27,11 +27,11 @@ use super::resources::{Resources, Stop};
 use super::source::{Cursor, Source};
 use super::temporal::{self, Cell, Signal, Spans};
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+fn zero(resources: &Resources<'_>) -> Result<Rational, Stop> {
+    Ok(resources.numbers().from_integer(&Integer::zero())?)
 }
-fn position(index: usize) -> Rational {
-    Rational::from_integer(Integer::from(i64::try_from(index).unwrap_or(i64::MAX)))
+fn position(index: usize, resources: &Resources<'_>) -> Result<Rational, Stop> {
+    Ok(resources.numbers().from_integer(&Integer::from(u64::try_from(index).unwrap_or(u64::MAX)))?)
 }
 
 /// Only algorithm indices and derived clock starts are retained here. Native
@@ -49,24 +49,24 @@ struct Layout {
     jump: BTreeMap<(usize, usize), usize>,
 }
 
-fn shaped(bx: &HybridCertificateBox, reader: &Reader<'_, '_>) -> Option<HybridBox> {
+fn shaped(bx: &HybridCertificateBox, reader: &Reader<'_, '_>) -> Result<Option<HybridBox>, Stop> {
     if bx.0.len() != reader.model.variables.len() {
-        return None;
+        return Ok(None);
     }
-    reader
-        .model
-        .variables
-        .iter()
-        .map(|variable| {
-            let (_, value) =
-                bx.0.iter()
-                    .find(|(name, _)| name == variable.name.as_str())?;
-            (value.lower <= value.upper).then(|| HybridInterval {
-                lower: Some(value.lower.clone()),
-                upper: Some(value.upper.clone()),
-            })
-        })
-        .collect()
+    let mut result = Vec::with_capacity(reader.model.variables.len());
+    for variable in &reader.model.variables {
+            let Some((_, value)) = bx.0.iter().find(|(name, _)| name == variable.name.as_str()) else {
+                return Ok(None);
+            };
+            if !reader.resources.numbers().compare(&value.lower, &value.upper, OrderingOperator::LessOrEqual)? {
+                return Ok(None);
+            }
+            result.push(HybridInterval {
+                lower: Some(reader.resources.numbers().copy_rational(&value.lower)?),
+                upper: Some(reader.resources.numbers().copy_rational(&value.upper)?),
+            });
+    }
+    Ok(Some(result))
 }
 
 impl Layout {
@@ -78,10 +78,10 @@ impl Layout {
         let mut apriori = Vec::with_capacity(steps.len());
         for step in steps {
             reader.resources.poll()?;
-            let Some(bx) = shaped(&step.bx, reader) else {
+            let Some(bx) = shaped(&step.bx, reader)? else {
                 return Ok(None);
             };
-            let Some(ap) = shaped(&step.apriori, reader) else {
+            let Some(ap) = shaped(&step.apriori, reader)? else {
                 return Ok(None);
             };
             boxes.push(bx);
@@ -111,14 +111,15 @@ impl Layout {
                 reader.resources.poll()?;
                 starts.push(if at == dwell.first {
                     if steps[at].from.is_some() {
-                        (steps[at].time.lower.clone(), steps[at].time.upper.clone())
+                        (reader.resources.numbers().copy_rational(&steps[at].time.lower)?, reader.resources.numbers().copy_rational(&steps[at].time.upper)?)
                     } else {
-                        (zero(), zero())
+                        let zero = zero(&reader.resources)?;
+                        (reader.resources.numbers().copy_rational(&zero)?, zero)
                     }
                 } else {
                     (
-                        starts[at - 1].0.add(&steps[at - 1].step),
-                        starts[at - 1].1.add(&steps[at - 1].step),
+                        reader.resources.numbers().rational_arithmetic(RationalArithmetic::Add(&starts[at - 1].0, &steps[at - 1].step))?,
+                        reader.resources.numbers().rational_arithmetic(RationalArithmetic::Add(&starts[at - 1].1, &steps[at - 1].step))?,
                     )
                 });
             }
@@ -137,16 +138,17 @@ impl Layout {
         steps: &[HybridCertificateStep],
         index: usize,
         closing: bool,
-    ) -> (Rational, Option<Rational>) {
+        resources: &Resources<'_>,
+    ) -> Result<(Rational, Option<Rational>), Stop> {
         let last = self.dwells.iter().any(|dwell| dwell.last == index);
-        (
-            self.starts[index].0.clone(),
+        Ok((
+            resources.numbers().copy_rational(&self.starts[index].0)?,
             if closing && last {
                 None
             } else {
-                Some(self.starts[index].1.add(&steps[index].step))
+                Some(resources.numbers().rational_arithmetic(RationalArithmetic::Add(&self.starts[index].1, &steps[index].step))?)
             },
-        )
+        ))
     }
 }
 
@@ -168,7 +170,14 @@ fn endings(
     for dwell in &layout.dwells {
         let at = dwell.last;
         let step = &steps[at];
-        let reaches = layout.starts[at].0.add(&step.step) >= *horizon;
+        let finish = reader.resources.numbers().rational_arithmetic(
+            RationalArithmetic::Add(&layout.starts[at].0, &step.step),
+        )?;
+        let reaches = reader.resources.numbers().compare(
+            &finish,
+            horizon,
+            OrderingOperator::GreaterOrEqual,
+        )?;
         let next = reader.next_box(
             step.mode,
             &layout.boxes[at],
@@ -177,10 +186,21 @@ fn endings(
         )?;
         let (empty, closes) = match next {
             None => (true, false),
-            Some(next) => (
-                false,
-                step.step > zero() && crate::box_arithmetic::box_within(&next, &layout.boxes[at]),
-            ),
+            Some(next) => {
+                let positive = reader.resources.numbers().compare(
+                    &step.step,
+                    &zero(&reader.resources)?,
+                    OrderingOperator::Greater,
+                )?;
+                (
+                    false,
+                    positive && crate::box_arithmetic::box_within(
+                        &next,
+                        &layout.boxes[at],
+                        &reader.resources,
+                    )?,
+                )
+            }
         };
         result.push(Ending {
             reaches,
@@ -228,7 +248,11 @@ fn prefix(
     let jumps = usize::try_from(coverage.jumps).unwrap_or(usize::MAX);
     for dwell in &layout.dwells {
         let first = &steps[dwell.first];
-        if first.from.is_none() && (first.time.lower != zero() || first.time.upper != first.step) {
+        let initial_zero = zero(&reader.resources)?;
+        if first.from.is_none()
+            && (!reader.resources.numbers().equal(&first.time.lower, &initial_zero)?
+                || !reader.resources.numbers().equal(&first.time.upper, &first.step)?)
+        {
             return Ok(None);
         }
     }
@@ -247,8 +271,11 @@ fn prefix(
     for dwell in &layout.dwells {
         for index in dwell.first + 1..=dwell.last {
             let step = &steps[index];
-            if step.time.lower != layout.starts[index].0
-                || step.time.upper != layout.starts[index].1.add(&step.step)
+            let upper = reader.resources.numbers().rational_arithmetic(
+                RationalArithmetic::Add(&layout.starts[index].1, &step.step),
+            )?;
+            if !reader.resources.numbers().equal(&step.time.lower, &layout.starts[index].0)?
+                || !reader.resources.numbers().equal(&step.time.upper, &upper)?
             {
                 return Ok(None);
             }
@@ -258,7 +285,7 @@ fn prefix(
                 &layout.apriori[index - 1],
                 &steps[index - 1].step,
             )? {
-                if !crate::box_arithmetic::box_within(&next, &layout.boxes[index]) {
+                if !crate::box_arithmetic::box_within(&next, &layout.boxes[index], &reader.resources)? {
                     return Ok(None);
                 }
             }
@@ -271,9 +298,16 @@ fn prefix(
         }
         let mode = steps[dwell.first].mode;
         for transition in 0..reader.transitions(mode) {
-            let scope = (dwell.first..=dwell.last)
-                .filter(|index| layout.starts[*index].0 <= *horizon)
-                .collect::<Vec<_>>();
+            let mut scope = Vec::new();
+            for index in dwell.first..=dwell.last {
+                if reader.resources.numbers().compare(
+                    &layout.starts[index].0,
+                    horizon,
+                    OrderingOperator::LessOrEqual,
+                )? {
+                    scope.push(index);
+                }
+            }
             for index in &scope {
                 if !reader.guard_defined(mode, transition, &layout.apriori[*index])? {
                     return Ok(None);
@@ -295,11 +329,11 @@ fn prefix(
                 return Ok(None);
             };
             let target = layout.dwells[*jump].first;
-            let mut hull = fired[0].1.clone();
+            let mut hull = reader.resources.numbers().copy_box(&fired[0].1)?;
             for (_, post) in fired.iter().skip(1) {
-                hull = crate::box_arithmetic::box_hull(&hull, post);
+                hull = crate::box_arithmetic::box_hull(&hull, post, &reader.resources)?;
             }
-            if !crate::box_arithmetic::box_within(&hull, &layout.boxes[target]) {
+            if !crate::box_arithmetic::box_within(&hull, &layout.boxes[target], &reader.resources)? {
                 return Ok(None);
             }
             let need = match reader.narrowed_time(
@@ -312,26 +346,45 @@ fn prefix(
                 Some(window) => window,
                 None => {
                     let mut low: Option<Rational> = None;
-                    let mut high = Some(zero());
+                    let mut high = Some(zero(&reader.resources)?);
                     for (at, _) in &fired {
-                        let (from, to) = layout.covered(steps, *at, endings[dwell_index].closes);
-                        low = Some(low.map_or(from.clone(), |old| old.min(from)));
+                        let (from, to) = layout.covered(steps, *at, endings[dwell_index].closes, &reader.resources)?;
+                        low = Some(match low {
+                            Some(old) if reader.resources.numbers().compare(&old, &from, OrderingOperator::LessOrEqual)? => old,
+                            _ => from,
+                        });
                         high = match (high, to) {
-                            (Some(old), Some(to)) => Some(old.max(to)),
+                            (Some(old), Some(to)) if reader.resources.numbers().compare(&old, &to, OrderingOperator::GreaterOrEqual)? => Some(old),
+                            (Some(_), Some(to)) => Some(to),
                             _ => None,
                         };
                     }
+                    let upper = match high {
+                        Some(high) if reader.resources.numbers().compare(&high, horizon, OrderingOperator::LessOrEqual)? => high,
+                        _ => reader.resources.numbers().copy_rational(horizon)?,
+                    };
                     Some(HybridInterval {
                         lower: low,
-                        upper: Some(
-                            high.map_or_else(|| horizon.clone(), |high| high.min(horizon.clone())),
-                        ),
+                        upper: Some(upper),
                     })
                 }
             };
             if let Some(need) = need {
-                if !matches!((&need.lower, &need.upper), (Some(lower), Some(upper)) if steps[target].time.lower <= *lower && steps[target].time.upper >= *upper)
-                {
+                let covered = match (&need.lower, &need.upper) {
+                    (Some(lower), Some(upper)) => {
+                        reader.resources.numbers().compare(
+                            &steps[target].time.lower,
+                            lower,
+                            OrderingOperator::LessOrEqual,
+                        )? && reader.resources.numbers().compare(
+                            &steps[target].time.upper,
+                            upper,
+                            OrderingOperator::GreaterOrEqual,
+                        )?
+                    }
+                    _ => false,
+                };
+                if !covered {
                     return Ok(None);
                 }
             }
@@ -344,7 +397,7 @@ fn prefix(
         }
         if coverage.exhaustive.contains(&BoundDimension::Time) && dwell.depth == jumps {
             for at in dwell.first..=dwell.last {
-                if layout.starts[at].0 <= *horizon && can_fire(reader, steps, layout, at)? {
+                if reader.resources.numbers().compare(&layout.starts[at].0, horizon, OrderingOperator::LessOrEqual)? && can_fire(reader, steps, layout, at)? {
                     return Ok(None);
                 }
             }
@@ -354,13 +407,18 @@ fn prefix(
                 return Ok(None);
             }
             for at in dwell.first..=dwell.last {
-                if can_fire(reader, steps, layout, at)?
-                    && layout
-                        .covered(steps, at, ending.closes)
-                        .1
-                        .is_none_or(|upper| upper > *horizon)
-                {
-                    return Ok(None);
+                if can_fire(reader, steps, layout, at)? {
+                    let (_, upper) = layout.covered(steps, at, ending.closes, &reader.resources)?;
+                    if match upper {
+                        Some(upper) => reader.resources.numbers().compare(
+                            &upper,
+                            horizon,
+                            OrderingOperator::Greater,
+                        )?,
+                        None => true,
+                    } {
+                        return Ok(None);
+                    }
                 }
             }
         }
@@ -435,7 +493,7 @@ fn atoms_over<'g>(
                 &mut reader.source,
                 *atom,
                 &context.reads(state),
-                &zero(),
+                &zero(&reader.resources)?,
                 &mut reader.resources,
             )
         })
@@ -456,29 +514,34 @@ fn signals(
                 .iter()
                 .filter(|reading| reading.segment == segment)
                 .collect::<Vec<_>>();
-            let cuts = here
-                .iter()
-                .flat_map(|reading| {
-                    std::iter::once(reading.low.clone()).chain(reading.high.clone())
-                })
-                .collect();
+            let mut cuts = Vec::new();
+            for reading in &here {
+                cuts.push(resources.numbers().copy_rational(&reading.low)?);
+                if let Some(high) = &reading.high {
+                    cuts.push(resources.numbers().copy_rational(high)?);
+                }
+            }
             let mut cells = Vec::new();
-            for (low, high, point) in temporal::partition(span, cuts) {
+            for (low, high, point) in temporal::partition(span, cuts, resources)? {
                 resources.poll()?;
                 let at = if point {
-                    low.clone()
+                    resources.numbers().copy_rational(&low)?
                 } else {
-                    low.add(&high)
-                        .div(&Rational::from_integer(Integer::from(2_i64)))
-                        .expect("two is nonzero")
+                    let sum = resources.numbers().rational_arithmetic(RationalArithmetic::Add(&low, &high))?;
+                    let half = resources.numbers().ratio(&Integer::one(), &Integer::from(2_i64))?;
+                    resources.numbers().rational_arithmetic(RationalArithmetic::Multiply(&sum, &half))?
                 };
-                let included = here
-                    .iter()
-                    .filter(|reading| {
-                        reading.low <= at && reading.high.as_ref().is_none_or(|high| at <= *high)
-                    })
-                    .map(|reading| reading.values[atom].0)
-                    .collect::<Vec<_>>();
+                let mut included = Vec::new();
+                for reading in &here {
+                    let after_low = resources.numbers().compare(&reading.low, &at, OrderingOperator::LessOrEqual)?;
+                    let before_high = match &reading.high {
+                        Some(high) => resources.numbers().compare(&at, high, OrderingOperator::LessOrEqual)?,
+                        None => true,
+                    };
+                    if after_low && before_high {
+                        included.push(reading.values[atom].0);
+                    }
+                }
                 let value = if !included.is_empty()
                     && included.iter().all(|value| *value == HybridTri::True)
                 {
@@ -536,18 +599,22 @@ fn claim_rule<'g>(
             .root(&reader.model.modes[entry.mode.get()].invariant);
         if let Some(hull) = reader.contract(
             &[condition, invariant],
-            vec![interval::whole(); reader.variables()],
+            std::iter::repeat_with(interval::whole)
+                .take(reader.variables())
+                .collect(),
         )? {
             initial = Some(match initial {
                 None => hull,
-                Some(previous) => crate::box_arithmetic::box_hull(&previous, &hull),
+                Some(previous) => crate::box_arithmetic::box_hull(&previous, &hull, &reader.resources)?,
             });
         }
     }
     let Some(initial) = initial else {
         return Ok(false);
     };
-    let activation = vec![interval::whole(); reader.variables()];
+    let activation = std::iter::repeat_with(interval::whole)
+        .take(reader.variables())
+        .collect();
     let (context, status) = captures::context(
         &mut reader.source,
         claim,
@@ -561,7 +628,7 @@ fn claim_rule<'g>(
     let mut may_end = Vec::with_capacity(steps.len());
     for (at, step) in steps.iter().enumerate() {
         let rates = reader.rates(step.mode, &layout.apriori[at])?;
-        let region = crate::box_arithmetic::box_tube(&layout.boxes[at], &step.step, &rates);
+        let region = crate::box_arithmetic::box_tube(&layout.boxes[at], &step.step, &rates, &reader.resources)?;
         let invariant = reader.source.root(&reader.model.modes[step.mode].invariant);
         let inside = expression::read(
             &mut reader.source,
@@ -571,7 +638,7 @@ fn claim_rule<'g>(
                 activation: &[],
                 captures: &[],
             },
-            &zero(),
+            &zero(&reader.resources)?,
             &mut reader.resources,
         )?
         .truth()
@@ -588,8 +655,8 @@ fn claim_rule<'g>(
     let region_end;
     match (claim.clock, horizon) {
         (HybridClock::ModelTime, HybridHorizon::Seconds(horizon)) => {
-            region_end = horizon.clone();
-            spans = vec![(zero(), horizon.clone())];
+            region_end = reader.resources.numbers().copy_rational(horizon)?;
+            spans = vec![(zero(&reader.resources)?, reader.resources.numbers().copy_rational(horizon)?)];
             for (at, _) in steps.iter().enumerate() {
                 let values = atoms_over(reader, &atoms, &layout.apriori[at], &context)?;
                 let dwell = layout
@@ -597,7 +664,7 @@ fn claim_rule<'g>(
                     .iter()
                     .position(|dwell| dwell.first <= at && at <= dwell.last)
                     .unwrap_or(0);
-                let (low, high) = layout.covered(steps, at, endings[dwell].closes);
+                let (low, high) = layout.covered(steps, at, endings[dwell].closes, &reader.resources)?;
                 readings.push(Reading {
                     segment: 0,
                     low,
@@ -608,12 +675,12 @@ fn claim_rule<'g>(
         }
         (HybridClock::ModelSteps, HybridHorizon::Positions(count)) => {
             let positions = usize::try_from(*count).unwrap_or(usize::MAX);
-            region_end =
-                Rational::from_integer(Integer::from(i64::try_from(*count).unwrap_or(i64::MAX)));
+            region_end = reader.resources.numbers().from_integer(&Integer::from(i64::try_from(*count).unwrap_or(i64::MAX)))?;
             let mut points = Vec::new();
             for at in 0..=positions {
                 reader.resources.poll()?;
-                points.push((position(at), position(at)));
+                let point = position(at, &reader.resources)?;
+                points.push((reader.resources.numbers().copy_rational(&point)?, point));
             }
             spans = points;
             for at in 0..=positions {
@@ -646,8 +713,8 @@ fn claim_rule<'g>(
                         let values = atoms_over(reader, &atoms, state, &context)?;
                         readings.push(Reading {
                             segment: at,
-                            low: position(at),
-                            high: Some(position(at)),
+                            low: position(at, &reader.resources)?,
+                            high: Some(position(at, &reader.resources)?),
                             values,
                         });
                     }
@@ -658,15 +725,12 @@ fn claim_rule<'g>(
     }
     let signals = signals(&readings, &spans, atoms.len(), &reader.resources)?;
     let truth = temporal::evaluate(&claim.formula, &signals, &spans, &reader.resources)?;
-    let defined = readings
-        .iter()
-        .filter(|reading| reading.low <= region_end)
-        .all(|reading| {
-            reading
-                .values
-                .iter()
-                .all(|(_, definition)| definition.is_yes())
-        });
+    let mut defined = true;
+    for reading in &readings {
+        if reader.resources.numbers().compare(&reading.low, &region_end, OrderingOperator::LessOrEqual)? {
+            defined &= reading.values.iter().all(|(_, definition)| definition.is_yes());
+        }
+    }
     Ok(truth == HybridTri::True && defined)
 }
 
@@ -707,9 +771,9 @@ pub(super) fn flowpipe<'g>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::Cancel;
-    use filament_exact::Identifier;
     use fsl_semantics::check::{
         CheckedHybridModel, CheckedMode, CompareOp, ContinuousVariable, HybridModelIndex,
         HybridTerm, InitialEntry, ModeIndex, VariableClass, VariableIndex,
@@ -719,7 +783,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn q(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+        fixture_rational(value, 1)
     }
     fn comparison(op: CompareOp, bound: i64) -> HybridTerm {
         HybridTerm::Compare(
@@ -737,9 +801,9 @@ mod tests {
     }
     fn model() -> CheckedHybridModel {
         CheckedHybridModel {
-            name: Identifier::new("Hold").unwrap(),
+            name: fsl_replay_base::test_support::fixture_identifier("Hold"),
             variables: vec![ContinuousVariable {
-                name: Identifier::new("v").unwrap(),
+                name: fsl_replay_base::test_support::fixture_identifier("v"),
                 class: VariableClass::Hybrid,
             }],
             initial: vec![InitialEntry {
@@ -747,7 +811,7 @@ mod tests {
                 condition: and(comparison(CompareOp::Ge, 40), comparison(CompareOp::Le, 50)),
             }],
             modes: vec![CheckedMode {
-                name: Identifier::new("H").unwrap(),
+                name: fsl_replay_base::test_support::fixture_identifier("H"),
                 invariant: and(comparison(CompareOp::Ge, 0), comparison(CompareOp::Le, 50)),
                 rates: vec![HybridTerm::Constant(q(0))],
                 transitions: vec![],
@@ -758,7 +822,7 @@ mod tests {
         CheckedHybridClaim {
             model: HybridModelIndex::new(0),
             profile: TemporalProfile::InfiniteTrace,
-            over: Identifier::new("h").unwrap(),
+            over: fsl_replay_base::test_support::fixture_identifier("h"),
             clock: HybridClock::ModelTime,
             activation: HybridActivation::Origin,
             captures: vec![],
@@ -782,7 +846,7 @@ mod tests {
     fn certificate(model: &CheckedHybridModel, apriori_upper: i64) -> HybridCertificate {
         let rational = |value: i64| json!({"numerator": value.to_string(), "denominator": "1"});
         let interval = |low, high| json!({"lower": rational(low), "upper": rational(high)});
-        fsl_replay::read_hybrid_certificate(model, fsl_replay::HybridCertificateExpect::Bounded, &json!({"type": "flowpipe", "steps": [{"mode": "H", "time": interval(0,10), "box": {"v": interval(40,50)}, "apriori": {"v": interval(40,apriori_upper)}, "step": rational(10)}]})).unwrap()
+        fsl_replay::read_hybrid_certificate(model, fsl_replay::HybridCertificateExpect::Bounded, &json!({"type": "flowpipe", "steps": [{"mode": "H", "time": interval(0,10), "box": {"v": interval(40,50)}, "apriori": {"v": interval(40,apriori_upper)}, "step": rational(10)}]})).unwrap().expect("certificate fixture")
     }
 
     #[trace("FSpec-FR-652-AC-14")]

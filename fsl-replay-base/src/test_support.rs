@@ -6,7 +6,10 @@ use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, Outcome, Rational, RationalArithmetic,
     StorageBudget, StorageClass, ValueLimits,
 };
-use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
+use filament_semantic_value::value_path::{
+    InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
+};
+use fsl_foundation::budget::OutputAdmission;
 
 /// A bounded fixture context for tests of exact values and route admission.
 ///
@@ -117,6 +120,35 @@ impl Default for FixtureContext {
     }
 }
 
+/// Compare runtime value paths through the bounded kernel API using fixture limits.
+///
+/// ```no_run
+/// use fsl_replay_base::test_support::prelude::*;
+/// use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+/// # let left: filament_semantic_value::value_path::RuntimeValuePath = todo!();
+/// # let right = todo!();
+/// let mut owner = OutputAdmission::new(OutputAdmissionLimits { work_units: 100, output_bytes: 100 });
+/// let _same = fixture_path_equal(&left, &right, &mut owner);
+/// ```
+#[track_caller]
+pub fn fixture_path_equal(
+    left: &RuntimeValuePath,
+    right: &RuntimeValuePath,
+    owner: &mut OutputAdmission,
+) -> bool {
+    let context = FixtureContext::new();
+    fsl_foundation::runtime_value_path::runtime_value_path_equal(
+        left,
+        right,
+        context.bounds(),
+        context.storage(),
+        owner,
+    )
+    .unwrap_or_else(|failure| {
+        panic!("fixture runtime value path comparison is admitted: {failure:?}")
+    })
+}
+
 /// Construct a bounded integer literal for a test fixture.
 ///
 /// ```
@@ -197,7 +229,7 @@ pub fn fixture_integer_less(left: &Integer, right: &Integer) -> bool {
 /// ```
 /// use fsl_replay_base::test_support::prelude::*;
 /// let two = fixture_integer_value(2);
-/// assert_eq!(two.fixture_add(&two).fixture_to_string(), "4");
+/// assert_eq!(fixture_integer_add(&two, &two).fixture_to_string(), "4");
 /// ```
 pub trait FixtureNumberExt: Sized {
     /// A checked bounded copy of this number.
@@ -395,13 +427,18 @@ pub mod prelude {
     pub use super::{
         fixture_add, fixture_integer, fixture_integer_add, fixture_integer_less,
         fixture_integer_mul, fixture_integer_neg, fixture_integer_sub, fixture_integer_value,
-        fixture_less, fixture_mul, fixture_neg, fixture_rational, fixture_sub, FixtureContext,
-        FixtureNumberExt,
+        fixture_less, fixture_mul, fixture_neg, fixture_path_equal, fixture_rational, fixture_sub,
+        scalar_limits, FixtureContext, FixtureNumberExt,
     };
     pub use filament_exact::{Cancel, CancelCause, ValueLimits};
 }
 
 /// Finite scalar budgets used by the shared replay test fixtures.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// assert!(scalar_limits().integer_bits > 0);
+/// ```
 pub const fn scalar_limits() -> ValueLimits {
     ValueLimits {
         integer_bits: 65_536,

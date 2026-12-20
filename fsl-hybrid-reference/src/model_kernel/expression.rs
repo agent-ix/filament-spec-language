@@ -15,10 +15,17 @@ use super::resources::{Resources, Stop};
 use super::source::{Cursor, Entered, Instruction, Source};
 
 /// An execution register, never a model or serialized expression DTO.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) enum Scalar {
     Number(HybridInterval),
     Boolean(HybridTri),
+}
+
+fn copy_scalar(value: &Scalar, resources: &Resources<'_>) -> Result<Scalar, Stop> {
+    Ok(match value {
+        Scalar::Number(interval) => Scalar::Number(resources.numbers().copy_interval(interval)?),
+        Scalar::Boolean(value) => Scalar::Boolean(*value),
+    })
 }
 
 impl Scalar {
@@ -71,30 +78,30 @@ enum Task<'a> {
     RecursiveResult(Scalar),
 }
 
-fn whole_result(ty: &ValueType) -> Scalar {
-    match interval::numeric_bounds(ty) {
+fn whole_result(ty: &ValueType, resources: &Resources<'_>) -> Result<Scalar, Stop> {
+    Ok(match interval::numeric_bounds(ty, resources)? {
         Some(value) => Scalar::Number(value),
         None => Scalar::Boolean(HybridTri::Unknown),
-    }
+    })
 }
 
-fn ranged(value: Scalar, ty: &ValueType) -> Scalar {
-    match (value, interval::numeric_bounds(ty)) {
+fn ranged(value: Scalar, ty: &ValueType, resources: &Resources<'_>) -> Result<Scalar, Stop> {
+    Ok(match (value, interval::numeric_bounds(ty, resources)?) {
         (Scalar::Number(value), Some(bound)) => {
-            Scalar::Number(interval::intersect(&value, &bound).unwrap_or_else(interval::whole))
+            Scalar::Number(interval::intersect(&value, &bound, resources)?.unwrap_or_else(interval::whole))
         }
         (value, _) => value,
-    }
+    })
 }
 
-fn join(left: Scalar, right: Scalar) -> Scalar {
-    match (left, right) {
+fn join(left: Scalar, right: Scalar, resources: &Resources<'_>) -> Result<Scalar, Stop> {
+    Ok(match (left, right) {
         (Scalar::Number(left), Scalar::Number(right)) => {
-            Scalar::Number(interval::hull(&left, &right))
+            Scalar::Number(interval::hull(&left, &right, resources)?)
         }
         (Scalar::Boolean(left), Scalar::Boolean(right)) if left == right => Scalar::Boolean(left),
         _ => Scalar::Boolean(HybridTri::Unknown),
-    }
+    })
 }
 
 /// A raw value read. `None` is an undecided recursive-body continuation,
@@ -124,9 +131,9 @@ fn raw_inner<'a>(
         resources.poll()?;
         match task {
             Task::Eval(cursor, recursive) => match source.inspect(cursor, resources)? {
-                Instruction::Register(index) => values.push(Some(registers[index].clone())),
+                Instruction::Register(index) => values.push(Some(copy_scalar(&registers[index], resources)?)),
                 Instruction::Number(value) => {
-                    values.push(Some(Scalar::Number(interval::point(value))))
+                    values.push(Some(Scalar::Number(interval::point(value, resources)?)))
                 }
                 Instruction::Boolean(value) => values.push(Some(Scalar::Boolean(if value {
                     HybridTri::True
@@ -139,22 +146,19 @@ fn raw_inner<'a>(
                     } else {
                         reads.current.get(index)
                     }
-                    .cloned()
-                    .unwrap_or_else(interval::whole),
+                    .map(|value| resources.numbers().copy_interval(value)).transpose()?.unwrap_or_else(interval::whole),
                 ))),
                 Instruction::Activation(index) => values.push(Some(Scalar::Number(
                     reads
                         .activation
                         .get(index)
-                        .cloned()
-                        .unwrap_or_else(interval::whole),
+                        .map(|value| resources.numbers().copy_interval(value)).transpose()?.unwrap_or_else(interval::whole),
                 ))),
                 Instruction::Capture(index) => values.push(Some(
                     reads
                         .captures
                         .get(index)
-                        .cloned()
-                        .unwrap_or_else(|| Scalar::Number(interval::whole())),
+                        .map(|value| copy_scalar(value, resources)).transpose()?.unwrap_or_else(|| Scalar::Number(interval::whole())),
                 )),
                 Instruction::Forward(value) => pending.push(Task::Eval(value, recursive)),
                 Instruction::Negate(value) => {
@@ -219,7 +223,8 @@ fn raw_inner<'a>(
                 let value = values
                     .pop()
                     .expect("one pending unary operand")
-                    .map(|value| Scalar::Number(interval::negate(&value.number())));
+                    .map(|value| interval::negate(&value.number(), resources).map(Scalar::Number))
+                    .transpose()?;
                 values.push(value);
             }
             Task::Not => {
@@ -233,7 +238,8 @@ fn raw_inner<'a>(
                 let value = values
                     .pop()
                     .expect("one pending range operand")
-                    .map(|value| ranged(value, ty));
+                    .map(|value| ranged(value, ty, resources))
+                    .transpose()?;
                 values.push(value);
             }
             Task::Left(op, right, recursive) => match values
@@ -263,22 +269,25 @@ fn raw_inner<'a>(
                     values
                         .pop()
                         .expect("one pending right operand")
-                        .map(|right| match op {
+                        .map(|right| -> Result<Scalar, Stop> { Ok(match op {
                             Binary::Arithmetic(op) => Scalar::Number(interval::arithmetic(
                                 op,
                                 &left.number(),
                                 &right.number(),
-                            )),
+                                resources,
+                            )?),
                             Binary::Compare(op) => Scalar::Boolean(interval::compare(
                                 op,
                                 &left.number(),
                                 &right.number(),
                                 delta,
-                            )),
+                                resources,
+                            )?),
                             Binary::Logic(op) => {
                                 Scalar::Boolean(interval::logic(op, left.truth(), right.truth()))
                             }
-                        });
+                        }) });
+                let value = value.transpose()?;
                 values.push(value);
             }
             Task::Conditional(yes, no, recursive) => {
@@ -308,7 +317,8 @@ fn raw_inner<'a>(
                 let value = values
                     .pop()
                     .expect("second conditional branch")
-                    .map(|no| join(yes, no));
+                    .map(|no| join(yes, no, resources));
+                let value = value.transpose()?;
                 values.push(value);
             }
             Task::RecursiveArguments {
@@ -327,7 +337,7 @@ fn raw_inner<'a>(
                     values.push(None);
                     continue;
                 };
-                let whole = whole_result(result);
+                let whole = whole_result(result, resources)?;
                 let definite = measured.iter().zip(&arguments).all(|(measured, value)| !measured || matches!(value, Scalar::Number(HybridInterval { lower: Some(lower), upper: Some(upper) }) if lower == upper));
                 if !definite {
                     values.push(Some(whole));
@@ -352,7 +362,7 @@ fn raw_inner<'a>(
                     None => whole,
                     Some(Scalar::Number(value)) => match whole {
                         Scalar::Number(range) => Scalar::Number(
-                            interval::intersect(&value, &range).unwrap_or_else(interval::whole),
+                            interval::intersect(&value, &range, resources)?.unwrap_or_else(interval::whole),
                         ),
                         Scalar::Boolean(_) => Scalar::Number(value),
                     },
@@ -383,12 +393,13 @@ pub(super) fn read<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Cancel, Integer};
+    use filament_exact::Cancel;
+    use fsl_replay_base::test_support::prelude::*;
     use fsl_semantics::check::{HybridTerm, VariableIndex};
     use ix_trace_rs::trace;
 
     fn q(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+        fixture_rational(value, 1)
     }
 
     #[trace("FSpec-FR-193-AC-12")]
@@ -452,7 +463,7 @@ mod tests {
                 for _ in 0..2 {
                     assert_eq!(
                         read(&mut source, root, &reads, &q(0), &mut resources).unwrap(),
-                        Scalar::Number(interval::point(q(1)))
+                        Scalar::Number(interval::point(q(1), &resources).expect("bounded point"))
                     );
                     assert_eq!(source.scratch(), original_scratch);
                 }

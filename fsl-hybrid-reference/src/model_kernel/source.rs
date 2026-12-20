@@ -320,19 +320,19 @@ impl<'a> Source<'a> {
         ty: &'a ValueType,
         role: RangeRole,
         location: usize,
-    ) -> Cursor<'a> {
-        if interval::numeric_bounds(ty)
-            .is_none_or(|range| range.lower.is_none() && range.upper.is_none())
-        {
-            return value;
+        resources: &Resources<'_>,
+    ) -> Result<Cursor<'a>, Stop> {
+        if interval::numeric_bounds(ty, resources)?
+            .is_none_or(|range| range.lower.is_none() && range.upper.is_none()) {
+            return Ok(value);
         }
         let index = self.guards.len();
         self.guards.push(Guard { value, ty, role });
-        Cursor {
+        Ok(Cursor {
             origin: Origin::Guard(index),
             environment: None,
             location,
-        }
+        })
     }
 
     #[implements("FSpec-FR-193-AC-12")]
@@ -349,7 +349,7 @@ impl<'a> Source<'a> {
                 Instruction::Ranged(guard.value, guard.ty, guard.role)
             }
             Origin::Term(term) => match term {
-                HybridTerm::Constant(value) => Instruction::Number(value.clone()),
+                HybridTerm::Constant(value) => Instruction::Number(resources.numbers().copy_rational(value)?),
                 HybridTerm::Boolean(value) => Instruction::Boolean(*value),
                 HybridTerm::Variable(index) => Instruction::Variable(index.get()),
                 HybridTerm::ActivationVariable(index) => Instruction::Activation(index.get()),
@@ -399,11 +399,11 @@ impl<'a> Source<'a> {
                     NodeKind::Literal(literal) => match &literal.0 {
                         Value::Boolean(value) => Instruction::Boolean(*value),
                         Value::Integer(value) => {
-                            Instruction::Number(Rational::from_integer(value.clone()))
+                            Instruction::Number(resources.numbers().from_integer(value)?)
                         }
-                        Value::Rational(value) => Instruction::Number(value.clone()),
+                        Value::Rational(value) => Instruction::Number(resources.numbers().copy_rational(value)?),
                         Value::Decimal(value) => {
-                            Instruction::Number(value.normalized().to_rational())
+                            Instruction::Number(value.normalized().to_rational(resources.bounds(), resources.storage())?)
                         }
                         _ => return Err(unsupported.into()),
                     },
@@ -581,7 +581,7 @@ impl<'a> Source<'a> {
             return Err(ExpansionGap::UnreachableFunction(function).into());
         }
         if !matches!(signature.result(), ValueType::Boolean)
-            && interval::numeric_bounds(signature.result()).is_none()
+            && interval::numeric_bounds(signature.result(), resources)?.is_none()
         {
             return Err(ExpansionGap::UnsupportedBodyForm {
                 function,
@@ -599,9 +599,10 @@ impl<'a> Source<'a> {
                     ty,
                     RangeRole::Parameter(function, slot),
                     cursor.location,
+                    resources,
                 )
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, Stop>>()?;
         if self.recursive(function.get(), resources)? {
             return Ok(Entered::Recursive {
                 function,
@@ -620,7 +621,8 @@ impl<'a> Source<'a> {
             signature.result(),
             RangeRole::Result(function),
             cursor.location,
-        )))
+            resources,
+        )?))
     }
 
     /// Enter a raw checked body. Recursive execution uses the same operation

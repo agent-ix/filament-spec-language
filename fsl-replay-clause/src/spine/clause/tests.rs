@@ -43,6 +43,7 @@ use filament_exact::{
     ChargePoint, EffectiveId, FieldValue, InjectedDenial, LimitKind, Meter, NodeKey, ObjectId,
     ObjectReference, Outcome, Value,
 };
+use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;

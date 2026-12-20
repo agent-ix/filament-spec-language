@@ -12,12 +12,15 @@
 //! and the tables it evaluates are always the checked package's, never a
 //! value the producer built and paired.
 
+use crate::certificate::exact_ops::{self, Route};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::NodeKey;
+use filament_exact::Stop;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ClauseLetters, LettersRefusal, ModelCheckInput, ModelSimulationRequest, ModelSystem,
@@ -25,9 +28,6 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use ix_trace_rs::implements;
-use crate::certificate::exact_ops::{self, Route};
-use filament_exact::Stop;
-use fsl_eval::context::EvalContext;
 
 pub use fsl_eval::simulation::model::SubjectRunLimits;
 use fsl_replay_base::certificate::subject::vocabulary;
@@ -524,21 +524,23 @@ mod tests {
             package: &a,
             read: None,
         };
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let claim = OccurrenceKey::new(node("nA"), claim(0));
         assert!(matches!(
-            own_clause(&handle, &claim),
+            own_clause(&handle, &claim, &ctx),
             Err(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Undeclared { .. }
             ))
         ));
         assert!(matches!(
-            own_item_clause(&handle, &CheckItem::Clause { claim: &claim }),
+            own_item_clause(&handle, &CheckItem::Clause { claim: &claim }, &ctx),
             Err(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Undeclared { .. }
             ))
         ));
         assert!(matches!(
-            own_item_clause(&handle, &CheckItem::DeadlockFreedom),
+            own_item_clause(&handle, &CheckItem::DeadlockFreedom, &ctx),
             Ok(None)
         ));
     }

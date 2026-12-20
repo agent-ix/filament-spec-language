@@ -8,8 +8,8 @@ include!("fixture_node_ids.rs");
 
 /// A distinct fixture effective type.
 pub(crate) fn effective(seed: u8) -> EffectiveId {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let original = OriginalDeclarationKey::construct(
         "fixture".to_owned(),
         format!("e{seed}"),
@@ -23,8 +23,8 @@ pub(crate) fn effective(seed: u8) -> EffectiveId {
 
 /// The effective type declared by `node` of `package`.
 pub(crate) fn effective_of(package: &str, node: &str) -> EffectiveId {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let original = OriginalDeclarationKey::construct(
         package.to_owned(),
         node.to_owned(),
@@ -38,8 +38,8 @@ pub(crate) fn effective_of(package: &str, node: &str) -> EffectiveId {
 
 /// The universe rooted at `root`.
 pub(crate) fn universe_of(root: filament_exact::NodeKey) -> UniverseId {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     UniverseId::construct(root, exec.bounds(), exec.storage().budget())
         .expect("a fixture universe is well formed")
 }
@@ -50,8 +50,8 @@ pub(crate) fn object_reference(
     object_type: EffectiveId,
     object: &str,
 ) -> ObjectReference {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let object = ObjectId::construct(object.to_owned(), exec.bounds(), exec.storage().budget())
         .expect("a fixture object identity is nonempty");
     ObjectReference::construct(
@@ -66,8 +66,8 @@ pub(crate) fn object_reference(
 
 /// The node of `package` named by the single text segment `text`.
 pub(crate) fn node_of(package: &str, text: &str) -> filament_exact::NodeKey {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     filament_exact::NodeKey::construct(
         package.to_owned(),
         vec![filament_exact::PathSegment::Text(text.to_owned())],

@@ -92,6 +92,7 @@ pub(super) fn settle_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
     use fsl_eval::simulation::StateKey;
     use fsl_eval::temporal::UndefinedCause;
     use fsl_replay_base::model_check::counterexample::UndefinedSite;
@@ -100,6 +101,8 @@ mod tests {
     #[test]
     #[trace("FR-145-AC-10")]
     fn failure_pair_for_changed_position_and_kind() {
+        let root = Root::new();
+        let ctx = root.ctx();
         let recorded = RefinementFailure::StutterChanged { position: 1 };
         for actual in [
             RefinementFailure::StutterChanged { position: 2 },
@@ -113,7 +116,9 @@ mod tests {
                 &CounterexampleKind::Formula,
                 Found::Failed(actual.clone()),
                 Vec::new(),
+                &ctx,
             )
+            .expect("failure settlement completes")
             else {
                 panic!("two different failures must retain their evidence")
             };
@@ -127,6 +132,8 @@ mod tests {
     #[test]
     #[trace("FR-145-AC-10")]
     fn failure_pair_same_contract_different_state() {
+        let root = Root::new();
+        let ctx = root.ctx();
         let recorded = RefinementFailure::UndefinedContract {
             position: 1,
             clause: "guard".into(),
@@ -148,7 +155,9 @@ mod tests {
                 &kind,
                 Found::Undefined(Box::new(evaluation(key))),
                 Vec::new(),
+                &ctx,
             )
+            .expect("failure settlement completes")
         };
         assert!(matches!(
             replay(1),
@@ -168,6 +177,8 @@ mod tests {
     #[test]
     #[trace("FR-145-AC-10")]
     fn failure_pair_same_kind_changed_rejection_cause() {
+        let root = Root::new();
+        let ctx = root.ctx();
         use fsl_replay_base::model_check::counterexample::StepRejection;
         let transition = filament_semantic_value::model_transition::ModelTransition::new(
             r#"{"name":"advance"}"#.to_owned(),
@@ -193,7 +204,9 @@ mod tests {
             &CounterexampleKind::Formula,
             Found::Failed(actual.clone()),
             Vec::new(),
+            &ctx,
         )
+        .expect("failure settlement completes")
         else {
             panic!("the rejection cause is part of the failure")
         };
@@ -204,6 +217,8 @@ mod tests {
     #[test]
     #[trace("FR-145-AC-10")]
     fn failure_pair_for_changed_undefined_locus_or_reason() {
+        let root = Root::new();
+        let ctx = root.ctx();
         use filament_checked::key::DeclarationKey;
         use fsl_replay_base::model_check::counterexample::{MappingRowRef, MappingSite, ObjectKey};
         let key = |node: &str| DeclarationKey {
@@ -234,19 +249,25 @@ mod tests {
             cause: UndefinedCause::Kernel(reason),
         };
         let original = evaluation("a", filament_exact::Undefined::DivisionByZero);
-        for actual in [
-            evaluation("b", filament_exact::Undefined::DivisionByZero),
-            evaluation("a", filament_exact::Undefined::NoElement),
+        for (name, reason) in [
+            ("b", filament_exact::Undefined::DivisionByZero),
+            ("a", filament_exact::Undefined::NoElement),
         ] {
+            let actual = evaluation(name, reason);
             let RefinementTraceSettlement::Inconclusive(DisagreementCause::Failure {
                 expected,
                 recomputed,
             }) = settle_failure(
                 &recorded,
-                &CounterexampleKind::UndefinedEvaluation(original.clone()),
-                Found::Undefined(Box::new(actual.clone())),
+                &CounterexampleKind::UndefinedEvaluation(evaluation(
+                    "a",
+                    filament_exact::Undefined::DivisionByZero,
+                )),
+                Found::Undefined(Box::new(evaluation(name, reason))),
                 Vec::new(),
+                &ctx,
             )
+            .expect("failure settlement completes")
             else {
                 panic!("different evaluations require a failure pair")
             };
@@ -259,11 +280,15 @@ mod tests {
     #[test]
     #[trace("FR-145-AC-10")]
     fn no_pair_for_no_failure_no_value_stop_or_same_record_witness_mismatch() {
+        let root = Root::new();
+        let ctx = root.ctx();
         use super::super::{ModelCheckLimit, ReachedLimit};
         use RefinementTraceSettlement::{Inconclusive, Stopped};
         let recorded = RefinementFailure::NoAbstractMatch { position: 2 };
-        let replay =
-            |found| settle_failure(&recorded, &CounterexampleKind::Formula, found, Vec::new());
+        let replay = |found| {
+            settle_failure(&recorded, &CounterexampleKind::Formula, found, Vec::new(), &ctx)
+                .expect("failure settlement completes")
+        };
         assert!(
             matches!(replay(Found::Nothing), Inconclusive(DisagreementCause::Verdicts { proved, replayed }) if proved.category() == Category::Violation && replayed.category() == Category::Success)
         );
@@ -281,7 +306,9 @@ mod tests {
             &CounterexampleKind::Deadlock,
             Found::Failed(recorded.clone()),
             Vec::new(),
-        );
+            &ctx,
+        )
+        .expect("failure settlement completes");
         assert!(
             matches!(result, Inconclusive(DisagreementCause::Verdicts { proved, replayed }) if proved.category() == Category::Violation && replayed.category() == Category::Violation)
         );

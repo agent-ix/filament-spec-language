@@ -2,68 +2,73 @@
 //! Outward rounding of enclosure bounds to multiples of `2^-bits` (FR-1019
 //! "Arithmetic") and the exact grid arithmetic the refutation search uses.
 
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Integer, Rational, RationalArithmetic};
+use crate::{model_kernel::{Resources, Stop}, numeric::Numbers};
 use fsl_replay::{HybridBox, HybridInterval};
 
-fn power(bits: u32) -> Integer {
-    Integer::one().shifted_left(u64::from(bits))
+fn power(bits: u32, numbers: Numbers<'_>) -> Result<Integer, filament_exact::Stop> {
+    numbers.power_of_two(u64::from(bits))
 }
 
 /// The greatest multiple of `2^-bits` not above `value`.
-pub(crate) fn floor_to(value: &Rational, bits: u32) -> Rational {
-    let scale = power(bits);
-    let scaled = value.mul(&Rational::from_integer(scale.clone()));
-    let divisor = NonZeroInteger::try_from(scaled.denominator()).expect("a denominator is nonzero");
-    let (floor, _) = scaled.numerator().div_mod_floor(divisor);
-    Rational::new(floor, scale).expect("a power of two is nonzero")
+pub(crate) fn floor_to(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
+    let scale = power(bits, numbers)?;
+    let scaled = numbers.rational_arithmetic(RationalArithmetic::Multiply(value, &numbers.from_integer(&scale)?))?;
+    let (floor, _) = numbers.floor_divide(scaled.numerator(), scaled.denominator())?;
+    numbers.ratio(&floor, &scale)
 }
 
 /// The least multiple of `2^-bits` not below `value`.
-pub(crate) fn ceil_to(value: &Rational, bits: u32) -> Rational {
-    let scale = power(bits);
-    let scaled = value.mul(&Rational::from_integer(scale.clone()));
-    let divisor = NonZeroInteger::try_from(scaled.denominator()).expect("a denominator is nonzero");
-    let (floor, rest) = scaled.numerator().div_mod_floor(divisor);
+pub(crate) fn ceil_to(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
+    let scale = power(bits, numbers)?;
+    let scaled = numbers.rational_arithmetic(RationalArithmetic::Multiply(value, &numbers.from_integer(&scale)?))?;
+    let (floor, rest) = numbers.floor_divide(scaled.numerator(), scaled.denominator())?;
     let up = if rest.is_zero() {
         floor
     } else {
-        floor.add(&Integer::one())
+        numbers.integer(filament_exact::IntegerArithmetic::Add(&floor, &Integer::one()))?
     };
-    Rational::new(up, scale).expect("a power of two is nonzero")
+    numbers.ratio(&up, &scale)
 }
 
 /// `interval` with each bounded end rounded outward.
-pub(crate) fn round_interval(interval: &HybridInterval, bits: u32) -> HybridInterval {
-    HybridInterval {
-        lower: interval.lower.as_ref().map(|q| floor_to(q, bits)),
-        upper: interval.upper.as_ref().map(|q| ceil_to(q, bits)),
-    }
+pub(crate) fn round_interval(interval: &HybridInterval, bits: u32, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    let numbers = resources.numbers();
+    Ok(HybridInterval {
+        lower: interval.lower.as_ref().map(|q| floor_to(q, bits, numbers)).transpose()?,
+        upper: interval.upper.as_ref().map(|q| ceil_to(q, bits, numbers)).transpose()?,
+    })
 }
 
 /// `bx` rounded outward.
-pub(crate) fn box_round(bx: &HybridBox, bits: u32) -> HybridBox {
-    bx.iter().map(|x| round_interval(x, bits)).collect()
+pub(crate) fn box_round(bx: &HybridBox, bits: u32, resources: &Resources<'_>) -> Result<HybridBox, Stop> {
+    bx.iter().map(|x| round_interval(x, bits, resources)).collect()
 }
 
-fn eighth(width: &Rational) -> Rational {
-    width.mul(&Rational::new(Integer::one(), Integer::from(8_i64)).expect("8 is nonzero"))
+fn eighth(width: &Rational, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
+    numbers.rational_arithmetic(RationalArithmetic::Multiply(width, &numbers.ratio(&Integer::one(), &Integer::from(8_i64))?))
 }
 
 /// `bx` widened by one eighth of each width plus `2^-bits`, rounded outward
 /// (FR-1019 "Dwells").
-pub(crate) fn widen(bx: &HybridBox, bits: u32) -> HybridBox {
-    let epsilon = Rational::new(Integer::one(), power(bits)).expect("a power of two is nonzero");
+pub(crate) fn widen(bx: &HybridBox, bits: u32, resources: &Resources<'_>) -> Result<HybridBox, Stop> {
+    let numbers = resources.numbers();
+    let epsilon = numbers.ratio(&Integer::one(), &power(bits, numbers)?)?;
     bx.iter()
-        .map(|x| match (&x.lower, &x.upper) {
+        .map(|x| -> Result<HybridInterval, Stop> { Ok(match (&x.lower, &x.upper) {
             (Some(lower), Some(upper)) => {
-                let margin = eighth(&upper.sub(lower)).add(&epsilon);
+                let width = numbers.rational_arithmetic(RationalArithmetic::Subtract(upper, lower))?;
+                let margin = numbers.rational_arithmetic(RationalArithmetic::Add(&eighth(&width, numbers)?, &epsilon))?;
                 HybridInterval {
-                    lower: Some(floor_to(&lower.sub(&margin), bits)),
-                    upper: Some(ceil_to(&upper.add(&margin), bits)),
+                    lower: Some(floor_to(&numbers.rational_arithmetic(RationalArithmetic::Subtract(lower, &margin))?, bits, numbers)?),
+                    upper: Some(ceil_to(&numbers.rational_arithmetic(RationalArithmetic::Add(upper, &margin))?, bits, numbers)?),
                 }
             }
-            _ => x.clone(),
-        })
+            _ => HybridInterval {
+                lower: x.lower.as_ref().map(|value| numbers.copy_rational(value)).transpose()?,
+                upper: x.upper.as_ref().map(|value| numbers.copy_rational(value)).transpose()?,
+            },
+        }) })
         .collect()
 }
 
@@ -73,45 +78,45 @@ pub(crate) fn bounded(bx: &HybridBox) -> bool {
 }
 
 /// The midpoint of a bounded box, per variable.
-pub(crate) fn midpoint(bx: &HybridBox) -> Option<Vec<Rational>> {
-    let half = Rational::new(Integer::one(), Integer::from(2_i64)).ok()?;
-    bx.iter()
-        .map(|x| Some(x.lower.as_ref()?.add(x.upper.as_ref()?).mul(&half)))
-        .collect()
+pub(crate) fn midpoint(bx: &HybridBox, resources: &Resources<'_>) -> Result<Option<Vec<Rational>>, Stop> {
+    let numbers = resources.numbers();
+    let half = numbers.ratio(&Integer::one(), &Integer::from(2_i64))?;
+    let mut result = Vec::with_capacity(bx.len());
+    for interval in bx {
+        let (Some(lower), Some(upper)) = (&interval.lower, &interval.upper) else { return Ok(None); };
+        let sum = numbers.rational_arithmetic(RationalArithmetic::Add(lower, upper))?;
+        result.push(numbers.rational_arithmetic(RationalArithmetic::Multiply(&sum, &half))?);
+    }
+    Ok(Some(result))
 }
 
 /// A bounded box's lower or upper corner.
-pub(crate) fn corner(bx: &HybridBox, upper: bool) -> Option<Vec<Rational>> {
-    bx.iter()
-        .map(|x| {
-            if upper {
-                x.upper.clone()
-            } else {
-                x.lower.clone()
-            }
-        })
-        .collect()
+pub(crate) fn corner(bx: &HybridBox, upper: bool, resources: &Resources<'_>) -> Result<Option<Vec<Rational>>, Stop> {
+    let numbers = resources.numbers();
+    bx.iter().map(|interval| {
+        let value = if upper { &interval.upper } else { &interval.lower };
+        value.as_ref().map(|value| numbers.copy_rational(value).map_err(Stop::from)).transpose()
+    }).collect()
 }
 
 /// The least integer `n` with `n * 2^-bits >= value`, as a non-negative
 /// integer (0 for a negative value).
-pub(crate) fn grid_count(value: &Rational, bits: u32) -> Integer {
-    let up = ceil_to(value, bits).mul(&Rational::from_integer(power(bits)));
+pub(crate) fn grid_count(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Result<Integer, filament_exact::Stop> {
+    let up = numbers.rational_arithmetic(RationalArithmetic::Multiply(&ceil_to(value, bits, numbers)?, &numbers.from_integer(&power(bits, numbers)?)?))?;
     if up.numerator().is_negative() {
-        Integer::zero()
+        Ok(Integer::zero())
     } else {
-        up.numerator().clone()
+        numbers.copy_integer(up.numerator())
     }
 }
 
 /// `n * 2^-bits`.
-pub(crate) fn grid_point(n: &Integer, bits: u32) -> Rational {
-    Rational::new(n.clone(), power(bits)).expect("a power of two is nonzero")
+pub(crate) fn grid_point(n: &Integer, bits: u32, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
+    numbers.ratio(n, &power(bits, numbers)?)
 }
 
 /// `floor((a + b) / 2)`.
-pub(crate) fn mid(a: &Integer, b: &Integer) -> Integer {
-    let two = Integer::from(2_i64);
-    let divisor = NonZeroInteger::try_from(&two).expect("2 is nonzero");
-    a.add(b).div_mod_floor(divisor).0
+pub(crate) fn mid(a: &Integer, b: &Integer, numbers: Numbers<'_>) -> Result<Integer, filament_exact::Stop> {
+    let sum = numbers.integer(filament_exact::IntegerArithmetic::Add(a, b))?;
+    Ok(numbers.floor_divide(&sum, &Integer::from(2_i64))?.0)
 }
