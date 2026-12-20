@@ -3,21 +3,22 @@
 //! evaluation it replaced, on random products with components, terminal
 //! values and malformed choices.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Cancel, Integer};
 use ix_trace_rs::trace;
 
+use super::super::item::fixture;
+use super::super::item::{ItemExec, Q, Rewards};
 use super::super::{ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind};
-use super::{
-    action_groups, expand_zero_time_component_policy, rational_fits, rational_one, rational_zero,
-};
+use super::{action_groups, expand_zero_time_component_policy, is_one, rational_fits};
 use super::{FhError, FhObjective, ZeroTimeSolver};
 
 /// The recursive evaluation [`ZeroTimeSolver::value`] replaced, kept as its
 /// oracle.
-impl ZeroTimeSolver<'_> {
-    fn oracle_value(&mut self, state: usize) -> Result<Rational, FhError> {
+impl ZeroTimeSolver<'_, '_, '_> {
+    fn oracle_value(&mut self, state: usize) -> Result<Q, FhError> {
         if let Some(value) = self.values.get(state).and_then(Clone::clone) {
             return Ok(value);
         }
@@ -34,7 +35,7 @@ impl ZeroTimeSolver<'_> {
             .ok_or(FhError::InvalidState)
     }
 
-    fn oracle_ordinary_value(&mut self, state: usize) -> Result<Rational, FhError> {
+    fn oracle_ordinary_value(&mut self, state: usize) -> Result<Q, FhError> {
         if let Some(value) = self.values.get(state).and_then(Clone::clone) {
             return Ok(value);
         }
@@ -48,7 +49,7 @@ impl ZeroTimeSolver<'_> {
             value
         } else {
             let state_id = ProbStateId(state);
-            let groups = action_groups(self.product, state_id)?;
+            let groups = action_groups(self.product, state_id, self.item)?;
             if groups.is_empty() {
                 return Err(FhError::MissingAction);
             }
@@ -57,7 +58,7 @@ impl ZeroTimeSolver<'_> {
                 let value = self.oracle_expectation(edges)?;
                 candidates.push((choice_index, value));
             }
-            let (choice, value) = self.extreme(candidates).ok_or(FhError::InvalidState)?;
+            let (choice, value) = self.extreme(candidates)?.ok_or(FhError::InvalidState)?;
             if let Some(slot) = self.policy.get_mut(state) {
                 *slot = Some(choice);
             }
@@ -97,7 +98,7 @@ impl ZeroTimeSolver<'_> {
         }
         let mut exits = Vec::new();
         for state in &members {
-            let groups = action_groups(self.product, ProbStateId(*state))?;
+            let groups = action_groups(self.product, ProbStateId(*state), self.item)?;
             for (choice_index, edges) in groups.iter().enumerate() {
                 let internal = edges.iter().all(|edge| {
                     edge.probability.is_zero() || member_set.contains(&edge.to.index())
@@ -107,12 +108,14 @@ impl ZeroTimeSolver<'_> {
                 }
                 let (exit_value, internal_mass) =
                     self.oracle_exit_expectation(edges, &member_set)?;
-                let denominator = rational_one().sub(&internal_mass);
+                let one = self.item.one()?;
+                let denominator = self.item.sub(&one, &internal_mass)?;
                 if denominator.is_zero() {
                     continue;
                 }
-                let value = exit_value
-                    .div(&denominator)
+                let value = self
+                    .item
+                    .div(&exit_value, &denominator)?
                     .ok_or(FhError::InvalidProbability)?;
                 if !rational_fits(&value, self.max_rational_bits) {
                     return Err(FhError::InvalidProbability);
@@ -120,15 +123,26 @@ impl ZeroTimeSolver<'_> {
                 exits.push((*state, choice_index, value));
             }
         }
-        let best = match self.objective {
-            FhObjective::Min => exits.iter().min_by(|left, right| left.2.cmp(&right.2)),
-            FhObjective::Max => exits.iter().max_by(|left, right| left.2.cmp(&right.2)),
+        // `Min` keeps the first least exit, `Max` the last greatest.
+        let mut best: Option<usize> = None;
+        for at in 0..exits.len() {
+            best = match best {
+                None => Some(at),
+                Some(held) => {
+                    let order = self.item.cmp(&exits[held].2, &exits[at].2)?;
+                    match self.objective {
+                        FhObjective::Min if order == Ordering::Greater => Some(at),
+                        FhObjective::Max if order != Ordering::Greater => Some(at),
+                        _ => Some(held),
+                    }
+                }
+            };
         }
-        .cloned();
-        let value = best
-            .as_ref()
-            .map(|exit| exit.2.clone())
-            .unwrap_or_else(rational_zero);
+        let best = best.map(|at| exits[at].clone());
+        let value = match &best {
+            Some(exit) => exit.2.clone(),
+            None => self.item.zero()?,
+        };
         for state in &members {
             if let Some(slot) = self.values.get_mut(*state) {
                 *slot = Some(value.clone());
@@ -146,6 +160,7 @@ impl ZeroTimeSolver<'_> {
                 &members,
                 exit_state,
                 &mut self.policy,
+                self.item,
             )?;
         }
         if let Some(slot) = self.solved_components.get_mut(component) {
@@ -158,39 +173,78 @@ impl ZeroTimeSolver<'_> {
         &mut self,
         edges: &[&ProbEdge],
         members: &BTreeSet<usize>,
-    ) -> Result<(Rational, Rational), FhError> {
-        let mut outside = rational_zero();
-        let mut internal = rational_zero();
+    ) -> Result<(Q, Q), FhError> {
+        let mut outside = self.item.zero()?;
+        let mut internal = self.item.zero()?;
         for edge in edges {
             if edge.probability.is_zero() {
                 continue;
             }
             if members.contains(&edge.to.index()) {
-                internal = internal.add(&edge.probability);
+                internal = self.item.add(&internal, &edge.probability)?;
             } else {
                 let value = self.oracle_value(edge.to.index())?;
-                outside = outside.add(&edge.probability.mul(&value));
+                let term = self.item.mul(&edge.probability, &value)?;
+                outside = self.item.add(&outside, &term)?;
             }
         }
         Ok((outside, internal))
     }
 
-    fn oracle_expectation(&mut self, edges: &[&ProbEdge]) -> Result<Rational, FhError> {
-        let mut mass = rational_zero();
-        let mut value = rational_zero();
+    fn oracle_expectation(&mut self, edges: &[&ProbEdge]) -> Result<Q, FhError> {
+        let mut mass = self.item.zero()?;
+        let mut value = self.item.zero()?;
         for edge in edges {
-            mass = mass.add(&edge.probability);
-            value = value.add(&edge.probability.mul(&self.oracle_value(edge.to.index())?));
+            mass = self.item.add(&mass, &edge.probability)?;
+            let successor = self.oracle_value(edge.to.index())?;
+            let term = self.item.mul(&edge.probability, &successor)?;
+            value = self.item.add(&value, &term)?;
         }
-        if mass != rational_one() {
+        if !is_one(&mass) {
             return Err(FhError::InvalidProbability);
         }
         Ok(value)
     }
 }
 
-fn rational(numerator: u64, denominator: u64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+/// Exact constants and a shared item, so a test builds values without
+/// threading the item through every helper.
+struct Kit {
+    item: &'static ItemExec<'static>,
+    zero: Q,
+    one: Q,
+    no_rewards: Rewards,
+}
+
+impl Kit {
+    fn new() -> Self {
+        let item = fixture::shared(Cancel::new());
+        Self {
+            item,
+            zero: item.zero().expect("zero"),
+            one: item.one().expect("one"),
+            no_rewards: item.boxed(Vec::new()).expect("an empty reward list"),
+        }
+    }
+
+    fn rational(&self, numerator: u64, denominator: u64) -> Q {
+        self.item
+            .ratio(&Integer::from(numerator), &Integer::from(denominator))
+            .expect("nonzero")
+    }
+
+    fn edge(&self, from: usize, action: usize, to: usize, probability: Q) -> ProbEdge {
+        ProbEdge {
+            from: ProbStateId(from),
+            choice: ProductAction::PostState(Box::new(key(action))),
+            action: None,
+            draw: None,
+            to: ProbStateId(to),
+            probability,
+            elapsed: self.zero.clone(),
+            rewards: self.no_rewards.clone(),
+        }
+    }
 }
 
 fn key(model: usize) -> ProbKey {
@@ -202,19 +256,6 @@ fn key(model: usize) -> ProbKey {
         accumulator: None,
         pending: None,
         certificate_state: None,
-    }
-}
-
-fn edge(from: usize, action: usize, to: usize, probability: Rational) -> ProbEdge {
-    ProbEdge {
-        from: ProbStateId(from),
-        choice: ProductAction::PostState(Box::new(key(action))),
-        action: None,
-        draw: None,
-        to: ProbStateId(to),
-        probability,
-        elapsed: rational_zero(),
-        rewards: Vec::new(),
     }
 }
 
@@ -233,13 +274,13 @@ impl Rng {
 /// terminal value, has no choice, or has up to three choices of up to three
 /// edges whose probabilities usually sum to one. One in about thirty edges
 /// leaves the state vector.
-fn random_product(rng: &mut Rng) -> (ProbProduct, Vec<Option<Rational>>) {
+fn random_product(rng: &mut Rng, kit: &Kit) -> (ProbProduct, Vec<Option<Q>>) {
     let count = 1 + rng.below(8);
     let mut edges = Vec::new();
     let mut terminal = vec![None; count];
     for (state, decided) in terminal.iter_mut().enumerate() {
         match rng.below(6) {
-            0 => *decided = Some(rational(u64::try_from(rng.below(3)).expect("small"), 2)),
+            0 => *decided = Some(kit.rational(u64::try_from(rng.below(3)).expect("small"), 2)),
             1 if rng.below(3) == 0 => {}
             _ => {
                 for action in 0..1 + rng.below(3) {
@@ -252,11 +293,11 @@ fn random_product(rng: &mut Rng) -> (ProbProduct, Vec<Option<Rational>>) {
                             rng.below(count)
                         };
                         let share = if whole {
-                            rational(1, u64::try_from(targets).expect("small"))
+                            kit.rational(1, u64::try_from(targets).expect("small"))
                         } else {
-                            rational(1, 2)
+                            kit.rational(1, 2)
                         };
-                        edges.push(edge(state, state * 4 + action, to, share));
+                        edges.push(kit.edge(state, state * 4 + action, to, share));
                     }
                 }
             }
@@ -300,12 +341,13 @@ fn random_components(rng: &mut Rng, count: usize) -> Vec<Vec<usize>> {
     components
 }
 
-fn solver<'p>(
+fn solver<'p, 'i, 'a>(
     product: &'p ProbProduct,
-    terminal: &'p [Option<Rational>],
+    terminal: &'p [Option<Q>],
     components: &[Vec<usize>],
     objective: FhObjective,
-) -> ZeroTimeSolver<'p> {
+    item: &'i ItemExec<'a>,
+) -> ZeroTimeSolver<'p, 'i, 'a> {
     let count = product.states.len();
     let mut component_of = vec![None; count];
     for (component, members) in components.iter().enumerate() {
@@ -318,6 +360,7 @@ fn solver<'p>(
         terminal,
         objective,
         max_rational_bits: 64,
+        item,
         component_of,
         components: components.to_vec(),
         values: vec![None; count],
@@ -329,13 +372,13 @@ fn solver<'p>(
 
 /// The solver's whole observable state.
 type Seen = (
-    Vec<Option<Rational>>,
+    Vec<Option<Q>>,
     Vec<Option<usize>>,
     Vec<bool>,
     Vec<bool>,
 );
 
-fn seen(solver: &ZeroTimeSolver<'_>) -> Seen {
+fn seen(solver: &ZeroTimeSolver<'_, '_, '_>) -> Seen {
     (
         solver.values.clone(),
         solver.policy.clone(),
@@ -354,19 +397,20 @@ fn seen(solver: &ZeroTimeSolver<'_>) -> Seen {
 #[trace("FR-197-AC-1", "FR-356-AC-11", "TC-902")]
 #[test]
 fn the_explicit_stack_matches_the_recursive_evaluation() {
+    let kit = Kit::new();
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     let mut kinds = std::collections::BTreeMap::<String, usize>::new();
     let (mut solved, mut components_solved, mut exits) = (0, 0, 0);
     for _ in 0..6000 {
-        let (product, terminal) = random_product(&mut rng);
+        let (product, terminal) = random_product(&mut rng, &kit);
         let components = random_components(&mut rng, product.states.len());
         let objective = if rng.below(2) == 0 {
             FhObjective::Min
         } else {
             FhObjective::Max
         };
-        let mut oracle = solver(&product, &terminal, &components, objective);
-        let mut walked = solver(&product, &terminal, &components, objective);
+        let mut oracle = solver(&product, &terminal, &components, objective, kit.item);
+        let mut walked = solver(&product, &terminal, &components, objective, kit.item);
         let count = product.states.len();
         for state in 0..count + 1 {
             let expected = oracle.oracle_value(state);
@@ -425,15 +469,16 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
+            let kit = Kit::new();
             // States 0..CHAIN form the chain, CHAIN is a one-state component
             // that loops or exits, CHAIN + 1 is decided at 1/2.
             let component = CHAIN;
             let decided = CHAIN + 1;
             let mut edges: Vec<ProbEdge> = (0..CHAIN)
-                .map(|state| edge(state, state, state + 1, rational_one()))
+                .map(|state| kit.edge(state, state, state + 1, kit.one.clone()))
                 .collect();
-            edges.push(edge(component, component, component, rational_one()));
-            edges.push(edge(component, decided, decided, rational_one()));
+            edges.push(kit.edge(component, component, component, kit.one.clone()));
+            edges.push(kit.edge(component, decided, decided, kit.one.clone()));
             let count = CHAIN + 2;
             let product = ProbProduct {
                 states: (0..count).map(key).collect(),
@@ -446,12 +491,18 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
                 fairness: Vec::new(),
             };
             let mut terminal = vec![None; count];
-            terminal[decided] = Some(rational(1, 2));
-            let mut walked = solver(&product, &terminal, &[vec![component]], FhObjective::Min);
-            assert_eq!(walked.value(0), Ok(rational(1, 2)));
+            terminal[decided] = Some(kit.rational(1, 2));
+            let mut walked = solver(
+                &product,
+                &terminal,
+                &[vec![component]],
+                FhObjective::Min,
+                kit.item,
+            );
+            assert_eq!(walked.value(0), Ok(kit.rational(1, 2)));
             assert!(walked.values[..=component]
                 .iter()
-                .all(|value| *value == Some(rational(1, 2))));
+                .all(|value| *value == Some(kit.rational(1, 2))));
             assert_eq!(walked.policy[component], Some(1));
         })
         .expect("the thread starts")

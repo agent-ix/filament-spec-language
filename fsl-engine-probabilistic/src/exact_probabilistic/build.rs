@@ -296,16 +296,17 @@ mod tests {
     use crate::exact_probabilistic::{
         ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind,
     };
-    use filament_exact::{Integer, Rational};
+    use crate::exact_probabilistic::item::fixture;
     use ix_trace_rs::trace;
 
     /// FR-204-AC-4 (TC-639): the exact planner keeps the timed form refusal's source span.
     #[ix_trace_rs::trace("TC-639", "FR-204-AC-4")]
     #[test]
     fn timed_form_shape_preserves_its_span() {
+        let item = fixture::item();
         let span = fsl_foundation::Span { start: 12, end: 34 };
         let ProductRefusal::TimedFormShape { span: actual, .. } =
-            plan_refusal(PlanFault::TimedFormShape { span }, None, None)
+            plan_refusal(PlanFault::TimedFormShape { span }, None, None, &item)
         else {
             panic!("a timed form shape refusal");
         };
@@ -322,7 +323,7 @@ mod tests {
             .expect("a valid key"),
         );
         let ProductRefusal::TimedFormShape { claim, .. } =
-            plan_refusal(PlanFault::TimedFormShape { span }, Some(&key), None)
+            plan_refusal(PlanFault::TimedFormShape { span }, Some(&key), None, &item)
         else {
             panic!("a timed form shape refusal");
         };
@@ -351,7 +352,11 @@ mod tests {
             pending: None,
             certificate_state: None,
         };
-        let half = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
+        let item = fixture::item();
+        let half = item.small(1, 2).unwrap();
+        let zero = item.zero().unwrap();
+        let one = item.one().unwrap();
+        let no_rewards = item.boxed(Vec::new()).unwrap();
         let edge = |from, probability| ProbEdge {
             from: ProbStateId(from),
             choice: ProductAction::TerminalStutter,
@@ -359,16 +364,13 @@ mod tests {
             draw: None,
             to: ProbStateId(1),
             probability,
-            elapsed: Rational::from_integer(Integer::zero()),
-            rewards: Vec::new(),
+            elapsed: zero.clone(),
+            rewards: no_rewards.clone(),
         };
         let product = ProbProduct {
             states: vec![key(0), key(1)],
             kind: ProductKind::Dtmc,
-            edges: vec![
-                edge(0, half.clone()),
-                edge(1, Rational::from_integer(Integer::one())),
-            ],
+            edges: vec![edge(0, half.clone()), edge(1, one.clone())],
             initial: vec![(0, None, ProbStateId(0))],
             decided: Vec::new(),
             labels: vec![vec![false], vec![true]],
@@ -381,19 +383,20 @@ mod tests {
             action: None,
             draw: None,
             probability: half,
-            rewards: Vec::new(),
-            elapsed: Rational::from_integer(Integer::zero()),
+            rewards: no_rewards.clone(),
+            elapsed: zero.clone(),
         };
-        let completed = lower_completion(&product, vec![(0, omitted)], &[]);
+        let completed = lower_completion(&product, vec![(0, omitted)], &[], &item)
+            .expect("the completion does not stop");
         // `outgoing` reads the row, so it holds only when the omitted edge
         // stands before state 1's edge.
         let source_mass = completed
             .outgoing(ProbStateId(0))
             .iter()
-            .fold(Rational::from_integer(Integer::zero()), |mass, edge| {
-                mass.add(&edge.probability)
+            .fold(zero.clone(), |mass, edge| {
+                item.add(&mass, &edge.probability).unwrap()
             });
-        assert_eq!(source_mass, Rational::from_integer(Integer::one()));
+        assert_eq!(source_mass, one);
         assert_eq!(completed.states.len(), 3);
         assert_eq!(completed.labels[2], vec![false]);
         assert_eq!(completed.edges[1].to, ProbStateId(2));

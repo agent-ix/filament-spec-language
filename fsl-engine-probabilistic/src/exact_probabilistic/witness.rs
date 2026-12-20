@@ -1439,10 +1439,61 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::item::fixture;
     use super::super::{ProbEdge, ProbKey};
     use super::*;
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, Integer, Value};
+    use fsl_eval::context::{EvalContext, StorageSettings};
+    use fsl_foundation::stop_record::StopCause;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use ix_trace_rs::trace;
+
+    thread_local! {
+        static ITEM: &'static ItemExec<'static> = fixture::shared(Cancel::new());
+    }
+
+    /// The test thread's item: every value a test builds is leased from it.
+    fn item() -> &'static ItemExec<'static> {
+        ITEM.with(|item| *item)
+    }
+
+    /// An item whose builder storage holds at most `builder_bytes`.
+    fn limited_item(builder_bytes: u64) -> &'static ItemExec<'static> {
+        let bounds: &'static Bounds =
+            Box::leak(Box::new(Bounds::new(fixture::LIMITS, Cancel::new())));
+        let settings = StorageSettings {
+            builder: "exact_prob.storage_bytes",
+            pending: "exact_prob.storage_bytes",
+        };
+        let storage = StorageLimits {
+            pending_bytes: 1 << 30,
+            builder_bytes,
+        };
+        Box::leak(Box::new(ItemExec::new(
+            EvalContext::route_root(bounds, storage, settings),
+            u64::MAX,
+        )))
+    }
+
+    /// An item that admits `visits` state and edge visits.
+    fn visit_limited_item(visits: u64) -> &'static ItemExec<'static> {
+        fixture::shared_with(Cancel::new(), visits, fixture::LIMITS.integer_bits)
+    }
+
+    fn rational(value: i64) -> Q {
+        fraction(value, 1)
+    }
+
+    fn fraction(numerator: i64, denominator: i64) -> Q {
+        item()
+            .small(numerator, denominator)
+            .expect("nonzero denominator")
+    }
+
+    fn no_rewards() -> Rewards {
+        item().boxed(Vec::new()).expect("an empty reward list")
+    }
 
     fn terminal_product() -> ProbProduct {
         let state = ProbStateId(0);
@@ -1464,8 +1515,8 @@ mod tests {
                 draw: None,
                 to: state,
                 probability: rational(1),
-                elapsed: Rational::from_integer(0_i64.into()),
-                rewards: Vec::new(),
+                elapsed: rational(0),
+                rewards: no_rewards(),
             }],
             initial: vec![(0, None, state)],
             decided: Vec::new(),
@@ -1476,19 +1527,19 @@ mod tests {
     }
 
     fn tick(name: &str) -> ProductAction {
-        ProductAction::Identity(fsl_eval::simulation::model::ScheduledIdentity {
-            operation: format!("\"{name}\""),
-            receiver: filament_exact::ObjectReference::new(
-                crate::test_ids::universe_id([1]),
-                crate::test_ids::effective_id([2]),
-                filament_exact::ObjectId::new("n").expect("a key"),
-            ),
-            arguments: Vec::new(),
-        })
-    }
-
-    fn fraction(numerator: i64, denominator: i64) -> Q {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+        ProductAction::Identity(
+            item()
+                .boxed(fsl_eval::simulation::model::ScheduledIdentity {
+                    operation: format!("\"{name}\""),
+                    receiver: filament_exact::ObjectReference::new(
+                        crate::test_ids::universe_id([1]),
+                        crate::test_ids::effective_id([2]),
+                        filament_exact::ObjectId::new("n").expect("a key"),
+                    ),
+                    arguments: Vec::new(),
+                })
+                .expect("an admitted identity"),
+        )
     }
 
     fn tied_edge(draw: Option<i64>, to: usize, probability: Q) -> ProbEdge {
@@ -1500,11 +1551,15 @@ mod tests {
                 _ => None,
             },
             choice,
-            draw: draw.map(|draw| vec![Value::Integer(Integer::from(draw))]),
+            draw: draw.map(|draw| {
+                item()
+                    .boxed(vec![Value::Integer(Integer::from(draw))])
+                    .expect("an admitted draw")
+            }),
             to: ProbStateId(to),
             probability,
             elapsed: rational(0),
-            rewards: Vec::new(),
+            rewards: no_rewards(),
         }
     }
 
@@ -1529,7 +1584,8 @@ mod tests {
     #[test]
     fn action_steps_sum_tied_edges_and_keep_other_draws_and_post_states_apart() {
         let product = tied_product();
-        let steps = action_steps(&product, ProbStateId(0), &tick("tick"))
+        let steps = action_steps(&product, ProbStateId(0), &tick("tick"), item())
+            .expect("the item does not stop")
             .expect("an offered action whose steps sum to 1");
         let shape: Vec<_> = steps
             .iter()
@@ -1538,31 +1594,50 @@ mod tests {
         assert_eq!(shape, [(1, false, 0), (2, false, 2), (1, true, 3)]);
         let sums: Vec<_> = steps.iter().map(|step| step.probability.clone()).collect();
         assert_eq!(sums, [fraction(1, 2), fraction(1, 4), fraction(1, 4)]);
-        assert!(action_steps(&product, ProbStateId(0), &tick("other")).is_none());
+        assert!(action_steps(&product, ProbStateId(0), &tick("other"), item())
+            .expect("the item does not stop")
+            .is_none());
     }
 
     #[trace("TC-639", "FR-204-AC-38")]
     #[test]
     fn action_steps_charge_each_edge_and_only_comparisons_within_a_post_state() {
         let product = tied_product();
-        let mut charges = 0_usize;
-        let steps = action_steps_charged(&product, ProbStateId(0), &tick("tick"), &mut || {
-            charges += 1;
-            Ok::<(), ()>(())
-        })
-        .expect("the charge never fails")
-        .expect("an offered action");
-        assert_eq!(steps.len(), 3);
         // Five edges, and one comparison for each of: edge 1 (against step 0),
         // edge 3 (against step 0, the draw differs), edge 4 (against step 0,
-        // then the drawn step); edge 2 reaches a post-state of its own.
-        assert_eq!(charges, 5 + 1 + 1 + 2);
-        let mut allowed = 3_usize;
-        let refused = action_steps_charged(&product, ProbStateId(0), &tick("tick"), &mut || {
-            allowed = allowed.checked_sub(1).ok_or("exhausted")?;
-            Ok(())
-        });
-        assert_eq!(refused.err(), Some("exhausted"));
+        // then the drawn step); edge 2 reaches a post-state of its own. Each
+        // is one visit of the item, so a bound of exactly that many admits the
+        // action and one fewer stops it.
+        let charges = 5 + 1 + 1 + 2;
+        let steps = action_steps(
+            &product,
+            ProbStateId(0),
+            &tick("tick"),
+            visit_limited_item(charges),
+        )
+        .expect("the visits are within the bound")
+        .expect("an offered action");
+        assert_eq!(steps.len(), 3);
+        let refused = action_steps(
+            &product,
+            ProbStateId(0),
+            &tick("tick"),
+            visit_limited_item(charges - 1),
+        );
+        assert!(matches!(
+            refused,
+            Err(WitnessError::Stopped(stopped)) if stopped.0.cause == StopCause::SearchLimit
+        ));
+        let refused = action_steps(
+            &product,
+            ProbStateId(0),
+            &tick("tick"),
+            visit_limited_item(3),
+        );
+        assert!(matches!(
+            refused,
+            Err(WitnessError::Stopped(stopped)) if stopped.0.cause == StopCause::SearchLimit
+        ));
     }
 
     #[trace("TC-637", "FR-202-AC-22")]
@@ -1571,98 +1646,60 @@ mod tests {
         let width = 128usize;
         let mut product = terminal_product();
         let mut edge = product.edges.remove(0);
-        edge.probability = Rational::new(Integer::from(1_i64), Integer::from(width)).unwrap();
+        edge.probability = item()
+            .ratio(
+                &Integer::from(1_i64),
+                &Integer::from(u64::try_from(width).unwrap()),
+            )
+            .expect("a nonzero denominator");
         product.edges = vec![edge; width];
-        let probability = &product.edges[0].probability;
-        let scalar_bytes = [probability.numerator(), probability.denominator()]
-            .iter()
-            .map(|integer| usize::try_from(integer.as_big().bits().div_ceil(8)).unwrap())
-            .sum::<usize>();
+        // The probabilities are shared, already leased handles, so the
+        // retention is the slots alone: the initial state, each step and
+        // its post-state, and the action's entry.
+        let entry = std::mem::size_of::<(ProbStateId, (ProductAction, Vec<ProducedStep>))>();
         let exact = std::mem::size_of::<ProbStateId>()
-            + width
-                * (std::mem::size_of::<ProducedStep>()
-                    + std::mem::size_of::<ProbStateId>()
-                    + scalar_bytes)
-            + std::mem::size_of::<(ProbStateId, (ProductAction, Vec<ProducedStep>))>();
-        for budget in [exact - 1, exact] {
-            let mut retained = 0usize;
-            let mut materialized = 0usize;
-            let mut control = |work: WitnessWork<'_>| {
-                let bytes = match work {
-                    WitnessWork::Slots(bytes) => bytes,
-                    WitnessWork::Action(action) => {
-                        assert!(matches!(action, ProductAction::TerminalStutter));
-                        0
-                    }
-                    WitnessWork::Step {
-                        action,
-                        draw,
-                        probability,
-                        rewards,
-                    } => {
-                        assert!(matches!(action, ProductAction::TerminalStutter));
-                        assert!(draw.is_none() && rewards.is_empty());
-                        [probability.numerator(), probability.denominator()]
-                            .iter()
-                            .map(|integer| {
-                                usize::try_from(integer.as_big().bits().div_ceil(8)).unwrap()
-                            })
-                            .sum()
-                    }
-                    WitnessWork::Visit => 0,
-                    WitnessWork::Rational(probability) => {
-                        [probability.numerator(), probability.denominator()]
-                            .iter()
-                            .map(|integer| {
-                                usize::try_from(integer.as_big().bits().div_ceil(8)).unwrap()
-                            })
-                            .sum()
-                    }
-                    WitnessWork::MaterializedStep => {
-                        materialized += 1;
-                        0
-                    }
-                };
-                retained = retained.saturating_add(bytes);
-                if retained > budget {
-                    return Err(WitnessError::Limit {
-                        limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                        value: u64::try_from(budget).unwrap(),
-                    });
-                }
-                Ok(())
-            };
-            let result = induce(
-                &product,
-                &[Some(0)],
-                ProbStateId(0),
-                &[false],
-                Some(&[false]),
-                &mut control,
-            );
-            if budget == exact {
-                let induced = result.expect("the exact logical retention budget is admitted");
-                assert_eq!(induced.len(), 1);
-                assert_eq!(induced[&ProbStateId(0)].1.len(), width);
-                assert_eq!(
-                    materialized, width,
-                    "the admitted action actually materializes its full fanout"
-                );
-                assert_eq!(retained, exact);
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(WitnessError::Limit {
-                        limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                        ..
-                    })
-                ));
-                assert_eq!(
-                    materialized, 0,
-                    "one byte short must stop before the first owned step clone"
-                );
-            }
-        }
+            + width * (std::mem::size_of::<ProducedStep>() + std::mem::size_of::<ProbStateId>())
+            + entry;
+
+        // The whole retention is admitted, and the action materializes its
+        // full fanout.
+        let mut held = Retained::new(item()).expect("a lease");
+        let induced = induce(
+            &product,
+            &[Some(0)],
+            ProbStateId(0),
+            &[false],
+            Some(&[false]),
+            &mut held,
+        )
+        .expect("the logical retention budget is admitted");
+        assert_eq!(induced.len(), 1);
+        assert_eq!(induced[&ProbStateId(0)].1.len(), width);
+        assert_eq!(held.lease.bytes(), u64::try_from(exact).unwrap());
+        drop(induced);
+        drop(held);
+
+        // One byte short stops at the last reservation, before the first
+        // owned step is built: only the slots reserved earlier are held.
+        let short = limited_item(u64::try_from(exact).unwrap() - 1);
+        let mut held = Retained::new(short).expect("a lease");
+        let result = induce(
+            &product,
+            &[Some(0)],
+            ProbStateId(0),
+            &[false],
+            Some(&[false]),
+            &mut held,
+        );
+        assert!(matches!(
+            result,
+            Err(WitnessError::Stopped(stopped)) if stopped.0.cause == StopCause::StorageLimit
+        ));
+        assert_eq!(
+            held.lease.bytes(),
+            u64::try_from(exact - entry).unwrap(),
+            "one byte short must stop before the first owned step is built"
+        );
     }
 
     #[trace("TC-637", "FR-202-AC-11")]
@@ -1685,7 +1722,7 @@ mod tests {
             (arithmetic, ModelCheckLimit::ExactProbMaxRationalBits),
         ] {
             assert!(
-                matches!(produce_witness(&product,&[Some(0)],WitnessScope::EveryScheduler,ProbStateId(0),&[true],&rational(0),&limits),Err(WitnessError::Limit { limit, value: 0 }) if limit == expected)
+                matches!(produce_witness(&product,&[Some(0)],WitnessScope::EveryScheduler,ProbStateId(0),&[true],&rational(0),&limits,item()),Err(WitnessError::Limit { limit, value: 0 }) if limit == expected)
             );
         }
     }
@@ -1701,7 +1738,8 @@ mod tests {
             ProbStateId(0),
             &[false],
             &rational(0),
-            &ExactProbLimits::default()
+            &ExactProbLimits::default(),
+            item()
         )
         .expect("the chain is well formed and no budget is exhausted")
         .is_none());
@@ -1712,7 +1750,8 @@ mod tests {
             ProbStateId(0),
             &[true],
             &rational(0),
-            &ExactProbLimits::default()
+            &ExactProbLimits::default(),
+            item()
         )
         .expect("the initial target has unit mass")
         .is_some());

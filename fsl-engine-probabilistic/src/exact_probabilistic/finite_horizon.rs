@@ -2012,104 +2012,144 @@ pub(super) fn is_one(value: &Rational) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::item::{fixture, Rewards};
     use super::*;
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
-    fn rational(numerator: i64, denominator: i64) -> Q {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("nonzero denominator")
+    /// A shared item and the constants every product edge carries.
+    struct Kit {
+        item: &'static ItemExec<'static>,
+        no_rewards: Rewards,
     }
 
-    fn product() -> ProbProduct {
-        let key = |model| super::super::ProbKey {
-            binding: None,
-            activation_binding: None,
-            model: vec![model],
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            certificate_state: None,
-        };
-        ProbProduct {
-            states: vec![key(0), key(1), key(2)],
-            kind: ProductKind::Dtmc,
-            edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::TerminalStutter,
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 3),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::TerminalStutter,
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(2, 3),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-            ],
-            initial: vec![(0, None, ProbStateId(0))],
-            decided: Vec::new(),
-            labels: vec![Vec::new(); 3],
-            fairness_operations: Vec::new(),
-            fairness: Vec::new(),
+    impl Kit {
+        fn new() -> Self {
+            let item = fixture::shared(Cancel::new());
+            Self {
+                item,
+                no_rewards: item.boxed(Vec::new()).expect("an empty reward list"),
+            }
         }
-    }
 
-    fn scheduler_product() -> ProbProduct {
-        let key = |model| super::super::ProbKey {
-            binding: None,
-            activation_binding: None,
-            model: vec![model],
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            certificate_state: None,
-        };
-        let target_one = key(1);
-        let target_zero = key(2);
-        ProbProduct {
-            states: vec![key(0), target_one.clone(), target_zero.clone()],
-            kind: ProductKind::Mdp,
-            edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(target_one)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(target_zero)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(1, 1),
-                    elapsed: Rational::from_integer(0_i64.into()),
-                    rewards: Vec::new(),
-                },
-            ],
-            initial: vec![(0, None, ProbStateId(0))],
-            decided: Vec::new(),
-            labels: vec![Vec::new(); 3],
-            fairness_operations: Vec::new(),
-            fairness: Vec::new(),
+        fn rational(&self, numerator: i64, denominator: i64) -> Q {
+            self.item
+                .small(numerator, denominator)
+                .expect("nonzero denominator")
+        }
+
+        /// The kernel rational a claim bound carries.
+        fn bound_value(&self, numerator: i64, denominator: i64) -> Rational {
+            self.item
+                .kernel(Rational::from_parts(
+                    &Integer::from(numerator),
+                    &Integer::from(denominator),
+                    self.item.bounds(),
+                    self.item.storage(),
+                ))
+                .expect("nonzero denominator")
+        }
+
+        fn edge(
+            &self,
+            from: usize,
+            choice: ProductAction,
+            to: usize,
+            probability: Q,
+            elapsed: Q,
+        ) -> ProbEdge {
+            ProbEdge {
+                from: ProbStateId(from),
+                choice,
+                action: None,
+                draw: None,
+                to: ProbStateId(to),
+                probability,
+                elapsed,
+                rewards: self.no_rewards.clone(),
+            }
+        }
+
+        fn product(&self) -> ProbProduct {
+            let key = |model| super::super::ProbKey {
+                binding: None,
+                activation_binding: None,
+                model: vec![model],
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                certificate_state: None,
+            };
+            ProbProduct {
+                states: vec![key(0), key(1), key(2)],
+                kind: ProductKind::Dtmc,
+                edges: vec![
+                    self.edge(
+                        0,
+                        ProductAction::TerminalStutter,
+                        1,
+                        self.rational(1, 3),
+                        self.rational(0, 1),
+                    ),
+                    self.edge(
+                        0,
+                        ProductAction::TerminalStutter,
+                        2,
+                        self.rational(2, 3),
+                        self.rational(0, 1),
+                    ),
+                ],
+                initial: vec![(0, None, ProbStateId(0))],
+                decided: Vec::new(),
+                labels: vec![Vec::new(); 3],
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            }
+        }
+
+        fn scheduler_product(&self) -> ProbProduct {
+            let key = |model| super::super::ProbKey {
+                binding: None,
+                activation_binding: None,
+                model: vec![model],
+                monitor: None,
+                accumulator: None,
+                pending: None,
+                certificate_state: None,
+            };
+            let target_one = key(1);
+            let target_zero = key(2);
+            ProbProduct {
+                states: vec![key(0), target_one.clone(), target_zero.clone()],
+                kind: ProductKind::Mdp,
+                edges: vec![
+                    self.edge(
+                        0,
+                        ProductAction::PostState(Box::new(target_one)),
+                        1,
+                        self.rational(1, 1),
+                        self.rational(0, 1),
+                    ),
+                    self.edge(
+                        0,
+                        ProductAction::PostState(Box::new(target_zero)),
+                        2,
+                        self.rational(1, 1),
+                        self.rational(0, 1),
+                    ),
+                ],
+                initial: vec![(0, None, ProbStateId(0))],
+                decided: Vec::new(),
+                labels: vec![Vec::new(); 3],
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            }
         }
     }
 
     #[test]
     fn zero_time_mec_collapses_to_the_objectives_best_exit() {
+        let kit = Kit::new();
         let key = |model| super::super::ProbKey {
             binding: None,
             activation_binding: None,
@@ -2125,36 +2165,27 @@ mod tests {
             states: vec![key(0), one.clone(), zero.clone()],
             kind: ProductKind::Mdp,
             edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(key(0))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(0),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(one)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(zero)),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(key(0))),
+                    0,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(one)),
+                    1,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(zero)),
+                    2,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
             ],
             initial: vec![(0, None, ProbStateId(0))],
             decided: vec![
@@ -2168,30 +2199,31 @@ mod tests {
         let limits = ExactProbLimits::default();
         let minimum = decide_bounded_event(
             &product,
-            &Bound::AtLeast(rational(1, 2)),
+            &Bound::AtLeast(kit.bound_value(1, 2)),
             &limits,
-            &Cancel::new(),
+            kit.item,
         )
         .expect("zero-time MEC min exit is finite");
         let maximum = decide_bounded_event(
             &product,
-            &Bound::AtMost(rational(1, 2)),
+            &Bound::AtMost(kit.bound_value(1, 2)),
             &limits,
-            &Cancel::new(),
+            kit.item,
         )
         .expect("zero-time MEC max exit is finite");
         assert!(matches!(
             minimum,
-            FhResult::Exact { values, .. } if values[0] == rational(0, 1)
+            FhResult::Exact { values, .. } if values[0] == kit.rational(0, 1)
         ));
         assert!(matches!(
             maximum,
-            FhResult::Exact { values, .. } if values[0] == rational(1, 1)
+            FhResult::Exact { values, .. } if values[0] == kit.rational(1, 1)
         ));
     }
 
     #[test]
     fn zero_time_mec_policy_takes_the_canonical_shortest_path_to_its_exit() {
+        let kit = Kit::new();
         let key = |model| super::super::ProbKey {
             binding: None,
             activation_binding: None,
@@ -2205,46 +2237,34 @@ mod tests {
             states: vec![key(0), key(1), key(2), key(3)],
             kind: ProductKind::Mdp,
             edges: vec![
-                ProbEdge {
-                    from: ProbStateId(0),
-                    choice: ProductAction::PostState(Box::new(key(1))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(1),
-                    choice: ProductAction::PostState(Box::new(key(1))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(1),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(1),
-                    choice: ProductAction::PostState(Box::new(key(2))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(2),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
-                ProbEdge {
-                    from: ProbStateId(2),
-                    choice: ProductAction::PostState(Box::new(key(3))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(3),
-                    probability: rational(1, 1),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                },
+                kit.edge(
+                    0,
+                    ProductAction::PostState(Box::new(key(1))),
+                    1,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    1,
+                    ProductAction::PostState(Box::new(key(1))),
+                    1,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    1,
+                    ProductAction::PostState(Box::new(key(2))),
+                    2,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
+                kit.edge(
+                    2,
+                    ProductAction::PostState(Box::new(key(3))),
+                    3,
+                    kit.rational(1, 1),
+                    kit.rational(0, 1),
+                ),
             ],
             initial: vec![(0, None, ProbStateId(0))],
             decided: Vec::new(),
@@ -2254,7 +2274,7 @@ mod tests {
         };
         let mut policy = vec![None; product.states.len()];
         policy[2] = Some(0);
-        expand_zero_time_component_policy(&product, &[0, 1, 2], 2, &mut policy)
+        expand_zero_time_component_policy(&product, &[0, 1, 2], 2, &mut policy, kit.item)
             .expect("every MEC state has a shortest route to the selected exit");
         assert_eq!(policy[0], Some(0));
         assert_eq!(policy[1], Some(1));
@@ -2265,47 +2285,52 @@ mod tests {
     #[trace("TC-632")]
     #[test]
     fn computes_the_exact_weighted_value() {
+        let kit = Kit::new();
         let result = backward_induction(
-            &product(),
-            &[None, Some(rational(1, 1)), Some(rational(0, 1))],
+            &kit.product(),
+            &[None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))],
             FhObjective::Min,
-            &rational(1, 3),
+            &kit.rational(1, 3),
             128,
             8,
             64,
+            kit.item,
         )
         .expect("valid finite product");
 
         let FhResult::Exact { values, .. } = result else {
             panic!("small rational result should remain exact");
         };
-        assert_eq!(values[0], rational(1, 3));
+        assert_eq!(values[0], kit.rational(1, 3));
     }
 
     /// Trace: TC-632
     #[trace("TC-632")]
     #[test]
     fn records_the_extremal_action_in_canonical_order() {
-        let product = scheduler_product();
-        let terminal = [None, Some(rational(1, 1)), Some(rational(0, 1))];
+        let kit = Kit::new();
+        let product = kit.scheduler_product();
+        let terminal = [None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))];
         let minimum = backward_induction(
             &product,
             &terminal,
             FhObjective::Min,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             128,
             8,
             64,
+            kit.item,
         )
         .expect("valid finite product");
         let maximum = backward_induction(
             &product,
             &terminal,
             FhObjective::Max,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             128,
             8,
             64,
+            kit.item,
         )
         .expect("valid finite product");
         assert!(matches!(minimum, FhResult::Exact { ref policy, .. } if policy[0] == Some(1)));
@@ -2319,23 +2344,25 @@ mod tests {
     #[trace("TC-632")]
     #[test]
     fn policy_iteration_bound_is_a_limit_stop_not_a_cycle() {
-        let mut looping = product();
+        let kit = Kit::new();
+        let mut looping = kit.product();
         looping.kind = ProductKind::Mdp;
         looping.edges[0].to = ProbStateId(0);
-        looping.edges[0].probability = rational(1, 2);
+        looping.edges[0].probability = kit.rational(1, 2);
         looping.edges[1].to = ProbStateId(1);
-        looping.edges[1].probability = rational(1, 2);
-        let terminal = [None, Some(rational(1, 1)), Some(rational(0, 1))];
+        looping.edges[1].probability = kit.rational(1, 2);
+        let terminal = [None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))];
         let result = backward_induction_with_policy_limit(
             &looping,
             &terminal,
             FhObjective::Min,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             64,
             4,
             8,
             0,
-            Dense::unlimited(&Cancel::new()),
+            Dense::unlimited(),
+            kit.item,
         );
         assert_eq!(result.err(), Some(FhError::PolicyIterationLimit));
     }
@@ -2344,22 +2371,27 @@ mod tests {
     #[trace("TC-632", "FR-197-AC-4")]
     #[test]
     fn precision_budget_contains_an_exact_threshold() {
+        let kit = Kit::new();
         let result = backward_induction(
-            &product(),
-            &[None, Some(rational(1, 1)), Some(rational(0, 1))],
+            &kit.product(),
+            &[None, Some(kit.rational(1, 1)), Some(kit.rational(0, 1))],
             FhObjective::Min,
-            &rational(1, 3),
+            &kit.rational(1, 3),
             0,
             4,
             8,
+            kit.item,
         )
         .expect("valid finite product");
 
         let FhResult::PrecisionBudget { lower, upper } = result else {
             panic!("exact threshold remains inside every outward interval");
         };
-        assert!(lower[0].rational() <= rational(1, 3));
-        assert!(rational(1, 3) <= upper[0].rational());
+        let third = kit.rational(1, 3);
+        let lower = lower[0].rational(kit.item).expect("the lower end");
+        let upper = upper[0].rational(kit.item).expect("the upper end");
+        assert!(kit.item.le(&lower, &third).expect("comparable"));
+        assert!(kit.item.le(&third, &upper).expect("comparable"));
     }
 
     /// A collapsed outward interval still cannot decide equality after the
@@ -2367,21 +2399,24 @@ mod tests {
     #[trace("TC-632", "FR-197-AC-4")]
     #[test]
     fn collapsed_interval_at_threshold_remains_incomplete_after_rational_overflow() {
-        let half = rational(1, 2);
+        let kit = Kit::new();
+        let half = kit.rational(1, 2);
         let result = backward_induction(
-            &product(),
+            &kit.product(),
             &[None, Some(half.clone()), Some(half.clone())],
             FhObjective::Min,
             &half,
             1,
             1,
             1,
+            kit.item,
         )
         .expect("valid finite product");
         assert!(matches!(
             result,
             FhResult::PrecisionBudget { ref lower, ref upper }
-                if lower[0].rational() == half && upper[0].rational() == half
+                if lower[0].rational(kit.item).is_ok_and(|value| value == half)
+                    && upper[0].rational(kit.item).is_ok_and(|value| value == half)
         ));
     }
 
@@ -2405,7 +2440,7 @@ mod tests {
     /// `Q` stays with 1/4, accepts with 1/2, rejects with 1/4. `a` and `b`
     /// swap at zero delay; `a` exits by `E` (stay 1/2, `s` 1/4, accept 1/4) and
     /// `b` exits by `F` (stay 1/2, reject 1/2).
-    fn leaky_cycle_beside_an_end_component() -> ProbProduct {
+    fn leaky_cycle_beside_an_end_component(kit: &Kit) -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
             activation_binding: None,
@@ -2418,16 +2453,13 @@ mod tests {
         let mut edges = Vec::new();
         let mut action = |from: usize, name: u8, targets: &[(usize, i64, i64)]| {
             for (to, numerator, denominator) in targets {
-                edges.push(ProbEdge {
-                    from: ProbStateId(from),
-                    choice: ProductAction::PostState(Box::new(key(100 + name))),
-                    action: None,
-                    draw: None,
-                    to: ProbStateId(*to),
-                    probability: rational(*numerator, *denominator),
-                    elapsed: rational(0, 1),
-                    rewards: Vec::new(),
-                });
+                edges.push(kit.edge(
+                    from,
+                    ProductAction::PostState(Box::new(key(100 + name))),
+                    *to,
+                    kit.rational(*numerator, *denominator),
+                    kit.rational(0, 1),
+                ));
             }
         };
         action(0, 0, &[(0, 1, 2), (1, 1, 4), (4, 1, 4)]);
@@ -2449,19 +2481,27 @@ mod tests {
     }
 
     fn settle_leaky_cycle_beside_an_end_component(
+        kit: &Kit,
         objective: FhObjective,
     ) -> (Vec<Q>, Vec<Option<usize>>) {
-        let terminal = [None, None, None, Some(rational(1, 1)), Some(rational(0, 1))];
+        let terminal = [
+            None,
+            None,
+            None,
+            Some(kit.rational(1, 1)),
+            Some(kit.rational(0, 1)),
+        ];
         let result = backward_induction_with_policy_limit(
-            &leaky_cycle_beside_an_end_component(),
+            &leaky_cycle_beside_an_end_component(kit),
             &terminal,
             objective,
-            &rational(1, 2),
+            &kit.rational(1, 2),
             64,
             4,
             8,
             10_000,
-            Dense::unlimited(&Cancel::new()),
+            Dense::unlimited(),
+            kit.item,
         );
         match result {
             Ok(FhResult::Exact { values, policy }) => (values, policy),
@@ -2478,27 +2518,30 @@ mod tests {
     #[trace("TC-2175", "FR-204-AC-16")]
     #[test]
     fn zero_delay_cycle_outside_an_end_component_is_decided_with_it() {
-        let (values, policy) = settle_leaky_cycle_beside_an_end_component(FhObjective::Max);
+        let kit = Kit::new();
+        let (values, policy) =
+            settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Max);
         assert_eq!(
             values,
             [
-                rational(2, 3),
-                rational(5, 6),
-                rational(5, 6),
-                rational(1, 1),
-                rational(0, 1)
+                kit.rational(2, 3),
+                kit.rational(5, 6),
+                kit.rational(5, 6),
+                kit.rational(1, 1),
+                kit.rational(0, 1)
             ]
         );
         assert_eq!(policy, [Some(1), Some(1), Some(0), None, None]);
-        let (values, policy) = settle_leaky_cycle_beside_an_end_component(FhObjective::Min);
+        let (values, policy) =
+            settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Min);
         assert_eq!(
             values,
             [
-                rational(0, 1),
-                rational(0, 1),
-                rational(0, 1),
-                rational(1, 1),
-                rational(0, 1)
+                kit.rational(0, 1),
+                kit.rational(0, 1),
+                kit.rational(0, 1),
+                kit.rational(1, 1),
+                kit.rational(0, 1)
             ]
         );
         assert_eq!(policy, [Some(0), Some(0), Some(1), None, None]);
