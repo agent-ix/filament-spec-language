@@ -11,11 +11,14 @@ use super::{
     certificate_bytes, read_stored_certificate, CertEdge, LuBounds, ZoneCertificate,
     ZoneCertificateWire, ZoneObligation,
 };
+use crate::exec_fixture::Root;
 
 /// Two nodes over a strict, a non-strict, an infinite and a many-limb bound,
 /// and one edge.
 fn certificate<O: Clone + ZoneObligation>(obligation: O) -> ZoneCertificate<O> {
-    read_stored_certificate(&stored(obligation)).expect("four bounds")
+    let root = Root::new();
+    let ctx = root.ctx();
+    read_stored_certificate(&stored(obligation), &ctx).expect("four bounds")
 }
 
 /// The same certificate as an engine stores it.
@@ -93,7 +96,12 @@ fn the_wire_spells_each_stored_bound() {
 #[trace("FR-244-AC-8")]
 #[test]
 fn the_certificate_byte_count_covers_each_node_cell_and_edge() {
-    assert_eq!(certificate_bytes(&certificate(unit_obligation())), 151);
+    let root = Root::new();
+    let exec = root.exec();
+    assert_eq!(
+        certificate_bytes(&certificate(unit_obligation()), &exec).expect("bounded byte count"),
+        151
+    );
 }
 
 #[trace("FR-1051-AC-42", "FR-1051-AC-43", "FSpec-FR-418-AC-11")]
@@ -133,5 +141,10 @@ fn concrete_scope_data_keeps_unit_and_name_certificate_wire() {
             .to_wire(serde_json::Value::String("c".to_owned()))
             .unwrap()
     );
-    assert_eq!(certificate_bytes(&original), certificate_bytes(&concrete));
+    let root = Root::new();
+    let exec = root.exec();
+    assert_eq!(
+        certificate_bytes(&original, &exec).expect("bounded original byte count"),
+        certificate_bytes(&concrete, &exec).expect("bounded concrete byte count")
+    );
 }

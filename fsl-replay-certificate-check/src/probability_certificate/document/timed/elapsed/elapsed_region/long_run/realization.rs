@@ -109,7 +109,7 @@ impl GeometricController {
             self.next = arithmetic(
                 filament_exact::RationalArithmetic::Divide(
                     &self.next,
-                    &Rational::from_integer(Integer::from(2_u64)),
+                    &crate::exec_fixture::fixture_rational(2, 1),
                 ),
                 budget,
             )?;

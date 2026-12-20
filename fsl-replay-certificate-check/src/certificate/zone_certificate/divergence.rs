@@ -29,8 +29,8 @@ use filament_exact::{Integer, IntegerArithmetic, Rational};
 use fsl_eval::simulation::model::{GuardedStep, PlaceConstraint};
 
 use super::{
-    at_node, malformed, reject, CertificateMember, CertificateRule, Checker,
-    DivergenceWitness, Step,
+    at_node, malformed, reject, CertificateMember, CertificateRule, Checker, DivergenceWitness,
+    Step,
 };
 use crate::certificate::exact_ops;
 use crate::certificate::zone::{Zone, ZoneError};
@@ -46,7 +46,11 @@ impl Federation {
     }
 
     /// Whether the union holds every valuation of `zone`.
-    fn covers(&self, zone: &Zone, exec: &(impl exact_ops::Route + ?Sized)) -> Result<bool, ZoneError> {
+    fn covers(
+        &self,
+        zone: &Zone,
+        exec: &(impl exact_ops::Route + ?Sized),
+    ) -> Result<bool, ZoneError> {
         let mut rest = Vec::new();
         exact_ops::growth(&mut rest, 1, exec)?;
         rest.push(zone.copy(exec)?);
@@ -66,7 +70,11 @@ impl Federation {
     }
 
     /// Add `zone`; whether the union grew.
-    fn add(&mut self, zone: Zone, exec: &(impl exact_ops::Route + ?Sized)) -> Result<bool, ZoneError> {
+    fn add(
+        &mut self,
+        zone: Zone,
+        exec: &(impl exact_ops::Route + ?Sized),
+    ) -> Result<bool, ZoneError> {
         if zone.is_empty() || self.covers(&zone, exec)? {
             return Ok(false);
         }
@@ -83,7 +91,11 @@ impl Federation {
     }
 
     /// Whether the union covers every zone of `other`.
-    fn covers_all(&self, other: &Self, exec: &(impl exact_ops::Route + ?Sized)) -> Result<bool, ZoneError> {
+    fn covers_all(
+        &self,
+        other: &Self,
+        exec: &(impl exact_ops::Route + ?Sized),
+    ) -> Result<bool, ZoneError> {
         for zone in &other.0 {
             if !self.covers(zone, exec)? {
                 return Ok(false);
@@ -94,7 +106,10 @@ impl Federation {
 }
 
 /// A copy of each of `zones`, admitted against the route.
-fn copy_zones(zones: &[Zone], exec: &(impl exact_ops::Route + ?Sized)) -> Result<Vec<Zone>, ZoneError> {
+fn copy_zones(
+    zones: &[Zone],
+    exec: &(impl exact_ops::Route + ?Sized),
+) -> Result<Vec<Zone>, ZoneError> {
     let mut copied = Vec::new();
     exact_ops::growth(&mut copied, zones.len(), exec)?;
     for zone in zones {
@@ -104,7 +119,10 @@ fn copy_zones(zones: &[Zone], exec: &(impl exact_ops::Route + ?Sized)) -> Result
 }
 
 /// `-value`.
-fn negated(value: &Integer, exec: &(impl exact_ops::Route + ?Sized)) -> Result<Integer, filament_exact::Stop> {
+fn negated(
+    value: &Integer,
+    exec: &(impl exact_ops::Route + ?Sized),
+) -> Result<Integer, filament_exact::Stop> {
     exact_ops::integer(IntegerArithmetic::Negate(value), exec)
 }
 
@@ -367,7 +385,10 @@ impl<O> Checker<'_, '_, '_, '_, O> {
             let idles = match self.timed.tick_period() {
                 Some(_) => self.steps_at(state)?.is_empty(),
                 None => {
-                    self.exec.eval(|ctx| self.timed.is_quiescent(state, ctx)).map_err(|stop| super::timed_halt(stop, self.exec))? && self.elapses(state)?
+                    self.exec
+                        .eval(|ctx| self.timed.is_quiescent(state, ctx))
+                        .map_err(|stop| super::timed_halt(stop, self.exec))?
+                        && self.elapses(state)?
                 }
             };
             places.push(Place {

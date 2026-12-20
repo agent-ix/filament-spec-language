@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Bounds, Rational, StorageBudget, StorageClass};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -232,47 +232,52 @@ pub(crate) fn one_steps(
     let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
     let mut ctx = test_ctx(&bounds);
     system
-        .visit_plan_candidates(initial, &operations, &mut |event| {
-            if let Event::Completed {
-                transition,
-                receiver,
-                arguments,
-                state,
-                outcome,
-            } = event
-            {
-                found.push((
-                    CertificateStep {
-                        invocation: transition.clone(),
-                        outcome_ordinal: outcome,
-                        delay: Rational::from_parts(
-                            &filament_exact::Integer::zero(),
-                            &filament_exact::Integer::one(),
-                            &bounds,
-                            &storage,
-                        )
-                        .expect("zero delay fits the route bounds"),
-                        objective_bound: None,
-                        native: Some(std::sync::Arc::new((
-                            receiver.clone(),
-                            arguments
-                                .iter()
-                                .map(|value| {
-                                    value
-                                        .checked_copy(&bounds, &storage)
-                                        .expect("native arguments fit the route bounds")
-                                })
-                                .collect(),
-                        ))),
-                        scheduled: None,
-                    },
-                    state.clone(),
-                ));
-                Control::Continue
-            } else {
-                Control::Continue
-            }
-        }, &mut ctx)
+        .visit_plan_candidates(
+            initial,
+            &operations,
+            &mut |event| {
+                if let Event::Completed {
+                    transition,
+                    receiver,
+                    arguments,
+                    state,
+                    outcome,
+                } = event
+                {
+                    found.push((
+                        CertificateStep {
+                            invocation: transition.clone(),
+                            outcome_ordinal: outcome,
+                            delay: Rational::from_parts(
+                                &filament_exact::Integer::zero(),
+                                &filament_exact::Integer::one(),
+                                &bounds,
+                                &storage,
+                            )
+                            .expect("zero delay fits the route bounds"),
+                            objective_bound: None,
+                            native: Some(std::sync::Arc::new((
+                                receiver.clone(),
+                                arguments
+                                    .iter()
+                                    .map(|value| {
+                                        value
+                                            .checked_copy(&bounds, &storage)
+                                            .expect("native arguments fit the route bounds")
+                                    })
+                                    .collect(),
+                            ))),
+                            scheduled: None,
+                        },
+                        state.clone(),
+                    ));
+                    Control::Continue
+                } else {
+                    Control::Continue
+                }
+            },
+            &mut ctx,
+        )
         .expect("the counter transition expands");
     assert!(!found.is_empty(), "inc has an enabled transition");
     found

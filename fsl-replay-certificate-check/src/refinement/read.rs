@@ -137,6 +137,8 @@ mod tests {
              unit ms : Time = rational(1, 1);\n\
              time Impl dense unit ms;\n"
         );
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let compiled = compile_fixture(crate::spine::compile::CompileRequest::new(
             CompileUnit {
                 source: SourceIdentity::new("agent-ix", "timed-other-package"),
@@ -144,7 +146,8 @@ mod tests {
                 path: "timed-other.native",
                 bytes: source.as_bytes(),
             },
-            &fsl_model_intake::package_input([other.as_slice()]).unwrap(),
+            &fsl_model_intake::package_input([other.as_slice()], ctx.bounds(), ctx.builder())
+                .unwrap(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
@@ -156,8 +159,7 @@ mod tests {
 
         assert!(input.timed_model_in("Impl", OTHER).is_some());
         assert!(input.timed_model_in("Impl", CAS).is_none());
-        let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
+        let mut exec = root.ctx();
         let mut concrete_request = world.concrete_request();
         concrete_request.input = input;
         let payload = TemporalCounterexample {
@@ -174,7 +176,6 @@ mod tests {
         };
         let replay = replay_timed_refinement_trace(
             &crate::RefinementReplayRequest {
-                exec: &exec,
                 subject: crate::SimulationCertificateRequest {
                     concrete: crate::certificate::subject::checked_subject(
                         &concrete_request,
@@ -192,9 +193,11 @@ mod tests {
                     limits: ExplorationLimits::default(),
                     ..crate::ModelCheckLimits::default()
                 },
+                retained: None,
             },
             &payload,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &mut exec,
         );
         assert!(matches!(
             replay,

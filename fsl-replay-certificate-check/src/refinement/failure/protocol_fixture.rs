@@ -54,9 +54,12 @@ fn fixture() -> Fixture {
 
 #[cfg(test)]
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
     let packages =
-        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
+        fsl_model_intake::package_input([domain.as_slice()], ctx.bounds(), ctx.builder())
+            .expect("domain package admitted");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),
@@ -71,6 +74,8 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("domain model selected");
     let mut declarations = PackageDeclarations::assemble(
@@ -79,6 +84,8 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         unit,
         models,
         Vec::new(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("unit assembled");
     declarations
@@ -157,7 +164,9 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let (request, over) = simulation(fixture);
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let root = crate::exec_fixture::Root::new();
+    let mut ctx = root.ctx();
+    let model = ModelSystem::new(request.clone(), &mut ctx).expect("model subject built");
     let protocol = fixture
         .package
         .checked()
@@ -177,16 +186,18 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+    ProtocolSystem::new(model, &subject, Sc, &mut ctx).expect("protocol subject built")
 }
 
 pub(super) fn candidate() -> super::ProtocolCandidate {
-    use fsl_eval::simulation::TransitionSystem;
+    use fsl_eval::simulation::{InitialStream, TransitionSystem};
     let fixture = fixture();
     let system = system(&fixture);
-    let state = system
-        .initial_iter()
-        .next()
+    let root = crate::exec_fixture::Root::new();
+    let mut ctx = root.ctx();
+    let mut initial = system.initial_iter();
+    let state = initial
+        .next_with(&mut ctx)
         .expect("an initial state")
         .expect("initial admission");
     super::ProtocolCandidate::Sc(state)
@@ -199,11 +210,13 @@ pub(super) fn reached_transitions() -> (
     Vec<fsl_eval::simulation::protocol::ProtocolFairness>,
     Vec<Vec<u8>>,
 ) {
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
     let fixture = fixture();
     let system = system(&fixture);
-    let mut states: Vec<_> = system
-        .initial_iter()
+    let root = crate::exec_fixture::Root::new();
+    let mut ctx = root.ctx();
+    let mut initial = system.initial_iter();
+    let mut states: Vec<_> = std::iter::from_fn(|| initial.next_with(&mut ctx))
         .map(|state| state.expect("initial admission"))
         .collect();
     let mut known = std::collections::BTreeSet::new();
@@ -211,7 +224,10 @@ pub(super) fn reached_transitions() -> (
     let mut keys = Vec::new();
     let mut at = 0;
     while at < states.len() && at < 64 {
-        let successors = system.successors(&states[at]).expect("expands").successors;
+        let successors = system
+            .successors(&states[at], &mut ctx)
+            .expect("expands")
+            .successors;
         for (transition, next) in successors {
             let key = system.transition_key(&transition).expect("a key");
             if known.insert(key.clone()) {

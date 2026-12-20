@@ -112,7 +112,11 @@ impl StepsWatch<'_> {
     /// # Errors
     ///
     /// The check's stop record when the comparison reaches a bound.
-    fn meets(&self, count: u64, meter: &ProbabilityCheck<'_>) -> Result<bool, ProbabilityDocumentError> {
+    fn meets(
+        &self,
+        count: u64,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<bool, ProbabilityDocumentError> {
         let value = meter.from_integer(&Integer::from(count))?;
         if self.at_least {
             meter.ge(&value, self.threshold)
@@ -967,7 +971,8 @@ fn class_row_operations(
     let timer_matches = match timer_place {
         crate::ClockPlace::Integer(value) => elapsed == whole(meter, value)?,
         crate::ClockPlace::Open { integer, .. } => {
-            meter.gt(&elapsed, &whole(meter, integer)?)? && meter.lt(&elapsed, &whole(meter, integer.saturating_add(1))?)?
+            meter.gt(&elapsed, &whole(meter, integer)?)?
+                && meter.lt(&elapsed, &whole(meter, integer.saturating_add(1))?)?
         }
         crate::ClockPlace::Saturated => meter.gt(&elapsed, &whole(meter, timer)?)?,
     };
@@ -1152,7 +1157,8 @@ fn digital_state_key(
     let state = RegionState {
         timed: TimedState::new(
             reached.timed.discrete().clone(),
-            ClockValuation::new(clocks, meter.bounds(), meter.storage()).map_err(|stop| meter.stop_error(stop))?,
+            ClockValuation::new(clocks, meter.bounds(), meter.storage())
+                .map_err(|stop| meter.stop_error(stop))?,
         ),
         elapsed,
         phase: phase.clone(),
@@ -1243,7 +1249,10 @@ fn timed_steps_key(
         StepsPhase::Active { count, .. }
         | StepsPhase::Complete { count, .. }
         | StepsPhase::Censored { count, .. } => {
-            let above = meter.gt(&meter.from_integer(&Integer::from(*count))?, watch.threshold)?;
+            let above = meter.gt(
+                &meter.from_integer(&Integer::from(*count))?,
+                watch.threshold,
+            )?;
             (
                 true,
                 if above {
@@ -1495,7 +1504,11 @@ fn apply(
         .map_err(|stop| expansion_stop(meter, stop))?
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let mut clocked = Vec::new();
-    for (operation, target) in subject.timed.steps(&from.state, &mut meter.ctx_mut()).map_err(|stop| timed_stop_error(meter, stop))? {
+    for (operation, target) in subject
+        .timed
+        .steps(&from.state, &mut meter.ctx_mut())
+        .map_err(|stop| timed_stop_error(meter, stop))?
+    {
         let discrete = discrete_of(system, target.discrete(), cancel, meter)?;
         clocked.push((operation, target, discrete));
     }
@@ -1863,7 +1876,10 @@ pub(super) fn paths_run_clocks(
     meter: &ProbabilityCheck<'_>,
     mut finals: Option<&mut Vec<Vec<Rational>>>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let initial = subject.timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))?;
+    let initial = subject
+        .timed
+        .initial(&meter.ctx())
+        .map_err(|stop| expansion_stop(meter, stop))?;
     if initial.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }

@@ -9,7 +9,7 @@
 //! the producer. Nothing here calls into the producer's code.
 
 use crate::probability_certificate::{ChainRefusal, ProbabilityCheck, ProbabilityDocumentError};
-    use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use ix_trace_rs::implements;
 
 /// One state of a stated chain.
@@ -125,6 +125,7 @@ pub(super) fn expected_elapsed<E: From<ChainRefusal> + From<ProbabilityDocumentE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn integer(value: i64) -> Rational {
@@ -132,15 +133,7 @@ mod tests {
     }
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            Rational::from_parts(
-                &Integer::from(numerator),
-                &Integer::from(denominator),
-                ctx.bounds(),
-                ctx.builder(),
-            )
-            .expect("fixture ratio fits")
-        })
+        fixture_rational(numerator, denominator)
     }
 
     fn state(delay: Rational, branches: Vec<(usize, Rational)>) -> ChainState {
@@ -162,7 +155,7 @@ mod tests {
     fn solve(
         states: &[ChainState],
         initial: usize,
-        charge: impl FnMut(u64) -> Result<(), ChainRefusal>,
+        mut charge: impl FnMut(u64) -> Result<(), ChainRefusal>,
     ) -> Result<Rational, ProbabilityDocumentError> {
         let limits = crate::ProbabilityDocumentLimits {
             bytes: u64::MAX,
@@ -175,7 +168,9 @@ mod tests {
         let cancel = filament_exact::Cancel::new();
         let bounds = crate::probability_certificate::ProbabilityBounds::new(&limits, &cancel);
         let meter = crate::probability_certificate::ProbabilityCheck::start(&bounds);
-        expected_elapsed(states, initial, &meter, charge)
+        expected_elapsed::<ProbabilityDocumentError>(states, initial, &meter, |units| {
+            charge(units).map_err(ProbabilityDocumentError::from)
+        })
     }
 
     /// The retry loop of row H4 (design 5a): `S0 --49/25--> S1`, then half to
@@ -232,39 +227,44 @@ mod tests {
             state(ratio(1, 4), vec![(2, integer(1))]),
             goal(),
         ];
-        assert_eq!(solve(&path, 0, |_| Ok(())), Ok(ratio(7, 4)));
+        assert_eq!(
+            solve(&path, 0, |_| Ok(())).expect("the path solves"),
+            ratio(7, 4)
+        );
     }
 
     #[trace("FR-922-AC-7")]
     #[test]
     fn a_branch_probability_that_does_not_sum_to_one_is_refused() {
         let chain = vec![state(integer(1), vec![(1, ratio(1, 2))]), goal()];
-        assert_eq!(
+        assert!(matches!(
             solve(&chain, 0, |_| Ok(())),
             Err(ProbabilityDocumentError::Chain(
                 ChainRefusal::ProbabilitiesDoNotSumToOne,
             ))
-        );
+        ));
     }
 
     #[trace("FR-922-AC-7")]
     #[test]
     fn a_closed_class_that_never_reaches_the_goal_is_improper() {
         let chain = vec![state(integer(1), vec![(0, integer(1))]), goal()];
-        assert_eq!(
+        assert!(matches!(
             solve(&chain, 0, |_| Ok(())),
             Err(ProbabilityDocumentError::Chain(ChainRefusal::Improper))
-        );
+        ));
     }
 
     #[trace("FR-922-AC-7")]
     #[test]
     fn a_branch_to_a_missing_state_is_refused() {
         let chain = vec![state(integer(1), vec![(5, integer(1))]), goal()];
-        assert_eq!(
+        assert!(matches!(
             solve(&chain, 0, |_| Ok(())),
-            Err(ProbabilityDocumentError::Chain(ChainRefusal::TargetOutOfRange))
-        );
+            Err(ProbabilityDocumentError::Chain(
+                ChainRefusal::TargetOutOfRange
+            ))
+        ));
     }
 
     #[trace("FR-922-AC-7")]
@@ -279,9 +279,9 @@ mod tests {
             }
             Ok(())
         };
-        assert_eq!(
+        assert!(matches!(
             solve(&retry_loop(ratio(49, 25)), 0, metered),
             Err(ProbabilityDocumentError::Chain(ChainRefusal::LimitReached))
-        );
+        ));
     }
 }

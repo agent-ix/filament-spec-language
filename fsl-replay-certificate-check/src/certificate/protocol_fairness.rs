@@ -461,7 +461,8 @@ fn route_target(
                         .iter()
                         .find(|control| control.id.index() == node.index());
                     if control.is_some_and(|control| {
-                        control.operation != fsl_package_read::protocol_view::ControlOperation::Attempt
+                        control.operation
+                            != fsl_package_read::protocol_view::ControlOperation::Attempt
                     }) {
                         return Err(unknown());
                     }

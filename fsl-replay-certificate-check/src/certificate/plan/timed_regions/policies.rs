@@ -53,7 +53,9 @@ fn classify(
 ) -> Result<Classified, RuleStop> {
     let mut settled = Vec::new();
     for policy in 0..rules.policy_count() {
-        if prefix_policy.is_some_and(|selected| selected != policy) || !rules.is_dense_policy(policy) {
+        if prefix_policy.is_some_and(|selected| selected != policy)
+            || !rules.is_dense_policy(policy)
+        {
             continue;
         }
         for history in histories {
@@ -70,8 +72,7 @@ fn classify(
                 for cell in undecided {
                     let mut remaining = Vec::new();
                     owner.reserve(&mut remaining, 1)?;
-                    let violations =
-                        rules.dense_policy_bad(
+                    let violations = rules.dense_policy_bad(
                         owner,
                         crate::certificate::plan::types::PolicyInstance { policy, instance },
                         history,

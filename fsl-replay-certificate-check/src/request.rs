@@ -2,64 +2,45 @@
 //! Wire admission and replay entry adapters over the base request.
 pub mod decoder;
 pub use decoder::{DependencyEntry, ReplayRequest};
+pub(crate) use fsl_replay_base::limits::spine_limits::StageLimits;
+pub(crate) use fsl_replay_base::request::FunctionRecord;
 pub use fsl_replay_base::request::{
     ByteProvision, DependencyEntryWire, InvocationIdentityCause, ObjectEnvironmentRef,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequestRefusal,
     StateEnvironment,
 };
-pub(crate) use fsl_replay_base::request::FunctionRecord;
-pub(crate) use fsl_replay_base::limits::spine_limits::StageLimits;
 
 #[cfg(test)]
 mod host_allocation_tests {
     use super::ReplayPackageAdmissionRefusal;
     use ix_trace_rs::trace;
 
-    /// FR-096-AC-24: a host allocation failure is an internal tool fault,
-    /// with its stage and requested size and no package pointer.
+    /// FR-096-AC-24: a bounded host allocation stop is an internal tool fault,
+    /// with no package pointer and the original stop retained.
     #[trace("FR-096-AC-24")]
     #[test]
-    fn a_host_allocation_failure_is_internal_and_unattributed_to_the_package() {
-        // Supplied native payloads: transport controls, not allocator injection.
-        for (stage, ordinal, form, requested, consumed, stage_name) in [
-            (
-                filament_contract_model::PackageReadStage::Envelope,
-                0,
-                "package_bytes",
-                32,
-                64,
-                "bytes",
-            ),
-            (
-                filament_contract_model::PackageReadStage::Graph,
-                7,
-                "model_correspondence_node_ref_order",
-                128,
-                512,
-                "semantic graph",
-            ),
-        ] {
-            let refusal = ReplayPackageAdmissionRefusal::HostAllocationFailed(
-                filament_contract_model::CheckedPackageHostAllocationFailed {
-                    stage,
-                    locus: filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::PackageRead(
-                            stage, ordinal,
-                        ),
-                        form,
-                    },
-                    requested,
-                    consumed,
-                },
-            );
+    fn a_host_allocation_stop_is_internal_and_unattributed_to_the_package() {
+        for requested_bytes in [32, 128] {
+            let stop = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes,
+            });
+            let refusal = ReplayPackageAdmissionRefusal::Budget(Box::new(
+                fsl_package_read::internal::package_admission::stopped_refusal(stop.clone()),
+            ));
             assert_eq!(refusal.code(), fsl_foundation::Code::RuntimeInvariant);
             assert_eq!(refusal.cause(), None);
             assert_eq!(refusal.pointer(), "/package");
-            let message = refusal.to_string();
-            let expected_stage_context = format!("{stage_name}: requested {requested} bytes");
             assert!(
-                message.contains(&expected_stage_context),
-                "expected stage and request context {expected_stage_context:?} in {message:?}"
+                matches!(
+                    &refusal,
+                    ReplayPackageAdmissionRefusal::Budget(budget)
+                        if matches!(
+                            budget.reader_failure.as_deref(),
+                            Some(fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::Stopped(found))
+                                if found == &stop
+                        )
+                ),
+                "the original bounded stop is retained"
             );
             assert_eq!(
                 crate::ReplayRefusal::Package(refusal).pointer(),

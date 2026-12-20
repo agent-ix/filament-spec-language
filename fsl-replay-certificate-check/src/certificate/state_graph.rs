@@ -696,7 +696,10 @@ mod tests {
     ) -> Option<(CertificateRule, CertificateLocus)> {
         let root = crate::exec_fixture::Root::new();
         let exec = root.ctx();
-        match finish(validate_certificate_shape(&certificate, carried, &exec), &exec) {
+        match finish(
+            validate_certificate_shape(&certificate, carried, &exec),
+            &exec,
+        ) {
             Ok(TemporalCertificateCheck::Accepted) => None,
             Ok(TemporalCertificateCheck::Rejected(rejection)) => {
                 Some((rejection.rule, rejection.at))

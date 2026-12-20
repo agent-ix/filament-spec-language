@@ -4,9 +4,8 @@
 
 use super::{Budget, Error, LawCell};
 use crate::certificate::zone::Zone;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational, RationalArithmetic};
 use ix_trace_rs::implements;
-use num_integer::Integer as _;
 
 /// Replace the relative plan origin by a live absolute anchor A. Old source
 /// coordinate M-age becomes M+reset_time, and proposal coordinate M+delay
@@ -17,16 +16,29 @@ fn anchored(cell: &LawCell, budget: &mut Budget<'_, '_>) -> Result<Zone, Error> 
     let old = cell.relation.dim();
     let dim = old.checked_add(1).ok_or(Error::KeySizeOverflow)?;
     let mut relation = budget.universe(dim)?;
-    budget.constrain(&mut relation, 0, 1, &Integer::from(cell.shift).neg(), false)?;
+    let shift = crate::certificate::exact_ops::integer(
+        IntegerArithmetic::Negate(&Integer::from(cell.shift)),
+        budget.meter,
+    )
+    .map_err(|stop| budget.meter.stop_error(stop))?;
+    budget.constrain(&mut relation, 0, 1, &shift, false)?;
     for left in 0..old {
         for right in 0..old {
             budget.work(1)?;
             if let Some((mut value, strict)) = budget.bound(&cell.relation, left, right)? {
                 if left == 0 && right != 0 {
-                    value = value.add(&Integer::from(cell.shift));
+                    value = crate::certificate::exact_ops::integer(
+                        IntegerArithmetic::Add(&value, &Integer::from(cell.shift)),
+                        budget.meter,
+                    )
+                    .map_err(|stop| budget.meter.stop_error(stop))?;
                 }
                 if left != 0 && right == 0 {
-                    value = value.sub(&Integer::from(cell.shift));
+                    value = crate::certificate::exact_ops::integer(
+                        IntegerArithmetic::Subtract(&value, &Integer::from(cell.shift)),
+                        budget.meter,
+                    )
+                    .map_err(|stop| budget.meter.stop_error(stop))?;
                 }
                 budget.integer(&value)?;
                 budget.constrain(&mut relation, left + 1, right + 1, &value, strict)?;
@@ -54,8 +66,14 @@ pub(super) fn assignment(
     eta: &Rational,
     budget: &mut Budget<'_, '_>,
 ) -> Result<Option<Vec<Rational>>, Error> {
-    let zero = Rational::from_integer(Integer::from(0_u64));
-    if old_error < &zero || eta <= &zero {
+    let zero = budget.meter.integer(0)?;
+    if crate::certificate::exact_ops::order(old_error, &zero, budget.meter)
+        .map_err(|stop| budget.meter.stop_error(stop))?
+        .is_lt()
+        || !crate::certificate::exact_ops::order(eta, &zero, budget.meter)
+            .map_err(|stop| budget.meter.stop_error(stop))?
+            .is_gt()
+    {
         return Err(super::unavailable());
     }
     let original = anchored(cell, budget)?;
@@ -82,7 +100,11 @@ pub(super) fn assignment(
                     filament_exact::RationalArithmetic::Subtract(&endpoint[left], &endpoint[right]),
                     budget,
                 )?;
-                if value > Rational::from_integer(bound) {
+                let bound = budget.meter.from_integer(&bound)?;
+                if crate::certificate::exact_ops::order(&value, &bound, budget.meter)
+                    .map_err(|stop| budget.meter.stop_error(stop))?
+                    .is_gt()
+                {
                     return Ok(None);
                 }
             }
@@ -101,11 +123,23 @@ pub(super) fn assignment(
             filament_exact::RationalArithmetic::Subtract(value, &endpoint[coordinate]),
             budget,
         )?;
-        if difference > *old_error || difference.neg() > *old_error {
+        let negative = arithmetic(RationalArithmetic::Negate(&difference), budget)?;
+        if crate::certificate::exact_ops::order(&difference, old_error, budget.meter)
+            .map_err(|stop| budget.meter.stop_error(stop))?
+            .is_gt()
+            || crate::certificate::exact_ops::order(&negative, old_error, budget.meter)
+                .map_err(|stop| budget.meter.stop_error(stop))?
+                .is_gt()
+        {
             return Ok(None);
         }
-        constraints.push((coordinate, 0, value.clone(), false));
-        constraints.push((0, coordinate, value.neg(), false));
+        constraints.push((coordinate, 0, budget.meter.copy(value)?, false));
+        constraints.push((
+            0,
+            coordinate,
+            arithmetic(RationalArithmetic::Negate(value), budget)?,
+            false,
+        ));
     }
     for (index, point) in endpoint.iter().enumerate().skip(1) {
         let upper = arithmetic(
@@ -117,22 +151,29 @@ pub(super) fn assignment(
             budget,
         )?;
         constraints.push((index, 0, upper, false));
-        constraints.push((0, index, lower.neg(), false));
+        constraints.push((
+            0,
+            index,
+            arithmetic(RationalArithmetic::Negate(&lower), budget)?,
+            false,
+        ));
     }
-    let mut lcd = num_bigint::BigInt::from(1_u64);
+    let mut lcd = Integer::one();
     for (_, _, value, _) in &constraints {
         budget.work(1)?;
-        lcd = lcd.lcm(value.denominator().as_big());
-        budget.integer(&Integer::from_big(lcd.clone()))?;
+        lcd = integer_lcm(&lcd, value.denominator(), budget)?;
     }
-    let lcd = Integer::from_big(lcd);
-    let denominator = Rational::from_integer(lcd.clone());
+    let denominator = budget.meter.from_integer(&lcd)?;
     let mut fiber = budget.universe(dim)?;
     for left in 0..dim {
         for right in 0..dim {
             budget.work(1)?;
             if let Some((bound, strict)) = budget.bound(&original, left, right)? {
-                let value = bound.mul(&lcd);
+                let value = crate::certificate::exact_ops::integer(
+                    IntegerArithmetic::Multiply(&bound, &lcd),
+                    budget.meter,
+                )
+                .map_err(|stop| budget.meter.stop_error(stop))?;
                 budget.integer(&value)?;
                 budget.constrain(&mut fiber, left, right, &value, strict)?;
             }
@@ -151,27 +192,7 @@ pub(super) fn assignment(
     if fiber.is_empty() {
         return Ok(None);
     }
-    // strict_witness first builds an encoded cell buffer, then coordinates.
-    let cells = dim.checked_mul(dim).ok_or(Error::KeySizeOverflow)?;
-    budget.retain(
-        cells
-            .checked_mul(std::mem::size_of::<Option<Integer>>())
-            .ok_or(Error::KeySizeOverflow)?,
-    )?;
-    budget.retain(dim.saturating_mul(std::mem::size_of::<Rational>()))?;
-    let limits = budget.limits;
-    let cancel = budget.cancel;
-    let meter = &mut *budget.meter;
-    let witness = fiber.strict_witness(
-        |work| crate::probability_certificate::document::timed::charge_work(meter, cancel, work),
-        |value| {
-            if value.magnitude_bits() > limits.scalar_bits {
-                Err(crate::probability_certificate::document::exceeded(
-                    crate::probability_certificate::document::ProbabilityDocumentLimit::RationalBits,
-                    limits.scalar_bits, value.magnitude_bits()))
-            } else { Ok(()) }
-        },
-    )?;
+    let witness = strict_witness(&fiber, dim, &lcd, budget)?;
     let Some(witness) = witness else {
         return Ok(None);
     };
@@ -192,8 +213,10 @@ pub(super) fn assignment(
                     filament_exact::RationalArithmetic::Subtract(&result[left], &result[right]),
                     budget,
                 )?;
-                let bound = Rational::from_integer(bound);
-                if value > bound || strict && value == bound {
+                let bound = budget.meter.from_integer(&bound)?;
+                let order = crate::certificate::exact_ops::order(&value, &bound, budget.meter)
+                    .map_err(|stop| budget.meter.stop_error(stop))?;
+                if order.is_gt() || strict && order.is_eq() {
                     return Ok(None);
                 }
             }
@@ -209,11 +232,140 @@ pub(super) fn assignment(
             filament_exact::RationalArithmetic::Subtract(value, point),
             budget,
         )?;
-        if difference > radius || difference.neg() > radius {
+        let negative = arithmetic(RationalArithmetic::Negate(&difference), budget)?;
+        if crate::certificate::exact_ops::order(&difference, &radius, budget.meter)
+            .map_err(|stop| budget.meter.stop_error(stop))?
+            .is_gt()
+            || crate::certificate::exact_ops::order(&negative, &radius, budget.meter)
+                .map_err(|stop| budget.meter.stop_error(stop))?
+                .is_gt()
+        {
             return Ok(None);
         }
     }
     Ok(Some(result))
+}
+
+fn integer_lcm(
+    left: &Integer,
+    right: &Integer,
+    budget: &mut Budget<'_, '_>,
+) -> Result<Integer, Error> {
+    let mut a = budget.meter.copy_integer(left)?;
+    let mut b = budget.meter.copy_integer(right)?;
+    while !b.is_zero() {
+        budget.work(1)?;
+        let (_, remainder) = crate::certificate::exact_ops::floor_div_mod(&a, &b, budget.meter)
+            .map_err(|stop| budget.meter.stop_error(stop))?;
+        a = b;
+        b = remainder;
+    }
+    let (factor, remainder) = crate::certificate::exact_ops::floor_div_mod(left, &a, budget.meter)
+        .map_err(|stop| budget.meter.stop_error(stop))?;
+    if !remainder.is_zero() {
+        return Err(super::unavailable());
+    }
+    crate::certificate::exact_ops::integer(
+        IntegerArithmetic::Multiply(&factor, right),
+        budget.meter,
+    )
+    .map_err(|stop| budget.meter.stop_error(stop))
+}
+
+/// Find a rational point satisfying every strict and non-strict DBM edge.
+/// Scaling by `dim + 1` leaves one integer unit of slack for each strict edge;
+/// no simple cycle can contain enough strict edges to consume a full unit.
+fn strict_witness(
+    zone: &Zone,
+    dim: usize,
+    denominator: &Integer,
+    budget: &mut Budget<'_, '_>,
+) -> Result<Option<Vec<Rational>>, Error> {
+    let scale =
+        Integer::from(u64::try_from(dim.saturating_add(1)).map_err(|_| Error::KeySizeOverflow)?);
+    let mut distances = budget.vector(dim)?;
+    for _ in 0..dim {
+        distances.push(budget.meter.copy_integer(&Integer::zero())?);
+    }
+    for _ in 0..dim.saturating_sub(1) {
+        let mut changed = false;
+        for left in 0..dim {
+            for right in 0..dim {
+                budget.work(1)?;
+                let Some((bound, strict)) = budget.bound(zone, left, right)? else {
+                    continue;
+                };
+                let mut weight = crate::certificate::exact_ops::integer(
+                    IntegerArithmetic::Multiply(&bound, &scale),
+                    budget.meter,
+                )
+                .map_err(|stop| budget.meter.stop_error(stop))?;
+                if strict {
+                    weight = crate::certificate::exact_ops::integer(
+                        IntegerArithmetic::Subtract(&weight, &Integer::one()),
+                        budget.meter,
+                    )
+                    .map_err(|stop| budget.meter.stop_error(stop))?;
+                }
+                let candidate = crate::certificate::exact_ops::integer(
+                    IntegerArithmetic::Add(&distances[right], &weight),
+                    budget.meter,
+                )
+                .map_err(|stop| budget.meter.stop_error(stop))?;
+                if candidate < distances[left] {
+                    distances[left] = candidate;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for left in 0..dim {
+        for right in 0..dim {
+            budget.work(1)?;
+            let Some((bound, strict)) = budget.bound(zone, left, right)? else {
+                continue;
+            };
+            let mut weight = crate::certificate::exact_ops::integer(
+                IntegerArithmetic::Multiply(&bound, &scale),
+                budget.meter,
+            )
+            .map_err(|stop| budget.meter.stop_error(stop))?;
+            if strict {
+                weight = crate::certificate::exact_ops::integer(
+                    IntegerArithmetic::Subtract(&weight, &Integer::one()),
+                    budget.meter,
+                )
+                .map_err(|stop| budget.meter.stop_error(stop))?;
+            }
+            let candidate = crate::certificate::exact_ops::integer(
+                IntegerArithmetic::Add(&distances[right], &weight),
+                budget.meter,
+            )
+            .map_err(|stop| budget.meter.stop_error(stop))?;
+            if candidate < distances[left] {
+                return Ok(None);
+            }
+        }
+    }
+    let origin = budget.meter.copy_integer(&distances[0])?;
+    let denominator = crate::certificate::exact_ops::integer(
+        IntegerArithmetic::Multiply(denominator, &scale),
+        budget.meter,
+    )
+    .map_err(|stop| budget.meter.stop_error(stop))?;
+    let mut values = budget.vector(dim)?;
+    for distance in distances {
+        let normalized = crate::certificate::exact_ops::integer(
+            IntegerArithmetic::Subtract(&distance, &origin),
+            budget.meter,
+        )
+        .map_err(|stop| budget.meter.stop_error(stop))?;
+        values.push(budget.meter.ratio(&normalized, &denominator)?);
+    }
+    Ok(Some(values))
 }
 
 fn arithmetic(

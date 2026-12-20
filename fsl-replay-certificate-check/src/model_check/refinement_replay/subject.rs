@@ -421,12 +421,11 @@ mod cancellation_tests {
                     let mut simulation =
                         crate::certificate::subject::subject_simulation(&request.subject.concrete);
                     simulation.limits.observation.document_bytes = 0;
-                    let failure = match fsl_eval::simulation::model::ModelSystem::new(
-                        simulation, ctx,
-                    ) {
-                        Ok(_) => panic!("the native document byte bound must deny admission"),
-                        Err(failure) => failure,
-                    };
+                    let failure =
+                        match fsl_eval::simulation::model::ModelSystem::new(simulation, ctx) {
+                            Ok(_) => panic!("the native document byte bound must deny admission"),
+                            Err(failure) => failure,
+                        };
                     cancel.cancel(cause);
                     Err(ReplayRefusal::Admission(failure))
                 },

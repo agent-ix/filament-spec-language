@@ -234,7 +234,10 @@ pub(crate) fn actions_at_with_guards(
                 Ok(true) => Control::Continue,
                 Ok(false) => {
                     failure = Some(AdvanceError::Expansion(ExpansionStop {
-                        cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                        cause: CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        ),
                         limit: None,
                         allocation_requested: None,
                         kernel: None,
@@ -273,7 +276,9 @@ pub(crate) fn actions_at_with_guards(
                 ClauseOutcome::Allocation { .. }
                 | ClauseOutcome::KernelRefused(_)
                 | ClauseOutcome::FamilyRefused(_)
-                | ClauseOutcome::NotBoolean => Some(AdvanceError::RetainedNativeEvaluation(outcome)),
+                | ClauseOutcome::NotBoolean => {
+                    Some(AdvanceError::RetainedNativeEvaluation(outcome))
+                }
             };
             Control::Stop
         }

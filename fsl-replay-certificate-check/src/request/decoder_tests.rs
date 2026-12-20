@@ -2,10 +2,10 @@
 //! Request decoding tests owned by the upper decoder.
 
 use super::*;
-use crate::request::fixture::*;
-use crate::request::stage_limit_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES;
 use crate::bounds::DEFAULT_INPUT_BYTES;
 use crate::limits::spine_limits::is_replay_wire_stage_setting;
+use crate::request::fixture::*;
+use crate::request::stage_limit_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES;
 use crate::target::ReplayTargetMembers;
 use filament_exact::Identifier;
 use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
@@ -172,8 +172,7 @@ fn function_source_and_request_invocation_references_must_match() {
     ));
 
     let mut non_function_with_invocation = wire(1);
-    non_function_with_invocation.replay_target =
-        RequestTargetWire::frame_operation(frame_target());
+    non_function_with_invocation.replay_target = RequestTargetWire::frame_operation(frame_target());
     non_function_with_invocation.invocation = Some(crate::test_invocation_ref());
     non_function_with_invocation.source_invocation = Some(crate::test_invocation_ref());
     non_function_with_invocation.observation = None;
@@ -500,8 +499,8 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         dependency_bytes,
     ));
     absent.dependencies.push(entry);
-    let baseline = super::measured_encoded_bytes(&absent)
-        .expect("the bounded fixture request measures");
+    let baseline =
+        super::measured_encoded_bytes(&absent).expect("the bounded fixture request measures");
     let rows = vec![
         CheckedRefinementInternal {
             refinement: "r".repeat(DEFAULT_INPUT_BYTES + 1).into_boxed_str(),
@@ -527,11 +526,11 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         absent,
         ReplayLimits::default().with_input_bytes(u64::try_from(baseline).unwrap()),
     )
-        .expect("the request without oversized internals decodes");
+    .expect("the request without oversized internals decodes");
     assert_eq!(admitted.dependencies()[0].refinement_internals(), None);
     let oversized = || {
-        let mut wire = bounded_to_wire(&admitted)
-            .expect("the admitted request converts to wire form");
+        let mut wire =
+            bounded_to_wire(&admitted).expect("the admitted request converts to wire form");
         wire.dependencies[0].refinement_internals = Some(rows.clone());
         wire
     };
@@ -624,11 +623,12 @@ fn an_unobserved_temporal_request_round_trips_its_over_binding() {
     };
     assert!(serde_json::to_string(&binding.population)
         .is_ok_and(|serialized| serialized == "\"Counters\""));
-    let mut wire = wire(1);
-    wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
-    wire.invocation = None;
-    wire.source_invocation = None;
-    let refusal = super::decode(wire, crate::ReplayLimits::default()).unwrap_err();
+    let mut request_wire = wire(1);
+    request_wire.replay_target =
+        RequestTargetWire::state_clause_over(clause_name(), binding.clone());
+    request_wire.invocation = None;
+    request_wire.source_invocation = None;
+    let refusal = super::decode(request_wire, crate::ReplayLimits::default()).unwrap_err();
     assert_eq!(
         refusal,
         ReplayRequestRefusal::ObservationIdentity {
@@ -655,11 +655,8 @@ fn an_unobserved_temporal_request_round_trips_its_over_binding() {
 
 fn frame_target() -> crate::witness::FrameOperation {
     crate::witness::FrameOperation {
-        object: QualifiedName::new(vec![
-            identifier("Config"),
-            identifier("ConfigVersion"),
-        ])
-        .unwrap(),
+        object: QualifiedName::new(vec![identifier("Config"), identifier("ConfigVersion")])
+            .unwrap(),
         operation: identifier("attemptUpdate"),
     }
 }

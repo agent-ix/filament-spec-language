@@ -96,11 +96,11 @@ pub(super) fn premises_hold<E: From<ProbabilityDocumentError>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Integer;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+        fixture_rational(numerator, denominator)
     }
 
     fn goal() -> Root {
@@ -122,7 +122,8 @@ mod tests {
     }
 
     fn hold(roots: &[Root]) -> bool {
-        premises_hold::<()>(roots, |_, _| Ok(())).expect("no stop")
+        let meter = crate::probability_certificate::document::timed::unbounded_probability_check();
+        premises_hold::<ProbabilityDocumentError>(roots, meter, |_, _| Ok(())).expect("no stop")
     }
 
     #[trace("FR-921-AC-37")]
@@ -185,21 +186,32 @@ mod tests {
             open(vec![vec![(1, ratio(9, 10)), (0, ratio(1, 10))]]),
             goal(),
         ];
-        assert_eq!(
-            premises_hold(&roots, |_, bytes| if bytes == 0 {
-                Err("work")
+        #[derive(Debug)]
+        enum StepError {
+            Work(&'static str),
+            Document(ProbabilityDocumentError),
+        }
+        impl From<ProbabilityDocumentError> for StepError {
+            fn from(error: ProbabilityDocumentError) -> Self {
+                Self::Document(error)
+            }
+        }
+        let meter = crate::probability_certificate::document::timed::unbounded_probability_check();
+        assert!(matches!(
+            premises_hold(&roots, meter, |_, bytes| if bytes == 0 {
+                Err(StepError::Work("work"))
             } else {
                 Ok(())
             }),
-            Err("work")
-        );
-        assert_eq!(
-            premises_hold(&roots, |_, bytes| if bytes > 0 {
-                Err("storage")
+            Err(StepError::Work("work"))
+        ));
+        assert!(matches!(
+            premises_hold(&roots, meter, |_, bytes| if bytes > 0 {
+                Err(StepError::Work("storage"))
             } else {
                 Ok(())
             }),
-            Err("storage")
-        );
+            Err(StepError::Work("storage"))
+        ));
     }
 }

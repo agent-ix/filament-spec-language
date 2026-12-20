@@ -1250,7 +1250,12 @@ mod tests {
                 discrete: discrete.clone(),
                 unit: json!([
                     "declared",
-                    fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+                    fsl_foundation::node_wire::node_key_to_json(
+                        &crate::fixture_node(0),
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap()
                 ]),
                 scale: 1,
                 clocks: Vec::new(),
@@ -1321,7 +1326,12 @@ mod tests {
     fn delay_window_native_shape_rejects_wrong_literal_unit_and_arity() {
         let unit = json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+            fsl_foundation::node_wire::node_key_to_json(
+                &crate::fixture_node(0),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap()
         ]);
         let discrete: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
         let admit = |accumulator: Value| {

@@ -734,9 +734,9 @@ struct Checker<'p, K> {
 
 impl<'p, K: CertificateState> Checker<'p, K> {
     fn poll(&self) -> Step<()> {
-        self.exec
-            .poll()
-            .map_err(|record| TemporalCertificateCheck::Stopped(crate::certificate::exact_ops::stopped_cause(record)))
+        self.exec.poll().map_err(|record| {
+            TemporalCertificateCheck::Stopped(crate::certificate::exact_ops::stopped_cause(record))
+        })
     }
 
     /// Check one level; the `sub` levels of its refining witnesses, in
@@ -1125,8 +1125,7 @@ mod tests {
     ) -> TemporalCertificateCheck {
         let root = Root::new();
         let exec = root.ctx();
-        check_partition(product, components, constraints, &exec)
-            .expect("the product holds states")
+        check_partition(product, components, constraints, &exec).expect("the product holds states")
     }
 
     fn rejected(rule: CertificateRule, at: ProductStateRef) -> TemporalCertificateCheck {
@@ -1434,7 +1433,8 @@ mod tests {
                 &exec,
             )
             .expect("the product holds states");
-            let TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: record }) = checked
+            let TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: record }) =
+                checked
             else {
                 panic!("a stopped route settles nothing: {checked:?}");
             };
@@ -2038,14 +2038,8 @@ mod tests {
             fair_vertices(&graph, &selected, std::slice::from_ref(&strong)),
             Ok([Vertex::new(2)].into_iter().collect())
         );
-        assert_eq!(
-            fair_cycle(&graph, &selected, &[strong]),
-            Ok(true)
-        );
-        assert_eq!(
-            fair_vertices(&graph, &selected, &[]),
-            Ok(selected.clone())
-        );
+        assert_eq!(fair_cycle(&graph, &selected, &[strong]), Ok(true));
+        assert_eq!(fair_vertices(&graph, &selected, &[]), Ok(selected.clone()));
     }
 
     #[test]
@@ -2063,10 +2057,7 @@ mod tests {
             [UPD_A],
         );
         let graph = literal_cycle_graph(&[&[UPD_A], &[]], &cycle, &[]);
-        assert_eq!(
-            fair_cycle(&graph, &selected, &[weak]),
-            Ok(true)
-        );
+        assert_eq!(fair_cycle(&graph, &selected, &[weak]), Ok(true));
         assert_eq!(
             fair_cycle(&graph, &selected, std::slice::from_ref(&strong)),
             Ok(false)
@@ -2085,10 +2076,7 @@ mod tests {
             [UPD_B],
         );
         let graph = literal_cycle_graph(&[&[UPD_A], &[UPD_B]], &cycle, &[]);
-        assert_eq!(
-            fair_cycle(&graph, &selected, &[strong, second]),
-            Ok(false)
-        );
+        assert_eq!(fair_cycle(&graph, &selected, &[strong, second]), Ok(false));
     }
 
     #[test]
@@ -2114,29 +2102,20 @@ mod tests {
             ],
             &[],
         );
-        assert_eq!(
-            fair_cycle(&graph, &selected, &[visibility]),
-            Ok(true)
-        );
+        assert_eq!(fair_cycle(&graph, &selected, &[visibility]), Ok(true));
         let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
         let graph = literal_cycle_graph(
             &[&[], &[]],
             &[(0, 0, EdgeLabel::Stutter), (1, 1, EdgeLabel::Stutter)],
             &[&[0], &[1]],
         );
-        assert_eq!(
-            fair_cycle(&graph, &selected, &[]),
-            Ok(false)
-        );
+        assert_eq!(fair_cycle(&graph, &selected, &[]), Ok(false));
         let graph = literal_cycle_graph(
             &[&[], &[]],
             &[(0, 1, EdgeLabel::Stutter), (1, 0, EdgeLabel::Stutter)],
             &[&[0], &[1]],
         );
-        assert_eq!(
-            fair_cycle(&graph, &selected, &[]),
-            Ok(true)
-        );
+        assert_eq!(fair_cycle(&graph, &selected, &[]), Ok(true));
     }
 
     #[test]
@@ -2144,27 +2123,14 @@ mod tests {
     fn own_fair_cycle_requires_an_edge_in_the_selected_scope() {
         let graph = literal_cycle_graph(&[&[], &[]], &[(0, 0, EdgeLabel::Stutter)], &[]);
         assert_eq!(
-            fair_cycle(
-                &graph,
-                &[Vertex::new(0)].into_iter().collect(),
-                &[],
-
-            ),
+            fair_cycle(&graph, &[Vertex::new(0)].into_iter().collect(), &[],),
             Ok(true)
         );
         assert_eq!(
-            fair_cycle(
-                &graph,
-                &[Vertex::new(1)].into_iter().collect(),
-                &[],
-
-            ),
+            fair_cycle(&graph, &[Vertex::new(1)].into_iter().collect(), &[],),
             Ok(false)
         );
-        assert_eq!(
-            fair_cycle(&graph, &BTreeSet::new(), &[]),
-            Ok(false)
-        );
+        assert_eq!(fair_cycle(&graph, &BTreeSet::new(), &[]), Ok(false));
         let foreign = [Vertex::new(2)].into_iter().collect();
         assert_eq!(
             fair_cycle(&graph, &foreign, &[]),

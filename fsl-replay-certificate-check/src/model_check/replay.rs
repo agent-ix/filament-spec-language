@@ -105,9 +105,9 @@ pub(super) use self::timed::timed_prefix;
 pub use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
 
 use crate::bounds::ReplayLimits;
-use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
 #[cfg(feature = "test-support")]
 use crate::certificate::subject::TimedReplay;
+use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
 use crate::execute::recompile::request_limits;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
@@ -324,13 +324,15 @@ fn admit_handoff_package_with_reader(
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
             .map_err(|_| malformed())?;
-        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
-            artifact.identity.clone(),
-            package,
-            std::sync::Arc::clone(&artifact.bytes),
-            (std::sync::Arc::clone(&artifact.identity_bytes), identities),
-            (std::sync::Arc::clone(&artifact.equality_bytes), equality),
-        ));
+        dependencies.push(
+            fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
+                artifact.identity.clone(),
+                package,
+                std::sync::Arc::clone(&artifact.bytes),
+                (std::sync::Arc::clone(&artifact.identity_bytes), identities),
+                (std::sync::Arc::clone(&artifact.equality_bytes), equality),
+            ),
+        );
     }
     let package = read(bytes, &evidence, limits, budget).map_err(admission_refusal)?;
     // An artifact named as the root is refused whether or not a lock
@@ -508,29 +510,17 @@ mod host_allocation_admission_tests {
         admission_replay_refusal, admit_handoff_package_with_reader, HandoffSupply,
     };
     use filament_contract_model::{
-        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
-        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
-        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
+        CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit,
     };
     use fsl_foundation::diagnostic::Code;
     use ix_trace_rs::trace;
 
-    /// FR-096-AC-24: model-check package admission preserves an injected
-    /// reader host failure as internal and includes stage and requested size.
-    #[trace("FR-096-AC-24")]
+    /// FR-110-AC-16: model-check package admission preserves an injected
+    /// bounded stop as a non-verdict reader outcome.
+    #[trace("FR-110-AC-16")]
     #[test]
-    fn model_check_admission_does_not_turn_host_allocation_into_package_refusal() {
+    fn model_check_admission_does_not_turn_reader_stop_into_package_refusal() {
         let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-        let failure = CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::Envelope,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-                form: "package_bytes",
-            },
-            requested: 32,
-            consumed: 64,
-        };
         let supply = HandoffSupply {
             dependencies: &[],
             identities: &[],
@@ -552,37 +542,36 @@ mod host_allocation_admission_tests {
                     pointer: None,
                     identity: None,
                     reader_failure: Some(Box::new(
-                        fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::HostAllocationFailed(failure),
+                        fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::Stopped(
+                            filament_exact::Stop::Cancelled {
+                                cause: filament_exact::CancelCause::Requested,
+                            },
+                        ),
                     )),
                 })
             },
         )
-        .expect_err("the injected host allocation failure must stop admission");
+        .expect_err("the injected bounded stop must stop admission");
 
-        assert!(matches!(&refusal, ReplayRefusal::HostAllocationFailed(_)));
+        assert!(matches!(
+            &refusal,
+            ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        ));
         assert_eq!(refusal.code(), Code::RuntimeInvariant);
         assert_eq!(refusal.cause(), None);
         assert_eq!(refusal.pointer(), None);
-        assert!(refusal.to_string().contains("Envelope"));
-        assert!(refusal.to_string().contains("32 bytes"));
     }
 
-    /// The replay adapter keeps catalog skew distinct and maps the four typed
-    /// resource outcomes through their existing internal/incomplete paths.
+    /// The replay adapter keeps catalog skew distinct from reader limits and
+    /// carries caller stops through without turning them into package claims.
     #[trace("FR-110-AC-16")]
     #[test]
     fn replay_preserves_all_typed_reader_failure_classes() {
         use fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure as Failure;
         use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
 
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-            form: "package_bytes",
-        };
-        let denied = PackageReadDeniedCharge {
-            resource: PackageReadResource::Work,
-            amount: 1,
-        };
         let limit = || {
             Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::I2WorkUnits,
@@ -628,43 +617,10 @@ mod host_allocation_admission_tests {
                 1,
             ),
             (
-                "budget incomplete",
+                "bounded stop",
                 make(
-                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
-                        denied,
-                        limit: 0,
-                        consumed: 0,
-                        path: None,
-                    }),
-                    Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                    limit(),
-                ),
-                1,
-            ),
-            (
-                "diagnostic budget exhausted",
-                make(
-                    Failure::Exhausted(CheckedPackageReadExhausted {
-                        denied,
-                        configured_bound: 0,
-                        locus,
-                        pending: None,
-                    }),
-                    Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                    limit(),
-                ),
-                1,
-            ),
-            (
-                "host allocation failed",
-                make(
-                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                        stage: PackageReadStage::Envelope,
-                        locus,
-                        requested: 32,
-                        consumed: 64,
+                    Failure::Stopped(filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested,
                     }),
                     Code::RuntimeInvariant,
                     None,
@@ -691,12 +647,16 @@ mod host_allocation_admission_tests {
                 }
                 1 => assert!(matches!(mapped, ReplayRefusal::Recompile { .. }), "{kind}"),
                 _ => assert!(
-                    matches!(mapped, ReplayRefusal::HostAllocationFailed(_)),
+                    matches!(mapped, ReplayRefusal::ValueMaterialization(_)),
                     "{kind}"
                 ),
             }
         }
     }
+
+    #[test]
+    #[ignore = "QSL-4939: package admission now exposes one kernel Stop; separate budget and host-allocation reader classes were removed"]
+    fn former_reader_budget_and_host_allocation_classes_remain_distinguishable() {}
 }
 
 /// FR-850, FR-940: `replay_model_trace` over the package route. The replay
@@ -736,10 +696,7 @@ pub fn replay_model_trace_from_package<P: FamilyPayload + Borrow<TemporalCounter
         ctx,
     } = controls;
     replay_model_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         None,
         supply,
         subject,
@@ -771,10 +728,7 @@ pub fn replay_model_subject_from_package<P: FamilyPayload + Borrow<TemporalCount
     poll_cancel(ctx)?;
     validate_model_subject_target(&target, envelope, ctx)?;
     replay_model_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         Some(target),
         supply,
         subject,
@@ -1397,7 +1351,6 @@ mod model_subject_selection_tests {
     use super::{validate_model_subject_selection, ModelTraceSubject};
     use crate::ModelSubjectTarget;
     use filament_checked::{key::DeclarationKey, model::domain_package::DomainPackageRef};
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
         selected_model_identities, ExpansionLimits, PopulationUniverse,
@@ -1427,9 +1380,15 @@ mod model_subject_selection_tests {
     #[trace("FR-071-AC-34")]
     #[test]
     fn model_target_requires_the_effective_selection_to_name_its_model() {
-        let root = NodeKey::new("model-a", vec![PathSegment::Text("model_root".into())], 0)
-            .expect("model root");
-        let occurrence = OccurrenceKey::new(root, Origin::new(Role::new("generated"), 0));
+        let root = fsl_replay_base::test_support::fixture_key(
+            "model-a",
+            vec![filament_exact::PathSegment::Text("model_root".into())],
+            0,
+        );
+        let occurrence = OccurrenceKey::new(
+            root,
+            fsl_replay_base::test_support::fixture_origin("generated", 0),
+        );
         let target = ModelSubjectTarget::from_occurrence(&occurrence).expect("model target");
         let selections = [
             DomainPackageRef {
@@ -1896,10 +1855,7 @@ pub fn replay_protocol_trace_from_package<
         ctx,
     } = controls;
     replay_protocol_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         None,
         None,
         supply,
@@ -1935,10 +1891,7 @@ pub fn replay_protocol_trace_from_model_subject_package<
     } = controls;
     validate_model_subject_target(&target, envelope, ctx)?;
     replay_protocol_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         Some(target),
         None,
         supply,
@@ -1975,10 +1928,7 @@ pub fn replay_protocol_model_subject_from_package<
     } = controls;
     validate_model_subject_target(&target, envelope, ctx)?;
     replay_protocol_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         Some(target),
         Some(protocol_occurrence),
         supply,
@@ -3678,9 +3628,10 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(TemporalOutcome::Incomplete(record)) => return Err(ReplayRefusal::Stopped(record)),
         Ok(_) => (no_value(), Vec::new()),
-        Err(refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. })) => {
-            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
-        }
+        Err(
+            refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)
+            | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. }),
+        ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => {
             return Err(fault("temporal-evaluation"))
         }
@@ -3843,9 +3794,10 @@ fn undefined_letter<S: SubjectSystem>(
                 cause: undefined.cause,
             })))
         }
-        Err(refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. })) => {
-            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
-        }
+        Err(
+            refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)
+            | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. }),
+        ) => Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
             ModelTraceObservation::FamilyIncomplete(*cause),
@@ -4489,8 +4441,8 @@ mod automaton_refusal_tests {
 #[cfg(test)]
 mod closure_alphabet_tests {
     use super::*;
-    use filament_exact::{Integer, Rational};
     use fsl_eval::simulation::StateKey;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn payload(sites: &[StepSite]) -> TemporalCounterexample {
@@ -4509,10 +4461,7 @@ mod closure_alphabet_tests {
                 .map(|site| ClosureStutter {
                     site: *site,
                     post_state: StateKey::from_canonical_bytes(Vec::new()),
-                    delay: Some(
-                        Rational::new(Integer::from(0_i64), Integer::from(1_i64))
-                            .expect("a nonzero denominator"),
-                    ),
+                    delay: Some(fixture_rational(0, 1)),
                 })
                 .collect(),
         }

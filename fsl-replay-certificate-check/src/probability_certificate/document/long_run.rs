@@ -2259,8 +2259,8 @@ fn check_graph(
         return Ok(rejected(rule, initial_state.clone()));
     }
     poll(cx.cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2273,8 +2273,8 @@ fn check_graph(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 /// The initial state whose value is extreme on the bound's failing side: the
@@ -2952,8 +2952,8 @@ fn check_mdp(
         ));
     }
     poll(cx.cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             certificate: ExactProbabilityCertificate {
@@ -2966,8 +2966,8 @@ fn check_mdp(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 /// FR-412-AC-27: a refutation document's component policy rows are the
@@ -3021,6 +3021,7 @@ fn malformed_member(member: &'static str) -> ExactProbabilityCertificateCheck {
 mod wire_round_trip_tests {
     use super::super::tests::{assert_backend_provider_schema, limits as probability_limits};
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn key() -> ProbabilityProductKey {
@@ -3029,7 +3030,7 @@ mod wire_round_trip_tests {
 
     fn document() -> LongRunProbabilityDocument {
         let state = key();
-        let value = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();
+        let value = fixture_rational(1, 1);
         LongRunProbabilityDocument {
             identity: ObligationIdentity::new(
                 crate::fixture_node(1),
@@ -3041,14 +3042,14 @@ mod wire_round_trip_tests {
             predicate_states: vec![state.clone()],
             values: vec![ExactProbabilityValue {
                 state: state.clone(),
-                value: value.clone(),
+                value: value.fixture_copy(),
             }],
             components: vec![LongRunProbabilityComponent {
-                value: value.clone(),
-                gain: value,
+                value: value.fixture_copy(),
+                gain: value.fixture_copy(),
                 bias: vec![ExactProbabilityValue {
                     state,
-                    value: Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap(),
+                    value: fixture_rational(0, 1),
                 }],
                 policy: None,
                 zero_weight: None,
@@ -3084,7 +3085,7 @@ mod wire_round_trip_tests {
             certificate,
             weight: ProbabilityRewardObjective {
                 model: crate::fixture_node(1),
-                name: filament_exact::Identifier::new("cost").unwrap(),
+                name: fsl_replay_base::test_support::fixture_identifier("cost"),
                 unit: None,
             },
         };

@@ -5,7 +5,8 @@ use crate::exec_fixture::Root;
 use crate::spine::{self, ParseRequest, SpineLimits};
 use crate::{DependencyInput, SourceIdentity};
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Cancel, CancelCause, Integer, Outcome, Value};
+use filament_exact::{Cancel, CancelCause, Outcome, Value};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::{intake::ModelPackageInput, object_environment::ObjectEnvironment};
 use ix_trace_rs::trace;
 
@@ -31,10 +32,18 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
     )
     .expect("native finite-body source parses")
     .into_value();
+    let root = Root::new();
+    let context = root.ctx();
     let packages = ModelPackageInput::new();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("the record domain needs no model system")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the record domain needs no model system")
+    .into_value();
     fsl_replay_spine::spine::source_fixture::fixture_check(
         (&parsed).into(),
         crate::spine::UnitCheckOptions::new(
@@ -42,7 +51,8 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.builder(),
         ),
     )
     .expect("native function and finite clause check")
@@ -51,8 +61,8 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
 
 fn arguments(value: i64) -> Vec<Value> {
     vec![
-        Value::Integer(Integer::from(value)),
-        Value::Integer(Integer::zero()),
+        Value::Integer(fixture_integer_value(i128::from(value))),
+        Value::Integer(fixture_integer_value(0)),
     ]
 }
 
@@ -71,19 +81,21 @@ fn finite_body_calls_the_actual_checked_helper() {
         "helper(a.inp)",
     );
     let package = checked.package();
+    let root = Root::new();
+    let mut context = root.ctx();
     let expression = package
         .checker_record()
-        .finite_hyper_expression("Det")
+        .finite_hyper_expression("Det", context.bounds(), context.builder())
+        .expect("expression lookup is bounded")
         .expect("actual checked body");
     let original_limits = expression.effective_limits();
-    let root = Root::new();
     boolean(
         super::evaluate(
             package,
             &expression,
             arguments(3),
             &ObjectEnvironment::default(),
-            &root.exec(),
+            context.exec_mut(),
         ),
         false,
     );
@@ -98,16 +110,23 @@ fn finite_body_recursion_evaluates_each_position_on_the_one_context() {
         "down(a.inp)",
     );
     let package = checked.package();
+    let root = Root::new();
+    let mut context = root.ctx();
     let expression = package
         .checker_record()
-        .finite_hyper_expression("Det")
+        .finite_hyper_expression("Det", context.bounds(), context.builder())
+        .expect("expression lookup is bounded")
         .expect("actual recursive body");
     let objects = ObjectEnvironment::default();
-    let root = Root::new();
-    let exec = root.exec();
     for _ in 0..2 {
         boolean(
-            super::evaluate(package, &expression, arguments(3), &objects, &exec),
+            super::evaluate(
+                package,
+                &expression,
+                arguments(3),
+                &objects,
+                context.exec_mut(),
+            ),
             false,
         );
     }
@@ -118,19 +137,21 @@ fn finite_body_recursion_evaluates_each_position_on_the_one_context() {
 fn finite_body_cancellation_keeps_the_original_cause() {
     let checked = checked("", "false");
     let package = checked.package();
-    let expression = package
-        .checker_record()
-        .finite_hyper_expression("Det")
-        .expect("actual literal body");
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let root = Root::with_cancel(&cancel);
+    let mut context = root.ctx();
+    let expression = package
+        .checker_record()
+        .finite_hyper_expression("Det", context.bounds(), context.builder())
+        .expect("expression lookup is bounded")
+        .expect("actual literal body");
     let result = super::evaluate(
         package,
         &expression,
         arguments(0),
         &ObjectEnvironment::default(),
-        &root.exec(),
+        context.exec_mut(),
     );
     assert!(matches!(
         result,
@@ -143,18 +164,20 @@ fn finite_body_cancellation_keeps_the_original_cause() {
 fn finite_body_foreign_graph_refuses_before_any_evaluation() {
     let first = checked("", "false");
     let second = checked("", "false");
+    let root = Root::new();
+    let mut context = root.ctx();
     let expression = first
         .package()
         .checker_record()
-        .finite_hyper_expression("Det")
+        .finite_hyper_expression("Det", context.bounds(), context.builder())
+        .expect("expression lookup is bounded")
         .expect("actual literal body");
-    let root = Root::new();
     let result = super::evaluate(
         second.package(),
         &expression,
         arguments(0),
         &ObjectEnvironment::default(),
-        &root.exec(),
+        context.exec_mut(),
     );
     assert!(matches!(result, Err(CallFailure::Admission(payload))
         if matches!(payload.as_ref(),filament_eval::CallAdmissionFailure::Refused(record)

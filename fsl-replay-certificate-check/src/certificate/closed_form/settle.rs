@@ -93,7 +93,9 @@ impl ClosedFormSettlement {
             Ok((value, original)) => {
                 let outcome = match original {
                     TerminalValue::Incomplete(cause) => ClosedFormOutcome::Stopped(cause),
-                    TerminalValue::IncompleteShared(cause) => ClosedFormOutcome::StoppedShared(cause),
+                    TerminalValue::IncompleteShared(cause) => {
+                        ClosedFormOutcome::StoppedShared(cause)
+                    }
                     _ => unreachable!("only a checked stop omits its outcome"),
                 };
                 Ok((value, outcome, claim))

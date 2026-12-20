@@ -203,6 +203,7 @@ pub(super) fn write_using(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
@@ -211,14 +212,8 @@ mod tests {
         let limits = super::super::tests::limits();
         let cancel = Cancel::new();
         let offered = crate::ProbabilisticSchedulerChoice::Randomized(vec![
-            (
-                crate::ProductAction::IdleDelay,
-                Rational::new(3_i64.into(), 4_i64.into()).unwrap(),
-            ),
-            (
-                crate::ProductAction::IdleObserve,
-                Rational::new(1_i64.into(), 4_i64.into()).unwrap(),
-            ),
+            (crate::ProductAction::IdleDelay, fixture_rational(3, 4)),
+            (crate::ProductAction::IdleObserve, fixture_rational(1, 4)),
         ]);
         let bytes = write_scheduler_choice(&offered, limits, &cancel).unwrap();
         let read = |bytes: &[u8], limits: ProbabilityDocumentLimits, cancel: &Cancel| {

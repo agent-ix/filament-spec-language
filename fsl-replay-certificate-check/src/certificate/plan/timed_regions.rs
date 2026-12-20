@@ -232,7 +232,9 @@ impl PlanZones<'_, '_, '_> {
         left: usize,
         right: usize,
     ) -> Result<Option<(Rational, bool)>, PlanRegionFailure> {
-        let Some((value, strict)) = self.bound(zone, left, right)? else { return Ok(None); };
+        let Some((value, strict)) = self.bound(zone, left, right)? else {
+            return Ok(None);
+        };
         Ok(Some((
             exact_ops::ratio(&value, self.scale, &self.exec).map_err(kernel_stop)?,
             strict,
@@ -245,10 +247,9 @@ impl PlanZones<'_, '_, '_> {
         left: usize,
         right: usize,
     ) -> Result<Option<(Integer, bool)>, PlanRegionFailure> {
-        zone
-            .bound_with_budget(left, right, &self.exec)
+        zone.bound_with_budget(left, right, &self.exec)
             .map_err(PolicyStateError::NativeKey)?
-        .map_err(shape)
+            .map_err(shape)
     }
 
     /// Re-derive exact representative timestamps and the global lower endpoint
@@ -294,7 +295,8 @@ impl PlanZones<'_, '_, '_> {
             if sum.is_even() {
                 self.divide_dense(&sum, &two)?.0
             } else {
-                zone.double_scale(&self.exec).map_err(PolicyStateError::NativeKey)?;
+                zone.double_scale(&self.exec)
+                    .map_err(PolicyStateError::NativeKey)?;
                 *scale = self.add_dense(scale, scale)?;
                 sum
             }
@@ -353,7 +355,6 @@ impl JointClockZone for PlanZones<'_, '_, '_> {
     }
 }
 
-
 #[implements("FR-1012-AC-19", "FR-1051")]
 fn capacity() -> PlanRegionFailure {
     kernel_stop(exact_ops::capacity(usize::MAX))
@@ -395,12 +396,7 @@ pub(super) fn native_regions<'a, 'state>(
     };
     let mut matched = None;
     for state in initial {
-        if policy_states_equal(
-            system,
-            state.discrete(),
-            first,
-            exec,
-        )? {
+        if policy_states_equal(system, state.discrete(), first, exec)? {
             matched = Some(state);
             break;
         }
@@ -438,12 +434,7 @@ pub(super) fn native_regions<'a, 'state>(
         },
         exec,
     )?;
-    Ok((!phases.is_empty()).then_some(Regions {
-        scale,
-        cut,
-
-        phases,
-    }))
+    Ok((!phases.is_empty()).then_some(Regions { scale, cut, phases }))
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -455,12 +446,7 @@ pub(super) fn schedules(
     minimize_elapsed: bool,
     claimed: &[TimedCertificateCell],
 ) -> Result<Schedules, PlanRegionFailure> {
-    let Regions {
-        scale,
-        cut,
-
-        phases,
-    } = regions;
+    let Regions { scale, cut, phases } = regions;
     let mut owner = PlanZones {
         system,
         exec: RouteParts::of(exec),
@@ -471,7 +457,9 @@ pub(super) fn schedules(
     let mut rows = claimed.iter();
 
     for zone in phases {
-        let Some(claim) = rows.next() else { return Ok(None); };
+        let Some(claim) = rows.next() else {
+            return Ok(None);
+        };
         if !owner.reads_cell(&zone, false, claim)? {
             return Ok(None);
         }

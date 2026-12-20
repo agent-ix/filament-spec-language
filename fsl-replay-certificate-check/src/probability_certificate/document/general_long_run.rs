@@ -1519,11 +1519,31 @@ mod tests {
             ProbabilityLimitReading::Liminf,
         );
         let component = &mut document.certificate.components[0];
+        let copy_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+        let copy_check = ProbabilityCheck::start(&copy_bounds);
+        let copied_bias = component
+            .bias
+            .iter()
+            .map(|row| super::super::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: copy_check.copy(&row.value).unwrap(),
+            })
+            .collect();
+        let copied_policy = component
+            .policy
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|row| super::super::LongRunPolicyRow {
+                state: row.state.clone(),
+                choice: super::super::long_run::copy_choice(&row.choice, &copy_check).unwrap(),
+            })
+            .collect();
         component.zero_weight = Some(super::super::LongRunClassPair {
             value: crate::exec_fixture::copy_rational(&component.value),
             gain: fixture_rational(0, 1),
-            bias: component.bias.clone(),
-            policy: component.policy.clone().unwrap(),
+            bias: copied_bias,
+            policy: copied_policy,
         });
         assert!(matches!(
             write_general_long_run_probability_certificate(&document, limits(), &Cancel::new()),
@@ -1931,26 +1951,26 @@ mod tests {
                 "unexpected {member} widens activation role"
             );
         }
-        let mut forged = expected.clone();
-        forged.optimization = ProbabilityObjective::WorkloadMinimum;
+        expected.optimization = ProbabilityObjective::WorkloadMinimum;
         assert!(
             super::super::write_general_activation_probability_certificate(
-                &forged,
+                &expected,
                 limits(),
                 &cancel
             )
             .is_err()
         );
-        let mut forged = expected.clone();
-        forged.cyclic_dtmc = false;
+        expected.optimization = ProbabilityObjective::Workload;
+        expected.cyclic_dtmc = false;
         assert!(
             super::super::write_general_activation_probability_certificate(
-                &forged,
+                &expected,
                 limits(),
                 &cancel
             )
             .is_err()
         );
+        expected.cyclic_dtmc = true;
         let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
         wire["kind"] = json!("upper");
         assert!(

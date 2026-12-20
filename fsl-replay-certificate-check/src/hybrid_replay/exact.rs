@@ -83,7 +83,10 @@ impl PointTrace {
     /// The trace's points, when it is a point trace (FSpec FR-193 "Trace
     /// replay": `delta` 0, every jump carrying `before`, every interval a
     /// point).
-    fn of(trace: &HybridTrace, meter: &HybridCheck<'_>) -> Result<Option<Self>, HybridReplayRefusal> {
+    fn of(
+        trace: &HybridTrace,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Option<Self>, HybridReplayRefusal> {
         if trace.delta.as_ref().is_some_and(|delta| !delta.is_zero()) {
             return Ok(None);
         }
@@ -586,8 +589,7 @@ impl Converter<'_, '_> {
                         );
                         let (right, onset_b) = done.pop().expect("a right result");
                         let (left, onset_a) = done.pop().expect("a left result");
-                        let (window, onset) =
-                            self.bound(
+                        let (window, onset) = self.bound(
                             window(i.as_ref(), self.meter)?,
                             self.meter.max(&onset_a, &onset_b)?,
                             past,
@@ -824,13 +826,19 @@ impl Replay<'_, '_, '_> {
                 (Ev::Undefined { .. }, _) => {
                     satisfied = true;
                     if undefined.is_none() {
-                        undefined = Some((condition.copy(self.meter)?, ExpressionSite::Initial { entry }));
+                        undefined = Some((
+                            condition.copy(self.meter)?,
+                            ExpressionSite::Initial { entry },
+                        ));
                     }
                 }
                 (_, Ev::Undefined { .. }) => {
                     satisfied = true;
                     if undefined.is_none() {
-                        undefined = Some((invariant.copy(self.meter)?, ExpressionSite::Invariant { mode }));
+                        undefined = Some((
+                            invariant.copy(self.meter)?,
+                            ExpressionSite::Invariant { mode },
+                        ));
                     }
                 }
                 (Ev::Number(_), _) | (_, Ev::Number(_)) => {
@@ -840,13 +848,13 @@ impl Replay<'_, '_, '_> {
         }
         if let Some((value, site)) = undefined {
             self.records.cell(
-                    &value,
-                    Place {
-                        segment: 0,
-                        time: &ExactReal::Rational(self.meter.copy(&start.time)?),
-                        open: false,
-                        state: 0,
-                    },
+                &value,
+                Place {
+                    segment: 0,
+                    time: &ExactReal::Rational(self.meter.copy(&start.time)?),
+                    open: false,
+                    state: 0,
+                },
                 site,
                 self.meter,
             )?;
@@ -873,7 +881,11 @@ impl Replay<'_, '_, '_> {
             .into_iter()
             .map(|poly| poly.shifted(&state.time, self.meter))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok((self.meter.copy(&state.time)?, self.meter.copy(&before.time)?, solution))
+        Ok((
+            self.meter.copy(&state.time)?,
+            self.meter.copy(&before.time)?,
+            solution,
+        ))
     }
 
     /// Check 2 for the dwell from state `k`.
@@ -931,15 +943,17 @@ impl Replay<'_, '_, '_> {
                         variable: position - 1,
                     }
                 };
-                self.records
-                    .cell(
+                self.records.cell(
                     value,
                     Place {
                         segment: k,
                         time: &cell.low,
                         open: !cell.point,
                         state: k,
-                    }, site, self.meter)?;
+                    },
+                    site,
+                    self.meter,
+                )?;
             }
         }
         Ok(true)
@@ -960,13 +974,13 @@ impl Replay<'_, '_, '_> {
             Ev::Boolean(false) => return Ok(false),
             Ev::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
             value => self.records.cell(
-                    &value,
-                    Place {
-                        segment: k,
-                        time: &at,
-                        open: false,
-                        state: k,
-                    },
+                &value,
+                Place {
+                    segment: k,
+                    time: &at,
+                    open: false,
+                    state: k,
+                },
                 ExpressionSite::Guard {
                     mode,
                     transition: transition_index,
@@ -1023,7 +1037,11 @@ impl Replay<'_, '_, '_> {
         {
             return Ok(false);
         }
-        match Self::point_value(&self.invariant(target).copy(self.meter)?, &reached, self.meter)? {
+        match Self::point_value(
+            &self.invariant(target).copy(self.meter)?,
+            &reached,
+            self.meter,
+        )? {
             Ev::Boolean(false) => Ok(false),
             Ev::Number(_) => Err(ExactGap::IllKindedTerm.into()),
             value => {
@@ -1362,13 +1380,13 @@ impl Claim<'_> {
                 }
                 undefined @ Ev::Undefined { .. } => {
                     records.cell(
-                    &undefined,
-                    Place {
-                        segment: segment.segment,
-                        time: &time,
-                        open: false,
-                        state: segment.state,
-                    },
+                        &undefined,
+                        Place {
+                            segment: segment.segment,
+                            time: &time,
+                            open: false,
+                            state: segment.state,
+                        },
                         site,
                         meter,
                     )?;
@@ -1405,13 +1423,13 @@ impl Claim<'_> {
                 Ev::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
                 undefined @ Ev::Undefined { .. } => {
                     records.cell(
-                    &undefined,
-                    Place {
-                        segment: segment.segment,
-                        time: &time,
-                        open: false,
-                        state: segment.state,
-                    },
+                        &undefined,
+                        Place {
+                            segment: segment.segment,
+                            time: &time,
+                            open: false,
+                            state: segment.state,
+                        },
                         site,
                         meter,
                     )?;
@@ -1482,13 +1500,13 @@ impl Claim<'_> {
                                 ExpressionSite::ClaimAtom { atom }
                             };
                             records.cell(
-                    value,
-                    Place {
-                        segment: segment.segment,
-                        time: &time,
-                        open: !cell.point,
-                        state: segment.state,
-                    },
+                                value,
+                                Place {
+                                    segment: segment.segment,
+                                    time: &time,
+                                    open: !cell.point,
+                                    state: segment.state,
+                                },
                                 site,
                                 meter,
                             )?;
@@ -1649,7 +1667,10 @@ impl Replay<'_, '_, '_> {
         meter.growth(&mut posts, model.variables.len())?;
         posts.resize_with(model.variables.len(), || None);
         let before = |exp: &Exp| {
-            exp.map_variables(&|i| Ok(free.contains(&i).then(|| Exp::Activation(i))), meter)
+            exp.map_variables(
+                &|i| Ok(free.contains(&i).then(|| Exp::Activation(i))),
+                meter,
+            )
         };
         let mut relations = Vec::new();
         for (variable, relation, value) in resets {
@@ -2245,7 +2266,7 @@ mod deep_tests {
             let graph = super::super::tests::graph_for_class_walk();
             let mut expander = Expander::new(&graph);
             let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-            let meter = HybridCheck::replay(&meter_bounds);
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let mut formula = HybridFormula::Holds(fsl_semantics::check::HybridTerm::Boolean(true));
             for _ in 0..DEPTH {
                 formula = HybridFormula::Not(Box::new(formula));
@@ -2254,7 +2275,10 @@ mod deep_tests {
             let (converted, onset) = converter.convert(&formula).expect("the formula converts");
             assert_eq!(onset, zero());
             assert_eq!(converter.into_atoms().len(), 1);
-            assert_eq!(reach(&converted), zero());
+            assert_eq!(
+                reach(&converted, &meter).expect("the formula reach fits"),
+                zero()
+            );
         });
     }
 }

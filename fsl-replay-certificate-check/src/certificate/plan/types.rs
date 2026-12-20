@@ -365,7 +365,11 @@ impl PlanStep {
                 scheduled.next()
             };
             let value = value.ok_or_else(malformed)?;
-            arguments.push(value.checked_copy(exec.bounds(), exec.builder()).map_err(stopped)?);
+            arguments.push(
+                value
+                    .checked_copy(exec.bounds(), exec.builder())
+                    .map_err(stopped)?,
+            );
         }
         if scheduled.next().is_some() || random.next().is_some() {
             return Err(malformed());
@@ -378,13 +382,8 @@ impl PlanStep {
                 exec.builder(),
             )
             .map_err(|original| RuleStop::from(PolicyStateError::NativeKey(original)))?;
-        let mut step = Self::from_native(
-            transition,
-            None,
-            &action.identity.receiver,
-            arguments,
-            exec,
-        )?;
+        let mut step =
+            Self::from_native(transition, None, &action.identity.receiver, arguments, exec)?;
         let identity = system
             .clone_scheduled_identity_with_budget(&action.identity, system.identity_limits(), exec)
             .map_err(|original| RuleStop::from(PolicyStateError::NativeKey(original)))?;

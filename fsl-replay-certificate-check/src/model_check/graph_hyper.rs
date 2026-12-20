@@ -1460,6 +1460,8 @@ mod identity_halt_tests {
         use serde_json::json;
 
         let package = reference_fixture::PACKAGE_IDENTITY;
+        let root = crate::exec_fixture::Root::new();
+        let mut ctx = root.ctx();
         let mut document: serde_json::Value =
             serde_json::from_str(reference_fixture::DOMAIN_PACKAGE).unwrap();
         let version = document["types"]
@@ -1469,9 +1471,12 @@ mod identity_halt_tests {
             .find(|ty| ty["identity"] == "ix://example/config-version/VersionNumber")
             .unwrap();
         version["constraints"][1]["operands"]["value"] = json!("3");
-        let packages =
-            fsl_model_intake::package_input([serde_json::to_vec(&document).unwrap().as_slice()])
-                .unwrap();
+        let packages = fsl_model_intake::package_input(
+            [serde_json::to_vec(&document).unwrap().as_slice()],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap();
         let source = format!(
             r#"language "ix:native" edition "1-draft";
             profile v = "filament.model.complete/v1";
@@ -1500,9 +1505,15 @@ mod identity_halt_tests {
         )
         .unwrap()
         .into_value();
-        let models = spine::select(&parsed, &packages, limits.model, &cancel)
-            .unwrap()
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.model,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap()
+        .into_value();
         let checked = fixture_check(
             (&parsed).into(),
             spine::UnitCheckOptions::new(
@@ -1510,7 +1521,8 @@ mod identity_halt_tests {
                 &models,
                 &spine::DependencyInput::default(),
                 limits,
-                &cancel,
+                ctx.bounds(),
+                ctx.builder(),
             ),
         )
         .unwrap()
@@ -1569,7 +1581,7 @@ mod identity_halt_tests {
                 position_limit: u64::MAX,
             },
         };
-        let subject = ExistentialCheckSubject::from_request(&request)
+        let subject = ExistentialCheckSubject::from_request(&request, &mut ctx)
             .expect("the initial ConfigVersion admits");
         check(
             &subject,
@@ -1590,38 +1602,38 @@ mod identity_halt_tests {
         with_closed_subject(2, |subject, instance| {
             let cancel = filament_exact::Cancel::new();
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let ctx = root.ctx();
-            let [execution]: [ClosedExecution; 1] = fsl_eval::hyper::closed_executions(
-                &subject.system,
-                2,
-                3,
-                &BTreeSet::new(),
-                &cancel,
-            )
-            .unwrap()
-            .try_into()
-            .expect("one closed execution");
-            let path = WitnessPath::Path(ModelPath {
-                initial: 0,
-                steps: execution
-                    .steps
-                    .into_iter()
-                    .map(|step| ModelStep {
-                        transition: step.transition,
-                        post_state: step.post_state,
-                        delay: None,
-                    })
-                    .collect(),
-            });
-            let run = |source| {
+            let mut ctx = root.ctx();
+            let mut run = |source| {
+                let [execution]: [ClosedExecution; 1] = fsl_eval::hyper::closed_executions(
+                    &subject.system,
+                    2,
+                    3,
+                    &BTreeSet::new(),
+                    &mut ctx,
+                )
+                .unwrap()
+                .try_into()
+                .expect("one closed execution");
+                let path = WitnessPath::Path(ModelPath {
+                    initial: 0,
+                    steps: execution
+                        .steps
+                        .into_iter()
+                        .map(|step| ModelStep {
+                            transition: step.transition,
+                            post_state: step.post_state,
+                            delay: None,
+                        })
+                        .collect(),
+                });
                 subject.replay(
                     None,
                     &GraphEvidence::Witness {
-                        paths: vec![(path.clone(), source)],
+                        paths: vec![(path, source)],
                         over: vec![instance.clone()],
                     },
                     &ModelCheckLimits::default(),
-                    &ctx,
+                    &mut ctx,
                 )
             };
             assert!(matches!(
@@ -1655,7 +1667,7 @@ mod identity_halt_tests {
         with_closed_subject(3, |subject, instance| {
             let cancel = filament_exact::Cancel::new();
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let ctx = root.ctx();
+            let mut ctx = root.ctx();
             let evidence: GraphEvidence = GraphEvidence::Trap {
                 stem: ModelPath {
                     initial: 0,
@@ -1664,7 +1676,7 @@ mod identity_halt_tests {
                 closure: TrapClosure::Product,
                 over: vec![instance],
             };
-            let run = |states, edges| {
+            let mut run = |states, edges| {
                 let limits = ModelCheckLimits {
                     limits: fsl_eval::simulation::ExplorationLimits {
                         max_states: states,
@@ -1673,7 +1685,7 @@ mod identity_halt_tests {
                     max_automaton_states: 0,
                     ..Default::default()
                 };
-                subject.replay(None, &evidence, &limits, &ctx)
+                subject.replay(None, &evidence, &limits, &mut ctx)
             };
             let replayed = run(3, 2).unwrap();
             assert!(
@@ -1711,7 +1723,7 @@ mod identity_halt_tests {
         with_closed_subject(3, |subject, instance| {
             let cancel = filament_exact::Cancel::new();
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let ctx = root.ctx();
+            let mut ctx = root.ctx();
             cancel.cancel(filament_exact::CancelCause::Deadline);
             let evidence: GraphEvidence = GraphEvidence::Trap {
                 stem: ModelPath {
@@ -1721,7 +1733,7 @@ mod identity_halt_tests {
                 closure: TrapClosure::Product,
                 over: vec![instance],
             };
-            let result = subject.replay(None, &evidence, &ModelCheckLimits::default(), &ctx);
+            let result = subject.replay(None, &evidence, &ModelCheckLimits::default(), &mut ctx);
             assert!(matches!(
                 result,
                 Err(ReplayRefusal::Stopped(record))
@@ -1733,10 +1745,13 @@ mod identity_halt_tests {
     #[test]
     #[trace("FR-255-AC-1", "FR-259-AC-7")]
     fn a_graph_encoding_halt_reaches_the_typed_replay_projection() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
         let Err(ReplayRefusal::ModelTrace(refusal)) = graph_halt_result(
             HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone())),
             1,
+            &ctx,
         ) else {
             panic!("the graph halt must refuse with the typed identity limit");
         };

@@ -370,9 +370,14 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
         obligation: O,
     ) -> Result<(ZoneCertificate<O>, Value), ZoneCertificateWireError> {
         let mut resources = WireResources::legacy(Into::into);
-        let read = read_wire(value, obligation, None, None, &mut resources, |_, value, pointer| {
-            native_edge_read(value, pointer, false)
-        });
+        let read = read_wire(
+            value,
+            obligation,
+            None,
+            None,
+            &mut resources,
+            |_, value, pointer| native_edge_read(value, pointer, false),
+        );
         held(read, &mut resources)
     }
 
@@ -723,10 +728,12 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
     if matches!(source, Some(Names::Nested(..))) && task_product.is_none() {
         task_product = match map.get("task_product") {
             None => None,
-            Some(member) => match crate::certificate::task_product::task_product_from_wire(member) {
-                Ok(read) => Some(read?),
-                Err(stop) => return Err(banks::stopped(resources, "/task_product", stop)),
-            },
+            Some(member) => {
+                match crate::certificate::task_product::task_product_from_wire(member) {
+                    Ok(read) => Some(read?),
+                    Err(stop) => return Err(banks::stopped(resources, "/task_product", stop)),
+                }
+            }
         };
     }
     let nested = banks::source_model(source, task_product.as_ref());

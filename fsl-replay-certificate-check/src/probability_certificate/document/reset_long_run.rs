@@ -3903,11 +3903,34 @@ mod tests {
     fn qsl4565_reset_codec_does_not_discard_weighted_auxiliary_potentials() {
         let (mut document, _) = two_phase();
         let component = &mut document.certificate.components[0];
+        let cancel = Cancel::new();
+        let meter = check_for(&limits(), &cancel);
+        let copied_bias = component
+            .bias
+            .iter()
+            .map(|row| ExactProbabilityValue {
+                state: row.state.clone(),
+                value: row
+                    .value
+                    .checked_copy(meter.bounds(), meter.storage())
+                    .unwrap(),
+            })
+            .collect();
+        let copied_policy = component
+            .policy
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|row| LongRunPolicyRow {
+                state: row.state.clone(),
+                choice: super::long_run::copy_choice(&row.choice, meter).unwrap(),
+            })
+            .collect();
         component.zero_weight = Some(super::super::LongRunClassPair {
             value: component.value.fixture_copy(),
             gain: fixture_rational(0, 1),
-            bias: component.bias.clone(),
-            policy: component.policy.clone().unwrap(),
+            bias: copied_bias,
+            policy: copied_policy,
         });
         assert!(matches!(
             write_reset_long_run_probability_certificate(&document, limits(), &Cancel::new()),
@@ -3979,15 +4002,13 @@ mod tests {
         let check_limits = limits();
         let cancel = Cancel::new();
         let meter = check_for(&check_limits, &cancel);
-        let ProductAction::Identity(identity) =
-            ProductAction::parse(
-                br#"["identity",[{"op":"A"},{"o":"1"},[]]]"#,
-                meter.bounds(),
-                meter.storage(),
-            )
-            .unwrap()
-            .unwrap()
-        else {
+        let ProductAction::Identity(identity) = ProductAction::parse(
+            br#"["identity",[{"op":"A"},{"o":"1"},[]]]"#,
+            meter.bounds(),
+            meter.storage(),
+        )
+        .unwrap()
+        .unwrap() else {
             panic!("the shared action parser must return the identity");
         };
         let control = ResetLongRunControl::Endpoint {
@@ -4168,7 +4189,12 @@ mod tests {
             state: transient.clone(),
             choice: LongRunPolicyChoice::Deterministic(ProductAction::PostState(boundary.clone())),
         });
-        document.realization = ResetLongRunRealization::Epsilon(vec![component_anchor.clone()]);
+        document.realization = ResetLongRunRealization::Epsilon(vec![ResetLongRunAnchor {
+            scope: component_anchor.scope.clone(),
+            state: component_anchor.state.clone(),
+            choice: component_anchor.choice.clone(),
+            anchor: component_anchor.anchor.fixture_copy(),
+        }]);
         let cancel = Cancel::new();
         assert!(matches!(
             realization(
@@ -4312,7 +4338,11 @@ mod tests {
         let record = exhausted_visit_record();
         assert!(matches!(
             worker_failure(
-                ProbabilityAdmissionFailure::Evaluation(record.clone()),
+                ProbabilityAdmissionFailure::Evaluation(filament_exact::Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::ValueOccurrences,
+                    bound: 0,
+                    needed: filament_exact::Needed::Exact(1),
+                }),
                 &cancel,
                 meter,
             ),
@@ -4339,7 +4369,6 @@ mod tests {
     fn original_refused_guard_retains_its_stop_or_family_stop() {
         use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding};
 
-        let record = exhausted_visit_record();
         let transition = ModelTransition::new(
             "\"operation\"".to_owned(),
             None,
@@ -4348,7 +4377,9 @@ mod tests {
         )
         .unwrap();
         for evaluation in [
-            ClauseOutcome::Stopped(record),
+            ClauseOutcome::KernelStopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested,
+            }),
             ClauseOutcome::FamilyRefused(filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",

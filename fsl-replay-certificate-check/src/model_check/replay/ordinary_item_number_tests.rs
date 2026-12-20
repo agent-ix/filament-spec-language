@@ -83,16 +83,17 @@ fn mixed_item_number_reads_keep_route_storage_bound_visit_latch_and_cancellation
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
     let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
-    let read = |storage: u64, cancel: &Cancel, visits: u64, ordinary_item: &dyn Fn(usize) -> bool| {
-        ordinary_under(
-            &original_budget(visits),
-            storage,
-            cancel,
-            bytes,
-            &original,
-            ordinary_item,
-        )
-    };
+    let read =
+        |storage: u64, cancel: &Cancel, visits: u64, ordinary_item: &dyn Fn(usize) -> bool| {
+            ordinary_under(
+                &original_budget(visits),
+                storage,
+                cancel,
+                bytes,
+                &original,
+                ordinary_item,
+            )
+        };
     let first = |position: usize| position == 0;
     read(u64::MAX, &Cancel::new(), 1_000_000, &first)?;
 

@@ -1811,7 +1811,7 @@ pub(in crate::probability_certificate) mod tests {
             terminal_mass(&graph, &fire_key, &mut BTreeSet::new()),
             fraction(1, 6)
         );
-        let mut corrupt = fire.actions[0].clone();
+        let mut corrupt = fire.actions[0].fork(&mut budget).unwrap();
         for (target, probability) in &mut corrupt.successors {
             let GeneralLongRunControl::Operation { identity, .. } = &graph.nodes[target].control
             else {
@@ -1823,7 +1823,7 @@ pub(in crate::probability_certificate) mod tests {
                 fraction(1, 6)
             };
         }
-        let original = graph.nodes.get_mut(&fire_key).unwrap().actions[0].clone();
+        let original = graph.nodes[&fire_key].actions[0].fork(&mut budget).unwrap();
         graph.nodes.get_mut(&fire_key).unwrap().actions[0] = corrupt;
         assert_ne!(
             terminal_mass(&graph, &fire_key, &mut BTreeSet::new()),

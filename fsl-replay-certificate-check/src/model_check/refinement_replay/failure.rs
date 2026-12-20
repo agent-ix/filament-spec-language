@@ -5,9 +5,9 @@ use super::{
     disagreement, no_value_cause, Category, CounterexampleKind, DisagreementCause, Found,
     ModelState, RefinementFailure, RefinementTraceSettlement, UndefinedEvaluation, UndefinedLocus,
 };
-use fsl_replay_base::result::FailureEvidence;
 use crate::execute::refusal::ReplayRefusal;
 use fsl_eval::context::EvalContext;
+use fsl_replay_base::result::FailureEvidence;
 use ix_trace_rs::implements;
 
 #[implements("FR-145-AC-10")]
@@ -254,6 +254,9 @@ mod tests {
             ("a", filament_exact::Undefined::NoElement),
         ] {
             let actual = evaluation(name, reason);
+            let actual_copy = actual
+                .copy_within(ctx.bounds(), ctx.builder())
+                .expect("the fixture evaluation fits its bounded route");
             let RefinementTraceSettlement::Inconclusive(DisagreementCause::Failure {
                 expected,
                 recomputed,
@@ -263,7 +266,7 @@ mod tests {
                     "a",
                     filament_exact::Undefined::DivisionByZero,
                 )),
-                Found::Undefined(Box::new(evaluation(name, reason))),
+                Found::Undefined(Box::new(actual)),
                 Vec::new(),
                 &ctx,
             )
@@ -273,7 +276,7 @@ mod tests {
             };
             assert_eq!(expected.failure, recomputed.failure);
             assert_eq!(expected.evaluation.as_ref(), Some(&original));
-            assert_eq!(recomputed.evaluation.as_ref(), Some(&actual));
+            assert_eq!(recomputed.evaluation.as_ref(), Some(&actual_copy));
         }
     }
 
@@ -286,8 +289,14 @@ mod tests {
         use RefinementTraceSettlement::{Inconclusive, Stopped};
         let recorded = RefinementFailure::NoAbstractMatch { position: 2 };
         let replay = |found| {
-            settle_failure(&recorded, &CounterexampleKind::Formula, found, Vec::new(), &ctx)
-                .expect("failure settlement completes")
+            settle_failure(
+                &recorded,
+                &CounterexampleKind::Formula,
+                found,
+                Vec::new(),
+                &ctx,
+            )
+            .expect("failure settlement completes")
         };
         assert!(
             matches!(replay(Found::Nothing), Inconclusive(DisagreementCause::Verdicts { proved, replayed }) if proved.category() == Category::Violation && replayed.category() == Category::Success)

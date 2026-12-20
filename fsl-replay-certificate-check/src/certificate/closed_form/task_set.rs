@@ -438,7 +438,9 @@ mod tests {
             .expect("an admitted task set");
         assert!(matches!(
             admit_schedule_subject(
-                set.clone(),
+                admit_task_set(set_name(), vec![task("a", 1, 4, Some(1))], &ctx)
+                    .expect("the fixture task set fits the bounded route")
+                    .expect("an admitted task set"),
                 ClosedFormScheduleClaim::Response {
                     task: id("ghost"),
                     bound: n(4),
