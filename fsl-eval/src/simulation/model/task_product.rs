@@ -2,6 +2,7 @@
 //! FR-249's checked input lowering for a task-derived timed subject.
 
 use ix_trace_rs::implements;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::{
@@ -9,13 +10,16 @@ use filament_checked::model::task::{
     CheckedTaskSet as TaskSet, Criticality, SchedulingPolicy, Task, Wcet,
 };
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Rational, Stop, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 
-use super::{GuardedStep, TimedState, TimedStop, TimedSystem};
+use super::{GuardedStep, ModelKeyError, TimedState, TimedStop, TimedSystem};
+use crate::context::EvalContext;
+use crate::temporal::Numbers;
 
 /// One checked release binding retained by the task-product lowering.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -127,17 +131,23 @@ pub struct TaskProductPlan<'a> {
 pub(crate) fn fixed_work(task: &Task) -> Option<&Rational> {
     match (task.wcet(), task.criticality()) {
         (Wcet::Single(wcet), Criticality::Lo)
-            if task.bcet() == wcet && *wcet > Rational::from_integer(Integer::zero()) =>
+            if task.bcet() == wcet && positive(wcet) =>
         {
             Some(wcet)
         }
         (Wcet::Dual { lo, hi }, Criticality::Hi)
-            if task.bcet() == lo && lo == hi && *lo > Rational::from_integer(Integer::zero()) =>
+            if task.bcet() == lo && lo == hi && positive(lo) =>
         {
             Some(lo)
         }
         _ => None,
     }
+}
+
+/// Whether `value` is above zero: a rational's denominator is positive, so
+/// its sign is its numerator's.
+fn positive(value: &Rational) -> bool {
+    !value.is_zero() && !value.numerator().is_negative()
 }
 
 /// A selected task claim lowered over an existing dense timed model.
@@ -147,7 +157,7 @@ pub(crate) fn fixed_work(task: &Task) -> Option<&Rational> {
 pub struct TaskProductSystem<'s, 'a> {
     source: TimedSystem<'s, 'a>,
     plan: TaskProductPlan<'a>,
-    source_clock_maxima: Vec<Rational>,
+    source_clock_maxima: Vec<StorageBox<Rational>>,
 }
 
 /// One live task instance in the concrete task-product state.
@@ -164,15 +174,15 @@ pub struct TaskProductJob {
     /// Source operation whose checked release activated this job.
     pub release: ModelTransition,
     /// The exact selected demand retained by this job.
-    pub demand: Rational,
+    pub demand: StorageBox<Rational>,
     /// The selected release jitter retained by this job.
-    pub jitter: Rational,
+    pub jitter: StorageBox<Rational>,
     /// Absolute deadline measured from nominal activation.
-    pub deadline: Rational,
+    pub deadline: StorageBox<Rational>,
     /// Nominal activation time.
-    pub activated_at: Rational,
+    pub activated_at: StorageBox<Rational>,
     /// Work already received from the processor.
-    pub service: Rational,
+    pub service: StorageBox<Rational>,
     /// Whether the job is currently available to the scheduler.
     pub ready: bool,
     /// The execution allowance available to this live job.
@@ -210,8 +220,8 @@ struct PendingBudgetChange {
 #[derive(Clone, Debug)]
 pub struct TaskProductState {
     source: TimedState,
-    now: Rational,
-    arrivals: Vec<Option<Rational>>,
+    now: StorageBox<Rational>,
+    arrivals: Vec<Option<StorageBox<Rational>>>,
     occurrences: Vec<u64>,
     generations: BTreeMap<(usize, u64), u64>,
     jobs: Vec<TaskProductJob>,
@@ -228,7 +238,7 @@ impl TaskProductState {
     }
 
     /// Each task's last nominal activation time, absent before its first.
-    pub fn arrivals(&self) -> &[Option<Rational>] {
+    pub fn arrivals(&self) -> &[Option<StorageBox<Rational>>] {
         &self.arrivals
     }
 
@@ -314,7 +324,7 @@ impl TaskProductDerivedStep {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskProductTraceStep {
     /// The exact time before the transition.
-    pub delay: Rational,
+    pub delay: StorageBox<Rational>,
     /// The source or task transition identity.
     pub transition: TaskProductTransition,
 }
@@ -372,6 +382,15 @@ pub enum TaskProductStateKeyRefusal {
     /// A checked task transition identity has no canonical wire value.
     #[error("a checked task transition has no canonical identity")]
     TransitionIdentity,
+    /// A bounded comparison or rendering stopped under the caller's bounds.
+    #[error("keying the task-product state stopped")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for TaskProductStateKeyRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// Why a concrete task-product move could not be expanded exactly.
@@ -395,15 +414,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// # Errors
     ///
     /// [`TaskProductPlanRefusal`] when the source is not dense-time or the
-    /// checked task claim and release bindings do not resolve to the source.
+    /// checked task claim and release bindings do not resolve to the source,
+    /// and the stop of reading them under the bounds of `ctx`.
     #[implements("FR-249-AC-8")]
     #[implements("FR-940-AC-76")]
     pub fn new(
         source: TimedSystem<'s, 'a>,
         claim_name: &str,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, TaskProductPlanRefusal> {
-        let plan = TaskProductPlan::new(&source, claim_name)?;
-        let source_clock_maxima = source_clock_maxima(&source);
+        let plan = TaskProductPlan::new(&source, claim_name, ctx)?;
+        let source_clock_maxima =
+            source_clock_maxima(&source, ctx).map_err(TaskProductPlanRefusal::Stopped)?;
         Ok(Self {
             source: source.with_task_source_memo(),
             plan,
@@ -414,15 +436,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// Lower the original task premises already selected by the shared frontend.
     ///
     /// # Errors
-    /// Retains the same dense-time task plan and canonical operation refusals.
+    /// Retains the same dense-time task plan and canonical operation refusals,
+    /// and the stop of reading them under the bounds of `ctx`.
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
     pub fn from_selection(
         source: TimedSystem<'s, 'a>,
         selected: super::TaskProductSelection<'a>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, TaskProductPlanRefusal> {
         let (checked, claim, task_set, _) = selected;
-        let plan = TaskProductPlan::from_selection(&source, checked, claim, task_set)?;
-        let source_clock_maxima = source_clock_maxima(&source);
+        let plan = TaskProductPlan::from_selection(&source, checked, claim, task_set, ctx)?;
+        let source_clock_maxima =
+            source_clock_maxima(&source, ctx).map_err(TaskProductPlanRefusal::Stopped)?;
         Ok(Self {
             source: source.with_task_source_memo(),
             plan,
@@ -440,17 +465,25 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         &self.plan
     }
 
+    /// The largest constant each source clock field is compared with, in the
+    /// model's clock field order.
+    pub(super) fn source_clock_maxima(&self) -> &[StorageBox<Rational>] {
+        &self.source_clock_maxima
+    }
+
     /// Initial source-plus-scheduler states. Task clocks start at zero and no
     /// task job exists until a checked source release transition occurs.
-    pub fn initial(&self) -> Result<Vec<TaskProductState>, super::TimedStop> {
-        Ok(self
-            .source
-            .initial()
-            .map_err(super::TimedStop::from)?
+    pub fn initial(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<TaskProductState>, super::TimedStop> {
+        let sources = self.source.initial(ctx).map_err(super::TimedStop::from)?;
+        let now = held_zero(ctx)?;
+        Ok(sources
             .into_iter()
             .map(|source| TaskProductState {
                 source,
-                now: task_zero(),
+                now: now.clone(),
                 arrivals: vec![None; self.plan.tasks.len()],
                 occurrences: vec![0; self.plan.tasks.len()],
                 generations: BTreeMap::new(),
@@ -466,79 +499,109 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// Advances source and scheduler time together by an admissible delay.
     /// The currently running job alone receives service; every deadline and
     /// activation phase advances with the unit-rate clocks.
+    ///
+    /// # Errors
+    ///
+    /// The source's [`TimedStop`], and the stop of the bounded arithmetic
+    /// under `ctx` as [`TimedStop`].
     pub fn delay(
         &self,
         state: &TaskProductState,
         delay: &Rational,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<TaskProductState>, super::TimedStop> {
         // Scheduler actions are urgent: dispatch, preemption, completion and
         // deadline-miss transitions happen at their enabling instant. Do not
         // let a concrete delay skip an enabled action and invent a miss.
-        if !delay.is_zero() && !self.scheduler_steps(state).is_empty() {
+        if !delay.is_zero() && !self.scheduler_steps(state, ctx)?.is_empty() {
             return Ok(None);
         }
-        let mut scheduler_boundaries = Vec::new();
-        for job in &state.jobs {
-            // Once the first miss is latched, deadline transitions are
-            // disabled for the rest of this counterexample continuation.
-            // Later deadlines therefore do not split or forbid its delays.
-            if !state.missed && job.deadline > state.now {
-                scheduler_boundaries.push(job.deadline.sub(&state.now));
-            }
-            let ready_at = job.activated_at.add(&job.jitter);
-            if !job.ready && ready_at > state.now {
-                scheduler_boundaries.push(ready_at.sub(&state.now));
-            }
-            if state.running == Some((job.task_index, job.slot)) && job.service < job.demand {
-                scheduler_boundaries.push(job.demand.sub(&job.service));
-                let task = &self.plan.task_set.tasks()[job.task_index];
-                if task.criticality() == Criticality::Hi
-                    && job.allowance_phase == AllowancePhase::Lo
-                {
-                    if let Wcet::Dual { lo, .. } = &task.wcet() {
-                        if job.service < *lo {
-                            scheduler_boundaries.push(lo.sub(&job.service));
-                        }
-                    }
-                }
-            }
-        }
-        if scheduler_boundaries
-            .into_iter()
-            .min()
-            .is_some_and(|boundary| delay > &boundary)
-        {
+        if self.delay_passes_boundary(state, delay, ctx)? {
             return Ok(None);
         }
-        let Some(source) = self.source.delay(&state.source, delay)? else {
+        let Some(source) = self.source.delay(&state.source, delay, ctx)? else {
             return Ok(None);
         };
-        let now = state.now.add(delay);
+        let numbers = Numbers::of(ctx);
+        let now = numbers.add(&state.now, delay)?;
         for (task_index, last) in state.arrivals.iter().enumerate() {
             let Some(last) = last else {
                 continue;
             };
             let task = &self.plan.task_set.tasks()[task_index];
-            let periodic = matches!(&task.arrival(), Arrival::Periodic { .. });
-            let interarrival = match &task.arrival() {
-                Arrival::Periodic { period } => period,
-                Arrival::Sporadic { min_interarrival } => min_interarrival,
+            let Arrival::Periodic { period } = &task.arrival() else {
+                continue;
             };
-            if periodic && last.add(interarrival) < now {
+            let due = numbers.add(last, period)?;
+            if numbers.order(&due, &now)? == Ordering::Less {
                 return Ok(None);
             }
         }
         let mut reached = state.clone();
         reached.source = source;
-        reached.now = now.clone();
+        reached.now = held(now, ctx)?;
         for job in &mut reached.jobs {
             if state.running == Some((job.task_index, job.slot)) {
-                job.service = job.service.add(delay);
+                job.service = held(numbers.add(&job.service, delay)?, ctx)?;
             }
-            let ready_at = job.activated_at.add(&job.jitter);
-            job.ready = now >= ready_at;
+            let ready_at = numbers.add(&job.activated_at, &job.jitter)?;
+            job.ready = numbers.order(&reached.now, &ready_at)? != Ordering::Less;
         }
         Ok(Some(reached))
+    }
+
+    /// Whether `delay` passes the earliest instant at which a scheduler
+    /// action becomes enabled: a deadline, a release after jitter, a
+    /// completion or the end of a `lo` allowance.
+    fn delay_passes_boundary(
+        &self,
+        state: &TaskProductState,
+        delay: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let numbers = Numbers::of(ctx);
+        let mut earliest: Option<Rational> = None;
+        let mut offer = |boundary: Rational| -> Result<(), Stop> {
+            let earlier = match &earliest {
+                Some(held) => numbers.order(&boundary, held)? == Ordering::Less,
+                None => true,
+            };
+            if earlier {
+                earliest = Some(boundary);
+            }
+            Ok(())
+        };
+        for job in &state.jobs {
+            // Once the first miss is latched, deadline transitions are
+            // disabled for the rest of this counterexample continuation.
+            // Later deadlines therefore do not split or forbid its delays.
+            if !state.missed && numbers.order(&job.deadline, &state.now)? == Ordering::Greater {
+                offer(numbers.sub(&job.deadline, &state.now)?)?;
+            }
+            let ready_at = numbers.add(&job.activated_at, &job.jitter)?;
+            if !job.ready && numbers.order(&ready_at, &state.now)? == Ordering::Greater {
+                offer(numbers.sub(&ready_at, &state.now)?)?;
+            }
+            if state.running == Some((job.task_index, job.slot))
+                && numbers.order(&job.service, &job.demand)? == Ordering::Less
+            {
+                offer(numbers.sub(&job.demand, &job.service)?)?;
+                let task = &self.plan.task_set.tasks()[job.task_index];
+                if task.criticality() == Criticality::Hi
+                    && job.allowance_phase == AllowancePhase::Lo
+                {
+                    if let Wcet::Dual { lo, .. } = &task.wcet() {
+                        if numbers.order(&job.service, lo)? == Ordering::Less {
+                            offer(numbers.sub(lo, &job.service)?)?;
+                        }
+                    }
+                }
+            }
+        }
+        match &earliest {
+            Some(boundary) => Ok(numbers.order(delay, boundary)? == Ordering::Greater),
+            None => Ok(false),
+        }
     }
 
     /// Exact positive delay boundaries at which a source transition, task
@@ -546,26 +609,40 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// moves. A symbolic EN-6 provider uses these as its concrete replay
     /// refinement points while maintaining zones over the corresponding
     /// clocks.
+    ///
+    /// # Errors
+    ///
+    /// The source's [`TimedStop`], and the stop of the bounded arithmetic
+    /// under `ctx` as [`TimedStop`].
     pub fn next_event_delays(
         &self,
         state: &TaskProductState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Rational>, super::TimedStop> {
-        let mut delays = Vec::new();
-        let positive = task_zero();
-        let mut offer = |delay: Rational| {
-            if delay > positive && !delays.contains(&delay) {
+        let admissible = self.source.admissible_delays(&state.source, ctx)?;
+        let windows = self.source.scheduled_windows(&state.source, ctx)?;
+        let numbers = Numbers::of(ctx);
+        let mut delays: Vec<Rational> = Vec::new();
+        let mut offer = |delay: Rational| -> Result<(), Stop> {
+            if !delay.is_zero() && !delay.numerator().is_negative() {
+                for held in &delays {
+                    if numbers.order(held, &delay)? == Ordering::Equal {
+                        return Ok(());
+                    }
+                }
                 delays.push(delay);
             }
+            Ok(())
         };
-        if let Some((bound, _)) = self.source.admissible_delays(&state.source)?.upper() {
-            offer(bound.clone());
+        if let Some((bound, _)) = admissible.upper() {
+            offer(numbers.copy(bound)?)?;
         }
-        for window in self.source.scheduled_windows(&state.source)? {
+        for window in windows {
             for interval in window.intervals {
                 let (lower, _) = interval.lower();
-                offer(lower.clone());
+                offer(numbers.copy(lower)?)?;
                 if let Some((upper, _)) = interval.upper() {
-                    offer(upper.clone());
+                    offer(numbers.copy(upper)?)?;
                 }
             }
         }
@@ -578,28 +655,29 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 Arrival::Periodic { period } => period,
                 Arrival::Sporadic { min_interarrival } => min_interarrival,
             };
-            offer(last.add(interarrival).sub(&state.now));
+            offer(numbers.sub(&numbers.add(last, interarrival)?, &state.now)?)?;
         }
         for job in &state.jobs {
             if !state.missed {
-                offer(job.deadline.sub(&state.now));
+                offer(numbers.sub(&job.deadline, &state.now)?)?;
             }
             if state.running == Some((job.task_index, job.slot)) {
-                offer(job.demand.sub(&job.service));
+                offer(numbers.sub(&job.demand, &job.service)?)?;
                 let task = &self.plan.task_set.tasks()[job.task_index];
                 if task.criticality() == Criticality::Hi
                     && job.allowance_phase == AllowancePhase::Lo
                 {
                     if let Wcet::Dual { lo, .. } = &task.wcet() {
-                        if job.service < *lo {
-                            offer(lo.sub(&job.service));
+                        if numbers.order(&job.service, lo)? == Ordering::Less {
+                            offer(numbers.sub(lo, &job.service)?)?;
                         }
                     }
                 }
             }
-            offer(job.activated_at.add(&job.jitter).sub(&state.now));
+            let ready_at = numbers.add(&job.activated_at, &job.jitter)?;
+            offer(numbers.sub(&ready_at, &state.now)?)?;
         }
-        delays.sort();
+        try_sort_by(&mut delays, |left, right| numbers.order(left, right))?;
         Ok(delays)
     }
 
@@ -610,78 +688,64 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// Absolute task time, job occurrence and slot generation are quotiented
     /// out; relative task phases, live slots, selected work and scheduler
     /// control remain in the key. Replay traces retain their exact states.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskProductStateKeyRefusal`] for a source state or transition with
+    /// no canonical identity, and the stop of a bounded comparison or
+    /// rendering under `ctx`.
     pub fn state_key(
         &self,
         state: &TaskProductState,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
+        let numbers = Numbers::of(ctx);
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )?;
         let mut key = source_key.hex();
-        for (place, value) in self
-            .source
-            .places()
-            .iter()
-            .zip(state.source.clocks().values())
-        {
-            key.push('|');
-            if !self.source.live(place, state.source.discrete()) {
-                key.push('-');
-                continue;
-            }
-            let Some(maximum) = self.source_clock_maxima.get(place.clock().index()) else {
-                return Err(TaskProductStateKeyRefusal::TransitionIdentity);
-            };
-            if value > maximum {
-                // No source guard or invariant distinguishes clock values
-                // beyond the largest checked constant for this field.
-                key.push('>');
-            } else {
-                key.push('=');
-                push_rational_key(&mut key, value);
-            }
-        }
+        self.push_source_clocks(&mut key, state, &numbers)?;
         // The vector reflects source-transition ordering; that order does
         // not change future scheduling, so key live jobs by their stable
         // task slot to merge equivalent release interleavings.
         let mut jobs: Vec<_> = state.jobs.iter().collect();
         jobs.sort_by_key(|job| (job.task_index, job.slot));
-        let rational_text = |value: &Rational| {
+        let rational_text = |value: &Rational| -> Result<String, Stop> {
             let mut text = String::new();
-            push_rational_key(&mut text, value);
-            text
+            push_rational_key(&mut text, value, &numbers)?;
+            Ok(text)
         };
+        let mut arrivals = Vec::with_capacity(state.arrivals.len());
+        for arrival in &state.arrivals {
+            arrivals.push(match arrival {
+                Some(last) => Some(rational_text(&numbers.sub(&state.now, last)?)?),
+                None => None,
+            });
+        }
+        let mut keyed_jobs = Vec::with_capacity(jobs.len());
+        for job in &jobs {
+            keyed_jobs.push(super::task_key::TaskKeyJob {
+                task: job.task_index,
+                rank: None,
+                slot: job.slot,
+                concrete: vec![
+                    rational_text(&job.demand)?,
+                    rational_text(&job.jitter)?,
+                    rational_text(&numbers.sub(&job.deadline, &state.now)?)?,
+                    rational_text(&job.service)?,
+                ],
+                high_allowance: job.allowance_phase == AllowancePhase::Hi,
+                ready: job.ready,
+                running: state.running == Some((job.task_index, job.slot)),
+                started: None,
+                release: &job.release,
+            });
+        }
         // One writer shared with FR-418's symbolic node key.
         let control = super::task_key::TaskKeyControl {
-            arrivals: state
-                .arrivals
-                .iter()
-                .map(|arrival| {
-                    arrival
-                        .as_ref()
-                        .map(|last| rational_text(&state.now.sub(last)))
-                })
-                .collect(),
-            jobs: jobs
-                .iter()
-                .map(|job| super::task_key::TaskKeyJob {
-                    task: job.task_index,
-                    rank: None,
-                    slot: job.slot,
-                    concrete: vec![
-                        rational_text(&job.demand),
-                        rational_text(&job.jitter),
-                        rational_text(&job.deadline.sub(&state.now)),
-                        rational_text(&job.service),
-                    ],
-                    high_allowance: job.allowance_phase == AllowancePhase::Hi,
-                    ready: job.ready,
-                    running: state.running == Some((job.task_index, job.slot)),
-                    started: None,
-                    release: &job.release,
-                })
-                .collect(),
+            arrivals,
+            jobs: keyed_jobs,
             queue: None,
             high_mode: state.criticality_mode == CriticalityMode::Hi,
             pending: state
@@ -701,20 +765,14 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         Ok(key.into_bytes())
     }
 
-    /// The task-product lasso equivalence used by FR-364 replay. It keeps
-    /// source control and refined clock regions, arrival phases, and the
-    /// multiset of live job semantics, while alpha-renaming live slots,
-    /// generations and occurrences. Each job remains a separate row, so
-    /// equal jobs are never merged.
-    pub fn lasso_state_key(
+    /// Each source clock's key part: `-` for a dead clock, `>` above the
+    /// field's largest compared constant, else `=` and its exact value.
+    fn push_source_clocks(
         &self,
+        key: &mut String,
         state: &TaskProductState,
-    ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
-        let (_, source_key) = self.source.system().state_key(
-            state.source.discrete(),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )?;
-        let mut key = source_key.hex();
+        numbers: &Numbers<'_>,
+    ) -> Result<(), TaskProductStateKeyRefusal> {
         for (place, value) in self
             .source
             .places()
@@ -729,13 +787,39 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let Some(maximum) = self.source_clock_maxima.get(place.clock().index()) else {
                 return Err(TaskProductStateKeyRefusal::TransitionIdentity);
             };
-            if value > maximum {
+            if numbers.order(value, maximum)? == Ordering::Greater {
+                // No source guard or invariant distinguishes clock values
+                // beyond the largest checked constant for this field.
                 key.push('>');
             } else {
                 key.push('=');
-                push_rational_key(&mut key, value);
+                push_rational_key(key, value, numbers)?;
             }
         }
+        Ok(())
+    }
+
+    /// The task-product lasso equivalence used by FR-364 replay. It keeps
+    /// source control and refined clock regions, arrival phases, and the
+    /// multiset of live job semantics, while alpha-renaming live slots,
+    /// generations and occurrences. Each job remains a separate row, so
+    /// equal jobs are never merged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
+    pub fn lasso_state_key(
+        &self,
+        state: &TaskProductState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
+        let numbers = Numbers::of(ctx);
+        let (_, source_key) = self.source.system().state_key(
+            state.source.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
+        let mut key = source_key.hex();
+        self.push_source_clocks(&mut key, state, &numbers)?;
         key.push('|');
         key.push(match state.criticality_mode {
             CriticalityMode::Lo => 'l',
@@ -762,7 +846,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             key.push_str(&task_index.to_string());
             key.push(':');
             match arrival {
-                Some(last) => push_rational_key(&mut key, &state.now.sub(last)),
+                Some(last) => {
+                    push_rational_key(&mut key, &numbers.sub(&state.now, last)?, &numbers)?;
+                }
                 None => key.push('-'),
             }
             key.push(';');
@@ -777,13 +863,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 .ok_or(TaskProductStateKeyRefusal::TransitionIdentity)?;
             let release = crate::simulation::model::canonical_json(&job.release)
                 .ok_or(TaskProductStateKeyRefusal::TransitionIdentity)?;
-            jobs.push(format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-                job.task_index,
-                job.demand,
-                job.jitter,
-                job.deadline.sub(&state.now),
-                job.service,
+            let mut row = job.task_index.to_string();
+            for value in [
+                &*job.demand,
+                &*job.jitter,
+                &numbers.sub(&job.deadline, &state.now)?,
+                &*job.service,
+            ] {
+                row.push(':');
+                row.push_str(&rational_display(value, &numbers)?);
+            }
+            row.push_str(&format!(
+                ":{}:{}:{}:{}:{}",
                 task.priority()
                     .map_or_else(|| "-".to_owned(), |value| value.to_string()),
                 match job.allowance_phase {
@@ -799,6 +890,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 serde_json::to_string(&release)
                     .map_err(|_| TaskProductStateKeyRefusal::TransitionIdentity)?
             ));
+            jobs.push(row);
         }
         jobs.sort_unstable();
         for job in jobs {
@@ -813,19 +905,27 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// activations attached to its operation. Exact fixed work and zero
     /// jitter are handled directly; interval choices are returned as typed
     /// refusals for the bounded task-search path.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskProductMoveRefusal`]; the stop of the bounded arithmetic under
+    /// `ctx` is the source's [`TimedStop`].
     pub fn source_steps(
         &self,
         state: &TaskProductState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<TaskProductSourceStep>, TaskProductMoveRefusal> {
         if !state.pending_budget_changes.is_empty() {
             return Ok(Vec::new());
         }
-        let mut found = Vec::new();
-        for (source, reached) in self
+        let steps = self
             .source
-            .steps(&state.source)
-            .map_err(TaskProductMoveRefusal::TimedSource)?
-        {
+            .steps(&state.source, ctx)
+            .map_err(TaskProductMoveRefusal::TimedSource)?;
+        let stopped = |stop: Stop| TaskProductMoveRefusal::TimedSource(TimedStop::from(stop));
+        let numbers = Numbers::of(ctx);
+        let mut found = Vec::new();
+        for (source, reached) in steps {
             let mut next = state.clone();
             next.source = reached;
             let enters_hi = state.criticality_mode == CriticalityMode::Lo
@@ -839,13 +939,17 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         self.plan.task_set.tasks()[job.task_index].criticality() == Criticality::Hi
                     })
                     .collect();
-                preexisting.sort_by(|left, right| {
-                    self.plan.task_set.tasks()[left.task_index]
+                try_sort_by(&mut preexisting, |left, right| {
+                    let by_name = self.plan.task_set.tasks()[left.task_index]
                         .name()
-                        .cmp(self.plan.task_set.tasks()[right.task_index].name())
-                        .then_with(|| left.activated_at.cmp(&right.activated_at))
-                        .then_with(|| left.occurrence.cmp(&right.occurrence))
-                });
+                        .cmp(self.plan.task_set.tasks()[right.task_index].name());
+                    if by_name.is_ne() {
+                        return Ok(by_name);
+                    }
+                    let by_activation = numbers.order(&left.activated_at, &right.activated_at)?;
+                    Ok(by_activation.then_with(|| left.occurrence.cmp(&right.occurrence)))
+                })
+                .map_err(stopped)?;
                 next.pending_budget_changes = preexisting
                     .into_iter()
                     .map(|job| PendingBudgetChange {
@@ -877,10 +981,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     .get(bound.task_index)
                     .and_then(Option::as_ref)
                 {
-                    let elapsed = state.now.sub(last);
+                    let elapsed = numbers.sub(&state.now, last).map_err(stopped)?;
+                    let spacing = numbers.order(&elapsed, interarrival).map_err(stopped)?;
                     let spacing_holds = match &task.arrival() {
-                        Arrival::Periodic { .. } => elapsed == *interarrival,
-                        Arrival::Sporadic { .. } => elapsed >= *interarrival,
+                        Arrival::Periodic { .. } => spacing == Ordering::Equal,
+                        Arrival::Sporadic { .. } => spacing != Ordering::Less,
                     };
                     if !spacing_holds {
                         enabled = false;
@@ -888,7 +993,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     }
                 }
                 let demand = match fixed_work(task) {
-                    Some(work) => work.clone(),
+                    Some(work) => work,
                     None => {
                         // The upper endpoint is one concrete admitted demand
                         // choice. EN-6 explores it as a replayable path and
@@ -896,11 +1001,12 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         // it cannot use this endpoint to prove closure.
                         unresolved_demand = true;
                         match &task.wcet() {
-                            Wcet::Single(work) => work.clone(),
-                            Wcet::Dual { hi, .. } => hi.clone(),
+                            Wcet::Single(work) => work,
+                            Wcet::Dual { hi, .. } => hi,
                         }
                     }
                 };
+                let demand = held(numbers.copy(demand).map_err(stopped)?, ctx).map_err(stopped)?;
                 if !task.jitter().is_zero() {
                     return Err(TaskProductMoveRefusal::VariableJitter);
                 }
@@ -919,7 +1025,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     .copied()
                     .unwrap_or(0);
                 let occurrence = state.occurrences[bound.task_index];
-                let deadline = state.now.add(task.deadline());
+                let deadline = numbers.add(&state.now, task.deadline()).map_err(stopped)?;
+                let deadline = held(deadline, ctx).map_err(stopped)?;
+                let jitter = held(numbers.copy(task.jitter()).map_err(stopped)?, ctx)
+                    .map_err(stopped)?;
                 let identity = TaskTransitionIdentity {
                     action: TaskTransitionAction::Activate,
                     task_set: self.plan.task_set.name().to_owned(),
@@ -930,7 +1039,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     release: source.transition().clone(),
                     source_transition: Some(source.transition().clone()),
                     demand: demand.clone(),
-                    jitter: task.jitter().clone(),
+                    jitter: jitter.clone(),
                     deadline: deadline.clone(),
                     priority: task.priority(),
                     budget_delta: None,
@@ -947,11 +1056,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     generation,
                     occurrence,
                     demand,
-                    jitter: task.jitter().clone(),
+                    jitter,
                     deadline,
                     activated_at: state.now.clone(),
                     release: source.transition().clone(),
-                    service: task_zero(),
+                    service: held(numbers.zero().map_err(stopped)?, ctx).map_err(stopped)?,
                     ready: true,
                     allowance_phase: if task.criticality() == Criticality::Hi
                         && next.criticality_mode == CriticalityMode::Hi
@@ -982,11 +1091,22 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// Whether a currently enabled source release is blocked only because
     /// its task has occupied every finite candidate slot. Such a boundary is
     /// search-frontier evidence; it cannot be used to close a task lasso.
-    pub fn queue_cap_blocked(&self, state: &TaskProductState) -> Result<bool, TimedStop> {
+    ///
+    /// # Errors
+    ///
+    /// The source's [`TimedStop`], and the stop of a bounded comparison
+    /// under `ctx` as [`TimedStop`].
+    pub fn queue_cap_blocked(
+        &self,
+        state: &TaskProductState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, TimedStop> {
         if !state.pending_budget_changes.is_empty() {
             return Ok(false);
         }
-        for (source, _) in self.source.steps(&state.source)? {
+        let steps = self.source.steps(&state.source, ctx)?;
+        let numbers = Numbers::of(ctx);
+        for (source, _) in steps {
             for release in self.plan.releases_for_operation(source.operation()) {
                 let Some(bound) = self.plan.tasks.iter().find(|bound| {
                     self.plan.task_set.tasks()[bound.task_index].name() == release.task.name()
@@ -1003,7 +1123,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         Arrival::Periodic { period } => period,
                         Arrival::Sporadic { min_interarrival } => min_interarrival,
                     };
-                    if &state.now.sub(last) < interarrival {
+                    let elapsed = numbers.sub(&state.now, last)?;
+                    if numbers.order(&elapsed, interarrival)? == Ordering::Less {
                         continue;
                     }
                 }
@@ -1022,7 +1143,19 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
 
     /// Enabled zero-time scheduler actions: completion, deadline miss,
     /// preemption, dispatch and resumption in policy order.
-    pub fn scheduler_steps(&self, state: &TaskProductState) -> Vec<TaskProductDerivedStep> {
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison or subtraction under `ctx`.
+    pub fn scheduler_steps(
+        &self,
+        state: &TaskProductState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<TaskProductDerivedStep>, Stop> {
+        let numbers = Numbers::of(ctx);
+        let below = |left: &Rational, right: &Rational| -> Result<bool, Stop> {
+            Ok(numbers.order(left, right)? == Ordering::Less)
+        };
         if let Some(pending) = state.pending_budget_changes.first() {
             let Some(index) = state.jobs.iter().position(|job| {
                 job.task_index == pending.task_index
@@ -1030,12 +1163,12 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     && job.generation == pending.generation
                     && job.occurrence == pending.occurrence
             }) else {
-                return Vec::new();
+                return Ok(Vec::new());
             };
             let job = &state.jobs[index];
             let delta = match &self.plan.task_set.tasks()[job.task_index].wcet() {
-                Wcet::Dual { lo, hi } => hi.sub(lo),
-                Wcet::Single(_) => return Vec::new(),
+                Wcet::Dual { lo, hi } => held(numbers.sub(hi, lo)?, ctx)?,
+                Wcet::Single(_) => return Ok(Vec::new()),
             };
             let mut reached = state.clone();
             reached.jobs[index].allowance_phase = AllowancePhase::Hi;
@@ -1043,31 +1176,36 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let mut identity = self.identity(job, TaskTransitionAction::BudgetChange);
             identity.source_transition = Some(pending.source_transition.clone());
             identity.budget_delta = Some(delta);
-            return vec![TaskProductDerivedStep {
+            return Ok(vec![TaskProductDerivedStep {
                 identity,
                 state: reached,
-            }];
+            }]);
         }
         if !state.missed {
             // Coincident misses are ordered by (task name, occurrence), never
             // by the order the jobs were released.
-            let first = state
-                .jobs
-                .iter()
-                .filter(|job| state.now >= job.deadline && job.service < job.demand)
-                .min_by_key(|job| {
+            let mut first: Option<&TaskProductJob> = None;
+            for job in &state.jobs {
+                if below(&state.now, &job.deadline)? || !below(&job.service, &job.demand)? {
+                    continue;
+                }
+                let rank = |job: &TaskProductJob| {
                     (
                         self.plan.task_set.tasks()[job.task_index].name(),
                         job.occurrence,
                     )
-                });
+                };
+                if first.is_none_or(|held| rank(job) < rank(held)) {
+                    first = Some(job);
+                }
+            }
             if let Some(job) = first {
                 let mut reached = state.clone();
                 reached.missed = true;
-                return vec![TaskProductDerivedStep {
+                return Ok(vec![TaskProductDerivedStep {
                     identity: self.identity(job, TaskTransitionAction::DeadlineMiss),
                     state: reached,
-                }];
+                }]);
             }
         }
         if let Some((task_index, slot)) = state.running {
@@ -1077,18 +1215,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 .position(|job| job.task_index == task_index && job.slot == slot)
             {
                 let job = &state.jobs[index];
-                if job.service >= job.demand {
+                if !below(&job.service, &job.demand)? {
                     let mut reached = state.clone();
                     reached.jobs.remove(index);
                     reached.running = None;
                     let Some(generation) = job.generation.checked_add(1) else {
-                        return Vec::new();
+                        return Ok(Vec::new());
                     };
                     reached.generations.insert((task_index, slot), generation);
-                    return vec![TaskProductDerivedStep {
+                    return Ok(vec![TaskProductDerivedStep {
                         identity: self.identity(job, TaskTransitionAction::Complete),
                         state: reached,
-                    }];
+                    }]);
                 }
             }
         }
@@ -1098,58 +1236,73 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 .iter()
                 .position(|job| job.task_index == task_index && job.slot == slot)
             else {
-                return Vec::new();
+                return Ok(Vec::new());
             };
             let job = &state.jobs[index];
             let task = &self.plan.task_set.tasks()[task_index];
+            let lo_spent = match &task.wcet() {
+                Wcet::Dual { lo, .. } => !below(&job.service, lo)?,
+                Wcet::Single(_) => false,
+            };
             if task.criticality() == Criticality::Hi
                 && job.allowance_phase == AllowancePhase::Lo
-                && matches!(&task.wcet(), Wcet::Dual { lo, .. } if job.service >= *lo)
+                && lo_spent
             {
                 let mut reached = state.clone();
                 reached.running = None;
-                return vec![TaskProductDerivedStep {
+                return Ok(vec![TaskProductDerivedStep {
                     identity: self.identity(job, TaskTransitionAction::Preempt),
                     state: reached,
-                }];
+                }]);
             }
         }
-        let best = state
-            .jobs
-            .iter()
-            .filter(|job| {
-                job.ready
-                    && (self.plan.task_set.tasks()[job.task_index].criticality() != Criticality::Hi
-                        || job.allowance_phase == AllowancePhase::Hi
-                        || !matches!(
-                            &self.plan.task_set.tasks()[job.task_index].wcet(),
-                            Wcet::Dual { lo, .. } if job.service >= *lo
-                        ))
-            })
-            .min_by(|left, right| self.job_order(left, right));
+        let mut best: Option<&TaskProductJob> = None;
+        for job in &state.jobs {
+            if !job.ready {
+                continue;
+            }
+            let task = &self.plan.task_set.tasks()[job.task_index];
+            let lo_spent = match &task.wcet() {
+                Wcet::Dual { lo, .. } => !below(&job.service, lo)?,
+                Wcet::Single(_) => false,
+            };
+            let eligible = task.criticality() != Criticality::Hi
+                || job.allowance_phase == AllowancePhase::Hi
+                || !lo_spent;
+            if !eligible {
+                continue;
+            }
+            let earlier = match best {
+                Some(held) => self.job_order(job, held, &numbers)?.is_lt(),
+                None => true,
+            };
+            if earlier {
+                best = Some(job);
+            }
+        }
         let Some(best) = best else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         if let Some(running) = state.running {
             if running == (best.task_index, best.slot) {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             let current = state
                 .jobs
                 .iter()
                 .find(|job| job.task_index == running.0 && job.slot == running.1);
             let Some(current) = current else {
-                return Vec::new();
+                return Ok(Vec::new());
             };
-            if self.job_order(best, current).is_lt() {
+            if self.job_order(best, current, &numbers)?.is_lt() {
                 let mut reached = state.clone();
                 reached.running = None;
-                return vec![TaskProductDerivedStep {
+                return Ok(vec![TaskProductDerivedStep {
                     identity: self.identity(current, TaskTransitionAction::Preempt),
                     state: reached,
-                }];
+                }]);
             }
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let action = if best.service.is_zero() {
             TaskTransitionAction::Dispatch
@@ -1158,32 +1311,42 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         };
         let mut reached = state.clone();
         reached.running = Some((best.task_index, best.slot));
-        vec![TaskProductDerivedStep {
+        Ok(vec![TaskProductDerivedStep {
             identity: self.identity(best, action),
             state: reached,
-        }]
+        }])
     }
 
     /// Replays a source-plus-scheduler prefix from the rebuilt initial state.
     /// This is the concrete FR-237 seam for fixed-work, zero-jitter task
     /// products; every delay, source transition and derived action is
     /// re-evaluated against the checked model and task declarations.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::replay_trace_observed`].
     pub fn replay_trace(
         &self,
         trace: &TaskProductTrace,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<TaskProductState, TaskProductReplayRefusal> {
-        self.replay_trace_states(trace)?
+        self.replay_trace_states(trace, ctx)?
             .pop()
             .ok_or(TaskProductReplayRefusal::InitialState)
     }
 
     /// Replays a source-plus-scheduler prefix and returns every state from
     /// its selected initial state through its last transition.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::replay_trace_observed`].
     pub fn replay_trace_states(
         &self,
         trace: &TaskProductTrace,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
-        self.replay_trace_observed(trace, |_, _| Ok(()))
+        self.replay_trace_observed(trace, ctx, |_, _| Ok(()))
     }
 
     /// Replays a prefix like [`Self::replay_trace_states`], calling `observe`
@@ -1195,14 +1358,28 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// # Errors
     ///
     /// [`TaskProductReplayRefusal`] at the first step whose delay, derived
-    /// identity or observed post-state differs from the rebuilt product's.
+    /// identity or observed post-state differs from the rebuilt product's;
+    /// a stop under `ctx` is [`TaskProductReplayRefusal::TimedSource`].
     pub fn replay_trace_observed(
         &self,
         trace: &TaskProductTrace,
+        ctx: &mut EvalContext<'_>,
         mut observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
+        let stopped = |stop: Stop| TaskProductReplayRefusal::TimedSource(TimedStop::from(stop));
+        let moved = |refusal: TaskProductMoveRefusal| match refusal {
+            TaskProductMoveRefusal::TimedSource(stop) => TaskProductReplayRefusal::TimedSource(stop),
+            TaskProductMoveRefusal::VariableJitter | TaskProductMoveRefusal::OccurrenceOverflow => {
+                TaskProductReplayRefusal::UnresolvedChoice
+            }
+        };
+        let keyed = |refusal: TaskProductStateKeyRefusal| match refusal {
+            TaskProductStateKeyRefusal::Stopped(stop) => stopped(stop),
+            TaskProductStateKeyRefusal::Source(_)
+            | TaskProductStateKeyRefusal::TransitionIdentity => TaskProductReplayRefusal::Transition,
+        };
         let mut state = self
-            .initial()
+            .initial(ctx)
             .map_err(TaskProductReplayRefusal::TimedSource)?
             .into_iter()
             .nth(trace.initial_state)
@@ -1211,25 +1388,24 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let mut step_index = 0;
         while step_index < trace.steps.len() {
             let recorded = &trace.steps[step_index];
-            state = self
-                .delay(&state, &recorded.delay)
-                .map_err(TaskProductReplayRefusal::TimedSource)?
-                .ok_or_else(|| {
-                    member_refusal(
-                        step_index,
-                        "/delay",
-                        &recorded.delay,
-                        "a delay the rebuilt product admits",
-                    )
-                })?;
+            let delayed = self
+                .delay(&state, &recorded.delay, ctx)
+                .map_err(TaskProductReplayRefusal::TimedSource)?;
+            let Some(delayed) = delayed else {
+                return Err(member_refusal(
+                    step_index,
+                    "/delay",
+                    rational_display(&recorded.delay, &Numbers::of(ctx)).map_err(stopped)?,
+                    "a delay the rebuilt product admits",
+                ));
+            };
+            state = delayed;
             let consumed = match &recorded.transition {
                 TaskProductTransition::Task(identity)
                     if identity.action == TaskTransitionAction::Activate =>
                 {
                     self.check_static(step_index, identity)?;
-                    let moves = self
-                        .source_steps(&state)
-                        .map_err(|_| TaskProductReplayRefusal::UnresolvedChoice)?;
+                    let moves = self.source_steps(&state, ctx).map_err(moved)?;
                     let candidate = Self::activation_move(&moves, identity).ok_or_else(|| {
                         member_refusal(
                             step_index,
@@ -1261,11 +1437,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         if offset > 0 {
                             let group_delay = &trace.steps[at].delay;
                             if !group_delay.is_zero() {
-                                return Err(member_refusal(at, "/delay", group_delay, "0"));
+                                let shown = rational_display(group_delay, &Numbers::of(ctx))
+                                    .map_err(stopped)?;
+                                return Err(member_refusal(at, "/delay", shown, "0"));
                             }
                             self.check_static(at, supplied)?;
                         }
-                        compare_identity(at, supplied, derived)?;
+                        compare_identity(at, supplied, derived, &Numbers::of(ctx))?;
                     }
                     state = candidate.state.clone();
                     count
@@ -1273,17 +1451,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 TaskProductTransition::TerminalStutter => {
                     let quiescent = self
                         .source
-                        .is_quiescent(state.source.discrete())
+                        .is_quiescent(state.source.discrete(), ctx)
                         .map_err(TaskProductReplayRefusal::TimedSource)?;
                     let source_steps = self
                         .source
-                        .steps(&state.source)
+                        .steps(&state.source, ctx)
                         .map_err(TaskProductReplayRefusal::TimedSource)?;
-                    if recorded.delay <= task_zero() {
+                    if recorded.delay.is_zero() || recorded.delay.numerator().is_negative() {
                         return Err(member_refusal(
                             step_index,
                             "/delay",
-                            &recorded.delay,
+                            rational_display(&recorded.delay, &Numbers::of(ctx))
+                                .map_err(stopped)?,
                             "a positive terminal-stutter delay",
                         ));
                     }
@@ -1307,9 +1486,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     1
                 }
                 TaskProductTransition::Source(identity) => {
-                    let moves = self
-                        .source_steps(&state)
-                        .map_err(|_| TaskProductReplayRefusal::UnresolvedChoice)?;
+                    let moves = self.source_steps(&state, ctx).map_err(moved)?;
                     if let Some(found) = moves.iter().find(|step| {
                         step.activations.is_empty() && step.source.transition() == identity
                     }) {
@@ -1336,7 +1513,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 }
                 TaskProductTransition::Task(identity) => {
                     self.check_static(step_index, identity)?;
-                    let derived = self.scheduler_steps(&state);
+                    let derived = self.scheduler_steps(&state, ctx).map_err(stopped)?;
                     let mut same_action = derived
                         .iter()
                         .filter(|step| step.identity.action == identity.action)
@@ -1356,7 +1533,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                             step.identity.task == identity.task && step.identity.job == identity.job
                         })
                         .unwrap_or(&candidates[0]);
-                    compare_identity(step_index, identity, &chosen.identity)?;
+                    compare_identity(step_index, identity, &chosen.identity, &Numbers::of(ctx))?;
                     state = chosen.state.clone();
                     1
                 }
@@ -1378,12 +1555,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 .get(entry)
                 .ok_or(TaskProductReplayRefusal::Transition)?;
             let last = trace.steps.len().saturating_sub(1);
-            let entry_key = self
-                .lasso_state_key(start)
-                .map_err(|_| TaskProductReplayRefusal::Transition)?;
-            let exit_key = self
-                .lasso_state_key(&state)
-                .map_err(|_| TaskProductReplayRefusal::Transition)?;
+            let entry_key = self.lasso_state_key(start, ctx).map_err(keyed)?;
+            let exit_key = self.lasso_state_key(&state, ctx).map_err(keyed)?;
             if entry_key != exit_key {
                 return Err(member_refusal(
                     last,
@@ -1392,8 +1565,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     "does not return to the loop entry",
                 ));
             }
-            let elapsed = state.now.sub(&start.now);
-            if elapsed <= task_zero() {
+            let numbers = Numbers::of(ctx);
+            let elapsed = numbers.sub(&state.now, &start.now).map_err(stopped)?;
+            if elapsed.is_zero() || elapsed.numerator().is_negative() {
+                let elapsed = rational_display(&elapsed, &numbers).map_err(stopped)?;
                 return Err(TaskProductReplayRefusal::Member {
                     step: None,
                     member: "/loop".to_owned(),
@@ -1492,26 +1667,29 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         }
     }
 
+    /// The policy's order of two live jobs: by priority, or by absolute
+    /// deadline then task name, then by activation and occurrence.
     pub(super) fn job_order(
         &self,
         left: &TaskProductJob,
         right: &TaskProductJob,
-    ) -> std::cmp::Ordering {
+        numbers: &Numbers<'_>,
+    ) -> Result<Ordering, Stop> {
         let left_task = &self.plan.task_set.tasks()[left.task_index];
         let right_task = &self.plan.task_set.tasks()[right.task_index];
-        match self.plan.policy {
-            SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc => left_task
-                .priority()
-                .cmp(&right_task.priority())
-                .then_with(|| left.activated_at.cmp(&right.activated_at))
-                .then_with(|| left.occurrence.cmp(&right.occurrence)),
-            SchedulingPolicy::Edf => left
-                .deadline
-                .cmp(&right.deadline)
-                .then_with(|| left_task.name().cmp(right_task.name()))
-                .then_with(|| left.activated_at.cmp(&right.activated_at))
-                .then_with(|| left.occurrence.cmp(&right.occurrence)),
+        let first = match self.plan.policy {
+            SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc => {
+                left_task.priority().cmp(&right_task.priority())
+            }
+            SchedulingPolicy::Edf => numbers
+                .order(&left.deadline, &right.deadline)?
+                .then_with(|| left_task.name().cmp(right_task.name())),
+        };
+        if first.is_ne() {
+            return Ok(first);
         }
+        let by_activation = numbers.order(&left.activated_at, &right.activated_at)?;
+        Ok(by_activation.then_with(|| left.occurrence.cmp(&right.occurrence)))
     }
 }
 
@@ -1536,6 +1714,10 @@ pub enum TaskProductPlanRefusal {
     /// index used by the task product.
     #[error("a checked task's finite candidate slot bound overflows")]
     TaskQueueBoundOverflow,
+    /// Reading the source's clock constants or a task's bounds stopped
+    /// under the caller's bounds.
+    #[error("the task-product plan stopped: {0}")]
+    Stopped(ModelKeyError),
 }
 
 impl<'a> TaskProductPlan<'a> {
@@ -1546,11 +1728,13 @@ impl<'a> TaskProductPlan<'a> {
     ///
     /// Returns [`TaskProductPlanRefusal`] when the selected model is not
     /// dense-time, the named checked claim or its checked task set is absent,
-    /// or a release lacks its canonical operation identity.
+    /// or a release lacks its canonical operation identity, and the stop of
+    /// computing a task's slot bound under the bounds of `ctx`.
     #[implements("FR-940-AC-76", "FR-249-AC-7")]
     pub fn new(
         timed: &TimedSystem<'_, 'a>,
         claim_name: &str,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, TaskProductPlanRefusal> {
         if !matches!(timed.source().source(), TimeSourceKind::Dense) {
             return Err(TaskProductPlanRefusal::RequiresDenseTime);
@@ -1570,7 +1754,7 @@ impl<'a> TaskProductPlan<'a> {
             .iter()
             .find(|task_set| task_set.name() == claim.task_set())
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
-        Self::from_selection(timed, checked, claim, task_set)
+        Self::from_selection(timed, checked, claim, task_set, ctx)
     }
 
     #[implements("FR-940-AC-76", "FR-940-AC-67", "FR-249-AC-7")]
@@ -1579,7 +1763,9 @@ impl<'a> TaskProductPlan<'a> {
         checked: &'a filament_checked::model::task::CheckedTaskSets,
         claim: &'a filament_checked::model::task::CheckedScheduleClaim,
         task_set: &'a filament_checked::model::task::CheckedTaskSet,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, TaskProductPlanRefusal> {
+        let numbers = Numbers::of(ctx);
         if !matches!(timed.source().source(), TimeSourceKind::Dense) {
             return Err(TaskProductPlanRefusal::RequiresDenseTime);
         }
@@ -1661,7 +1847,8 @@ impl<'a> TaskProductPlan<'a> {
                     Arrival::Periodic { period } => period,
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
-                let max_jobs = candidate_max_jobs(interarrival, task.deadline())
+                let max_jobs = candidate_max_jobs(interarrival, task.deadline(), &numbers)
+                    .map_err(|stop| TaskProductPlanRefusal::Stopped(ModelKeyError::Stopped(stop)))?
                     .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
                 let releases = releases
                     .iter()
@@ -1737,9 +1924,7 @@ impl<'a> TaskProductPlan<'a> {
             });
         }
         for (task, bound) in self.task_set.tasks().iter().zip(&self.tasks) {
-            if bound.releases.is_empty()
-                || *task.jitter() == Rational::from_integer(Integer::zero())
-            {
+            if bound.releases.is_empty() || task.jitter().is_zero() {
                 continue;
             }
             for slot in 0..bound.max_jobs {
@@ -1776,40 +1961,80 @@ impl<'a> TaskProductPlan<'a> {
 
 /// The largest constant each source clock field's value is compared with, in
 /// the field or in one a collection write carries it into.
-pub(super) fn source_clock_maxima(source: &TimedSystem<'_, '_>) -> Vec<Rational> {
-    let mut maxima = vec![task_zero(); source.model().clocks().len()];
-    for constraint in source.compared_constraints() {
+///
+/// # Errors
+///
+/// The stop of reading the constraints or of a bounded comparison or copy
+/// under `ctx`.
+pub(super) fn source_clock_maxima(
+    source: &TimedSystem<'_, '_>,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<StorageBox<Rational>>, ModelKeyError> {
+    let numbers = Numbers::of(ctx);
+    let zero = held_zero(ctx).map_err(ModelKeyError::Stopped)?;
+    let mut maxima = vec![zero; source.model().clocks().len()];
+    for constraint in source.compared_constraints_with_budget(ctx)? {
         if let Some(maximum) = maxima.get_mut(constraint.clock().index()) {
-            if constraint.bound() > maximum {
-                *maximum = constraint.bound().clone();
+            let order = numbers.order(constraint.bound(), maximum);
+            if order.map_err(ModelKeyError::Stopped)? == Ordering::Greater {
+                let bound = numbers.copy(constraint.bound());
+                *maximum = held(bound.map_err(ModelKeyError::Stopped)?, ctx)
+                    .map_err(ModelKeyError::Stopped)?;
             }
         }
     }
-    source.raise_by_carries(&mut maxima);
-    maxima
+    source.raise_by_carries_with_budget(
+        &mut maxima,
+        |after, before| Ok(numbers.order(after, before)? == Ordering::Greater),
+        ctx,
+    )?;
+    Ok(maxima)
 }
 
 /// FR-419's finite candidate job cap, `ceil(D / T) + 1`.
-fn candidate_max_jobs(interarrival: &Rational, deadline: &Rational) -> Option<u64> {
-    let periods = deadline.div(interarrival)?;
-    let denominator = filament_exact::NonZeroInteger::try_from(periods.denominator()).ok()?;
-    let (floor, remainder) = periods.numerator().div_mod_floor(denominator);
-    let ceiling = if remainder.is_zero() {
-        floor
-    } else {
-        floor.add(&Integer::one())
+/// `None` for a zero interarrival or a cap past `u64`.
+fn candidate_max_jobs(
+    interarrival: &Rational,
+    deadline: &Rational,
+    numbers: &Numbers<'_>,
+) -> Result<Option<u64>, Stop> {
+    let Some(periods) = numbers.div(deadline, interarrival)? else {
+        return Ok(None);
     };
-    ceiling.to_u64()?.checked_add(1)
+    let ceiling = numbers.ceiling(&periods)?;
+    Ok(ceiling.to_u64().and_then(|ceiling| ceiling.checked_add(1)))
 }
 
-fn task_zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// `value` held under the bounds of `ctx`.
+fn held(value: Rational, ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
 }
 
-fn push_rational_key(key: &mut String, value: &Rational) {
-    key.push_str(&value.numerator().to_string());
+/// The time 0 held under the bounds of `ctx`.
+fn held_zero(ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    held(Numbers::of(ctx).zero()?, ctx)
+}
+
+/// `value` as `numerator/denominator` in decimal, the key spelling.
+fn push_rational_key(
+    key: &mut String,
+    value: &Rational,
+    numbers: &Numbers<'_>,
+) -> Result<(), Stop> {
+    key.push_str(&numbers.decimal(value.numerator())?);
     key.push('/');
-    key.push_str(&value.denominator().to_string());
+    key.push_str(&numbers.decimal(value.denominator())?);
+    Ok(())
+}
+
+/// `value` in decimal, as `numerator/denominator` unless it is whole.
+fn rational_display(value: &Rational, numbers: &Numbers<'_>) -> Result<String, Stop> {
+    let mut text = numbers.decimal(value.numerator())?;
+    if value.denominator().to_u64() != Some(1) {
+        text.push('/');
+        text.push_str(&numbers.decimal(value.denominator())?);
+    }
+    Ok(text)
 }
 
 /// A member-level replay refusal at `member`, a JSON pointer relative to the
@@ -1829,12 +2054,18 @@ fn member_refusal(
 }
 
 /// Compares a supplied identity with the re-derived one member by member in
-/// FSpec FR-364's schema order, refusing at the first difference.
+/// FSpec FR-364's schema order, refusing at the first difference; a stop of
+/// rendering a differing value is [`TaskProductReplayRefusal::TimedSource`].
 fn compare_identity(
     step: usize,
     supplied: &TaskTransitionIdentity,
     derived: &TaskTransitionIdentity,
+    numbers: &Numbers<'_>,
 ) -> Result<(), TaskProductReplayRefusal> {
+    let shown = |value: &Rational| {
+        rational_display(value, numbers)
+            .map_err(|stop| TaskProductReplayRefusal::TimedSource(TimedStop::from(stop)))
+    };
     macro_rules! member {
         ($name:literal, $field:ident) => {
             if supplied.$field != derived.$field {
@@ -1853,8 +2084,8 @@ fn compare_identity(
                 return Err(member_refusal(
                     step,
                     concat!("/transition/", $name),
-                    &supplied.$field,
-                    &derived.$field,
+                    shown(&supplied.$field)?,
+                    shown(&derived.$field)?,
                 ));
             }
         };
