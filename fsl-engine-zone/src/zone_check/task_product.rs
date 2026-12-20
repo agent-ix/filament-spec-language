@@ -2,19 +2,20 @@
 //! The dedicated EN-6 bounded search seam for a checked task-derived timed
 //! subject. Source-only `TimedSystem` searches remain in `search.rs`.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_exact::{Cancel, CancelCause, Rational, Stop, StorageBox};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
-    TaskProductTrace, TaskProductTraceStep,
+    TaskProductTrace, TaskProductTraceStep, TimedStop,
 };
-use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::StopClass;
 use fsl_foundation::Setting;
-use ix_trace_rs::implements;
 
 use super::search::counted;
+use crate::numbers::Numbers;
 
 /// The effective work budget for one task-product search.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,7 +54,7 @@ pub struct TaskProductSearchFrontier {
     pub trace: TaskProductTrace,
     /// Exact time advanced after the last transition in `trace` to reach this
     /// node. Search states may end between discrete transitions.
-    pub final_delay: Rational,
+    pub final_delay: StorageBox<Rational>,
     /// Why the node remains open.
     pub stop: TaskProductSearchStop,
 }
@@ -104,7 +105,7 @@ pub enum TaskProductSearchRefusal {
 struct Pending {
     state: TaskProductState,
     trace: TaskProductTrace,
-    delay_since_step: Rational,
+    delay_since_step: StorageBox<Rational>,
     depth: u64,
     lasso_history: Vec<LassoVisit>,
 }
@@ -112,7 +113,7 @@ struct Pending {
 #[derive(Clone)]
 struct LassoVisit {
     state_key: Vec<u8>,
-    now: Rational,
+    now: StorageBox<Rational>,
     trace_position: usize,
 }
 
@@ -127,34 +128,33 @@ struct LassoVisit {
 pub fn check_task_product(
     product: &TaskProductSystem<'_, '_>,
     limits: TaskProductSearchLimits,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
-    let cancel = exec.bounds().cancel();
+    let cancel = ctx.bounds().cancel();
     if cancel.poll() {
         return Ok(cancelled(cancel));
     }
+    let builder = ctx.builder().clone();
+    let num = Numbers::under(ctx.bounds(), &builder);
     let configured_work = limits.max_work;
     let (preferred_refutation, preferred_work) =
-        preferred_refutation(product, configured_work, exec)?;
+        preferred_refutation(product, configured_work, ctx)?;
     if let Some(refutation) = preferred_refutation {
         return Ok(TaskProductSearchOutcome::Refuted(refutation));
     }
+    let zero = held(&num, num.zero().map_err(stopped)?)?;
     // Process concrete events by absolute time so the first refutation is the
     // earliest deadline miss; within a timestamp, continue one path before
     // branching across every same-time transition ordering.
-    #[allow(
-        clippy::mutable_key_type,
-        reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
-    )]
-    let mut queue = BTreeMap::<Rational, VecDeque<Pending>>::new();
+    let mut queue = EventQueue::default();
     for (initial_state, state) in product
-        .initial()
+        .initial(ctx)
         .map_err(TaskProductSearchRefusal::TimedSource)?
         .into_iter()
         .enumerate()
     {
-        enqueue(
-            &mut queue,
+        queue.push(
+            &num,
             Pending {
                 state,
                 trace: TaskProductTrace {
@@ -162,22 +162,22 @@ pub fn check_task_product(
                     steps: Vec::new(),
                     lasso_entry: None,
                 },
-                delay_since_step: zero(),
+                delay_since_step: zero.clone(),
                 depth: 0,
                 lasso_history: Vec::new(),
             },
-        );
+        )?;
     }
     let mut visited = BTreeSet::new();
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
     let mut unresolved = Vec::new();
-    while let Some(mut pending) = pop_earliest(&mut queue) {
+    while let Some(mut pending) = queue.pop_earliest() {
         if cancel.poll() {
             return Ok(cancelled(cancel));
         }
         let queue_cap_blocked = product
-            .queue_cap_blocked(&pending.state)
+            .queue_cap_blocked(&pending.state, ctx)
             .map_err(TaskProductSearchRefusal::TimedSource)?;
         // A deadline miss becomes a refutation only once this same path has
         // a replayable positive-time continuation. The miss latch remains in
@@ -187,18 +187,19 @@ pub fn check_task_product(
             // releases have been settled. Otherwise an irrelevant source
             // self-loop can close the lasso before the next periodic release
             // and put that activation in the loop instead of the miss stem.
-            let activation_due = match product.source_steps(&pending.state) {
+            let activation_due = match product.source_steps(&pending.state, ctx) {
                 Ok(steps) => steps.iter().any(|step| !step.activations.is_empty()),
                 Err(_) => true,
             };
             if !activation_due && !queue_cap_blocked {
-                let lasso_key = product.lasso_state_key(&pending.state)?;
-                if let Some(visit) =
-                    pending.lasso_history.iter().rev().find(|visit| {
-                        visit.state_key == lasso_key && pending.state.now() > &visit.now
-                    })
-                {
-                    pending.trace.lasso_entry = Some(visit.trace_position);
+                let lasso_key = product.lasso_state_key(&pending.state, ctx)?;
+                if let Some(position) = lasso_return(
+                    &num,
+                    &pending.lasso_history,
+                    &lasso_key,
+                    pending.state.now(),
+                )? {
+                    pending.trace.lasso_entry = Some(position);
                     return Ok(TaskProductSearchOutcome::Refuted(
                         TaskProductSearchRefutation {
                             trace: pending.trace,
@@ -207,12 +208,12 @@ pub fn check_task_product(
                 }
                 pending.lasso_history.push(LassoVisit {
                     state_key: lasso_key,
-                    now: pending.state.now().clone(),
+                    now: held_copy(&num, pending.state.now())?,
                     trace_position: pending.trace.steps.len(),
                 });
             }
         }
-        let key = product.state_key(&pending.state)?;
+        let key = product.state_key(&pending.state, ctx)?;
         if !pending.state.deadline_missed() || pending.delay_since_step.is_zero() {
             // Before the first miss, exact observationally equal product
             // states have identical futures. Keep only their earliest visit;
@@ -233,7 +234,7 @@ pub fn check_task_product(
                 stop: TaskProductSearchStop::QueueOverflow,
             });
         }
-        if let Err(stop) = counted(exec, Setting::TaskProductMaxWork, configured_work) {
+        if let Err(stop) = counted(ctx.route(), Setting::TaskProductMaxWork, configured_work) {
             let frontier = std::iter::once(TaskProductSearchFrontier {
                 state_key: key,
                 depth: pending.depth,
@@ -254,22 +255,27 @@ pub fn check_task_product(
             });
         }
         expanded = expanded.saturating_add(1);
-        match product.source_steps(&pending.state) {
+        match product.source_steps(&pending.state, ctx) {
             Ok(steps) => {
-                let source_key = product.source().state_key(pending.state.source()).ok();
+                let source_key = product
+                    .source()
+                    .state_key(pending.state.source(), ctx)
+                    .ok();
+                let same_source = |step: &fsl_eval::simulation::model::TaskProductSourceStep,
+                                   ctx: &EvalContext<'_>| {
+                    source_key.as_ref().is_some_and(|key| {
+                        product
+                            .source()
+                            .state_key(step.state.source(), ctx)
+                            .ok()
+                            .as_ref()
+                            == Some(key)
+                    })
+                };
                 let canonical_release = steps
                     .iter()
                     .filter(|step| step.activations.len() == 1)
-                    .filter(|step| {
-                        source_key.as_ref().is_some_and(|key| {
-                            product
-                                .source()
-                                .state_key(step.state.source())
-                                .ok()
-                                .as_ref()
-                                == Some(key)
-                        })
-                    })
+                    .filter(|step| same_source(step, ctx))
                     .map(|step| step.activations[0].task.as_str())
                     .min()
                     .map(str::to_owned);
@@ -277,14 +283,7 @@ pub fn check_task_product(
                     if step.activations.len() == 1
                         && canonical_release.as_ref().is_some_and(|canonical| {
                             step.activations[0].task.as_str() != canonical
-                                && source_key.as_ref().is_some_and(|key| {
-                                    product
-                                        .source()
-                                        .state_key(step.state.source())
-                                        .ok()
-                                        .as_ref()
-                                        == Some(key)
-                                })
+                                && same_source(&step, ctx)
                         })
                     {
                         // Equivalent self-loop releases commute across task
@@ -309,22 +308,22 @@ pub fn check_task_product(
                                 delay: if index == 0 {
                                     pending.delay_since_step.clone()
                                 } else {
-                                    zero()
+                                    zero.clone()
                                 },
                                 transition: identity,
                             });
                         }
                         let identity_count = u64::try_from(identities.len()).unwrap_or(u64::MAX);
-                        enqueue(
-                            &mut queue,
+                        queue.push(
+                            &num,
                             Pending {
                                 state: step.state.clone(),
                                 trace,
-                                delay_since_step: zero(),
+                                delay_since_step: zero.clone(),
                                 depth: pending.depth.saturating_add(identity_count),
                                 lasso_history: pending.lasso_history.clone(),
                             },
-                        );
+                        )?;
                         transitions = transitions.saturating_add(identity_count);
                     }
                 }
@@ -345,37 +344,44 @@ pub fn check_task_product(
                 return Err(TaskProductSearchRefusal::TimedSource(stop));
             }
         }
-        for step in product.scheduler_steps(&pending.state) {
+        let scheduler_steps = product
+            .scheduler_steps(&pending.state, ctx)
+            .map_err(stopped)?;
+        let scheduler_idle = scheduler_steps.is_empty();
+        for step in scheduler_steps {
             let mut trace = pending.trace.clone();
             trace.steps.push(TaskProductTraceStep {
                 delay: pending.delay_since_step.clone(),
                 transition: step.transition(),
             });
-            enqueue(
-                &mut queue,
+            queue.push(
+                &num,
                 Pending {
                     state: step.state,
                     trace,
-                    delay_since_step: zero(),
+                    delay_since_step: zero.clone(),
                     depth: pending.depth.saturating_add(1),
                     lasso_history: pending.lasso_history.clone(),
                 },
-            );
+            )?;
             transitions = transitions.saturating_add(1);
         }
         let delays = product
-            .next_event_delays(&pending.state)
+            .next_event_delays(&pending.state, ctx)
             .map_err(TaskProductSearchRefusal::TimedSource)?;
-        for delay in delays {
+        for delay in &delays {
             let Some(state) = product
-                .delay(&pending.state, &delay)
+                .delay(&pending.state, delay, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
             else {
                 continue;
             };
-            let pending_delay = pending.delay_since_step.add(&delay);
-            enqueue(
-                &mut queue,
+            let pending_delay = held(
+                &num,
+                num.add(&pending.delay_since_step, delay).map_err(stopped)?,
+            )?;
+            queue.push(
+                &num,
                 Pending {
                     state,
                     trace: pending.trace.clone(),
@@ -383,42 +389,45 @@ pub fn check_task_product(
                     depth: pending.depth,
                     lasso_history: pending.lasso_history.clone(),
                 },
-            );
+            )?;
         }
         if pending.state.deadline_missed()
             && !queue_cap_blocked
             && pending.state.jobs().is_empty()
-            && product.scheduler_steps(&pending.state).is_empty()
+            && scheduler_idle
             && product
                 .source()
-                .steps(pending.state.source())
+                .steps(pending.state.source(), ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
                 .is_empty()
             && product
                 .source()
-                .is_quiescent(pending.state.source().discrete())
+                .is_quiescent(pending.state.source().discrete(), ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
         {
-            let next_bound = product
-                .next_event_delays(&pending.state)
-                .map_err(TaskProductSearchRefusal::TimedSource)?
-                .into_iter()
-                .min();
-            let positive_delay = next_bound
-                .and_then(|bound| {
-                    bound.div(&Rational::from_integer(filament_exact::Integer::from(
-                        2_i64,
-                    )))
-                })
-                .unwrap_or_else(one);
+            let positive_delay = match earliest(&num, &delays)? {
+                Some(bound) => {
+                    let two = num.count(2).map_err(stopped)?;
+                    num.div(bound, &two).map_err(stopped)?
+                }
+                None => None,
+            };
+            let positive_delay = match positive_delay {
+                Some(delay) => delay,
+                None => num.one().map_err(stopped)?,
+            };
             let entry = pending.trace.steps.len();
             let mut trace = pending.trace;
             trace.steps.push(TaskProductTraceStep {
-                delay: pending.delay_since_step.add(&positive_delay),
+                delay: held(
+                    &num,
+                    num.add(&pending.delay_since_step, &positive_delay)
+                        .map_err(stopped)?,
+                )?,
                 transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
             });
             trace.lasso_entry = Some(entry);
-            if product.replay_trace_states(&trace).is_ok() {
+            if product.replay_trace_states(&trace, ctx).is_ok() {
                 return Ok(TaskProductSearchOutcome::Refuted(
                     TaskProductSearchRefutation { trace },
                 ));
@@ -456,7 +465,7 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
 fn preferred_refutation(
     product: &TaskProductSystem<'_, '_>,
     configured_work: u64,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
     if product.plan().has_fixed_work_demand()
         && product
@@ -466,7 +475,7 @@ fn preferred_refutation(
             .iter()
             .all(|task| task.jitter().is_zero())
     {
-        canonical_refutation(product, configured_work, configured_work.min(512), exec)
+        canonical_refutation(product, configured_work, configured_work.min(512), ctx)
     } else {
         Ok((None, 0))
     }
@@ -476,11 +485,14 @@ fn canonical_refutation(
     product: &TaskProductSystem<'_, '_>,
     configured_work: u64,
     budget: u64,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
+    let builder = ctx.builder().clone();
+    let num = Numbers::under(ctx.bounds(), &builder);
+    let zero = held(&num, num.zero().map_err(stopped)?)?;
     let mut work = 0_u64;
     for (initial_state, mut state) in product
-        .initial()
+        .initial(ctx)
         .map_err(TaskProductSearchRefusal::TimedSource)?
         .into_iter()
         .enumerate()
@@ -490,59 +502,57 @@ fn canonical_refutation(
             steps: Vec::new(),
             lasso_entry: None,
         };
-        let mut delay_since_step = zero();
+        let mut delay_since_step = zero.clone();
         let mut pre_miss = BTreeSet::new();
         let mut lasso_history = Vec::<LassoVisit>::new();
         while work < budget {
-            if counted(exec, Setting::TaskProductMaxWork, configured_work).is_err() {
+            if counted(ctx.route(), Setting::TaskProductMaxWork, configured_work).is_err() {
                 return Ok((None, work));
             }
             work = work.saturating_add(1);
             let queue_cap_blocked = product
-                .queue_cap_blocked(&state)
+                .queue_cap_blocked(&state, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?;
             if state.deadline_missed() && delay_since_step.is_zero() && !queue_cap_blocked {
                 let activation_due = product
-                    .source_steps(&state)
+                    .source_steps(&state, ctx)
                     .map_err(|_| TaskProductSearchRefusal::ProductExpansion)?
                     .iter()
                     .any(|step| !step.activations.is_empty());
                 if !activation_due {
-                    let key = product.lasso_state_key(&state)?;
-                    if let Some(visit) = lasso_history
-                        .iter()
-                        .rev()
-                        .find(|visit| visit.state_key == key && state.now() > &visit.now)
+                    let key = product.lasso_state_key(&state, ctx)?;
+                    if let Some(position) =
+                        lasso_return(&num, &lasso_history, &key, state.now())?
                     {
-                        trace.lasso_entry = Some(visit.trace_position);
+                        trace.lasso_entry = Some(position);
                         return Ok((Some(TaskProductSearchRefutation { trace }), work));
                     }
                     lasso_history.push(LassoVisit {
                         state_key: key,
-                        now: state.now().clone(),
+                        now: held_copy(&num, state.now())?,
                         trace_position: trace.steps.len(),
                     });
                 }
             }
             if !state.deadline_missed() {
-                let key = product.state_key(&state)?;
+                let key = product.state_key(&state, ctx)?;
                 if !pre_miss.insert(key) {
                     break;
                 }
             }
 
-            let scheduler_steps = product.scheduler_steps(&state);
+            let scheduler_steps = product.scheduler_steps(&state, ctx).map_err(stopped)?;
             if let Some(step) = scheduler_steps.into_iter().next() {
                 trace.steps.push(TaskProductTraceStep {
                     delay: delay_since_step,
                     transition: step.transition(),
                 });
                 state = step.state;
-                delay_since_step = zero();
+                delay_since_step = zero.clone();
                 continue;
             }
 
-            let source_steps = match product.source_steps(&state) {
+            let source_steps = match product.source_steps(&state, ctx) {
                 Ok(steps) => steps,
                 Err(TaskProductMoveRefusal::VariableJitter) => break,
                 Err(TaskProductMoveRefusal::OccurrenceOverflow) => {
@@ -565,23 +575,23 @@ fn canonical_refutation(
                         delay: if index == 0 {
                             delay_since_step.clone()
                         } else {
-                            zero()
+                            zero.clone()
                         },
                         transition: identity,
                     });
                 }
                 state = step.state.clone();
-                delay_since_step = zero();
+                delay_since_step = zero.clone();
                 continue;
             }
 
             let mut reached = None;
             for delay in product
-                .next_event_delays(&state)
+                .next_event_delays(&state, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
             {
                 if let Some(next) = product
-                    .delay(&state, &delay)
+                    .delay(&state, &delay, ctx)
                     .map_err(TaskProductSearchRefusal::TimedSource)?
                 {
                     reached = Some((next, delay));
@@ -592,7 +602,10 @@ fn canonical_refutation(
                 break;
             };
             state = next;
-            delay_since_step = delay_since_step.add(&delay);
+            delay_since_step = held(
+                &num,
+                num.add(&delay_since_step, &delay).map_err(stopped)?,
+            )?;
         }
         if work >= budget {
             break;
@@ -601,34 +614,98 @@ fn canonical_refutation(
     Ok((None, work))
 }
 
-#[allow(
-    clippy::mutable_key_type,
-    reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
-)]
-fn enqueue(queue: &mut BTreeMap<Rational, VecDeque<Pending>>, pending: Pending) {
-    queue
-        .entry(pending.state.now().clone())
-        .or_default()
-        .push_back(pending);
-}
-
-#[allow(
-    clippy::mutable_key_type,
-    reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
-)]
-fn pop_earliest(queue: &mut BTreeMap<Rational, VecDeque<Pending>>) -> Option<Pending> {
-    let time = queue.first_key_value()?.0.clone();
-    let pending = queue.get_mut(&time)?.pop_back()?;
-    if queue.get(&time).is_some_and(VecDeque::is_empty) {
-        queue.remove(&time);
+/// The trace position of the latest earlier visit of `key` at a time before
+/// `now`.
+fn lasso_return(
+    num: &Numbers<'_>,
+    history: &[LassoVisit],
+    key: &[u8],
+    now: &Rational,
+) -> Result<Option<usize>, TaskProductSearchRefusal> {
+    for visit in history.iter().rev() {
+        if visit.state_key == key && num.greater(now, &visit.now).map_err(stopped)? {
+            return Ok(Some(visit.trace_position));
+        }
     }
-    Some(pending)
+    Ok(None)
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(filament_exact::Integer::zero())
+/// The least of `delays`, `None` for none.
+fn earliest<'d>(
+    num: &Numbers<'_>,
+    delays: &'d [Rational],
+) -> Result<Option<&'d Rational>, TaskProductSearchRefusal> {
+    let mut least: Option<&Rational> = None;
+    for delay in delays {
+        least = match least {
+            Some(held) if num.order(held, delay).map_err(stopped)? != Ordering::Greater => {
+                Some(held)
+            }
+            _ => Some(delay),
+        };
+    }
+    Ok(least)
 }
 
-fn one() -> Rational {
-    Rational::from_integer(filament_exact::Integer::one())
+/// The kernel stop `stop`, kept as the timed source's stop.
+fn stopped(stop: Stop) -> TaskProductSearchRefusal {
+    TaskProductSearchRefusal::TimedSource(TimedStop::from(stop))
+}
+
+/// `value` held under the bounds and storage of `num`.
+fn held(
+    num: &Numbers<'_>,
+    value: Rational,
+) -> Result<StorageBox<Rational>, TaskProductSearchRefusal> {
+    StorageBox::admitted(value, num.bounds(), num.storage()).map_err(stopped)
+}
+
+/// A held copy of `value`.
+fn held_copy(
+    num: &Numbers<'_>,
+    value: &Rational,
+) -> Result<StorageBox<Rational>, TaskProductSearchRefusal> {
+    held(num, num.copy(value).map_err(stopped)?)
+}
+
+/// The pending nodes by absolute time, earliest first.
+#[derive(Default)]
+struct EventQueue {
+    slots: Vec<(StorageBox<Rational>, VecDeque<Pending>)>,
+}
+
+impl EventQueue {
+    /// Queue `pending` at its state's time.
+    fn push(
+        &mut self,
+        num: &Numbers<'_>,
+        pending: Pending,
+    ) -> Result<(), TaskProductSearchRefusal> {
+        let time = pending.state.now();
+        let (mut low, mut high) = (0, self.slots.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            match num.order(&self.slots[middle].0, time).map_err(stopped)? {
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+                Ordering::Equal => {
+                    self.slots[middle].1.push_back(pending);
+                    return Ok(());
+                }
+            }
+        }
+        let key = held_copy(num, time)?;
+        self.slots.insert(low, (key, VecDeque::from([pending])));
+        Ok(())
+    }
+
+    /// The most recently queued node of the earliest time.
+    fn pop_earliest(&mut self) -> Option<Pending> {
+        let slot = self.slots.first_mut()?;
+        let pending = slot.1.pop_back();
+        if slot.1.is_empty() {
+            self.slots.remove(0);
+        }
+        pending
+    }
 }
