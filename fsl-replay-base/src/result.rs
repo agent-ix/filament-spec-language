@@ -338,17 +338,20 @@ pub fn projected_fields_json(
 
 /// An incomplete cause's catalog fields as JSON, under its output owner:
 /// fields already projected are written as held, and a pending cause is
-/// projected from its original source.
+/// projected from its original source under the caller's `bounds` and
+/// `storage`.
 ///
 /// # Errors
 /// [`CauseCodecError`] when the family has no projection, a pending cause
-/// retains no source, or the owner refuses the work or bytes.
+/// retains no source, the owner refuses the bytes, or the kernel stops.
 #[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
 pub fn incomplete_fields_json(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: &mut OutputAdmission,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<serde_json::Value>, CauseCodecError> {
-    use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
+    use filament_semantic_value::catalog::projection::incomplete_fields;
     use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
     match cause.projected_fields() {
         Ok(fields) => {
@@ -365,30 +368,28 @@ pub fn incomplete_fields_json(
         .ok_or(CauseCodecError::IncompleteProjection(
             IncompleteProjectionState::Pending,
         ))?;
-    let fields = incomplete_fields_with_funding(source.as_ref(), &mut |request| {
+    let fields = incomplete_fields(source.as_ref(), bounds, storage, &mut |bytes| {
         owner
-            .admit_value_funding(request)
+            .admit_output_materialization(bytes)
             .map_err(CauseCodecError::IncompleteProjectionAdmission)
     })
-    .map_err(|failure| match failure {
-        filament_exact::ValueFundingError::Policy(error) => error,
-        filament_exact::ValueFundingError::Allocation { requested } => {
-            CauseCodecError::IncompleteProjectionNative(
-                IncompleteProjectionNativeFailure::Allocation { requested },
-            )
-        }
-        filament_exact::ValueFundingError::Capacity { requested } => {
-            CauseCodecError::IncompleteProjectionNative(
-                IncompleteProjectionNativeFailure::Capacity { requested },
-            )
-        }
-    })?;
+    .map_err(projection_error)?;
     let fields = fields.map_err(|_| {
         CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
     })?;
     fields
         .map(|fields| projected_fields_json(&fields, owner))
         .transpose()
+}
+
+fn projection_error(
+    error: filament_semantic_value::catalog::projection::ProjectionError<CauseCodecError>,
+) -> CauseCodecError {
+    use filament_semantic_value::catalog::projection::ProjectionError;
+    match error {
+        ProjectionError::Caller(error) => error,
+        ProjectionError::Stopped(stop) => CauseCodecError::Stopped(stop),
+    }
 }
 
 /// [`incomplete_fields_json`] for a writer that owns its cause: the
@@ -401,13 +402,18 @@ pub fn incomplete_fields_json(
 pub fn keep_incomplete_fields_json(
     cause: &mut fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: &mut OutputAdmission,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<serde_json::Value>, CauseCodecError> {
-    use filament_exact::ValueFundingError;
     use fsl_foundation::semantic_incomplete::{
         IncompleteProjectionFailure, IncompleteProjectionState,
     };
     cause
-        .project_fields(&mut |request| owner.admit_value_funding(request))
+        .project_fields(bounds, storage, &mut |bytes| {
+            owner
+                .admit_output_materialization(bytes)
+                .map_err(CauseCodecError::IncompleteProjectionAdmission)
+        })
         .map_err(|failure| match failure {
             IncompleteProjectionFailure::Pending => {
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
@@ -415,21 +421,9 @@ pub fn keep_incomplete_fields_json(
             IncompleteProjectionFailure::Unavailable => {
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
             }
-            IncompleteProjectionFailure::Funding(ValueFundingError::Policy(error)) => {
-                CauseCodecError::IncompleteProjectionAdmission(error)
-            }
-            IncompleteProjectionFailure::Funding(ValueFundingError::Allocation { requested }) => {
-                CauseCodecError::IncompleteProjectionNative(
-                    IncompleteProjectionNativeFailure::Allocation { requested },
-                )
-            }
-            IncompleteProjectionFailure::Funding(ValueFundingError::Capacity { requested }) => {
-                CauseCodecError::IncompleteProjectionNative(
-                    IncompleteProjectionNativeFailure::Capacity { requested },
-                )
-            }
+            IncompleteProjectionFailure::Projection(error) => projection_error(error),
         })?;
-    incomplete_fields_json(cause, owner)
+    incomplete_fields_json(cause, owner, bounds, storage)
 }
 
 #[doc(hidden)]

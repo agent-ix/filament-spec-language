@@ -3,7 +3,6 @@
 //! value types they name.
 
 use filament_checked::model::protocol::AccessClass;
-use filament_semantic_value::declaration::StorageUnit;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_cst::CompleteDiagnostic;
 use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
@@ -172,24 +171,8 @@ pub(super) fn assembly_error_message(cause: &AssemblyCause) -> String {
         AssemblyCause::InvalidTypeDeclaration(_) => {
             "the records and tuples are not an admitted declaration set".to_owned()
         }
-        AssemblyCause::IdentityAllocation { requested } => {
-            format!("an identity preimage could not reserve {requested} bytes of memory")
-        }
-        AssemblyCause::StorageAllocation { requested, unit } => format!(
-            "the type registry could not reserve {requested} {} of storage",
-            match unit {
-                StorageUnit::Bytes => "bytes",
-                StorageUnit::AdditionalElements => "additional elements",
-            }
-        ),
-        AssemblyCause::StorageCapacity { requested, unit } => format!(
-            "the type registry could not represent a reservation of {requested} {}",
-            match unit {
-                StorageUnit::Bytes => "bytes",
-                StorageUnit::AdditionalElements => "additional elements",
-            }
-        ),
-        AssemblyCause::TypeLimit(limit) | AssemblyCause::IdentityLimit(limit) => format!(
+        AssemblyCause::Stopped(stop) => format!("the type registry stopped: {stop:?}"),
+        AssemblyCause::TypeLimit(limit) => format!(
             "{} (bound {}, reached {})",
             limit.kind().catalog_cause(),
             limit.configured_bound(),

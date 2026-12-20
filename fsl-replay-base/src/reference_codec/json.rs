@@ -491,7 +491,7 @@ impl Admission<'_> {
                         .failure
                         .borrow_mut()
                         .take()
-                        .unwrap_or(ModelKeyError::Denied),
+                        .unwrap_or(ModelKeyError::Unsupported("canonical reader reservation")),
                     ReadError::Limit(_) => ModelKeyError::SizeOverflow,
                     ReadError::Malformed { .. }
                     | ReadError::NumberOutOfRange { .. }
@@ -853,7 +853,9 @@ impl Admission<'_> {
             ) => Err(ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
             )),
-            Err(filament_canonical::Error::ReservationDenied { .. }) => Err(ModelKeyError::Denied),
+            Err(filament_canonical::Error::ReservationDenied { .. }) => {
+                Err(ModelKeyError::Unsupported("canonical writer reservation"))
+            }
             Err(_) => Err(ModelKeyError::Unsupported(
                 "the original native scalar number writer",
             )),

@@ -442,6 +442,8 @@ impl ProtocolWitnessWire {
         &self,
         record: &SeparatingWitnessRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<bool, CauseCodecError> {
         use crate::result::identity_admission::{
             effective_matches_node, identity_document, text_equal,
@@ -467,9 +469,10 @@ impl ProtocolWitnessWire {
         if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
-        let left_node = read_protocol_node(&self.deciding_element, owner)?;
-        let right_node = read_protocol_node(node, owner)?;
-        let node_equal = protocol_nodes_equal(&left_node, &right_node, owner)?;
+        let left_node = read_protocol_node(&self.deciding_element, owner, bounds, storage)?;
+        let right_node = read_protocol_node(node, owner, bounds, storage)?;
+        bounds.poll()?;
+        let node_equal = left_node == right_node;
         let position_equal = match (&self.trace_position, &record.trace_position) {
             (Some(wire), Some(native)) => {
                 owner
@@ -486,14 +489,10 @@ impl ProtocolWitnessWire {
             (None, None) => true,
             _ => false,
         };
-        let universe = read_protocol_universe(path.universe, owner)?;
-        let universe_equal = universe
-            .compare_with_funding(object.universe().root_type(), &mut |event| {
-                owner.admit_value_funding(event)
-            })
-            .map_err(CauseCodecError::IdentityComparison)?
-            .is_eq();
-        let effective = identity_document(path.object_type, owner, false)?;
+        let universe = read_protocol_universe(path.universe, bounds, storage)?;
+        bounds.poll().map_err(CauseCodecError::IdentityComparison)?;
+        let universe_equal = universe == *object.universe().root_type();
+        let effective = identity_document(path.object_type, owner, false, bounds, storage)?;
         let effective_equal =
             effective_matches_node(effective.root(), object.object_type(), owner)?;
         let observation = &record.value_path.observation;
@@ -526,58 +525,33 @@ impl ProtocolWitnessWire {
 fn read_protocol_node(
     text: &str,
     owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<filament_contract_model::CheckedNodeId, CauseCodecError> {
-    let document = crate::result::identity_admission::identity_document(text, owner, true)?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_contract_model::CheckedOwnedNodeId, CauseCodecError> {
+    let document =
+        crate::result::identity_admission::identity_document(text, owner, true, bounds, storage)?;
     let locus = filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
         form: "protocol_witness_node",
     };
     filament_contract_model::read_checked_node_id_with_budget(
         document.root(),
-        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
+        &mut crate::result::identity_admission::IdentityAdmission::new(owner, bounds, storage),
         locus,
     )?
     .ok_or(CauseCodecError::Shape("deciding_element"))
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn protocol_nodes_equal(
-    left: &filament_contract_model::CheckedNodeId,
-    right: &filament_contract_model::CheckedNodeId,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<bool, CauseCodecError> {
-    use filament_contract_model::CheckedNodeComparisonError;
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
-        form: "protocol_witness_node",
-    };
-    filament_contract_model::compare_checked_node_ids(
-        left,
-        right,
-        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
-        locus,
-    )
-    .map(|order| order.is_eq())
-    .map_err(|error| match error {
-        CheckedNodeComparisonError::Budget(error) => error,
-        CheckedNodeComparisonError::Allocation { requested, source } => {
-            CauseCodecError::NodeComparisonAllocation(CheckedNodeComparisonError::Allocation {
-                requested,
-                source,
-            })
-        }
-    })
-}
-
-#[implements("FSpec-FR-331-AC-87")]
 fn read_protocol_universe(
     text: &str,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::NodeKey, CauseCodecError> {
-    let mut admission = crate::result::identity_admission::IdentityAdmission::new(owner);
-    let key = fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission);
-    admission.stopped()?;
-    key.map_err(CauseCodecError::IdentityRead)
+    filament_exact::node_wire::node_key_from_text(text, bounds, storage).map_err(|stop| match stop {
+        filament_exact::Stop::Semantic(_) => CauseCodecError::Shape("universe"),
+        stop => CauseCodecError::IdentityComparison(stop),
+    })
 }
 
 /// The value of a canonical decimal string: ASCII digits only, with no sign

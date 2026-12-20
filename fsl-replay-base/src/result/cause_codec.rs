@@ -20,11 +20,9 @@ pub enum CauseCodecError {
     /// The exact native rational-copy allocator or reservation failure.
     #[error("proof basis integer copy refused: {0:?}")]
     ProofBasisIntegerCopy(filament_exact::IntegerReserveError),
-    /// A typed identity copy retained its original native failure.
-    #[error("proof basis identity copy refused: {0:?}")]
-    ProofBasisIdentityCopy(
-        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-    ),
+    /// A typed identity copy stopped under the caller's bounds.
+    #[error("proof basis identity copy stopped: {0:?}")]
+    ProofBasisIdentityCopy(filament_exact::Stop),
     /// The admitted native proof projection could not reserve its storage.
     #[error("proof basis projection could not allocate {requested} bytes")]
     ProofBasisAllocation {
@@ -84,6 +82,9 @@ pub enum CauseCodecError {
     /// Projection's native reserve/initialization failed after owner admission.
     #[error("semantic-incomplete projection could not materialize native output: {0:?}")]
     IncompleteProjectionNative(IncompleteProjectionNativeFailure),
+    /// The kernel stopped the codec under the caller's bounds.
+    #[error("the cause codec stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A runtime value path reached an output boundary without its request owner.
     #[error("runtime value path output has no request admission owner")]
     OutputAdmissionUnavailable,
@@ -101,11 +102,9 @@ pub enum CauseCodecError {
     /// A shared exact identity decoder refused its typed input or allocation.
     #[error("exact identity read failed: {0}")]
     IdentityRead(filament_exact::node_wire::NodeWireError),
-    /// A shared exact identity comparison retained its native or caller failure.
-    #[error("exact identity comparison failed: {0:?}")]
-    IdentityComparison(
-        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
-    ),
+    /// A shared exact identity comparison stopped under the caller's bounds.
+    #[error("exact identity comparison stopped: {0:?}")]
+    IdentityComparison(filament_exact::Stop),
     /// A member's membership in its declared type was not decided because
     /// the type environment could not reserve storage (`resource_exhausted`):
     /// never a [`Self::Value`] refusal.
@@ -189,4 +188,10 @@ pub(super) fn same_encoding(left: &Value, right: &Value) -> bool {
         (encode_element(left), encode_element(right)),
         (Ok(left), Ok(right)) if left.get() == right.get()
     )
+}
+
+impl From<filament_exact::Stop> for CauseCodecError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }

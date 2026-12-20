@@ -336,7 +336,12 @@ impl ProbabilityDocumentError {
     /// error. Every other error passes through unchanged.
     #[must_use]
     #[implements("FR-940-AC-61", "FR-277-AC-14")]
-    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
+    pub fn retain_reference_output(
+        self,
+        system: &ModelSystem<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Self {
         let Self::Build(issue) = self else {
             return self;
         };
@@ -344,7 +349,7 @@ impl ProbabilityDocumentError {
         else {
             return Self::Build(issue);
         };
-        match crate::reference_codec::with_model_output_context(system, cancel, |scope| {
+        match crate::reference_codec::with_model_output_context(system, bounds, storage, |scope| {
             scope.retain_transition(&cause.drawn_transition)
         }) {
             Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },

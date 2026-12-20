@@ -20,9 +20,9 @@ use fsl_eval::simulation::ExpansionStop;
 /// A request the engine refuses before any projection analysis.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectionRefusal {
-    /// The original owner refused a retained native request copy.
-    #[error("projection request copy refused: {0:?}")]
-    Retention(filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>),
+    /// A retained native request copy stopped under the caller's bounds.
+    #[error("projection request copy stopped: {0:?}")]
+    Retention(filament_exact::Stop),
     /// The checked native selection differs from its requested binding.
     #[error("projection request binding differs: {0}")]
     Binding(&'static str),

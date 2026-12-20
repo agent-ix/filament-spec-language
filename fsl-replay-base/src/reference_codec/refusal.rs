@@ -118,8 +118,8 @@ fn key_code(error: &ModelKeyError) -> Code {
     use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
 
     match error {
-        ModelKeyError::Cancelled(_) => Code::Cancelled,
-        ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
+        ModelKeyError::Stopped(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
+        ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Encoding(error) => match error {
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
                 Code::ResourceExhausted
@@ -202,18 +202,23 @@ pub fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str
 
 #[doc(hidden)]
 pub fn reference_cancel_cause(error: &ReferenceCodecError) -> Option<filament_exact::CancelCause> {
+    match reference_stop(error)? {
+        filament_exact::Stop::Cancelled { cause } => Some(*cause),
+        _ => None,
+    }
+}
+
+/// The kernel stop a reference conversion carries, if it stopped.
+#[doc(hidden)]
+pub fn reference_stop(error: &ReferenceCodecError) -> Option<&filament_exact::Stop> {
     match error {
         ReferenceCodecError::Key {
-            source: ModelKeyError::Cancelled(cause),
+            source: ModelKeyError::Stopped(stop),
             ..
         }
-        | ReferenceCodecError::IdentityCopy {
-            cause: filament_exact::IdentityCopyError::Policy(ModelKeyError::Cancelled(cause)),
-            ..
-        } => Some(*cause),
+        | ReferenceCodecError::IdentityCopy { cause: stop, .. } => Some(stop),
         ReferenceCodecError::HelperUnavailable { .. }
         | ReferenceCodecError::Normalization { .. }
-        | ReferenceCodecError::IdentityCopy { .. }
         | ReferenceCodecError::Universe { .. }
         | ReferenceCodecError::Key { .. }
         | ReferenceCodecError::Native { .. }

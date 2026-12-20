@@ -6,10 +6,10 @@ use crate::shared_wire::{
 };
 use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
+use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{
-    Cancel, EffectiveId, IdentityCopyError, Integer, IntegerDecimalBudget, ObjectId,
-    ObjectReference,
+    Bounds, EffectiveId, Integer, ObjectId, ObjectReference, Stop, StorageBudget, StorageLease,
 };
 use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTransition};
 use fsl_eval::model_subject::ModelInstance;
@@ -119,11 +119,11 @@ pub enum ReferenceCodecError {
         /// The reference being encoded.
         pointer: String,
     },
-    /// A complete native identity copy stopped under the actual caller budget.
+    /// A complete native identity copy stopped under the caller's bounds.
     #[error("reference identity copy stopped at {pointer}: {cause:?}")]
     IdentityCopy {
-        /// Original typed copy/caller cause, without display-text branching.
-        cause: IdentityCopyError<ModelKeyError>,
+        /// The kernel stop, without display-text branching.
+        cause: Stop,
         /// The reference being constructed.
         pointer: String,
     },
@@ -227,39 +227,21 @@ impl ReferenceScope<'_, '_, '_, '_> {
         result
     }
 
-    pub(crate) fn resource_coprime(
+    /// The rational `numerator / denominator`, reduced under the scope's
+    /// bounds and storage.
+    pub(crate) fn resource_rational(
         &mut self,
-        left: &Integer,
-        right: &Integer,
-    ) -> Result<bool, ReferenceCodecError> {
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<filament_exact::Rational, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
-            // Binary GCD has at most S halvings and S+1 comparisons for
-            // S operand bits; each visits at most the larger limb count.
-            let bits = left
-                .magnitude_bits()
-                .checked_add(right.magnitude_bits())
-                .and_then(|n| n.checked_mul(2))
-                .and_then(|n| n.checked_add(1))
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            let limbs = left
-                .magnitude_bits()
-                .max(right.magnitude_bits())
-                .div_ceil(32)
-                .max(1);
-            let work = bits.checked_mul(limbs).ok_or(ModelKeyError::SizeOverflow)?;
-            admission.work(usize::try_from(work).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-            let result = left.gcd_reserved(right, &mut IntegerProvision(admission));
-            admission.poll()?;
-            Ok(result.map_err(integer_reserve_error)? == Integer::one())
+            Ok(filament_exact::Rational::from_parts(
+                numerator,
+                denominator,
+                admission.bounds,
+                admission.storage,
+            )?)
         })
-    }
-
-    pub(crate) fn resource_rational_unavailable(&mut self) -> ReferenceCodecError {
-        ReferenceCodecError::HelperUnavailable {
-            helper: ReferenceHelper::RationalConstruction,
-            tracking: "QSL-3916",
-            pointer: std::mem::take(&mut self.scope.path),
-        }
     }
 
     /// Encode both source-transition arms of a task template with one catalog.
@@ -470,12 +452,13 @@ impl ReferenceScope<'_, '_, '_, '_> {
 /// Internal operations on [`ReferenceScope`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ReferenceScopeExt: Sized {
-    /// The original caller's cancellation and canonical identity ceiling.
+    /// The canonical identity ceiling and the caller's route bounds and storage.
     fn resource_identity(
         &self,
     ) -> (
         filament_semantic_value::identity_limits::IdentityLimits,
-        filament_exact::Cancel,
+        &Bounds,
+        &StorageBudget,
     );
     fn resource_key_error(&mut self, error: ModelKeyError) -> ReferenceCodecError;
     /// Complete one outer canonical admission before retaining the carrier.
@@ -539,13 +522,15 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
         &self,
     ) -> (
         filament_semantic_value::identity_limits::IdentityLimits,
-        filament_exact::Cancel,
+        &Bounds,
+        &StorageBudget,
     ) {
         (
             filament_semantic_value::identity_limits::IdentityLimits {
                 input_bytes: self.limits.max_bytes(),
             },
-            self.scope.cancel.clone(),
+            self.scope.bounds,
+            self.scope.storage,
         )
     }
     #[implements("FR-230-AC-78")]
@@ -634,46 +619,20 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
     }
     fn resource_integer(&mut self, text: &str) -> Result<Option<Integer>, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
-            // The owner's decimal parse touches at most ceil(10n/3)/32
-            // 32-bit limbs per digit, including its canonicality scan.
-            let limbs = text
-                .len()
-                .checked_mul(10)
-                .map(|bits| bits.div_ceil(3).div_ceil(32).max(1))
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            admission.work(
-                text.len()
-                    .checked_mul(limbs)
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )?;
-            let result = Integer::parse_reserved(text, &mut IntegerProvision(admission));
-            admission.poll()?;
-            match result {
+            match Integer::parse_canonical(text, admission.bounds, admission.storage) {
                 Ok(integer) => Ok(Some(integer)),
-                Err(filament_exact::IntegerParseError::NonCanonical(_)) => Ok(None),
-                Err(filament_exact::IntegerParseError::Reserve(error)) => {
-                    Err(integer_reserve_error(error))
-                }
+                Err(Stop::Semantic(_)) => Ok(None),
+                Err(stop) => Err(ModelKeyError::Stopped(stop)),
             }
         })
     }
     fn resource_decimal(&mut self, value: &Integer) -> Result<String, ReferenceCodecError> {
-        self.scope.with_admission(|admission| {
-            let result = value
-                .try_to_decimal_string_with_budget(usize::MAX, &mut IntegerProvision(admission));
-            admission.poll()?;
-            result.map_err(|error| match error {
-                filament_exact::IntegerDecimalBudgetError::Denied => ModelKeyError::Denied,
-                filament_exact::IntegerDecimalBudgetError::Decimal(
-                    filament_exact::IntegerDecimalError::Allocation { requested },
-                ) => ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                ),
-                filament_exact::IntegerDecimalBudgetError::Decimal(_) => {
-                    ModelKeyError::SizeOverflow
-                }
-            })
-        })
+        let decimal = self.scope.with_admission(|admission| {
+            value
+                .to_decimal_text(admission.bounds, admission.storage)
+                .map_err(ModelKeyError::Stopped)
+        })?;
+        self.scope.text(decimal.as_str())
     }
     fn resource_clock_name(
         &mut self,
@@ -692,32 +651,32 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
         right: &Integer,
     ) -> Result<Integer, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
-            let limbs = left
-                .magnitude_bits()
-                .max(right.magnitude_bits())
-                .div_ceil(32)
-                .max(1);
-            admission.work(
-                usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
-                    .map_err(|_| ModelKeyError::SizeOverflow)?,
-            )?;
-            let result = left.add_reserved(right, &mut IntegerProvision(admission));
-            admission.poll()?;
-            result.map_err(integer_reserve_error)
+            match filament_exact::evaluate_integer_arithmetic(
+                filament_exact::IntegerArithmetic::Add(left, right),
+                None,
+                admission.bounds,
+                admission.storage,
+            ) {
+                filament_exact::Outcome::Completed(sum) => Ok(sum),
+                filament_exact::Outcome::Stopped(stop) => Err(ModelKeyError::Stopped(stop)),
+            }
         })
     }
     fn resource_half(&mut self, even: &Integer) -> Result<Integer, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
-            let limbs = even.magnitude_bits().div_ceil(32).max(1);
-            admission.work(
-                usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
-                    .map_err(|_| ModelKeyError::SizeOverflow)?,
+            let two = Integer::from(2_u64);
+            let half = filament_exact::Rational::from_parts(
+                even,
+                &two,
+                admission.bounds,
+                admission.storage,
             )?;
-            let two = Integer::from(2_i64);
-            let by = filament_exact::NonZeroInteger::try_from(&two).expect("two is nonzero");
-            let result = even.exact_div_reserved(by, &mut IntegerProvision(admission));
-            admission.poll()?;
-            result.map_err(integer_reserve_error)
+            if !half.is_integer() {
+                return Err(ModelKeyError::Unsupported("half of an odd integer"));
+            }
+            Ok(half
+                .numerator()
+                .checked_copy(admission.bounds, admission.storage)?)
         })
     }
     fn resource_compare(
@@ -785,8 +744,10 @@ enum ReferencePurpose {
 test_support_public!(pub(crate),
 /// Original scalar resources and member locus shared by nested conversion.
 struct Scope<'a, 'n> {
-    budget: &'a mut dyn IntegerDecimalBudget,
-    cancel: &'a Cancel,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: RefCell<Option<StorageLease>>,
+    charge: Option<NormalizationReferenceBudget<'a>>,
     path: String,
     max_depth: usize,
     normalization_owner: Option<&'n fsl_semantics::model::intake::NormalizedModel>,
@@ -895,11 +856,9 @@ impl Scope<'_, '_> {
     }
 
     fn poll(&mut self) -> Result<(), ReferenceCodecError> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.stopped(ModelKeyError::Cancelled(cause)));
-        }
-        Ok(())
+        self.bounds
+            .poll()
+            .map_err(|stop| self.stopped(ModelKeyError::Stopped(stop)))
     }
 
     fn work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {
@@ -915,10 +874,14 @@ impl Scope<'_, '_> {
                     cause,
                     pointer: std::mem::take(&mut self.path),
                 })?;
-        } else {
-            self.budget
-                .work(units)
-                .map_err(|_| self.stopped(ModelKeyError::Denied))?;
+        }
+        if let Some(charge) = self.charge {
+            charge
+                .charge(units)
+                .map_err(|cause| ReferenceCodecError::Normalization {
+                    cause,
+                    pointer: std::mem::take(&mut self.path),
+                })?;
         }
         self.poll()
     }
@@ -927,7 +890,13 @@ impl Scope<'_, '_> {
         &mut self,
         action: impl FnOnce(&Admission<'_>) -> Result<T, ModelKeyError>,
     ) -> Result<T, ReferenceCodecError> {
-        let admission = Admission::new(&mut *self.budget, self.cancel, self.normalization_owner);
+        let admission = Admission::new(
+            self.bounds,
+            self.storage,
+            &self.held,
+            self.normalization_owner,
+            self.charge,
+        );
         let result = action(&admission);
         let normalization = admission.normalization_failure.borrow_mut().take();
         let result = admission.finish(result);
@@ -945,18 +914,9 @@ impl Scope<'_, '_> {
     }
 
     fn reserve_key(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ModelKeyError::Cancelled(cause));
-        }
-        self.budget
-            .reserve(bytes)
-            .map_err(|_| ModelKeyError::Denied)?;
-        self.cancel.poll();
-        match self.cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
-        }
+        self.bounds.poll()?;
+        hold(&self.held, self.storage, bytes)?;
+        Ok(())
     }
 
     fn text(&mut self, text: &str) -> Result<String, ReferenceCodecError> {
@@ -1188,16 +1148,17 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     /// `max_depth` is the caller's limit; `usize::MAX` means no depth limit.
     pub fn scope<'s>(
         &'s self,
-        budget: &'s mut dyn IntegerDecimalBudget,
-        cancel: &'s Cancel,
+        resources: ReferenceResources<'s>,
         max_depth: usize,
         limits: filament_canonical::Limits,
     ) -> ReferenceScope<'s, 'c, 'm, 'r> {
         ReferenceScope {
             codec: self,
             scope: Scope {
-                budget,
-                cancel,
+                bounds: resources.bounds,
+                storage: resources.storage,
+                held: RefCell::new(None),
+                charge: resources.charge,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1680,8 +1641,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn encode_value(
         &self,
         value: &Value,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<Value, ReferenceCodecError> {
         self.value(
@@ -1689,8 +1649,10 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             false,
             0,
             &mut Scope {
-                budget,
-                cancel,
+                bounds: resources.bounds,
+                storage: resources.storage,
+                held: RefCell::new(None),
+                charge: resources.charge,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1707,13 +1669,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn encode_value_bytes(
         &self,
         written: &[u8],
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<Value, ReferenceCodecError> {
         let mut scope = Scope {
-            budget,
-            cancel,
+            bounds: resources.bounds,
+            storage: resources.storage,
+            held: RefCell::new(None),
+            charge: resources.charge,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1736,8 +1699,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn restore_value(
         &self,
         value: &Value,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<Value, ReferenceCodecError> {
         self.value(
@@ -1745,8 +1707,10 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             true,
             0,
             &mut Scope {
-                budget,
-                cancel,
+                bounds: resources.bounds,
+                storage: resources.storage,
+                held: RefCell::new(None),
+                charge: resources.charge,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1761,13 +1725,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn encode_reference(
         &self,
         reference: &ObjectReference,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<Value, ReferenceCodecError> {
         let mut scope = Scope {
-            budget,
-            cancel,
+            bounds: resources.bounds,
+            storage: resources.storage,
+            held: RefCell::new(None),
+            charge: resources.charge,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1801,13 +1766,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn restore_reference(
         &self,
         value: &Value,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<ObjectReference, ReferenceCodecError> {
         let mut scope = Scope {
-            budget,
-            cancel,
+            bounds: resources.bounds,
+            storage: resources.storage,
+            held: RefCell::new(None),
+            charge: resources.charge,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1830,14 +1796,15 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn restore_transition(
         &self,
         value: &Value,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
         limits: filament_canonical::Limits,
     ) -> Result<ModelTransition, ReferenceCodecError> {
         let mut scope = Scope {
-            budget,
-            cancel,
+            bounds: resources.bounds,
+            storage: resources.storage,
+            held: RefCell::new(None),
+            charge: resources.charge,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1941,13 +1908,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     pub fn encode_transition(
         &self,
         transition: &ModelTransition,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<Value, ReferenceCodecError> {
         let mut scope = Scope {
-            budget,
-            cancel,
+            bounds: resources.bounds,
+            storage: resources.storage,
+            held: RefCell::new(None),
+            charge: resources.charge,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -2016,13 +1984,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         value: &Value,
         selected: Option<&ModelInstance>,
         binding: &PopulationBinding,
-        budget: &mut dyn IntegerDecimalBudget,
-        cancel: &Cancel,
+        resources: ReferenceResources<'_>,
         max_depth: usize,
     ) -> Result<ModelInstance, ReferenceCodecError> {
         let mut scope = Scope {
-            budget,
-            cancel,
+            bounds: resources.bounds,
+            storage: resources.storage,
+            held: RefCell::new(None),
+            charge: resources.charge,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -2180,13 +2149,14 @@ fn integer_text(text: &str) -> bool {
 /// The original caller/cancellation refusal or malformed typed JSON.
 pub fn admit_native_value_bytes(
     written: &[u8],
-    budget: &mut dyn IntegerDecimalBudget,
-    cancel: &Cancel,
+    resources: ReferenceResources<'_>,
     max_depth: usize,
 ) -> Result<Value, ReferenceCodecError> {
     let mut scope = Scope {
-        budget,
-        cancel,
+        bounds: resources.bounds,
+        storage: resources.storage,
+        held: RefCell::new(None),
+        charge: resources.charge,
         normalization_owner: None,
         path: String::new(),
         max_depth,
@@ -2265,26 +2235,64 @@ fn sort_values(
     Ok(())
 }
 
-/// Canonical writer admission shares the caller's budget and cancellation. Both
-/// writer scratch and sink output allocations are charged before reservation.
+/// Canonical writer admission shares the caller's bounds and storage owner.
+/// Both writer scratch and sink output bytes are reserved on the held lease
+/// before the buffer grows; cancellation is polled before each step.
 struct Admission<'a> {
-    budget: RefCell<&'a mut dyn IntegerDecimalBudget>,
-    cancel: &'a Cancel,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: &'a RefCell<Option<StorageLease>>,
     failure: RefCell<Option<ModelKeyError>>,
+    charge: Option<NormalizationReferenceBudget<'a>>,
     normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
     normalization_failure:
         RefCell<Option<fsl_semantics::model::accounting::NormalizationIncomplete>>,
 }
 
+/// The marker a refused normalization charge leaves in the codec's error
+/// slot; the retained [`NormalizationIncomplete`] is what is reported.
+///
+/// [`NormalizationIncomplete`]: fsl_semantics::model::accounting::NormalizationIncomplete
+const NORMALIZATION_STOPPED: &str = "reference normalization stopped";
+
+/// Reserve `bytes` more on `held`, creating the lease on `storage` first.
+fn hold(
+    held: &RefCell<Option<StorageLease>>,
+    storage: &StorageBudget,
+    bytes: usize,
+) -> Result<(), Stop> {
+    let capacity = || {
+        Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        })
+    };
+    let bytes = u64::try_from(bytes).map_err(|_| capacity())?;
+    let mut held = held.borrow_mut();
+    match held.as_mut() {
+        Some(lease) => {
+            let total = lease.bytes().checked_add(bytes).ok_or_else(capacity)?;
+            lease.resize(total)
+        }
+        None => {
+            *held = Some(storage.reserve(bytes)?);
+            Ok(())
+        }
+    }
+}
+
 impl<'a> Admission<'a> {
     fn new(
-        budget: &'a mut dyn IntegerDecimalBudget,
-        cancel: &'a Cancel,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+        held: &'a RefCell<Option<StorageLease>>,
         normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
+        charge: Option<NormalizationReferenceBudget<'a>>,
     ) -> Self {
         Self {
-            budget: RefCell::new(budget),
-            cancel,
+            bounds,
+            storage,
+            held,
+            charge,
             failure: RefCell::new(None),
             normalization_owner,
             normalization_failure: RefCell::new(None),
@@ -2292,11 +2300,7 @@ impl<'a> Admission<'a> {
     }
 
     fn poll(&self) -> Result<(), ModelKeyError> {
-        self.cancel.poll();
-        match self.cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
-        }
+        self.bounds.poll().map_err(ModelKeyError::Stopped)
     }
 
     fn work(&self, units: usize) -> Result<(), ModelKeyError> {
@@ -2312,24 +2316,24 @@ impl<'a> Admission<'a> {
                     if self.normalization_failure.borrow().is_none() {
                         *self.normalization_failure.borrow_mut() = Some(cause);
                     }
-                    ModelKeyError::Denied
+                    ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
                 })?;
-        } else {
-            self.budget
-                .borrow_mut()
-                .work(units)
-                .map_err(|_| ModelKeyError::Denied)?;
+        }
+        if let Some(charge) = self.charge {
+            charge.charge(units).map_err(|cause| {
+                if self.normalization_failure.borrow().is_none() {
+                    *self.normalization_failure.borrow_mut() = Some(cause);
+                }
+                ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
+            })?;
         }
         self.poll()
     }
 
     fn reserve(&self, bytes: usize) -> Result<(), ModelKeyError> {
         self.poll()?;
-        self.budget
-            .borrow_mut()
-            .reserve(bytes)
-            .map_err(|_| ModelKeyError::Denied)?;
-        self.poll()
+        hold(self.held, self.storage, bytes)?;
+        Ok(())
     }
 
     fn denied(&self, error: ModelKeyError) -> filament_canonical::Error {
@@ -2358,14 +2362,13 @@ impl<'a> Admission<'a> {
         if let Some(error) = self.failure.borrow_mut().take() {
             return Err(error);
         }
-        result.map_err(|error| match error {
-            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            error => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
+        result.map_err(|error| {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
                 &error,
                 filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: limits.max_bytes(),
                 },
-            )),
+            ))
         })?;
         self.poll()?;
         Ok(output.bytes)
@@ -2397,43 +2400,6 @@ impl<'a> Admission<'a> {
 
 struct Provision<'s, 'a>(&'s Admission<'a>);
 
-fn integer_reserve_error(error: filament_exact::IntegerReserveError) -> ModelKeyError {
-    match error {
-        filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
-        filament_exact::IntegerReserveError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested,
-            })
-        }
-    }
-}
-
-struct IntegerProvision<'s, 'a>(&'s Admission<'a>);
-
-impl filament_exact::Reservation for IntegerProvision<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.0.reserve(bytes).map_err(|error| {
-            if self.0.failure.borrow().is_none() {
-                *self.0.failure.borrow_mut() = Some(error);
-            }
-            filament_exact::ReservationDenied
-        })
-    }
-}
-
-impl IntegerDecimalBudget for IntegerProvision<'_, '_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        let result = usize::try_from(units)
-            .map_err(|_| ModelKeyError::SizeOverflow)
-            .and_then(|units| self.0.work(units));
-        result.map_err(|error| {
-            if self.0.failure.borrow().is_none() {
-                *self.0.failure.borrow_mut() = Some(error);
-            }
-            filament_exact::ReservationDenied
-        })
-    }
-}
 impl filament_canonical::Reservation for Provision<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0.reserve(bytes).map_err(|error| {
@@ -2562,10 +2528,16 @@ pub mod tests {
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn written_native_json_with_budget(
     bytes: &[u8],
-    budget: &mut dyn IntegerDecimalBudget,
-    cancel: &Cancel,
+    resources: ReferenceResources<'_>,
 ) -> Result<Value, ModelKeyError> {
-    let admission = Admission::new(budget, cancel, None);
+    let held = RefCell::new(None);
+    let admission = Admission::new(
+        resources.bounds,
+        resources.storage,
+        &held,
+        None,
+        resources.charge,
+    );
     let result = admission.written_json_value(bytes);
     admission.finish(result)
 }
@@ -2577,10 +2549,16 @@ pub use json::RecordingJsonBuildError;
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub fn clone_recording_json_with_budget(
     value: &Value,
-    budget: &mut dyn IntegerDecimalBudget,
-    cancel: &Cancel,
+    resources: ReferenceResources<'_>,
 ) -> Result<Value, ModelKeyError> {
-    let admission = Admission::new(budget, cancel, None);
+    let held = RefCell::new(None);
+    let admission = Admission::new(
+        resources.bounds,
+        resources.storage,
+        &held,
+        None,
+        resources.charge,
+    );
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
@@ -2592,11 +2570,17 @@ pub fn clone_recording_json_with_budget(
 pub fn materialize_recording_document_with_budget(
     document: &filament_canonical::Document,
     original: &Value,
-    budget: &mut dyn IntegerDecimalBudget,
-    cancel: &Cancel,
+    resources: ReferenceResources<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<Value, RecordingJsonBuildError> {
-    let admission = Admission::new(budget, cancel, None);
+    let held = RefCell::new(None);
+    let admission = Admission::new(
+        resources.bounds,
+        resources.storage,
+        &held,
+        None,
+        resources.charge,
+    );
     let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
@@ -2612,12 +2596,18 @@ pub fn materialize_recording_document_with_budget(
 pub fn materialize_recording_document_with_ordinary_items(
     document: &filament_canonical::Document,
     original: &Value,
-    budget: &mut dyn IntegerDecimalBudget,
-    cancel: &Cancel,
+    resources: ReferenceResources<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     ordinary_item: &dyn Fn(usize) -> bool,
 ) -> Result<Value, RecordingJsonBuildError> {
-    let admission = Admission::new(budget, cancel, None);
+    let held = RefCell::new(None);
+    let admission = Admission::new(
+        resources.bounds,
+        resources.storage,
+        &held,
+        None,
+        resources.charge,
+    );
     let result = admission.recording_json_document_with_ordinary_items(
         document,
         original,

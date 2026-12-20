@@ -420,6 +420,38 @@ pub fn output_admission_catalog(
     (code, catalog.cause())
 }
 
+/// Classify a kernel stop: a cancellation or deadline is `cancelled`, a value
+/// limit or storage bound is an exhausted resource, an allocator or layout
+/// failure keeps its physical cause, and a semantic stop is a broken invariant.
+#[must_use]
+pub fn stop_catalog(stop: &filament_exact::Stop) -> (Code, &'static str) {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { .. } => (Code::Cancelled, "cancelled"),
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        Stop::Physical(PhysicalStop::Allocation { .. }) => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            (Code::ResourceExhausted, "reservation-size-overflow")
+        }
+        Stop::Semantic(_) => (Code::RuntimeInvariant, "established-invariant-broken"),
+    }
+}
+
+/// The byte request of an allocator failure, the only stop that names one.
+#[must_use]
+pub fn stop_allocation_bytes(stop: &filament_exact::Stop) -> Option<usize> {
+    match stop {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes,
+        }) => Some(*requested_bytes),
+        _ => None,
+    }
+}
+
 /// A producer stream shared by the native model record and terminal projection.
 /// Empty completion and fixed-data stops need no heap envelope, including when
 /// retained_bytes is zero. Nonempty evidence uses a reservation made before work.
