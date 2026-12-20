@@ -866,7 +866,7 @@ mod funded_causal_prefix_tests {
             6,
             |visit| {
                 for (from, to) in [(2, 0), (3, 1), (4, 5), (5, 4), (2, 0), (3, 0)] {
-                    visit(from, to)?;
+                    visit(Some((from, to)))?;
                 }
                 Ok(())
             },

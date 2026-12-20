@@ -1153,15 +1153,19 @@ mod tests {
             Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(4096, 4096))),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        let cancel = filament_exact::Cancel::new();
-        let scope = ProducerNativeProtocolPrefixScope {
-            original: &original,
-            cancel: &cancel,
-            position: std::cell::Cell::new(0),
-            form: std::cell::Cell::new("producer-wire-match-test"),
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            refused: std::cell::RefCell::new(None),
-        };
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let scope = ProducerNativeProtocolPrefixScope::new(
+            &original,
+            &ctx,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "producer-wire-match-test",
+            },
+        );
         let written = br#"{"answer":42,"nested":[true,null]}"#;
         assert!(scope
             .same_wire(

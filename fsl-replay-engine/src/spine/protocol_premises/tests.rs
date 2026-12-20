@@ -45,7 +45,12 @@ fn text() -> String {
 fn admitted() -> Box<CheckedPackageV2> {
     let text = text();
     let domain_document = config_version_domain_document();
-    let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain_document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let compiled = crate::clause_compile_fixture::compose(
         crate::clause_request_fixture::source(),
         "clause-run-fixture",

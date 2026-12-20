@@ -1201,13 +1201,7 @@ mod retained_prefix_tests {
             panic!("the complete typed actor reference survives the prefix copy");
         };
         assert_eq!(original.object().as_str(), "actor");
-        assert_eq!(
-            copied
-                .compare_with_funding(original, &mut |request| admitted
-                    .admit_value_funding(request))
-                .expect("the same request funds the exact identity comparison"),
-            std::cmp::Ordering::Equal
-        );
+        assert_eq!(copied, original);
     }
 
     /// The copied class, including every capture prefix, belongs to this owner.

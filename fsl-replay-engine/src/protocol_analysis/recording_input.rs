@@ -679,6 +679,40 @@ pub struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
+    /// Build a minimal test projection around a checked control tree.
+    #[cfg(test)]
+    pub(super) fn test_control_tree(controls: CheckedControlTree) -> Self {
+        Self {
+            order_keys: ProtocolOrderKeys::default(),
+            name: "P".to_owned(),
+            on_each: false,
+            obligations: Obligations {
+                compensations: Vec::new(),
+                package: None,
+            },
+            controls,
+            package_control_nodes: None,
+            roles: Vec::new(),
+            owners: Vec::new(),
+            vias: Vec::new(),
+            edges: Vec::new(),
+            finish: None,
+            slots: Slots {
+                bodies: Vec::new(),
+                choices: Vec::new(),
+                repeats: Vec::new(),
+                binders: SlotBinders::Package(Vec::new()),
+                package_binders: Vec::new(),
+            },
+            channels: Vec::new(),
+            requirements: Vec::new(),
+            awaits: Vec::new(),
+            parallels: Vec::new(),
+            recommendations: BTreeMap::new(),
+            _metadata_storage: None,
+        }
+    }
+
     /// Retain recording metadata from the original checked source protocol.
     #[implements("FR-895-AC-36", "FSpec-FR-737-AC-16", "FR-895-AC-70")]
     pub fn source(

@@ -464,7 +464,7 @@ fn copy_value(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CancelCause, ObjectId, ObjectReference};
+    use filament_exact::CancelCause;
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::model::{NotMarkov, ScheduledIdentity};
@@ -533,10 +533,10 @@ mod tests {
         );
         let transition = ScheduledIdentity {
             operation: r#""tick""#.to_owned(),
-            receiver: ObjectReference::new(
+            receiver: fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                ObjectId::new("n").expect("a key"),
+                "n",
             ),
             arguments: Vec::new(),
         };
