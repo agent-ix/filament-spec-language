@@ -17,7 +17,7 @@ use analyze_support::{
 
 /// The peak heap of one admitted analyze run over the `links`-link
 /// redefinition model, and the bytes of the package that unit emits.
-fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
+fn redefinition_analyze_heap(links: u64) -> (u64, i64, u64) {
     let directory = tempfile::tempdir().expect("analyze workspace");
     let model = counter_model_with_links(links, true);
     let source = analyze_source("");
@@ -56,6 +56,7 @@ fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
     );
     (
         heap.bytes_max,
+        heap.bytes_current,
         u64::try_from(package_bytes).expect("package size fits u64"),
     )
 }
@@ -67,12 +68,14 @@ fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
 /// criterion states a memory bound.
 #[test]
 fn analyze_peak_heap_per_added_package_byte_holds_one_strict_read() {
-    let (small_peak, small_package) = redefinition_analyze_heap(100);
-    let (large_peak, large_package) = redefinition_analyze_heap(200);
+    let (small_peak, small_live, small_package) = redefinition_analyze_heap(100);
+    let (large_peak, large_live, large_package) = redefinition_analyze_heap(200);
+    let small_peak_over_return = small_peak.saturating_sub(u64::try_from(small_live).unwrap_or(0));
+    let large_peak_over_return = large_peak.saturating_sub(u64::try_from(large_live).unwrap_or(0));
     let per_byte = (large_peak - small_peak) as f64 / (large_package - small_package) as f64;
     eprintln!(
-        "QSL3829 links=100 peak={small_peak} package={small_package} \
-         links=200 peak={large_peak} package={large_package} per_byte={per_byte:.2}"
+        "QSL4938 storage-measure route=analyze links=100 peak={small_peak} live_at_return={small_live} peak_over_return={small_peak_over_return} package={small_package} \
+         links=200 peak={large_peak} live_at_return={large_live} peak_over_return={large_peak_over_return} package={large_package} per_byte={per_byte:.2} location=fsl-command/tests/it/analyze_heap.rs::analyze_peak_heap_per_added_package_byte_holds_one_strict_read"
     );
     assert!(
         per_byte <= 14.0,
