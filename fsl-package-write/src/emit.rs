@@ -13903,7 +13903,9 @@ fn component_target_packages(
         packages_by_component.insert(component.name.as_ref(), component.package.as_ref());
         targets.insert(
             ids.key(&component.subject, bounds, storage)
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+                .map_err(|error| {
+                    wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+                })?,
             component.package.clone(),
         );
     }
@@ -13914,7 +13916,9 @@ fn component_target_packages(
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             targets.insert(
                 ids.key(&clause.clause, bounds, storage)
-                    .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+                    .map_err(|error| {
+                        wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+                    })?,
                 (*package).into(),
             );
             Ok(())
@@ -13984,7 +13988,9 @@ fn write_index_segments(
     // Retain the encoder's original operand keys. Rebuilding an independent
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
-    let invariant = |_| fsl_package_base::EmitRefusal::SourceMapInvariant;
+    let invariant = |error| {
+        wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+    };
     // The graph-key vector keeps its existing ordinary collect policy. Only
     // the new guarded root-index operations use the producer allowance here.
     let graph_keys = nodes
@@ -14149,8 +14155,11 @@ fn write_index_segments(
                 }
                 let id_key = match keys.key(id, bounds, storage) {
                     Ok(key) => key,
-                    Err(_) => {
-                        refusal = Some(fsl_package_base::EmitRefusal::SourceMapInvariant);
+                    Err(error) => {
+                        refusal = Some(wire_id_refusal(
+                            error,
+                            fsl_package_base::EmitRefusal::SourceMapInvariant,
+                        ));
                         return None;
                     }
                 };
