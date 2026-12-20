@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
-use filament_exact::Identifier;
+use filament_contract_model::{CheckedModelOperations, CheckedNodeId};
+use filament_exact::{Bounds, Identifier, StorageBudget};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
@@ -23,10 +24,38 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::trace;
 
-use super::{export_bindings, export_invariant_operation_bindings, BoundItem, ExportRefusal};
+use super::{BoundItem, ExportRefusal, InvariantOperationBinding};
 use crate::CheckedPackage;
 
 mod backend_routes;
+
+/// Bounds and a storage owner generous enough for every test input.
+fn limits() -> (Bounds, StorageBudget) {
+    crate::term_scan::deep::limits()
+}
+
+/// The export of `items` under the test bounds.
+fn export_bindings(
+    package: &CheckedPackage,
+    items: &[OccurrenceKey],
+) -> Vec<Result<BoundItem, ExportRefusal>> {
+    let (bounds, storage) = limits();
+    super::export_bindings(package, items, &bounds, &storage).expect("the export is within bounds")
+}
+
+/// The operation links exported for `item` under the test bounds.
+fn export_invariant_operation_bindings(
+    package: &CheckedPackage,
+    item: &OccurrenceKey,
+    context: &CheckedNodeId,
+    operations: &CheckedModelOperations<'_>,
+) -> Result<Vec<InvariantOperationBinding>, ExportRefusal> {
+    let (bounds, storage) = limits();
+    super::export_invariant_operation_bindings(
+        package, item, context, operations, &bounds, &storage,
+    )
+    .expect("the export is within bounds")
+}
 
 #[path = "../../../fsl-semantics/tests/support/abstraction.rs"]
 mod fixture;
@@ -45,7 +74,9 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 fn package(clauses: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let (bounds, storage) = limits();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -67,9 +98,11 @@ fn package(clauses: &str) -> CheckedPackage {
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the package admits");
-    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, Vec::new())
+    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, Vec::new(), &bounds, &storage)
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -88,7 +121,10 @@ fn declaration(suffix: &str) -> DeclarationKey {
 }
 
 fn name(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    let (bounds, storage) = limits();
+    crate::exact::identifier(text, &bounds, &storage)
+        .expect("an identifier is within bounds")
+        .expect("an identifier")
 }
 
 fn object(owner: &str, rust_type: &str, fields: &[(&str, &str)]) -> AuthoredBinding {
@@ -148,9 +184,10 @@ fn config_object() -> AuthoredBinding {
 }
 
 fn refused(package: &CheckedPackage, bindings: &[AuthoredBinding]) -> Vec<AbstractionRefusal> {
+    let (bounds, storage) = limits();
     package
         .checker_record()
-        .check_abstraction(bindings)
+        .check_abstraction(bindings, &bounds, &storage)
         .expect_err("the relation refuses")
 }
 
@@ -165,12 +202,14 @@ fn clause_item(package: &CheckedPackage, clause: &str) -> OccurrenceKey {
 }
 
 fn frame_item(package: &CheckedPackage) -> OccurrenceKey {
+    let (bounds, storage) = limits();
     let graph = package.checker_record();
     let selection = graph
         .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
         .expect("the operation resolves");
     let (_, frame) = graph
-        .operation_frame(&selection)
+        .operation_frame(&selection, &bounds, &storage)
+        .expect("the frame resolves within bounds")
         .expect("the unit has the frame");
     OccurrenceKey::new(frame.frame(), frame.frame_origin().clone())
 }
@@ -206,10 +245,11 @@ fn operation_key() -> AbstractionKey {
 #[test]
 #[trace("TC-797", "FR-304-AC-1")]
 fn a_relation_checks_into_one_binding_per_key() {
+    let (bounds, storage) = limits();
     let package = package(CLAUSES);
     let relation = package
         .checker_record()
-        .check_abstraction(&[config_object(), population(), attempt_update()])
+        .check_abstraction(&[config_object(), population(), attempt_update()], &bounds, &storage)
         .expect("the relation checks");
     assert_eq!(relation.len(), 3);
     let keys: Vec<&AbstractionKey> = relation.iter().map(|(key, _)| key).collect();
@@ -229,10 +269,11 @@ fn a_relation_checks_into_one_binding_per_key() {
 #[test]
 #[trace("TC-797", "FR-304-AC-2")]
 fn a_partial_relation_checks() {
+    let (bounds, storage) = limits();
     let package = package(CLAUSES);
     let relation = package
         .checker_record()
-        .check_abstraction(&[config_object()])
+        .check_abstraction(&[config_object()], &bounds, &storage)
         .expect("the partial relation checks");
     assert_eq!(relation.len(), 1);
     assert!(relation.get(&population_key()).is_none());
@@ -286,6 +327,7 @@ fn two_bindings_for_one_key_refuse_conflicting_binding() {
 #[test]
 #[trace("TC-800", "FR-304-AC-5")]
 fn malformed_parameter_and_field_maps_refuse_malformed_declaration() {
+    let (bounds, storage) = limits();
     let package = package(CLAUSES);
     let cases = [
         (
@@ -332,7 +374,7 @@ fn malformed_parameter_and_field_maps_refuse_malformed_declaration() {
     let inherited = object("Sub", "Sub", &[("f", "f")]);
     let relation = package
         .checker_record()
-        .check_abstraction(&[inherited])
+        .check_abstraction(&[inherited], &bounds, &storage)
         .expect("a subtype binds a field its supertype declares");
     let Some(CheckedBinding::Object(bound)) =
         relation.get(&AbstractionKey::Object(declaration("Sub")))
@@ -345,6 +387,7 @@ fn malformed_parameter_and_field_maps_refuse_malformed_declaration() {
 #[test]
 #[trace("TC-802", "FR-305-AC-1", "FR-305-AC-2")]
 fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
+    let (bounds, storage) = limits();
     let without = package(
         "invariant Versioned using v on M::ConfigVersion at current { true }\n\
          abstraction A using v {\n\
@@ -353,7 +396,7 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
     );
     let relation = without
         .checker_record()
-        .check_abstraction(&[attempt_update()])
+        .check_abstraction(&[attempt_update()], &bounds, &storage)
         .expect("a frame no clause names still checks");
     let Some(CheckedBinding::Frame(unnamed)) = relation.get(&operation_key()) else {
         panic!("the frame is bound");
@@ -364,7 +407,8 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
         .expect("the operation resolves");
     let (_, checked) = without
         .checker_record()
-        .operation_frame(&selection)
+        .operation_frame(&selection, &bounds, &storage)
+        .expect("the frame resolves within bounds")
         .expect("the abstraction binding retains the operation frame");
     let nodes = unnamed
         .frame_nodes()
@@ -375,7 +419,7 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
     let with = package(CLAUSES);
     let relation = with
         .checker_record()
-        .check_abstraction(&[attempt_update()])
+        .check_abstraction(&[attempt_update()], &bounds, &storage)
         .expect("the relation checks");
     let Some(CheckedBinding::Frame(named)) = relation.get(&operation_key()) else {
         panic!("the frame is bound");
@@ -386,7 +430,8 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
         .expect("the operation resolves");
     let (_, checked) = with
         .checker_record()
-        .operation_frame(&selection)
+        .operation_frame(&selection, &bounds, &storage)
+        .expect("the frame resolves within bounds")
         .expect("the frame");
     let nodes = named.frame_nodes().expect("a clause names the operation");
     assert_eq!(nodes.frame(), checked.frame());
@@ -396,6 +441,7 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
 #[test]
 #[trace("FR-105-AC-8", "FR-305-AC-1", "FR-307-AC-7")]
 fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
+    let (bounds, storage) = limits();
     let clauses = "invariant Versioned using v on M::Sub at current { self.f >= 0 }\n\
                    abstraction A using v {\n\
                      type M::Sub to \"store::Sub\";\n\
@@ -487,7 +533,7 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         .frame_nodes()
         .expect("the abstraction retains operation frame nodes");
     assert_eq!(
-        fsl_package_base::wire_id::structural_key(&links[0].operation_node)
+        fsl_package_base::wire_id::structural_key(&links[0].operation_node, &bounds, &storage)
             .expect("the returned operation node is structural"),
         nodes.frame()
     );
@@ -602,6 +648,7 @@ fn invariant_operation_export_refuses_a_foreign_context_census() {
 #[test]
 #[trace("TC-803", "FR-305-AC-3")]
 fn an_inherited_operations_frame_binds_only_at_its_declaring_type() {
+    let (bounds, storage) = limits();
     let package = package(CLAUSES);
     let at_sub = frame("Sub", "op", &[]);
     let refusal = sole(refused(&package, std::slice::from_ref(&at_sub)));
@@ -614,15 +661,16 @@ fn an_inherited_operations_frame_binds_only_at_its_declaring_type() {
     );
     package
         .checker_record()
-        .check_abstraction(&[frame("Base", "op", &[])])
+        .check_abstraction(&[frame("Base", "op", &[])], &bounds, &storage)
         .expect("the declaring type binds the operation");
 }
 
 /// The package with `bindings` bound.
 fn bound(bindings: &[AuthoredBinding]) -> CheckedPackage {
+    let (bounds, storage) = limits();
     let mut package = package(CLAUSES);
     package
-        .bind_abstraction(bindings)
+        .bind_abstraction(bindings, &bounds, &storage)
         .expect("the relation checks");
     package
 }
@@ -671,11 +719,14 @@ fn the_export_refuses_each_item_with_an_unbound_element_and_returns_the_others()
         unbound_keys(refusal)
     );
 
+    let (bounds, storage) = limits();
     let unknown = OccurrenceKey::new(
-        filament_exact::NodeKey::new(
-            "pkg".to_owned(),
+        fsl_semantics::check::structural_node_key(
+            "pkg",
             vec![filament_exact::PathSegment::Text("unknown".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .expect("a fixture key is a valid structural identity"),
         package

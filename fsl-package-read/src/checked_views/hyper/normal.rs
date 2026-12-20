@@ -1228,7 +1228,7 @@ mod tests {
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .unwrap();
-        let graph = crate::wire_id::WireGraph::new([&root]).unwrap();
+        let graph = crate::wire_id::WireGraph::new([&root], &bounds, &owner).unwrap();
         let claim = OccurrenceKey::new(
             graph.key(&root, &bounds, &owner).unwrap(),
             crate::exact::origin("claim", 0, &bounds, &owner).unwrap(),
@@ -1283,7 +1283,7 @@ mod tests {
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .unwrap();
-        let graph = crate::wire_id::WireGraph::new([&root]).unwrap();
+        let graph = crate::wire_id::WireGraph::new([&root], &bounds, &owner).unwrap();
         let claim = OccurrenceKey::new(
             graph.key(&root, &bounds, &owner).unwrap(),
             crate::exact::origin("claim", 0, &bounds, &owner).unwrap(),
@@ -1422,7 +1422,7 @@ mod tests {
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .expect("node id");
-        let graph = crate::wire_id::WireGraph::new([&root]).expect("graph");
+        let graph = crate::wire_id::WireGraph::new([&root], &bounds, &owner).expect("graph");
         let claim = OccurrenceKey::new(
             graph.key(&root, &bounds, &owner).expect("key"),
             crate::exact::origin("claim", 0, &bounds, &owner).expect("origin"),

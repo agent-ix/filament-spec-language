@@ -8723,7 +8723,10 @@ mod order_tests {
             .expect("fixture holds an inline typed literal");
         let refusal = filament_contract_model::ExactTypeProjectionError {
             code: filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType,
-            requested: Some(Box::new(target.clone())),
+            requested: Some(
+                filament_contract_model::DiagnosticNode::copy(&target, &bounds, &storage)
+                    .expect("a diagnostic node within bounds"),
+            ),
             at: None,
             form: None,
             stop: None,
