@@ -35,20 +35,7 @@ impl Bindings {
         }
     }
 
-    fn admit_lookup(
-        &self,
-        owner: &DiagnosticBudget,
-        searches: usize,
-    ) -> Result<(), ProjectionStop> {
-        // A full linear key scan bounds each native tree search. Keys here
-        // are the fixed native ProtocolNodeId, not recursive source identities.
-        let comparisons = self
-            .entries
-            .len()
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(searches))
-            .ok_or_else(size_overflow)?;
-        let comparisons = u64::try_from(comparisons).map_err(|_| size_overflow())?;
+    fn admit_lookup(&self, owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
         owner
             .bounds()
             .poll()
@@ -61,7 +48,7 @@ impl Bindings {
         node: ProtocolNodeId,
         owner: &DiagnosticBudget,
     ) -> Result<Binding, ProjectionStop> {
-        self.admit_lookup(owner, 1)?;
+        self.admit_lookup(owner)?;
         Ok(self
             .entries
             .get(&node)
@@ -75,7 +62,7 @@ impl Bindings {
         value: Binding,
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
-        self.admit_lookup(owner, 2)?;
+        self.admit_lookup(owner)?;
         if !self.entries.contains_key(&node) {
             owner
                 .retain(entry_bytes()?)
@@ -120,7 +107,7 @@ impl Bindings {
         &'a self,
         owner: &DiagnosticBudget,
     ) -> Result<impl Iterator<Item = (ProtocolNodeId, Binding)> + 'a, ProjectionStop> {
-        self.admit_lookup(owner, 1)?;
+        self.admit_lookup(owner)?;
         Ok(self.entries.iter().map(|(node, binding)| (*node, *binding)))
     }
 
@@ -135,7 +122,7 @@ impl Bindings {
         E: From<ProjectionStop>,
         F: FnMut(ProtocolNodeId, Binding) -> Result<bool, E>,
     {
-        self.admit_lookup(owner, 1)?;
+        self.admit_lookup(owner)?;
         let mut stopped = None;
         self.entries.retain(|node, binding| {
             if stopped.is_some() {

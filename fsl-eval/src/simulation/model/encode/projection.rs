@@ -718,7 +718,7 @@ impl ValueSink for Retained<'_, '_> {
         Ok(object
             .fields
             .get(key)
-            .map(|value| Field::Borrowed(&**value)))
+            .map(|value| Field::Borrowed(value)))
     }
 
     fn declaration_equal(

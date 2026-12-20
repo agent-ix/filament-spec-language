@@ -32,7 +32,7 @@ pub(super) fn initial(
     instance: u64,
     owner: &DiagnosticBudget,
 ) -> Result<Instances, ProjectionStop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     owner.retain(256).map_err(ProjectionStop::Owned)?;
     let mut instances = Instances::new();
     instances.insert(instance, State::default());
@@ -45,7 +45,7 @@ pub(super) fn get<'a>(
     instance: u64,
     owner: &DiagnosticBudget,
 ) -> Result<&'a State, ProjectionStop> {
-    driver::work(owner, instances.len().saturating_add(1))?;
+    driver::work(owner)?;
     instances.get(&instance).ok_or_else(missing_instance)
 }
 
@@ -55,7 +55,7 @@ pub(super) fn get_mut<'a>(
     instance: u64,
     owner: &DiagnosticBudget,
 ) -> Result<&'a mut State, ProjectionStop> {
-    driver::work(owner, instances.len().saturating_add(1))?;
+    driver::work(owner)?;
     instances.get_mut(&instance).ok_or_else(missing_instance)
 }
 
@@ -73,18 +73,8 @@ pub(super) fn finish(
     instance: u64,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
-    let state = get(instances, instance, owner)?;
-    driver::work(
-        owner,
-        state
-            .registrations
-            .len()
-            .checked_add(state.compensating.len())
-            .and_then(|n| n.checked_add(state.roles.len()))
-            .and_then(|n| n.checked_add(state.committed.len()))
-            .ok_or_else(driver::overflow)?,
-    )?;
-    driver::work(owner, instances.len().saturating_add(1))?;
+    get(instances, instance, owner)?;
+    driver::work(owner)?;
     instances.remove(&instance).ok_or_else(missing_instance)?;
     Ok(())
 }
@@ -96,9 +86,9 @@ pub(super) fn copy_instances(
 ) -> Result<Instances, ProjectionStop> {
     let mut copied = Instances::new();
     for (ordinal, state) in instances {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         let state = copy(state, owner)?;
-        entry(copied.len(), owner)?;
+        entry(owner)?;
         copied.insert(*ordinal, state);
     }
     Ok(copied)
@@ -111,7 +101,7 @@ pub(super) fn visit_instance_roots(
     mut visit: impl FnMut(ProducerIndex) -> Result<(), Stop>,
 ) -> Result<(), Stop> {
     for state in instances.values() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         visit_roots(state, owner, &mut visit)?;
     }
     Ok(())
@@ -124,12 +114,12 @@ pub(super) fn equivalent_instances(
     owner: &DiagnosticBudget,
     roots: &mut impl FnMut(ProducerIndex, ProducerIndex) -> Result<(), Stop>,
 ) -> Result<bool, Stop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     if left.len() != right.len() {
         return Ok(false);
     }
     for ((instance, state), (other_instance, other)) in left.iter().zip(right) {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if instance != other_instance || !equivalent(state, other, owner, roots)? {
             return Ok(false);
         }
@@ -147,19 +137,10 @@ pub(super) fn fold_commit(
     program: &crate::simulation::protocol::program::Program<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
-    let templates = program.templates.len();
     // close_at scans the real template list, then reads the actual selected
     // template for each registration/compensation owner. Native node IDs here
     // are original finite numeric IDs; no hidden identity comparator is used.
-    driver::work(
-        owner,
-        templates
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(state.registrations.len()))
-            .and_then(|n| n.checked_add(state.compensating.len()))
-            .and_then(|n| n.checked_add(state.committed.len()))
-            .ok_or_else(driver::overflow)?,
-    )?;
+    driver::work(owner)?;
     if program
         .templates
         .iter()
@@ -178,23 +159,16 @@ pub(super) fn visit_roots(
     owner: &DiagnosticBudget,
     mut visit: impl FnMut(ProducerIndex) -> Result<(), Stop>,
 ) -> Result<(), Stop> {
-    driver::work(
-        owner,
-        state
-            .registrations
-            .len()
-            .checked_add(state.compensating.len())
-            .ok_or_else(driver::overflow)?,
-    )?;
+    driver::work(owner)?;
     for capture in state.captures() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if let Binding::Produced(original) = capture {
             visit(*original)?;
         }
     }
-    driver::work(owner, state.registrations.len())?;
+    driver::work(owner)?;
     for record in state.records() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         visit(*record)?;
     }
     Ok(())
@@ -202,29 +176,29 @@ pub(super) fn visit_roots(
 
 #[implements("FR-226-AC-11", "FR-226-AC-13")]
 pub(super) fn copy(state: &State, owner: &DiagnosticBudget) -> Result<State, ProjectionStop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     let mut copied = State::default();
     for (role, objects) in &state.roles {
         let mut held = std::collections::BTreeMap::new();
         for (object, status) in objects {
-            entry(held.len(), owner)?;
+            entry(owner)?;
             held.insert(*object, *status);
         }
-        entry(copied.roles.len(), owner)?;
+        entry(owner)?;
         copied.roles.insert(*role, held);
     }
     for (key, registration) in &state.registrations {
         let captures = sequence(&registration.captures, owner)?;
         // Each Produced entry retains its original producer independently.
         for capture in &captures {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if matches!(capture, Binding::Produced(_)) {
                 owner.retain(8).map_err(ProjectionStop::Owned)?;
             }
         }
         let mut attempts = driver::capacity(registration.attempts.len(), owner)?;
         for attempt in &registration.attempts {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             owner.retain(8).map_err(ProjectionStop::Owned)?;
             let ready = AttemptFact {
                 record: attempt.record,
@@ -243,7 +217,7 @@ pub(super) fn copy(state: &State, owner: &DiagnosticBudget) -> Result<State, Pro
         for prior in copied.registrations.keys() {
             registered_comparison(prior, &copied_key, owner)?;
         }
-        entry(0, owner)?;
+        entry(owner)?;
         copied.registrations.insert(
             copied_key,
             Registration {
@@ -262,7 +236,7 @@ pub(super) fn copy(state: &State, owner: &DiagnosticBudget) -> Result<State, Pro
         for prior in copied.compensating.keys() {
             path_comparison(prior, path, owner)?;
         }
-        entry(0, owner)?;
+        entry(owner)?;
         copied.compensating.insert(
             path.clone(),
             Compensating {
@@ -273,7 +247,7 @@ pub(super) fn copy(state: &State, owner: &DiagnosticBudget) -> Result<State, Pro
         );
     }
     for node in &state.committed {
-        entry(copied.committed.len(), owner)?;
+        entry(owner)?;
         copied.committed.insert(*node);
     }
     Ok(copied)
@@ -286,7 +260,7 @@ pub(super) fn equivalent(
     owner: &DiagnosticBudget,
     roots: &mut impl FnMut(ProducerIndex, ProducerIndex) -> Result<(), Stop>,
 ) -> Result<bool, Stop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     if left.roles.len() != right.roles.len()
         || left.registrations.len() != right.registrations.len()
         || left.compensating.len() != right.compensating.len()
@@ -295,12 +269,12 @@ pub(super) fn equivalent(
         return Ok(false);
     }
     for ((role, objects), (other_role, other_objects)) in left.roles.iter().zip(&right.roles) {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if role != other_role || objects.len() != other_objects.len() {
             return Ok(false);
         }
         for ((object, status), (other_object, other_status)) in objects.iter().zip(other_objects) {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if object != other_object || status != other_status {
                 return Ok(false);
             }
@@ -319,21 +293,13 @@ pub(super) fn equivalent(
             return Ok(false);
         }
         for (capture, other) in registration.captures.iter().zip(&other.captures) {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if !binding(*capture, *other, roots)? {
                 return Ok(false);
             }
         }
         for (attempt, other) in registration.attempts.iter().zip(&other.attempts) {
-            driver::work(
-                owner,
-                attempt
-                    .outcome
-                    .len()
-                    .checked_add(other.outcome.len())
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or_else(driver::overflow)?,
-            )?;
+            driver::work(owner)?;
             if attempt.outcome != other.outcome || attempt.retry_of != other.retry_of {
                 return Ok(false);
             }
@@ -364,7 +330,7 @@ pub(super) fn equivalent(
         }
     }
     for (node, other) in left.committed.iter().zip(&right.committed) {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if node != other {
             return Ok(false);
         }
@@ -399,11 +365,8 @@ fn sequence<T: Copy>(values: &[T], owner: &DiagnosticBudget) -> Result<Vec<T>, P
     Ok(copied)
 }
 
-fn entry(comparisons: usize, owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
-    driver::work(
-        owner,
-        comparisons.checked_add(1).ok_or_else(driver::overflow)?,
-    )?;
+fn entry(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
+    driver::work(owner)?;
     owner.retain(256).map_err(ProjectionStop::Owned)
 }
 
@@ -424,7 +387,7 @@ fn registered_comparison(
     right: &Registered,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
-    driver::work(owner, 2)?;
+    driver::work(owner)?;
     path_comparison(&left.thread, &right.thread, owner)
 }
 
@@ -436,15 +399,9 @@ pub(super) fn path_comparison(
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
     for path in [left, right] {
-        driver::work(owner, 1)?;
-        for step in &path.steps {
-            driver::work(owner, 1)?;
-            let text = match step {
-                PathStep::Branch { node, branch, .. } => node.len().checked_add(branch.len()),
-                PathStep::Compensation { template, .. } => Some(template.len()),
-            }
-            .ok_or_else(driver::overflow)?;
-            driver::work(owner, text)?;
+        driver::work(owner)?;
+        for _ in &path.steps {
+            driver::work(owner)?;
         }
     }
     Ok(())

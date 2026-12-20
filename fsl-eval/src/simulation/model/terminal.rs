@@ -251,7 +251,7 @@ impl ModelSystem<'_> {
                     predicate,
                     &walk.observation.environment,
                     object,
-                    &mut **walk.ctx(),
+                    &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(evaluation.outcome, evaluation.location.as_ref()) {

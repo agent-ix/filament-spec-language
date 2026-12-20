@@ -256,7 +256,7 @@ impl Native<'_, '_, '_> {
         left: &Configuration,
         right: &Configuration,
     ) -> Result<(bool, bool), ProjectionStop> {
-        driver::work(self.owner, self.program.channels.len())?;
+        driver::work(self.owner)?;
         // Until the original canonical unordered-edge lifting is consumed,
         // keep its concrete entry-order labels. This is a refinement, not an
         // exclusion or a change to the admitted queue execution policy.
@@ -294,7 +294,7 @@ impl Native<'_, '_, '_> {
                     .ok_or_else(driver::overflow)?;
             }
         }
-        driver::work(self.owner, work)?;
+        driver::work(self.owner)?;
         Ok(left == right)
     }
 
@@ -551,13 +551,12 @@ impl Native<'_, '_, '_> {
         configuration: &mut Configuration,
         thread: ThreadIndex,
         effect: &Effect,
-        producers: &mut Producers<'_>,
     ) -> Result<(), driver::Stop> {
         let lineage = self.lineage(configuration, thread)?;
         let ra = self.ra_at(configuration, thread)?;
         configuration
             .summary
-            .observe(thread, &lineage, ra, effect, self, producers)
+            .observe(thread, &lineage, ra, effect, self)
     }
 
     /// Fund the original transition's three owned text columns before Clone.
@@ -581,7 +580,7 @@ impl Native<'_, '_, '_> {
                 .ok_or_else(driver::overflow)?;
             bytes = bytes.checked_add(256 + 8).ok_or_else(driver::overflow)?;
         }
-        driver::work(self.owner, text)?;
+        driver::work(self.owner)?;
         bytes = bytes
             .checked_add(u64::try_from(text).map_err(|_| driver::overflow())?)
             .ok_or_else(driver::overflow)?;
@@ -608,7 +607,7 @@ impl Native<'_, '_, '_> {
     ) -> Result<(), driver::Stop> {
         let mut roots = Vec::new();
         for input in activation {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             super::witness::reserve_one(&mut roots, self.owner, 8)?;
             roots.push(input.over);
             if let Some(trigger) = input.trigger {
@@ -621,7 +620,7 @@ impl Native<'_, '_, '_> {
         nodes.extend_from_slice(self.baseline.nodes);
         for universe in self.universes {
             for reference in universe {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 self.owner.retain(8).map_err(ProjectionStop::Owned)?;
                 nodes
                     .try_reserve_exact(1)
@@ -631,7 +630,7 @@ impl Native<'_, '_, '_> {
         }
         for configuration in configurations {
             configuration.visit_roots(self.owner, |root| {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 self.owner.retain(8).map_err(ProjectionStop::Owned)?;
                 roots.try_reserve_exact(1).map_err(|_| {
                     driver::allocation::<super::producer::ProducerIndex>(
@@ -646,7 +645,7 @@ impl Native<'_, '_, '_> {
                 .summary
                 .visit_locations(self.owner, &mut location)?;
             for event in &configuration.trace {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 let effect = match event {
                     Trace::Produced { effect, .. }
                     | Trace::Compensation {
@@ -671,7 +670,7 @@ impl Native<'_, '_, '_> {
         for context in queue_contexts {
             for queue in context {
                 queue.visit_roots::<driver::Stop>(self.owner, |root| {
-                    driver::work(self.owner, 1)?;
+                    driver::work(self.owner)?;
                     self.owner.retain(8).map_err(ProjectionStop::Owned)?;
                     roots.try_reserve_exact(1).map_err(|_| {
                         driver::allocation::<super::producer::ProducerIndex>(
@@ -734,14 +733,7 @@ impl Native<'_, '_, '_> {
         producers: &mut Producers<'_>,
         candidates: &mut CandidateCount,
     ) -> Result<driver::Produced, Stop> {
-        driver::work(
-            self.owner,
-            self.program
-                .controls
-                .len()
-                .checked_add(1)
-                .ok_or_else(driver::overflow)?,
-        )?;
+        driver::work(self.owner)?;
 
         match self.program.control(node)?.step {
             ControlStep::Attempt => {
@@ -804,7 +796,7 @@ impl Native<'_, '_, '_> {
     ) -> Result<Vec<Option<bool>>, Stop> {
         let mut unchanged = driver::capacity(footprint.writes.len(), self.owner)?;
         for location in &footprint.writes {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             if !matches!(location, Location::Field { .. }) {
                 driver::push_ready(&mut unchanged, None, 8, self.owner)?;
                 continue;
@@ -995,7 +987,7 @@ impl Native<'_, '_, '_> {
             .get(thread.0)
             .ok_or_else(|| ProtocolRefusal::fault("a-send-belongs-to-its-native-thread"))?;
         let text = self.program.text(node)?;
-        driver::work(self.owner, text.len())?;
+        driver::work(self.owner)?;
         self.owner
             .retain(256 + 8 + 256 + u64::try_from(text.len()).map_err(|_| driver::overflow())?)
             .map_err(ProjectionStop::Owned)?;
@@ -1177,14 +1169,7 @@ impl Native<'_, '_, '_> {
     pub(super) fn ordering(&self, node: ProtocolNodeId) -> Result<Option<AccessOrdering>, Stop> {
         match &self.expressions {
             Expressions::Package(package) => {
-                driver::work(
-                    self.owner,
-                    package
-                        .controls
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(driver::overflow)?,
-                )?;
+                driver::work(self.owner)?;
                 package
                     .controls
                     .get(&node)
@@ -1198,7 +1183,7 @@ impl Native<'_, '_, '_> {
                     ProtocolRefusal::fault("source-native-ordering-has-its-checked-protocol")
                 })?;
                 for access in protocol.memory().accesses() {
-                    driver::work(self.owner, 1)?;
+                    driver::work(self.owner)?;
                     if access.node() == node {
                         return Ok(access.ordering());
                     }
@@ -1222,7 +1207,7 @@ impl Native<'_, '_, '_> {
             return Ok(true);
         };
         for clause in clauses {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let (first, second) = match &clause.ends {
                 RelatedEnds::Source([first, second]) => (
                     self.evaluate(Some(first), None, frame, producers)?,
@@ -1251,7 +1236,7 @@ impl Native<'_, '_, '_> {
             };
             let mut holds = false;
             for extent in &self.observed.state().extents {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 let mut comparison = super::admission::Admission::new(self.owner);
                 if !comparison.compare(
                     extent.relationship.package.as_bytes(),
@@ -1296,7 +1281,7 @@ impl Native<'_, '_, '_> {
         if !fsl_semantics::model::state::StateModel::reference_identity_equal_with_work(
             left.object_type(),
             right.object_type(),
-            &mut |units| {
+            &mut |_| {
                 self.owner
                     .bounds()
                     .poll()
@@ -1333,7 +1318,7 @@ impl Native<'_, '_, '_> {
         let frame = self.frame(configuration, thread, node)?;
         let mut selected = driver::capacity(cases.len(), self.owner)?;
         for (case, guard) in cases {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let (source, package) = match guard {
                 ChoiceGuard::Source(body) => (Some(*body), None),
                 ChoiceGuard::Package(slot) => (None, Some(slot)),
@@ -1440,7 +1425,6 @@ impl Native<'_, '_, '_> {
         &self,
         configuration: &Configuration,
         index: ParallelIndex,
-        producers: &mut Producers<'_>,
         candidates: &mut CandidateCount,
     ) -> Result<bool, driver::Stop> {
         self.points.clear_invocation();
@@ -1466,13 +1450,7 @@ impl Native<'_, '_, '_> {
             let mut at = 0;
             let mut duplicate = false;
             for current in &labels {
-                driver::work(
-                    self.owner,
-                    label
-                        .len()
-                        .checked_add(current.len())
-                        .ok_or_else(driver::overflow)?,
-                )?;
+                driver::work(self.owner)?;
                 match label.as_bytes().cmp(current.as_bytes()) {
                     std::cmp::Ordering::Greater => at += 1,
                     std::cmp::Ordering::Equal => {
@@ -1485,10 +1463,10 @@ impl Native<'_, '_, '_> {
             if !matches!(join.policy, CheckedJoinPolicy::Predicate { .. }) {
                 driver::push_ready(&mut labels, label.as_str(), 8, self.owner)?;
             } else if !duplicate {
-                driver::work(self.owner, labels.len() - at)?;
+                driver::work(self.owner)?;
                 // The actual new label is ready; shifts of existing entries
                 // retain their original initialized slots.
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 self.owner.retain(8).map_err(ProjectionStop::Owned)?;
                 driver::capacity_room(&mut labels, 1, self.owner)?;
                 labels.insert(at, label.as_str());
@@ -1499,13 +1477,7 @@ impl Native<'_, '_, '_> {
         for label in labels {
             let mut selected = None;
             for (branch, (candidate, _)) in join.branches.iter().enumerate() {
-                driver::work(
-                    self.owner,
-                    label
-                        .len()
-                        .checked_add(candidate.len())
-                        .ok_or_else(driver::overflow)?,
-                )?;
+                driver::work(self.owner)?;
                 if candidate == label {
                     selected = Some(branch);
                     break;
@@ -1544,7 +1516,7 @@ impl Native<'_, '_, '_> {
                     .map_err(Stop::Expansion)?;
                 let evaluation = match &self.expressions {
                     Expressions::Package(package) => package
-                        .evaluate_join_with_points(function, arguments, producers, self.points)
+                        .evaluate_join_with_points(function, arguments, self.points)
                         .map_err(Stop::Package)?,
                     Expressions::Source(_) => self
                         .model
@@ -1597,7 +1569,7 @@ impl Native<'_, '_, '_> {
         let start = target.start;
         let instance = target.path.instance;
         for (index, other) in configuration.threads.iter().enumerate() {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             if index != thread.0
                 && other.alive
                 && other.start == start
@@ -1647,14 +1619,14 @@ impl Native<'_, '_, '_> {
             .queues
             .apply(super::queue::Change::Finish { start }, self.owner)?;
         for current in &mut configuration.threads {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             if current.alive && current.start == start {
                 current.status = Status::Complete;
                 current.alive = false;
             }
         }
         for parallel in &mut configuration.parallels {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let parent = configuration
                 .threads
                 .get(parallel.parent.0)
@@ -1695,12 +1667,7 @@ impl Native<'_, '_, '_> {
             for previous in warnings.iter() {
                 // Comparing exact endpoint identities is the final projection,
                 // after the compatible history and effective outcome are known.
-                driver::work(
-                    owner,
-                    pair_work(previous)?
-                        .checked_add(pair_work(&pair)?)
-                        .ok_or_else(driver::overflow)?,
-                )?;
+                driver::work(owner)?;
                 if previous == &pair {
                     present = true;
                     break;
@@ -1723,7 +1690,7 @@ impl Native<'_, '_, '_> {
         mut thread: ThreadIndex,
     ) -> Result<bool, driver::Stop> {
         for _ in 0..=configuration.parallels.len() {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let current = configuration.threads.get(thread.0).ok_or_else(|| {
                 driver::Stop::Invariant(ProtocolRefusal::fault("a-history-thread-is-retained"))
             })?;
@@ -1735,13 +1702,7 @@ impl Native<'_, '_, '_> {
                     "a-history-parent-parallel-is-retained",
                 ))
             })?;
-            driver::work(
-                self.owner,
-                self.governing
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(driver::overflow)?,
-            )?;
+            driver::work(self.owner)?;
             if let Some(model) = self.governing.get(&parallel.node) {
                 return Ok(*model == MemoryModelName::Ra);
             }
@@ -1762,7 +1723,7 @@ impl Native<'_, '_, '_> {
         // Every step follows an original retained private parent edge. Native
         // thread-path/parallel ordinals are never decoded to guess this edge.
         for _ in 0..configuration.parallels.len() {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let current = configuration.threads.get(thread.0).ok_or_else(|| {
                 driver::Stop::Invariant(ProtocolRefusal::fault("a-history-thread-is-retained"))
             })?;
@@ -1779,13 +1740,7 @@ impl Native<'_, '_, '_> {
                     "a-history-child-has-its-authored-branch",
                 ))
             })?;
-            driver::work(
-                self.owner,
-                self.governing
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(driver::overflow)?,
-            )?;
+            driver::work(self.owner)?;
             if self
                 .governing
                 .get(&parallel.node)
@@ -1812,29 +1767,12 @@ impl Native<'_, '_, '_> {
     }
 }
 
-fn pair_work(pair: &Warning) -> Result<usize, ProjectionStop> {
-    let Warning::LoadBufferingShape { load, store } = pair;
-    let mut bytes = 1usize;
-    for transition in [load, store] {
-        bytes = bytes
-            .checked_add(transition.operation().len())
-            .and_then(|n| n.checked_add(transition.receiver().map_or(0, str::len)))
-            .ok_or_else(driver::overflow)?;
-        for argument in transition.arguments() {
-            bytes = bytes
-                .checked_add(argument.len())
-                .ok_or_else(driver::overflow)?;
-        }
-    }
-    Ok(bytes)
-}
-
 /// Fund every original path component before its ordinary native Clone.
 pub(super) fn admit_path(
     path: &ThreadPath,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
-    driver::work(owner, path.steps.len())?;
+    driver::work(owner)?;
     let mut bytes = 256u64;
     for step in &path.steps {
         let text = match step {
@@ -1857,39 +1795,12 @@ pub(super) fn equal_path(
     right: &ThreadPath,
     owner: &DiagnosticBudget,
 ) -> Result<bool, ProjectionStop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     if left.instance != right.instance || left.steps.len() != right.steps.len() {
         return Ok(false);
     }
     for (left, right) in left.steps.iter().zip(&right.steps) {
-        let lengths = match (left, right) {
-            (
-                PathStep::Branch {
-                    node: ln,
-                    branch: lb,
-                    ..
-                },
-                PathStep::Branch {
-                    node: rn,
-                    branch: rb,
-                    ..
-                },
-            ) => ln
-                .len()
-                .checked_add(lb.len())
-                .and_then(|n| n.checked_add(rn.len()))
-                .and_then(|n| n.checked_add(rb.len())),
-            (
-                PathStep::Compensation { template: left, .. },
-                PathStep::Compensation {
-                    template: right, ..
-                },
-            ) => left.len().checked_add(right.len()),
-            _ => return Ok(false),
-        }
-        .and_then(|n| n.checked_add(1))
-        .ok_or_else(driver::overflow)?;
-        driver::work(owner, lengths)?;
+        driver::work(owner)?;
         if left != right {
             return Ok(false);
         }
@@ -1907,7 +1818,7 @@ fn visit_location_nodes<'location>(
 ) -> Result<(), driver::Stop> {
     let mut location = original;
     loop {
-        driver::work(owner, 2)?;
+        driver::work(owner)?;
         match location {
             Location::Protocol(
                 crate::simulation::protocol::ProtocolLocation::Messages(inner)

@@ -282,7 +282,7 @@ fn prepared_native_node_registration_excludes_an_unmade_outgoing_copy() {
                 producers
                     .retain_node(node)
                     .unwrap_or_else(|_| panic!("actual outgoing node"));
-                super::super::driver::work(&owner, 1)
+                super::super::driver::work(&owner)
                     .unwrap_or_else(|_| panic!("actual shallow clone work"));
                 Some(node.clone())
             } else {

@@ -221,14 +221,14 @@ impl Started {
         if !path.steps.is_empty() {
             return Err(ProtocolRefusal::fault("a-start-enters-its-native-root-thread").into());
         }
-        super::driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
+        super::driver::work(owner)?;
         if configuration.lifecycle.contains_key(&path.instance) {
             return Err(
                 ProtocolRefusal::fault("a-new-instance-uses-its-original-free-ordinal").into(),
             );
         }
         owner.retain(3 * 256).map_err(ProjectionStop::Owned)?;
-        super::driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
+        super::driver::work(owner)?;
         owner.retain(256).map_err(ProjectionStop::Owned)?;
         super::witness::reserve_one(&mut configuration.threads, owner, 256)?;
         let index = super::driver::ThreadIndex(configuration.threads.len());

@@ -209,7 +209,7 @@ impl Provision for Paid<'_, '_> {
     }
     #[implements("FR-226-AC-13")]
     fn contains_key(&self, keys: &Self::Keys<'_>, key: &str) -> Result<bool, Self::Error> {
-        Ok(keys.iter().any(|candidate| *candidate == key))
+        Ok(keys.contains(&key))
     }
     #[implements("FR-226-AC-13")]
     fn insert_key<'key>(

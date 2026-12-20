@@ -162,7 +162,6 @@ where
                 continue;
             };
             let Some(domain) = restrict_native(
-                timed,
                 owner,
                 domain,
                 position,
@@ -178,14 +177,14 @@ where
                 for part in step.parts() {
                     let domain = owner.copy_zone(&domain)?;
                     let Some(before) = restrict_native(
-                        timed, owner, domain, position, &resets, part, sources, ctx,
+                        owner, domain, position, &resets, part, sources, ctx,
                     )?
                     else {
                         continue;
                     };
                     let post = reset(owner, &resets, step, position, index, alternative)?;
                     let Some(after) = restrict_native(
-                        timed, owner, before, position, &post, &following, sources, ctx,
+                        owner, before, position, &post, &following, sources, ctx,
                     )?
                     else {
                         continue;
@@ -202,7 +201,7 @@ where
         emit(
             owner,
             zone,
-            &|owner| copy_lineage(timed, owner, &lineage, sources, ctx),
+            &|owner| copy_lineage(owner, &lineage, sources, ctx),
             ctx,
         )?;
     }
@@ -289,7 +288,6 @@ fn offset_value<'a>(
 
 #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-1")]
 fn copy_lineage<Z>(
-    timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
     aliases: &[Reset],
     sources: OffsetSources<'_>,
@@ -312,7 +310,6 @@ where
 }
 
 fn restrict_native<Z>(
-    timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
     mut zone: Z::Zone,
     position: usize,

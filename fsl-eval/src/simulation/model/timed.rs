@@ -1385,7 +1385,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             visit(policy)?;
             if holder.is_nested_bank() {
-                self.nested_slots(holder, state.state(), funded, |tuple| {
+                self.nested_slots(holder, state.state(), funded, |_| {
                     visit(policy)?;
                     live = live.saturating_add(1);
                     Ok(!stop_at_excess || live <= self.max_clocks.get())
@@ -2303,13 +2303,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     }
                     for (key, object) in objects.iter() {
                         if let Some(policy) = policy {
-                            let bytes = type_key
-                                .package
-                                .len()
-                                .saturating_add(type_key.node.len())
-                                .saturating_add(object.type_identity.package.len())
-                                .saturating_add(object.type_identity.node.len())
-                                .saturating_add(1);
                             policy.poll()?;
                         }
                         if object.type_identity != *type_key {

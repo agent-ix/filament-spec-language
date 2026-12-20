@@ -29,7 +29,7 @@ fn root(
     native: &Native<'_, '_, '_>,
 ) -> Result<ThreadIndex, Stop> {
     for (index, thread) in configuration.threads.iter().enumerate() {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         if thread.alive && thread.path.instance == instance && thread.path.steps.is_empty() {
             return Ok(ThreadIndex(index));
         }
@@ -47,13 +47,13 @@ pub(super) fn normalize_scoped(
 ) -> Result<(), Stop> {
     for (instance, state) in &mut configuration.lifecycle {
         for (index, role) in native.program.replicated.iter().enumerate() {
-            driver::work(native.owner, 1)?;
+            driver::work(native.owner)?;
             if !matches!(role.lifetime, Lifetime::Scope) {
                 continue;
             }
             let mut reachable = false;
             for thread in &configuration.threads {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if !thread.alive
                     || thread.path.instance != *instance
                     || !matches!(thread.status, Status::Running)
@@ -65,7 +65,7 @@ pub(super) fn normalize_scoped(
                     reachable = true;
                     break;
                 };
-                let mut work = |units| driver::work(native.owner, units);
+                let mut work = |_| driver::work(native.owner);
                 if native
                     .program
                     .reaches_any_with_work(rest, &role.owns, &mut work)?
@@ -74,7 +74,7 @@ pub(super) fn normalize_scoped(
                     break;
                 }
                 for template in &native.program.templates {
-                    driver::work(native.owner, 1)?;
+                    driver::work(native.owner)?;
                     if template.role == Some(index)
                         && native.program.reaches_any_with_work(
                             rest,
@@ -92,10 +92,7 @@ pub(super) fn normalize_scoped(
             }
             if !reachable {
                 for (key, registration) in &state.registrations {
-                    driver::work(
-                        native.owner,
-                        native.program.templates.len().saturating_add(1),
-                    )?;
+                    driver::work(native.owner)?;
                     if matches!(
                         registration.status,
                         crate::simulation::protocol::Status::Registered
@@ -108,7 +105,7 @@ pub(super) fn normalize_scoped(
                 }
             }
             if !reachable {
-                driver::work(native.owner, state.roles.len().saturating_add(1))?;
+                driver::work(native.owner)?;
                 if let std::collections::btree_map::Entry::Vacant(e) = state.roles.entry(index) {
                     // The original retire_scoped uses entry(index).or_default(),
                     // including an empty column when no actor ever spawned.
@@ -117,7 +114,7 @@ pub(super) fn normalize_scoped(
                 }
                 let objects = state.roles.get_mut(&index).ok_or_else(broken)?;
                 for status in objects.values_mut() {
-                    driver::work(native.owner, 1)?;
+                    driver::work(native.owner)?;
                     *status = RoleStatus::Retired;
                 }
             }
@@ -139,7 +136,7 @@ pub(super) fn extend(
     if native.program.replicated.is_empty() && native.universes.is_empty() {
         return Ok(false);
     }
-    driver::work(native.owner, 1)?;
+    driver::work(native.owner)?;
     if native.universes.len() != native.program.replicated.len() {
         return Err(broken().into());
     }
@@ -147,22 +144,19 @@ pub(super) fn extend(
     for (instance, state) in &configuration.lifecycle {
         let thread = root(configuration, *instance, native)?;
         for (index, role) in native.program.replicated.iter().enumerate() {
-            driver::work(native.owner, state.roles.len().saturating_add(1))?;
+            driver::work(native.owner)?;
             let universe = native.universes.get(index).ok_or_else(broken)?;
             let known = state.roles.get(&index);
             let mut live = 0usize;
             for status in known.into_iter().flat_map(|objects| objects.values()) {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if *status == RoleStatus::Live {
                     live = live.checked_add(1).ok_or_else(driver::overflow)?;
                 }
             }
             if u64::try_from(live).is_ok_and(|live| live < role.max) {
                 for (object, _) in universe.iter().enumerate() {
-                    driver::work(
-                        native.owner,
-                        known.map_or(1, |objects| objects.len().saturating_add(1)),
-                    )?;
+                    driver::work(native.owner)?;
                     if known.is_some_and(|objects| objects.contains_key(&RoleObjectIndex(object))) {
                         continue;
                     }
@@ -171,14 +165,14 @@ pub(super) fn extend(
                         .map_err(NativeStop::Expansion)?;
                     let mut next = configuration.copy(native.owner)?;
                     let state = lifecycle::get_mut(&mut next.lifecycle, *instance, native.owner)?;
-                    driver::work(native.owner, state.roles.len().saturating_add(1))?;
+                    driver::work(native.owner)?;
                     if let std::collections::btree_map::Entry::Vacant(e) = state.roles.entry(index)
                     {
                         native.owner.retain(256).map_err(ProjectionStop::Owned)?;
                         e.insert(std::collections::BTreeMap::new());
                     }
                     let objects = state.roles.get_mut(&index).ok_or_else(broken)?;
-                    driver::work(native.owner, objects.len().saturating_add(1))?;
+                    driver::work(native.owner)?;
                     native.owner.retain(256).map_err(ProjectionStop::Owned)?;
                     objects.insert(RoleObjectIndex(object), RoleStatus::Live);
                     normalize_scoped(native, &mut next)?;
@@ -202,7 +196,7 @@ pub(super) fn extend(
                 Lifetime::Workflow | Lifetime::Scope => continue,
             };
             for (object, status) in known.into_iter().flat_map(|objects| objects.iter()) {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if *status != RoleStatus::Live {
                     continue;
                 }
@@ -248,9 +242,9 @@ pub(super) fn extend(
                     .map_err(NativeStop::Expansion)?;
                 let mut next = configuration.copy(native.owner)?;
                 let state = lifecycle::get_mut(&mut next.lifecycle, *instance, native.owner)?;
-                driver::work(native.owner, state.roles.len().saturating_add(1))?;
+                driver::work(native.owner)?;
                 let objects = state.roles.get_mut(&index).ok_or_else(broken)?;
-                driver::work(native.owner, objects.len().saturating_add(1))?;
+                driver::work(native.owner)?;
                 *objects.get_mut(object).ok_or_else(broken)? = RoleStatus::Retired;
                 normalize_scoped(native, &mut next)?;
                 next.queue_context = None;
@@ -283,7 +277,7 @@ pub(super) fn actors(
     thread: ThreadIndex,
     node: filament_checked::model::protocol::ProtocolNodeId,
 ) -> Result<Option<(usize, Vec<RoleObjectIndex>)>, NativeStop> {
-    driver::work(native.owner, native.program.acting.len().saturating_add(1))?;
+    driver::work(native.owner)?;
     actors_for_role(
         native,
         configuration,
@@ -304,11 +298,11 @@ pub(super) fn actors_for_role(
     native.universes.get(role).ok_or_else(broken)?;
     let thread = configuration.threads.get(thread.0).ok_or_else(broken)?;
     let state = lifecycle::get(&configuration.lifecycle, thread.path.instance, native.owner)?;
-    driver::work(native.owner, state.roles.len().saturating_add(1))?;
+    driver::work(native.owner)?;
     let known = state.roles.get(&role);
     let mut live = driver::capacity(known.map_or(0, |objects| objects.len()), native.owner)?;
     for (object, status) in known.into_iter().flat_map(|objects| objects.iter()) {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         if *status == RoleStatus::Live {
             native
                 .universes
@@ -369,7 +363,7 @@ pub(super) fn compensation_by_owner(
         .ok_or_else(driver::overflow)?;
     let mut selected = driver::capacity(maximum, owner)?;
     for alternative in alternatives {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         let Some(Trace::Compensation {
             thread: actual,
             kind,

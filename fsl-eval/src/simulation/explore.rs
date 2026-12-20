@@ -46,26 +46,6 @@ impl<S, E, I: Iterator<Item = Result<S, E>>> InitialStream<S, E> for Plain<I> {
     }
 }
 
-/// An [`InitialStream`] that builds each state from the next item of a source
-/// iterator, with the route's context.
-pub struct Staged<I, F> {
-    /// The recipes, in declaration order.
-    pub source: I,
-    /// Builds the state of one recipe.
-    pub build: F,
-}
-
-impl<S, E, I, F> InitialStream<S, E> for Staged<I, F>
-where
-    I: Iterator,
-    F: FnMut(I::Item, &mut EvalContext<'_>) -> Result<S, E>,
-{
-    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> Option<Result<S, E>> {
-        let item = self.source.next()?;
-        Some((self.build)(item, ctx))
-    }
-}
-
 /// A finite-branching transition system the engine explores.
 ///
 /// An implementation owns the typed canonical view of its own state and
