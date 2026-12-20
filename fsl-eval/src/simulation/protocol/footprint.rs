@@ -86,6 +86,8 @@ use filament_semantic_value::protocol::ChannelOverflow;
 
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
+
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::model::footprint::FootprintRefusal;
@@ -545,12 +547,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         step: &ProtocolTransition,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Footprint, ProtocolFootprintError> {
         let mut budget: CandidateCount = self.model.budget();
         let accesses = self
-            .state_accesses(state, &mut budget)
+            .state_accesses(state, &mut budget, ctx)
             .map_err(ProtocolFootprintError::Expansion)?;
-        self.footprint_with(state, step, &accesses)
+        self.footprint_with(state, step, &accesses, ctx)
     }
 
     /// [`Self::footprint`] of each of `steps` taken from `state`, in order.
@@ -564,14 +567,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         steps: &[&ProtocolTransition],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Footprint>, ProtocolFootprintError> {
         let mut budget: CandidateCount = self.model.budget();
         let accesses = self
-            .state_accesses(state, &mut budget)
+            .state_accesses(state, &mut budget, ctx)
             .map_err(ProtocolFootprintError::Expansion)?;
         steps
             .iter()
-            .map(|step| self.footprint_with(state, step, &accesses))
+            .map(|step| self.footprint_with(state, step, &accesses, ctx))
             .collect()
     }
 
@@ -580,6 +584,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         step: &ProtocolTransition,
         accesses: &StateWeakAccesses,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Footprint, ProtocolFootprintError> {
         let unknown = || ProtocolFootprintError::UnknownStep;
         let mut built = Builder::default();
@@ -610,8 +615,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(built.footprint);
         }
         match step.kind() {
-            StepKind::Activate => return self.activate_footprint(state),
-            StepKind::Spawn | StepKind::Retire => return self.role_footprint(state, step),
+            StepKind::Activate => return self.activate_footprint(state, ctx),
+            StepKind::Spawn | StepKind::Retire => return self.role_footprint(state, step, ctx),
             _ => {}
         }
         let path = step.thread().ok_or_else(unknown)?;
@@ -625,7 +630,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 | StepKind::CEnd
                 | StepKind::CExpire
         ) {
-            return self.compensation_footprint(state, instance, path, thread, step, accesses);
+            return self.compensation_footprint(state, instance, path, thread, step, accesses, ctx);
         }
         let (node, after) = self.stepped(thread, step)?;
         let own = control(path);
@@ -1012,6 +1017,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         thread: &Thread,
         step: &ProtocolTransition,
         accesses: &super::access::StateWeakAccesses,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Footprint, ProtocolFootprintError> {
         let unknown = || ProtocolFootprintError::UnknownStep;
         let (index, retry) = match thread.rest {
@@ -1089,7 +1095,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let observed = self.memory.observe(&state.memory, path, &state.model);
                 let dispatches = self
                     .model
-                    .compensation_dispatches(&observed, &operation)
+                    .compensation_dispatches(&observed, &operation, ctx)
                     .map_err(ProtocolFootprintError::Expansion)?;
                 for transition in dispatches {
                     let model = self.model.dispatch_footprint(|preconditions| {
@@ -1169,6 +1175,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     fn activate_footprint(
         &self,
         state: &ProtocolState<M>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Footprint, ProtocolFootprintError> {
         let unknown = || ProtocolFootprintError::UnknownStep;
         let activation = self.program.activation.as_ref().ok_or_else(unknown)?;
@@ -1185,7 +1192,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let locations = match guard {
                 ActivationGuard::Source(body) => {
                     let parameters =
-                        self.slot_parameters(&[self.program.activation_slot, Some(0)])?;
+                        self.slot_parameters(&[self.program.activation_slot, Some(0)], ctx)?;
                     self.model
                         .slot_reads(&self.protocol_name, &parameters, body)?
                 }
@@ -1209,6 +1216,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         step: &ProtocolTransition,
+        ctx: &EvalContext<'_>,
     ) -> Result<Footprint, ProtocolFootprintError> {
         let unknown = || ProtocolFootprintError::UnknownStep;
         let (name, _, ordinal) = step.role_instance().ok_or_else(unknown)?;
@@ -1235,7 +1243,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     super::program::Expression::Source(body) => {
                         let mut roots = vec![Some(0), self.program.activation_slot];
                         roots.extend(self.program.capture_slots.iter().copied().map(Some));
-                        let mut parameters = self.slot_parameters(&roots)?;
+                        let mut parameters = self.slot_parameters(&roots, ctx)?;
                         parameters.push((
                             role.name.clone(),
                             filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
@@ -1246,23 +1254,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         let admitted = self.model.input().admitted_package().ok_or_else(|| {
                             ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
                         })?;
-                        self.model.package_slot_reads(&role.name, slot).map_err(
-                            |error| match error {
-                                crate::simulation::model::ProtocolNodeReadError::Selection(
-                                    failure,
-                                ) => ProtocolRefusal::PackageNodeFootprint {
-                                    package: admitted.name().to_owned(),
-                                    node: role.name.clone(),
-                                    failure,
-                                },
-                                crate::simulation::model::ProtocolNodeReadError::Footprint(
-                                    refusal,
-                                ) => ProtocolRefusal::NodeFootprint {
-                                    node: role.name.clone(),
-                                    refusal,
-                                },
-                            },
-                        )?
+                        self.model
+                            .package_slot_reads(&role.name, slot)
+                            .map_err(|error| {
+                                super::node_read_refusal(
+                                    admitted.name(),
+                                    role.name.clone(),
+                                    error,
+                                )
+                            })?
                     }
                 };
                 for location in locations {
@@ -1278,6 +1278,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     fn slot_parameters(
         &self,
         slots: &[Option<usize>],
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<(String, filament_exact::ValueType)>, ProtocolRefusal> {
         let protocol = self
             .protocol
@@ -1291,8 +1292,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .scopes()
                     .binders()
                     .get(*slot)
-                    .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
                     .ok_or_else(|| ProtocolRefusal::fault("a-root-binder-has-a-slot"))
+                    .and_then(|binder| {
+                        let value_type = binder.value_type().checked_copy(ctx.bounds(), ctx.builder())?;
+                        Ok((binder.name().to_owned(), value_type))
+                    })
             })
             .collect()
     }

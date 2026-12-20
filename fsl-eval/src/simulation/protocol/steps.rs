@@ -3201,7 +3201,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     path.clone(),
                     finish.text.clone(),
                     value_enc(&record, self.model.typing()),
-                    record,
+                    StorageBox::admitted(record, ctx.bounds(), ctx.builder())?,
                     recovery_summary,
                 ),
                 next,

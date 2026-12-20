@@ -828,20 +828,8 @@ fn classify_with(
                         .name();
                     model
                         .package_node_reads(path, slot, over_key, over)
-                        .map_err(|error| match error {
-                            crate::simulation::model::ProtocolNodeReadError::Selection(failure) => {
-                                ProtocolRefusal::PackageNodeFootprint {
-                                    package: package_name.to_owned(),
-                                    node: path.to_owned(),
-                                    failure,
-                                }
-                            }
-                            crate::simulation::model::ProtocolNodeReadError::Footprint(refusal) => {
-                                ProtocolRefusal::NodeFootprint {
-                                    node: path.to_owned(),
-                                    refusal,
-                                }
-                            }
+                        .map_err(|error| {
+                            super::node_read_refusal(package_name, path.to_owned(), error)
                         })?
                 }
                 _ => {

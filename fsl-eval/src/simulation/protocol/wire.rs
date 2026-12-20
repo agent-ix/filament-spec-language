@@ -115,8 +115,12 @@ pub fn over_reference(
     if input.evaluator.package_protocol(protocol).is_none() {
         return Ok(None);
     }
-    let Ok(program) = super::PackageProtocolProgram::new(&input, protocol, &[]) else {
-        return Ok(None);
+    let program = match super::PackageProtocolProgram::new(&input, protocol, &[], ctx) {
+        Ok(program) => program,
+        Err(super::PackageProgramRefusal::Stopped(stop)) => {
+            return Err(ExpansionStop::from_stop(stop));
+        }
+        Err(_) => return Ok(None),
     };
     let ValueType::Reference(object_type) = &program.over_type else {
         return Ok(None);
