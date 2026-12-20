@@ -730,8 +730,8 @@ fn evaluate_values<I: ValueInvariant>(
 mod funded_order_tests {
     use super::*;
     use crate::context::StorageSettings;
-    use filament_eval::StorageLimits;
     use crate::test_support::value_limits;
+    use filament_eval::StorageLimits;
     use filament_exact::{Bounds, Cancel, Integer, NodeKey, PathSegment};
     use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
@@ -774,11 +774,16 @@ mod funded_order_tests {
             },
             value: Value::Boolean(true),
             slot: TypeSlot::Composite(
-                NodeKey::new(
-                    "fixture",
-                    vec![PathSegment::Text("Invariant".to_owned())],
-                    0,
-                )
+                {
+                    let (bounds, storage) = crate::test_support::context();
+                    NodeKey::construct(
+                        "fixture".to_owned(),
+                        vec![PathSegment::Text("Invariant".to_owned())],
+                        0,
+                        &bounds,
+                        &storage,
+                    )
+                }
                 .expect("fixture node identity"),
             ),
             environment: None,

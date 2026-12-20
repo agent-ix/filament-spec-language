@@ -265,9 +265,11 @@ fn original_factor<'a, N: PlanNode<'a>>(
                 let factor = match value {
                     Value::Integer(integer) => Some(copy_policy_integer(ctx, integer)?),
                     Value::Rational(rational) => Some(copy_policy_delay(rational, ctx)?),
-                    Value::Decimal(decimal) => {
-                        Some(decimal.representation().to_rational(ctx.bounds(), ctx.builder())?)
-                    }
+                    Value::Decimal(decimal) => Some(
+                        decimal
+                            .representation()
+                            .to_rational(ctx.bounds(), ctx.builder())?,
+                    ),
                     _ => None,
                 };
                 return factor

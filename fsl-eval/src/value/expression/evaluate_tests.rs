@@ -265,7 +265,11 @@ mod tests {
                 } else {
                     ValuePathStep::Member("items".to_owned())
                 };
-                let actual = trail.provenance(value).unwrap().path(0);
+                let actual = trail
+                    .provenance(value)
+                    .unwrap()
+                    .path(0, ctx.bounds(), ctx.builder())
+                    .expect("the fixture path is formed");
                 let expected = RuntimeValuePath {
                     observation: identity(observation),
                     subject,
@@ -324,7 +328,13 @@ mod tests {
     /// [`Machine::resolve_population`]'s own fault tests below.
     pub(super) fn population_binding(declared_maximum: Option<u64>) -> PopulationBinding {
         let domain_package = domain_package("bundle.qsl174-ac10");
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &domain_package,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -344,6 +354,8 @@ mod tests {
             GeneralizationClosure::Closed,
             declared_maximum,
             &mut admission,
+            &model_bounds,
+            &model_storage,
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("expected an admitted binding, got {other:?}"),
@@ -359,7 +371,13 @@ mod tests {
     pub(super) fn population_function_package(
     ) -> (fsl_package::CheckedPackage, filament_exact::NodeKey) {
         let domain_package = domain_package("bundle.qsl174-ac10-seam");
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &domain_package,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -379,8 +397,13 @@ mod tests {
             ],
         )
         .expect("one object type admits cleanly");
-        let model = fsl_semantics::check::AdmittedModel::new(&domain_package, &view)
-            .expect("the view is the domain package's own");
+        let model = fsl_semantics::check::AdmittedModel::new(
+            &domain_package,
+            &view,
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the view is the domain package's own");
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
@@ -562,9 +585,12 @@ mod tests {
 
         let (package, _identity) = population_function_package();
         let graph = package.checked();
+        let (model_bounds, model_storage) = crate::test_support::context();
         let a = match normalize(
             &domain_package("bundle.qsl174-ac10-seam"),
             ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
         ) {
             NormalizeOutcome::Completed(view) => view
                 .type_identities()
@@ -741,7 +767,13 @@ mod tests {
                 ),
             ],
         );
-        let view = match normalize(&a_with_field, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &a_with_field,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -765,8 +797,13 @@ mod tests {
             ],
         )
         .expect("one object type with one field admits cleanly");
-        let model = fsl_semantics::check::AdmittedModel::new(&a_with_field, &view)
-            .expect("the view is the domain package's own");
+        let model = fsl_semantics::check::AdmittedModel::new(
+            &a_with_field,
+            &view,
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the view is the domain package's own");
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
@@ -865,7 +902,13 @@ mod tests {
                 ),
             ],
         );
-        let view = match normalize(&a_with_field, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &a_with_field,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -889,8 +932,13 @@ mod tests {
             ],
         )
         .expect("one object type with one field admits cleanly");
-        let model = fsl_semantics::check::AdmittedModel::new(&a_with_field, &view)
-            .expect("the view is the domain package's own");
+        let model = fsl_semantics::check::AdmittedModel::new(
+            &a_with_field,
+            &view,
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the view is the domain package's own");
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
@@ -1073,7 +1121,8 @@ mod tests {
         let actual = trail
             .provenance(&items)
             .expect("the fixture provenance is present")
-            .path(0);
+            .path(0, &fixture_bounds, &fixture_storage)
+            .expect("the fixture path is formed");
         let expected = path(vec![
             ValuePathStep::Member("holder".to_owned()),
             ValuePathStep::Field("items".to_owned()),
@@ -1110,7 +1159,8 @@ mod tests {
         let actual = trail
             .provenance(&payload)
             .expect("the fixture provenance is present")
-            .path(0);
+            .path(0, &fixture_bounds, &fixture_storage)
+            .expect("the fixture path is formed");
         let expected = path(vec![
             ValuePathStep::Member("maybe".to_owned()),
             ValuePathStep::OptionValue,
@@ -1141,14 +1191,20 @@ mod tests {
         let range = ValueType::Int(
             crate::value::expression::native_allocation_tests::fixture_interval(0, 1000),
         );
-        let optional = ValueType::option(range);
+        let optional = crate::test_support::built({
+            let (bounds, storage) = crate::test_support::context();
+            ValueType::option(range, &bounds, &storage)
+        });
+        let bounds = test_bounds();
+        let ctx = test_context(&bounds);
         let outside = FieldValue::Present(Value::Integer(Integer::from(-1_i64)));
         assert!(CheckedMachine::project(
             &TypeEnvironment::default(),
             &outside,
             true,
             &optional,
-            true
+            true,
+            &ctx,
         )
         .is_ok());
         assert!(CheckedMachine::project(
@@ -1156,7 +1212,8 @@ mod tests {
             &outside,
             true,
             &optional,
-            false
+            false,
+            &ctx,
         )
         .is_err());
         let wrong_kind = FieldValue::Present(Value::Boolean(true));
@@ -1165,7 +1222,8 @@ mod tests {
             &wrong_kind,
             true,
             &optional,
-            false
+            false,
+            &ctx,
         )
         .is_err());
     }
@@ -1185,7 +1243,10 @@ mod tests {
         let expression = package
             .checker_record()
             .check_expression(
-                vec![("x".to_owned(), range.clone()), ("y".to_owned(), range)],
+                vec![
+                    ("x".to_owned(), crate::test_support::copy_type(&range)),
+                    ("y".to_owned(), range),
+                ],
                 &Expression::binary(
                     fsl_forms::BinaryOperator::Equal,
                     Expression::name("x".to_owned()),
@@ -1271,8 +1332,8 @@ mod tests {
                 .checker_record()
                 .check_clause_expression(
                     vec![
-                        ("f".to_owned(), double.clone()),
-                        ("g".to_owned(), double.clone()),
+                        ("f".to_owned(), crate::test_support::copy_type(&double)),
+                        ("g".to_owned(), crate::test_support::copy_type(&double)),
                     ],
                     expression,
                     None,
@@ -1442,7 +1503,11 @@ mod tests {
         let edge_type = ValueType::Reference(target.clone());
         let sequence = |elements: &[&str]| {
             FieldValue::Present(fixture_collection(
-                &CollectionType::new(CollectionKind::Sequence, edge_type.clone(), None),
+                &CollectionType::new(
+                    CollectionKind::Sequence,
+                    crate::test_support::copy_type(&edge_type),
+                    None,
+                ),
                 elements
                     .iter()
                     .map(|object| Value::Reference(reference(object)))
@@ -1453,7 +1518,11 @@ mod tests {
             CheckedMachine::slot_edge_targets(field, slot).ok()
         };
 
-        let optional = FieldDeclaration::new("next", edge_type.clone(), Presence::Optional);
+        let optional = FieldDeclaration::new(
+            "next",
+            crate::test_support::copy_type(&edge_type),
+            Presence::Optional,
+        );
         assert_eq!(targets(&optional, &FieldValue::Absent), Some(Vec::new()));
         assert_eq!(targets(&optional, &FieldValue::Null), Some(Vec::new()));
         assert_eq!(
@@ -1464,14 +1533,20 @@ mod tests {
             Some(vec![reference("b")])
         );
 
-        let required = FieldDeclaration::new("parent", edge_type.clone(), Presence::Required);
+        let required = FieldDeclaration::new(
+            "parent",
+            crate::test_support::copy_type(&edge_type),
+            Presence::Required,
+        );
         assert_eq!(targets(&required, &FieldValue::Absent), None);
 
         let kids = FieldDeclaration::new(
             "kids",
-            ValueType::Collection(
-                CollectionType::new(CollectionKind::Sequence, edge_type.clone(), None).into(),
-            ),
+            fixture_collection_type(&CollectionType::new(
+                CollectionKind::Sequence,
+                crate::test_support::copy_type(&edge_type),
+                None,
+            )),
             Presence::Required,
         );
         assert_eq!(targets(&kids, &sequence(&[])), Some(Vec::new()));
@@ -1483,9 +1558,11 @@ mod tests {
 
         let set = FieldDeclaration::new(
             "tags",
-            ValueType::Collection(
-                CollectionType::new(CollectionKind::Set, edge_type.clone(), None).into(),
-            ),
+            fixture_collection_type(&CollectionType::new(
+                CollectionKind::Set,
+                crate::test_support::copy_type(&edge_type),
+                None,
+            )),
             Presence::Required,
         );
         assert_eq!(targets(&set, &sequence(&["a"])), None);
@@ -1497,7 +1574,7 @@ mod tests {
     fn deep_recursion_package() -> fsl_package::CheckedPackage {
         use fsl_forms::BinaryOperator;
         let n = || Expression::name("n".to_owned());
-        let literal = |value: i64| Expression::integer(Integer::from(value));
+        let literal = |value: i64| Expression::integer(value);
         let range = TypeForm::builtin(fsl_forms::BuiltinType::Int, SPAN)
             .with_bounds(vec!["0".to_owned(), "1000000".to_owned()]);
         let body = Expression::if_then_else(

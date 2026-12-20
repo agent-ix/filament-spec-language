@@ -158,9 +158,10 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         for (index, row) in self.rows.iter().enumerate() {
             poll(self.budget)?;
             if matches!(row.scope, Scope::Source(original) if original.shares_checked_owner_with(graph))
-                && row.location == location {
-                    return Ok(index);
-                }
+                && row.location == location
+            {
+                return Ok(index);
+            }
         }
         self.push(Scope::Source(graph), location, occurrence)
     }
@@ -342,10 +343,9 @@ impl<'a> PreparedDiagnosticPoints<'a> {
                 (Scope::Source(_), Scope::Package(_, _))
                 | (Scope::Package(_, _), Scope::Source(_)) => false,
             };
-            if same_scope
-                && row.location == location {
-                    return Ok(());
-                }
+            if same_scope && row.location == location {
+                return Ok(());
+            }
         }
         Err(fault("every-native-body-location-has-a-prepared-point-row"))
     }

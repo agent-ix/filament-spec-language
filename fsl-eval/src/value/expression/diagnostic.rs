@@ -98,8 +98,8 @@ pub(super) fn evaluation(
 mod tests {
     use super::*;
     use crate::context::StorageSettings;
-    use filament_eval::StorageLimits;
     use filament_eval::Evaluation;
+    use filament_eval::StorageLimits;
     use filament_exact::{
         Cancel, CancelCause, LimitKind, PhysicalStop, Refusal, SemanticStop, Stop, Undefined,
         ValueLimits,

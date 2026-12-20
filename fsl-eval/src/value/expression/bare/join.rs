@@ -27,7 +27,9 @@ pub(crate) fn evaluate_join_predicate(
         .project_clause_function(function, ctx.bounds(), ctx.builder())
         .map_err(selection_fault)?;
     let slots = projection.selected_function().ok_or_else(fault)?.slots;
-    let world = package.world(ctx.bounds(), ctx.builder()).map_err(selection_fault)?;
+    let world = package
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(selection_fault)?;
     let objects = ObjectEnvironment::default();
     Machine::from_bare_package(&world, &objects, ctx).run(
         ReaderNode::root(&projection),

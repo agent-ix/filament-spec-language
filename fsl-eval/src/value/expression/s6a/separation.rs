@@ -15,7 +15,6 @@
 //! occurrence's domain (SW-4) sit, so each such node is recorded at most
 //! once. No report is put inside a `Value`.
 
-use std::collections::BTreeMap;
 use filament_exact::{
     Bounds, CollectionValue, CompositeValue, ObjectReference, OptionValue, PhysicalStop, Stop,
     StorageBudget, Value, ValueArc,
@@ -27,6 +26,7 @@ pub(crate) use filament_semantic_value::value_path::{
     ValuePathSubject,
 };
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 /// Whether two step sequences are equal, typed map keys compared by the
 /// exact key relation under `bounds` and `storage`.
@@ -46,8 +46,7 @@ fn steps_match(
             (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                filament_exact::compare_keys(left, right, bounds, storage)?
-                    == Some(Ordering::Equal)
+                filament_exact::compare_keys(left, right, bounds, storage)? == Some(Ordering::Equal)
             }
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             _ => false,
@@ -601,7 +600,9 @@ impl Trail {
                 (Located::Collection(left), Value::Collection(right)) => {
                     ValueArc::ptr_eq(left, right)
                 }
-                (Located::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
+                (Located::Composite(left), Value::Composite(right)) => {
+                    ValueArc::ptr_eq(left, right)
+                }
                 (Located::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
                 _ => false,
             })

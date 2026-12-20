@@ -70,9 +70,9 @@ fn copy_clocks(
     storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<(ClockId, Rational)>, Stop> {
     let mut copied = Vec::new();
-    copied
-        .try_reserve_exact(clocks.len())
-        .map_err(|_| super::s6a::separation::allocation_stop::<(ClockId, Rational)>(clocks.len()))?;
+    copied.try_reserve_exact(clocks.len()).map_err(|_| {
+        super::s6a::separation::allocation_stop::<(ClockId, Rational)>(clocks.len())
+    })?;
     for (clock, constant) in clocks {
         copied.push((*clock, constant.checked_copy(bounds, storage)?));
     }
@@ -134,9 +134,11 @@ pub(super) fn evaluate(
     };
     let slots = setup.declaration.slots().max(setup.bindings.len());
     let mut frame: Vec<Option<Value>> = Vec::new();
-    frame
-        .try_reserve_exact(slots)
-        .map_err(|_| super::bare::package_stop(super::s6a::separation::allocation_stop::<Option<Value>>(slots)))?;
+    frame.try_reserve_exact(slots).map_err(|_| {
+        super::bare::package_stop(super::s6a::separation::allocation_stop::<Option<Value>>(
+            slots,
+        ))
+    })?;
     for binding in &setup.bindings {
         frame.push(Some(
             binding
@@ -232,9 +234,9 @@ impl Walk<'_, '_, '_, '_> {
         #[cfg(feature = "test-support")]
         oracle::note(&node, &self.frame);
         let mut frame = Vec::new();
-        frame
-            .try_reserve_exact(self.frame.len())
-            .map_err(|_| super::s6a::separation::allocation_stop::<Option<Value>>(self.frame.len()))?;
+        frame.try_reserve_exact(self.frame.len()).map_err(|_| {
+            super::s6a::separation::allocation_stop::<Option<Value>>(self.frame.len())
+        })?;
         for held in &self.frame {
             frame.push(held.as_ref().map(|value| self.copy(value)).transpose()?);
         }
@@ -389,9 +391,9 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, '_, 'x, 'n> {
                 };
                 let elements = collection.elements();
                 let mut carried = Vec::new();
-                carried
-                    .try_reserve_exact(elements.len())
-                    .map_err(|_| super::s6a::separation::allocation_stop::<Occurrence>(elements.len()))?;
+                carried.try_reserve_exact(elements.len()).map_err(|_| {
+                    super::s6a::separation::allocation_stop::<Occurrence>(elements.len())
+                })?;
                 for (slot, element) in elements.iter().enumerate() {
                     carried.push((
                         self.walk.copy(element)?,

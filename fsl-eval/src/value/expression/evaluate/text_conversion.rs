@@ -339,7 +339,10 @@ fn parse_rational(text: &str, ctx: &EvalContext<'_>) -> Result<Option<Rational>,
     let Some(decimal) = parse_decimal(text, ctx)? else {
         return Ok(None);
     };
-    decimal.representation().to_rational(ctx.bounds(), ctx.builder()).map(Some)
+    decimal
+        .representation()
+        .to_rational(ctx.bounds(), ctx.builder())
+        .map(Some)
 }
 
 fn parse_quantity<'t>(
@@ -451,7 +454,8 @@ fn parse_float(text: &str, ctx: &EvalContext<'_>) -> Result<Option<ParsedFloat>,
             )?
         }
     } else {
-        filament_exact::DecimalRepresentation::new(coefficient, scale).to_rational(bounds, storage)?
+        filament_exact::DecimalRepresentation::new(coefficient, scale)
+            .to_rational(bounds, storage)?
     };
     Ok(Some(ParsedFloat::Finite(value, false)))
 }

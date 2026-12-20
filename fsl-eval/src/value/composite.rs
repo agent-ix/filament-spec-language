@@ -128,7 +128,9 @@ impl From<CompositeFault> for &'static str {
 fn construction_halt(site: ConstructionSite, error: ConstructionError) -> CompositeHalt {
     match error {
         ConstructionError::Refused(_) => {
-            CompositeHalt::Fault(CompositeFault::new(CompositeFaultKind::Construction { site }))
+            CompositeHalt::Fault(CompositeFault::new(CompositeFaultKind::Construction {
+                site,
+            }))
         }
         ConstructionError::Stopped(stop) => CompositeHalt::Stop(stop),
     }
