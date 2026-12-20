@@ -22,7 +22,7 @@ pub fn capture_value_json(value: &Value, max_bytes: u64) -> Result<Json, KeyRefu
             };
             let document = filament_canonical::read(bytes, max_bytes)
                 .map_err(|error| KeyRefusal::read_error(error, max_bytes))?;
-            if canonical(document.root(), max_bytes)? != *bytes {
+            if canonical(document.root(), max_bytes)?.as_slice() != &**bytes {
                 return Err(KeyRefusal::NotCanonical);
             }
             let value: Json = serde_json::from_slice(bytes).map_err(|_| KeyRefusal::Encoding)?;

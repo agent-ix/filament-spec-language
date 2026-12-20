@@ -35,11 +35,7 @@ pub(super) fn call(
             "bare-call-has-selected-function",
         ))
     })?;
-    let parameters = selected
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-        .collect::<Vec<_>>();
+    let parameters = super::selected_parameters(selected.parameters, ctx)?;
     super::super::admit_arguments(
         &parameters,
         &arguments,

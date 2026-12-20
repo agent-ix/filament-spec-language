@@ -145,10 +145,12 @@ pub(super) fn probability_claim_forms(
         let node = timed_keys
             .try_key_native(&row.declaration, &mut preparation)
             .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-            node,
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
-        );
+        let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)
+            .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+        let origin =
+            filament_exact::Origin::construct(role, row.occurrence.ordinal, bounds, storage)
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);
         match package.probability_claim_form(&occurrence, timed_nodes, timed_keys, &mut preparation)
         {
             Ok(form) => claim_forms.push(form),
@@ -164,6 +166,9 @@ pub(super) fn probability_claim_forms(
             Err(fsl_package_read::ProbabilityReadFailure::Preparation(original)) => {
                 return Err(PendingPackageForm::Preparation(Box::new(original)));
             }
+            Err(fsl_package_read::ProbabilityReadFailure::Form(
+                fsl_package_read::BareClauseRefusal::Stopped(stop),
+            )) => return Err(stop.into()),
         }
     }
     Ok(claim_forms)

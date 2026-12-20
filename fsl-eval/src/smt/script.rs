@@ -16,7 +16,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Not;
 
-use filament_exact::Integer;
+use filament_exact::{Bounds, Integer, Stop, StorageBudget};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
@@ -250,25 +250,46 @@ impl Term {
         }
     }
 
-    /// `lower <= self <= upper`.
-    #[must_use]
-    pub fn within(self, lower: &Integer, upper: &Integer) -> Self {
-        Self::all([
-            Self::Int(lower.clone()).compare(Comparison::LessOrEqual, self.clone()),
-            self.compare(Comparison::LessOrEqual, Self::Int(upper.clone())),
-        ])
+    /// `lower <= self <= upper`, the bounds and both uses of the term copied
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub fn within(
+        &self,
+        lower: &Integer,
+        upper: &Integer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let lower = Self::Int(lower.checked_copy(bounds, storage)?);
+        let upper = Self::Int(upper.checked_copy(bounds, storage)?);
+        Ok(Self::all([
+            lower.compare(Comparison::LessOrEqual, self.checked_copy(bounds, storage)?),
+            self.checked_copy(bounds, storage)?
+                .compare(Comparison::LessOrEqual, upper),
+        ]))
     }
 
-    /// The term's canonical printing.
-    pub fn text(&self) -> String {
+    /// The term's canonical printing, its integers spelled under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    /// The stop of an integer spelling.
+    pub fn text(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
         let mut out = String::new();
-        self.print(&mut out);
-        out
+        self.print(&mut out, bounds, storage)?;
+        Ok(out)
     }
 
     /// Print the term from an explicit stack of pending pieces, in the order
     /// the canonical printing writes them.
-    fn print(&self, out: &mut String) {
+    fn print(
+        &self,
+        out: &mut String,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
         let mut pending = vec![Piece::Term(self)];
         while let Some(piece) = pending.pop() {
             let term = match piece {
@@ -277,7 +298,7 @@ impl Term {
                     continue;
                 }
                 Piece::Integer(value) => {
-                    print_integer(value, out);
+                    print_integer(value, out, bounds, storage)?;
                     continue;
                 }
                 Piece::Term(term) => term,
@@ -286,11 +307,11 @@ impl Term {
                 Self::Bool(value) | Self::Cond(value) => {
                     out.push_str(if *value { "true" } else { "false" });
                 }
-                Self::Int(value) => print_integer(value, out),
+                Self::Int(value) => print_integer(value, out, bounds, storage)?,
                 Self::Const(symbol) => out.push_str(symbol),
                 Self::Scale(factor, inner) => {
                     out.push_str("(* ");
-                    print_integer(factor, out);
+                    print_integer(factor, out, bounds, storage)?;
                     out.push(' ');
                     pending.extend([Piece::Text(")"), Piece::Term(inner)]);
                 }
@@ -316,6 +337,7 @@ impl Term {
                 }
             }
         }
+        Ok(())
     }
 
     /// The printed operator of an application term.
@@ -439,17 +461,26 @@ impl Term {
 
     /// A term with the variant and literal data of `shape` over the
     /// sub-terms `operands`, moved out in order.
-    fn rebuilt(shape: &Self, operands: &mut [Self]) -> Self {
+    fn rebuilt(
+        shape: &Self,
+        operands: &mut [Self],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let next = &mut operands.iter_mut().map(Self::take);
-        match shape {
+        Ok(match shape {
             Self::Bool(value) => Self::Bool(*value),
             Self::Cond(value) => Self::Cond(*value),
-            Self::Int(value) => Self::Int(value.clone()),
+            Self::Int(value) => Self::Int(value.checked_copy(bounds, storage)?),
             Self::Const(symbol) => Self::Const(symbol.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
-            Self::Scale(factor, _) => Self::Scale(factor.clone(), Self::boxed(next)),
-            Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), divisor.clone()),
+            Self::Scale(factor, _) => {
+                Self::Scale(factor.checked_copy(bounds, storage)?, Self::boxed(next))
+            }
+            Self::Modulo(_, divisor) => {
+                Self::Modulo(Self::boxed(next), divisor.checked_copy(bounds, storage)?)
+            }
             Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
             Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
@@ -458,7 +489,7 @@ impl Term {
             Self::And(_) => Self::And(next.collect()),
             Self::Or(_) => Self::Or(next.collect()),
             Self::Add(_) => Self::Add(next.collect()),
-        }
+        })
     }
 
     /// The next of `next`, boxed; a missing sub-term (a shape with more
@@ -490,14 +521,19 @@ impl Drop for Term {
     }
 }
 
-/// The copy of a term, built bottom up on the fold's heap stack.
-struct Copying<'t>(PhantomData<&'t Term>);
+/// The copy of a term, built bottom up on the fold's heap stack, its
+/// integers copied under the bounds and storage it holds.
+struct Copying<'t, 'b> {
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+    term: PhantomData<&'t Term>,
+}
 
-impl<'t> Fold for Copying<'t> {
+impl<'t> Fold for Copying<'t, '_> {
     type Node = &'t Term;
     type Frame = &'t Term;
     type Out = Term;
-    type Err = std::convert::Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
@@ -505,21 +541,32 @@ impl<'t> Fold for Copying<'t> {
         kids: &mut Kids<'_, '_, &'t Term>,
     ) -> Result<Entered<&'t Term, Term>, Self::Err> {
         if term.is_leaf() {
-            return Ok(Entered::Done(Term::rebuilt(term, &mut [])));
+            return Ok(Entered::Done(Term::rebuilt(term, &mut [], self.bounds, self.storage)?));
         }
         kids.extend(term.operands());
         Ok(Entered::Open(term))
     }
 
     fn exit(&mut self, term: &'t Term, kids: &mut [Term]) -> Result<Term, Self::Err> {
-        Ok(Term::rebuilt(term, kids))
+        Term::rebuilt(term, kids, self.bounds, self.storage)
     }
 }
 
-impl Clone for Term {
-    fn clone(&self) -> Self {
-        let Ok(copy) = fold(&mut Copying(PhantomData), self);
-        copy
+impl Term {
+    /// A copy of this term, walked on a heap stack, its integers copied under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of an integer copy.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        fold(
+            &mut Copying {
+                bounds,
+                storage,
+                term: PhantomData,
+            },
+            self,
+        )
     }
 }
 
@@ -603,16 +650,22 @@ impl std::ops::Not for Term {
     }
 }
 
-fn print_integer(value: &Integer, out: &mut String) {
-    let text = value.to_string();
-    match text.strip_prefix('-') {
+fn print_integer(
+    value: &Integer,
+    out: &mut String,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
+    let text = value.to_decimal_text(bounds, storage)?;
+    match text.as_str().strip_prefix('-') {
         Some(magnitude) => {
             out.push_str("(- ");
             out.push_str(magnitude);
             out.push(')');
         }
-        None => out.push_str(&text),
+        None => out.push_str(text.as_str()),
     }
+    Ok(())
 }
 
 /// A printable SMT-LIB symbol for `name`: itself when it is a simple symbol,
@@ -697,9 +750,19 @@ impl Script {
         self.push(&format!("(declare-const {symbol} {})\n", sort.spelling()));
     }
 
-    /// Assert `term` after the assertions so far.
-    pub fn assert(&mut self, term: &Term) {
-        self.assert_text(&term.text());
+    /// Assert `term` after the assertions so far, its integers spelled under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of an integer spelling.
+    pub fn assert(
+        &mut self,
+        term: &Term,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        self.assert_text(&term.text(bounds, storage)?);
+        Ok(())
     }
 
     /// Assert the already printed term `printed`.

@@ -169,8 +169,11 @@ impl PolicyStateError {
             }
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
-            Self::NativeKey(crate::simulation::model::ModelKeyError::Cancelled(_)) => {
-                PolicyStateCode::Cancelled
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(
+                filament_exact::Stop::Cancelled { .. },
+            )) => PolicyStateCode::Cancelled,
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(_)) => {
+                PolicyStateCode::Stopped
             }
             Self::NativeKey(crate::simulation::model::ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_),

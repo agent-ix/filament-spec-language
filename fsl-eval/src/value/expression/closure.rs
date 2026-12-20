@@ -94,6 +94,7 @@ where
             session_limits: SessionLimits {
                 live_occurrences: filament_eval::DEFAULT_LIVE_OCCURRENCES,
                 held: 0,
+                held_frames: 0,
             },
             peak_live_occurrences: None,
             expression: PhantomData,
@@ -234,7 +235,7 @@ where
     ) -> Result<(), CallFailure> {
         let package = self
             .declaring(callable.clone())
-            .ok_or_else(|| InputRefusal::UnknownFunction(identity_spelling(callable)))?;
+            .ok_or_else(|| unknown_callable(callable, exec))?;
         if self.pre_admitted {
             return Ok(());
         }
@@ -242,7 +243,7 @@ where
             .checked()
             .functions()
             .callable_by_identity(callable)
-            .ok_or_else(|| InputRefusal::UnknownFunction(identity_spelling(callable)))?;
+            .ok_or_else(|| unknown_callable(callable, exec))?;
         self.admit(function.parameters(), arguments, environment, exec)
     }
 
@@ -421,8 +422,12 @@ const SESSION_SETTINGS: crate::context::StorageSettings = crate::context::Storag
     pending: "storage.pending_bytes",
 };
 
-/// The spelling of a callable identity, for the refusal that names a
-/// callable no checked closure declares.
-fn identity_spelling(identity: &NodeKey) -> String {
-    identity.to_string()
+/// The refusal that names a callable no checked closure declares, spelled
+/// as the identity's canonical node text under the execution's bounds; a
+/// stop rendering it is returned unchanged.
+fn unknown_callable(identity: &NodeKey, exec: &Exec<'_>) -> CallFailure {
+    match fsl_foundation::node_wire::node_key_to_text(identity, exec.bounds(), exec.builder()) {
+        Ok(text) => InputRefusal::UnknownFunction(text.as_str().to_owned()).into(),
+        Err(stop) => super::bare::package_stop(stop),
+    }
 }
