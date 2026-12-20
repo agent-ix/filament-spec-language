@@ -26,7 +26,9 @@ fn prepare(
     // observer component. The full paid generator/factory has separate tests.
     let state = system
         .model
-        .precheck_observation()
+        .precheck_observation(&crate::simulation::test_route::root(
+            &crate::simulation::test_route::bounds(),
+        ))
         .expect("original first-state generation succeeds")
         .expect("original first state");
     let owner = DiagnosticBudget::new(bytes, super::source_tests::LIMITS, &Cancel::new());
@@ -84,9 +86,12 @@ fn source_and_strict_bare_observer_reuse_native_policy_with_exact_first_denials(
         for system in [&source, &bare] {
             let state = system
                 .model
-                .precheck_observation()
+                .precheck_observation(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds(),
+                ))
                 .expect("original first-state generation succeeds")
                 .expect("native first state");
+            let kit = super::test_kit::kit();
             let oracle = system
                 .model
                 .reference_model()
@@ -96,6 +101,8 @@ fn source_and_strict_bare_observer_reuse_native_policy_with_exact_first_denials(
                         authority: "test".to_owned(),
                         identity: "closure-component".to_owned(),
                     },
+                    &kit.0,
+                    &kit.1,
                 )
                 .expect("original ordinary observation outside diagnostic grant");
             assert!(
@@ -109,8 +116,8 @@ fn source_and_strict_bare_observer_reuse_native_policy_with_exact_first_denials(
             // Native semantic equality is only this assertion's ordinary
             // oracle; it is not a production comparator or funding claim.
             assert_eq!(
-                observation.environment.objects(),
-                oracle.environment.objects()
+                format!("{:?}", observation.environment.objects()),
+                format!("{:?}", oracle.environment.objects())
             );
             let mut roots = 0usize;
             facts

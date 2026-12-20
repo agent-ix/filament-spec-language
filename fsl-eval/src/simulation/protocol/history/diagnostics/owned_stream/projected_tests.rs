@@ -25,7 +25,9 @@ fn consuming_real_source_bare_context_exhaustion_preserves_incomplete_after_owne
                 .with_initial_states(std::iter::empty::<(
                     fsl_semantics::model::state::ModelState,
                     fsl_semantics::model::observation::SelectedAnchor,
-                )>())
+                )>(),
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                    )
                 .expect("original explicit exhausted initial image");
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();

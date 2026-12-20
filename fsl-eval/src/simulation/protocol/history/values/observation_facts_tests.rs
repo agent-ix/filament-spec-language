@@ -15,15 +15,17 @@ fn original_and_paid_first_observations_keep_their_actual_facts_roots_through_gc
     for ordinary in [false, true] {
         super::super::over_domain_tests::fixture("Boolean", |source, bare| {
             for mut system in [source, bare] {
+                let bounds = crate::simulation::test_route::bounds();
+                let mut ctx = crate::simulation::test_route::root(&bounds);
                 let first = system
                     .model
-                    .precheck_observation()
+                    .precheck_observation(&ctx)
                     .expect("original first-state generation succeeds")
                     .expect("actual first state");
                 if ordinary {
                     system
                         .model
-                        .observation_of(first)
+                        .observation_of(first, &mut ctx)
                         .expect("ordinary original walker initializes its same native O cache");
                 } else {
                     assert!(system.model.prepared_precheck_context().is_none());

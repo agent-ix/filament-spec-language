@@ -28,9 +28,10 @@ fn parent_origins<'o>(
 ) -> &'o fsl_semantics::model::object_environment::ReferenceOrigins {
     let population = &model.populations().first().expect("native population").key;
     let object = &state.state().populations[population]["c1"];
+    let kit = crate::simulation::protocol::history::test_kit::kit();
     let fields = model
         .reference_model()
-        .fields_shared(&object.type_identity)
+        .fields_shared(&object.type_identity, &kit.0, &kit.1)
         .expect("original declaring fields")
         .expect("native type");
     let parent = fields
@@ -78,22 +79,22 @@ fn attempt(
     let clock = model.clock_bits[0].1.key.clone();
     let mut ordinary = model.generated_initial();
     let expected = ordinary
-        .next()
+        .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
         .expect("original staged FIRST")
         .expect("staged state generation succeeds");
     let second = ordinary
-        .next()
+        .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
         .expect("actual multi-member Clock-bit range")
         .expect("second state generation succeeds");
     drop(ordinary);
     let population = model.populations()[0].key.clone();
     assert!(matches!(
-        expected.state().populations[&population]["c2"].fields[&clock],
+        &*expected.state().populations[&population]["c2"].fields[&clock],
         Value::Boolean(false)
     ));
     assert!(
         matches!(
-            second.state().populations[&population]["c2"].fields[&clock],
+            &*second.state().populations[&population]["c2"].fields[&clock],
             Value::Boolean(true)
         ),
         "last native holder varies fastest"
@@ -143,14 +144,15 @@ fn attempt(
                 "only the actual Clock field was written"
             );
             assert!(matches!(
-                state.state().populations[&population][key].fields[&clock],
+                &*state.state().populations[&population][key].fields[&clock],
                 Value::Boolean(false)
             ));
         }
         let origins = parent_origins(&model, state, observation);
+        let kit = crate::simulation::protocol::history::test_kit::kit();
         let fields = model
             .reference_model()
-            .fields_shared(&state.state().populations[&population]["c1"].type_identity)
+            .fields_shared(&state.state().populations[&population]["c1"].type_identity, &kit.0, &kit.1)
             .expect("declared native data")
             .expect("native fields");
         if let Some(field) = fields.iter().find(|field| field.key == clock) {
@@ -329,7 +331,7 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
         super::with_models(Input::Snapshot, |route, model| {
             let original = model
                 .generated_initial()
-                .next()
+                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
                 .expect("original reader state")
                 .expect("fixture native state generation succeeds");
             let anchor = original.anchor().expect("original admitted anchor").clone();
@@ -341,9 +343,10 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                     .expect("actual population"),
             );
             let object = std::sync::Arc::make_mut(objects.get_mut("c1").expect("actual object"));
+            let kit = crate::simulation::protocol::history::test_kit::kit();
             let fields = model
                 .reference_model()
-                .fields_shared(&object.type_identity)
+                .fields_shared(&object.type_identity, &kit.0, &kit.1)
                 .expect("native fields")
                 .expect("type");
             let field = fields
@@ -352,19 +355,24 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 .expect("actual required Integer field");
             object
                 .fields
-                .insert(field.key.clone(), Value::Boolean(true));
+                .insert(field.key.clone(), crate::simulation::protocol::history::test_kit::boxed(Value::Boolean(true)));
             // Original public refinement-image route; explicitly unauthenticated.
             // The ORIGINAL observer must detect the genuine wrong-typed field.
             let model = model
-                .with_initial_states([(raw, anchor)])
+                .with_initial_states(
+                    [(raw, anchor)],
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
                 .expect("native image owner accepts state types");
+            let bounds = crate::simulation::test_route::bounds();
+            let mut ctx = crate::simulation::test_route::root(&bounds);
             let state = model
-                .precheck_observation()
+                .precheck_observation(&ctx)
                 .expect("original first-state generation succeeds")
                 .expect("original retained image state");
             assert!(state.origin_custody().is_none());
             assert!(
-                model.observation_of(state).is_err(),
+                model.observation_of(state, &mut ctx).is_err(),
                 "actual native observer rejects invalid field data"
             );
             let expected = model

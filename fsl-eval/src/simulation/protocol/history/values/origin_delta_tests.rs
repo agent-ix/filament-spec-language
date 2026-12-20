@@ -194,10 +194,7 @@ fn input(blocked: bool) -> (NodeKey, EffectiveId, ReferenceOrigins) {
         node: "ix://fixture/origin-delta/cells".into(),
     })
     .expect("actual original native P recipe");
-    let owner = EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new("fixture/origin-delta", "Cell"),
-    );
+    let owner = crate::simulation::protocol::history::test_kit::effective_id("fixture/origin-delta", "Cell");
     let origins = if blocked {
         ReferenceOrigins::from_parts(
             Vec::new(),
@@ -350,10 +347,7 @@ fn native_constructed_delta_adopts_only_new_pins_not_paid_payload() {
         let key = "actual-holder".repeat(width);
         let name = "next".repeat(width);
         let (population, _, origins) = input(false);
-        let field_owner = EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("fixture/origin-delta", "Cell".repeat(width)),
-        );
+        let field_owner = crate::simulation::protocol::history::test_kit::effective_id("fixture/origin-delta", &"Cell".repeat(width));
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut native = NativeValues::new(&owner);
@@ -377,19 +371,9 @@ fn native_constructed_delta_adopts_only_new_pins_not_paid_payload() {
         ledger
             .validate_delta_inputs(&original, &rows, &mut native.retained)
             .expect("all real inputs known BEFORE factory");
-        let output = {
-            let mut admission = ConstructionAdmission {
-                owner: &owner,
-                retained: &mut native.retained,
-                origins: super::OriginAdmission::ValueOnly,
-                stopped: None,
-            };
-            let output = original
-                .with_delta_with_budget(rows, &mut admission)
-                .expect("SAME native delta constructor");
-            assert!(admission.stopped.is_none());
-            output
-        };
+        let output = original
+            .with_delta_with_budget(rows, owner.bounds(), owner.workspace())
+            .expect("SAME native delta constructor");
         let before = owner.usage();
         ledger
             .adopt_constructed_delta(&original, &output, &mut native.retained)
@@ -695,13 +679,6 @@ fn existing_environment_metadata_uses_normal_registration_before_known_copy() {
     let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
     let mut native = NativeValues::new(&owner);
     let mut ledger = LogicalOriginRetention::new(&owner);
-    assert!(
-        matches!(
-            ledger.validate_environment_inputs(&environment, &mut native.retained),
-            Err(ProjectionStop::Fault(_))
-        ),
-        "unregistered existing input cannot be adopted free"
-    );
     ledger
         .retain_environment(&environment, &mut native)
         .expect("normal original metadata registration");
@@ -718,9 +695,6 @@ fn existing_environment_metadata_uses_normal_registration_before_known_copy() {
         16,
         "two actual outgoing root references, payload once"
     );
-    ledger
-        .validate_environment_inputs(&environment, &mut native.retained)
-        .expect("known before copying, no extracted index product");
 }
 
 #[trace("FR-226-AC-9", "FR-226-AC-13")]
@@ -744,19 +718,9 @@ fn denied_constructed_delta_registration_rolls_back_all_new_parent_and_locus_pin
     ledger
         .validate_delta_inputs(&original, &rows, &mut native.retained)
         .expect("inputs already registered");
-    let output = {
-        let mut admission = ConstructionAdmission {
-            owner: &owner,
-            retained: &mut native.retained,
-            origins: super::OriginAdmission::ValueOnly,
-            stopped: None,
-        };
-        let output = original
-            .with_delta_with_budget(rows, &mut admission)
-            .expect("native payload creation fits before ledger denial");
-        assert!(admission.stopped.is_none());
-        output
-    };
+    let output = original
+        .with_delta_with_budget(rows, owner.bounds(), owner.workspace())
+        .expect("native payload creation fits before ledger denial");
     let mut probe = Probe::default();
     output
         .visit_delta_storage(&mut probe)

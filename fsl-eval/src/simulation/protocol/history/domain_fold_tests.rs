@@ -37,7 +37,17 @@ fn attempt(
     retained: u64,
     cancel_after: Option<usize>,
 ) -> Attempt {
-    let expected: Vec<_> = system.over_values.iter().collect();
+    let bounds = crate::simulation::test_route::bounds();
+    let ctx = crate::simulation::test_route::root(&bounds);
+    let expected: Vec<_> = (0..system.over_values.len())
+        .map(|index| {
+            system
+                .over_values
+                .nth(index, &ctx)
+                .expect("the stored OVER value builds under the fixture bounds")
+                .expect("an index below the cardinality names a value")
+        })
+        .collect();
     let request = Cancel::new();
     let owner = DiagnosticBudget::new(retained, LIMITS, &request);
     if cancel_after == Some(0) {
@@ -91,6 +101,7 @@ fn attempt(
         &construct_origins,
         &construct_value,
         &visitor,
+        &mut super::admission::diagnostic_context(&owner),
     );
     let native = model.take_diagnostic_stop();
     assert_eq!(

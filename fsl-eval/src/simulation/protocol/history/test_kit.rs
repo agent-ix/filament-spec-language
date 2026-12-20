@@ -177,3 +177,10 @@ pub(crate) fn proof_bounds(
         })
         .collect()
 }
+
+/// `value` in a shared storage box, admitted under [`kit`].
+pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
+    let (bounds, storage) = kit();
+    filament_exact::StorageBox::admitted(value, &bounds, &storage)
+        .expect("a fixture box fits the fixture bounds")
+}

@@ -49,7 +49,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         else {
             panic!("native String literal")
         };
-        assert_eq!(source_text, native_text);
+        assert_eq!(source_text.as_str(), native_text.as_str());
         assert_eq!(
             source_text.as_ptr(),
             native_text.as_ptr(),

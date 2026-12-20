@@ -59,12 +59,14 @@ fn attempt_model(
     cancelled: bool,
     late_cancel: bool,
 ) -> Attempt {
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     let observed = model
-        .precheck_observation()
+        .precheck_observation(&ctx)
         .expect("original first-state generation succeeds")
         .expect("original admitted first state");
     let observation = model
-        .observation_of(observed)
+        .observation_of(observed, &mut ctx)
         .expect("original observation");
     let declaration = DeclarationKey {
         package: "example/config-version".to_owned(),
@@ -77,7 +79,7 @@ fn attempt_model(
     // Original ordinary row factory/domain is the independent oracle, outside
     // this request. No hand-built effective/universe/object identities.
     let expected = model
-        .values_of(&value_type, observed, &mut model.budget())
+        .values_of(&value_type, observed, &mut model.budget(), &mut ctx)
         .expect("original native rows")
         .expect("original finite reference domain");
     assert!(
@@ -97,7 +99,7 @@ fn attempt_model(
         },
     );
     let observed = diagnostic
-        .precheck_observation()
+        .precheck_observation(&ctx)
         .expect("the original cached first state remains available")
         .expect("the fixture contains its admitted first state");
     let producers = RefCell::new(Producers::new(&owner));
@@ -143,6 +145,7 @@ fn attempt_model(
                 construct_value: &construct_value,
             },
             &visitor,
+            &mut super::super::admission::diagnostic_context(&owner),
         )
     };
     let result = invoke();

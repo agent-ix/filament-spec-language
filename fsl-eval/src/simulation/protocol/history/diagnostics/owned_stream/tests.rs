@@ -244,7 +244,7 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
         bare: crate::simulation::protocol::ProtocolSystem<'a, Sc>,
     ) {
         for system in [source, bare] {
-            let (stream, calls) = run(system, bytes, 100_000_000, false);
+            let (stream, calls) = run(system, bytes, false);
             let usage = stream.usage();
             match stream.try_into_complete::<core::convert::Infallible>() {
                 Ok(DiagnosticWarningStream::Complete {

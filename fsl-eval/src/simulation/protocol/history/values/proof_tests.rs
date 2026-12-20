@@ -32,7 +32,7 @@ fn limits() -> ValueLimits {
 }
 
 fn text(owner: &DiagnosticBudget, spelling: &str) -> Value {
-    let payload = TextPayload::from_source_literal("a", spelling);
+    let payload = crate::simulation::protocol::history::test_kit::text_payload("a", Some(spelling));
     let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native bounds");
     match admit_text(&payload, &kind, owner.bounds(), owner.workspace()) {
         Outcome::Completed(value) => Value::Text(value),
@@ -74,10 +74,10 @@ fn proof_keeps_original_literal_decimal_and_option_type_metadata() {
         "comparison changes no payload"
     );
     let raw = values
-        .promote(Value::Decimal(Decimal::new(Integer::from(1200_i64), 2)))
+        .promote(Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2)))
         .expect("decimal");
     let canonical = values
-        .promote(Value::Decimal(Decimal::new(Integer::from(12_i64), 0)))
+        .promote(Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(12, 0)))
         .expect("decimal");
     assert!(!values
         .proof_equal(raw, canonical)

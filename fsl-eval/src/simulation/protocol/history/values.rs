@@ -1165,7 +1165,7 @@ mod tests {
             let index = values
                 .promote(crate::test_support::option(
                     ValueType::String,
-                    Some(Value::String("x".repeat(length))),
+                    Some(crate::simulation::protocol::history::test_kit::string(&"x".repeat(length))),
                 ))
                 .expect("original supplied native payload");
             let mut origins = super::super::origins::LogicalOriginRetention::new(&owner);

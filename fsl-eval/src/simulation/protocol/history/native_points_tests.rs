@@ -461,7 +461,7 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
         let original_population = origins.population().expect("actual selected origin");
         let run = |retained| {
             // Actual admitted input ownership precedes each independent request.
-            let input = crate::test_support::copy(value);
+            let input = crate::test_support::copy(&value);
             let input_origins = origins.clone();
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(retained, LIMITS, &request);
@@ -687,7 +687,7 @@ fn native_budget_failure(
                 super::source::SourceStop::Projection(super::admission::ProjectionStop::Owned(_))
             ))
             | Ok(DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::Budget(_) | DiagnosticStop::KernelAccounting { .. },
+                cause: DiagnosticStop::Budget(_),
                 ..
             })
     )
@@ -908,7 +908,7 @@ fn unavailable_sequence_request(missing_indices: &[usize]) {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
-        let mut members = vec![Value::Boolean(false); missing];
+        let mut members: Vec<Value> = (0..missing).map(|_| Value::Boolean(false)).collect();
         members.push(Value::UnavailableSequenceOccurrence);
         // Native trusted source fixture: exact sequence order is preserved,
         // including its explicit unavailable occurrence. This is not a raw

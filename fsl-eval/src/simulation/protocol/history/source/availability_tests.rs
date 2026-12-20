@@ -46,26 +46,24 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
             // are ready before the measured read; full Source frame costs are
             // separately covered by the actual Source invocation controls.
             let frame = ProtocolFrame {
-                frame: vec![None, None, None],
+                frame: (0..3).map(|_| None).collect(),
                 reference_origins: vec![ReferenceOrigins::default(); 3],
                 unavailable: BTreeMap::from([(2, (flag.node().clone(), unavailable_marker()))]),
                 binder_slots: BTreeMap::from([(2, flag.node().clone())]),
             };
-            let original = producers
-                .with_copy_inputs(|budget| {
-                    source.evaluate_protocol_slot_with_points_diagnostic(
-                        body,
-                        frame,
-                        &observation,
-                        (
-                            SESSION,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        ),
-                        &owner,
-                        (&points, budget),
-                    )
-                })
-                .expect("same original request inputs")
+            let original = source
+                .evaluate_protocol_slot_with_points_diagnostic(
+                    body,
+                    frame,
+                    &observation,
+                    (
+                        &mut super::super::admission::diagnostic_context(&owner),
+                        SESSION,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ),
+                    &owner,
+                    &points,
+                )
                 .expect("actual native local read");
             assert!(matches!(
                 &original,

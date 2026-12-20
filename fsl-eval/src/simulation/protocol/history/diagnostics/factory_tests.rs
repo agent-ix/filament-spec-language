@@ -259,9 +259,15 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
                 .with_initial_states(std::iter::empty::<(
                     fsl_semantics::model::state::ModelState,
                     fsl_semantics::model::observation::SelectedAnchor,
-                )>())
+                )>(),
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                    )
                 .expect("original explicit empty initial image");
-            assert!(system.model.generated_initial().next().is_none());
+            assert!(system
+                .model
+                .generated_initial()
+                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                .is_none());
             assert!(system.model.prepared_precheck_state().is_none());
             let (result, _) = produce(system, 100_000_000, false);
             let Ok((completion, point)) = result else {
@@ -625,15 +631,20 @@ fn ordinary_boolean_order_applications(
         })
         .collect();
     assert_eq!(expected.len(), 1);
-    let mut pending: Vec<_> = system
-        .initial_iter()
-        .map(|state| state.expect("authentic ordinary native initial state"))
-        .collect();
+    use crate::simulation::InitialStream;
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
+    let mut pending = Vec::new();
+    let mut initial = system.initial_iter();
+    while let Some(state) = initial.next_with(&mut ctx) {
+        pending.push(state.expect("authentic ordinary native initial state"));
+    }
+    drop(initial);
     assert!(!pending.is_empty());
     let mut applications = std::collections::BTreeSet::new();
     while let Some(state) = pending.pop() {
         let expanded = system
-            .successors(&state)
+            .successors(&state, &mut ctx)
             .expect("finite original ordinary application expansion");
         for (transition, next) in expanded.successors {
             if transition.kind() == StepKind::Attempt {

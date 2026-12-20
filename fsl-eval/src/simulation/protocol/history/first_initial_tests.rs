@@ -132,7 +132,10 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                 Input::EmptyImage => {
                     let model = system
                         .model
-                        .with_initial_states(std::iter::empty::<(ModelState, SelectedAnchor)>())
+                        .with_initial_states(
+                            std::iter::empty::<(ModelState, SelectedAnchor)>(),
+                            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                        )
                         .expect("native refinement's explicit empty initial-state image");
                     run(route, model);
                 }
@@ -165,10 +168,9 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                             expansion: ExpansionLimits {
                                 max_candidates: 10_000,
                             },
-                            meter: LIMITS,
                             emit: fsl_package::EmitLimits::fixture(),
                         },
-                    })
+                    }, &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
                     .expect("original complete finite product constructor");
                     run(route, model);
                 }
@@ -199,11 +201,11 @@ fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
         with_models(input, |route, model| {
             let mut original = model.generated_initial();
             let expected = original
-                .next()
+                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
                 .expect("ordinary native first member")
                 .expect("native first state generation succeeds");
             let second = original
-                .next()
+                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
                 .transpose()
                 .expect("native second state generation succeeds");
             drop(original);
@@ -298,7 +300,7 @@ fn first_native_state_exact_grants_keep_denial_and_cancellation_distinct_from_ex
 fn native_empty_initial_image_is_exhaustion_without_a_fabricated_first_state() {
     with_models(Input::EmptyImage, |route, model| {
         assert!(
-            model.generated_initial().next().is_none(),
+            model.generated_initial().pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds())).is_none(),
             "original ordinary exhaustion"
         );
         let actual = measured(model, 10_000, false);

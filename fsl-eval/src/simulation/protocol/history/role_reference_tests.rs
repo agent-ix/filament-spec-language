@@ -140,9 +140,10 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, cancelled: bool) -> At
         .type_identity(&key("Sub"))
         .expect("actual admitted subtype");
     assert_ne!(parameter, admitted);
+    let kit = super::test_kit::kit();
     let expected_instances = system
         .model
-        .instances(&ValueType::Reference(parameter.clone()))
+        .instances(&ValueType::Reference(parameter.clone()), &kit.0, &kit.1)
         .expect("the ordinary native instance query");
     assert_eq!(
         expected_instances.len(),
@@ -159,11 +160,13 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, cancelled: bool) -> At
         .map(|instance| {
             let bound = system
                 .model
-                .bound_reference(parameter.clone(), instance)
+                .bound_reference(parameter.clone(), instance, &kit.0, &kit.1)
+                .expect("the reference fits the fixture bounds")
                 .unwrap();
             let written = system
                 .model
-                .written_reference(parameter.clone(), instance)
+                .written_reference(parameter.clone(), instance, &kit.0, &kit.1)
+                .expect("the reference fits the fixture bounds")
                 .unwrap();
             assert_eq!(bound.object_type(), &parameter);
             assert_eq!(written.object_type(), &admitted);

@@ -125,11 +125,13 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             expansion: ExpansionLimits {
                 max_candidates: 10_000,
             },
-            meter: LIMITS,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone()).expect("original Source initial reader");
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
+    let model =
+        ModelSystem::new(request.clone(), &mut ctx).expect("original Source initial reader");
     run("source", model);
     let read = fsl_package::read_evaluation_package(
         &source,
@@ -161,11 +163,20 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("strict native Bare supply");
-    let bare = bare.with_call_model(&packages, ModelNormalizationLimits::default());
+    let (kit_bounds, kit_storage) = crate::simulation::protocol::history::test_kit::kit();
+    let bare = bare
+        .with_call_model(
+            &packages,
+            ModelNormalizationLimits::default(),
+            &kit_bounds,
+            &kit_storage,
+        )
+        .expect("the call model fits the fixture bounds");
     let input = crate::simulation::model::PackageModelInput::of(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual Bare simulation model context");
     let mut request = request;
@@ -173,6 +184,6 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     assert!(request.source_package().is_none());
     run(
         "bare",
-        ModelSystem::new(request).expect("original Bare initial reader"),
+        ModelSystem::new(request, &mut ctx).expect("original Bare initial reader"),
     );
 }

@@ -106,13 +106,15 @@ protocol Flow using p over (input: Boolean) on origin {
                     expansion: ExpansionLimits {
                         max_candidates: 10_000,
                     },
-                    meter: LIMITS,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             };
             run(
                 "source",
-                ModelSystem::new_for_initial_domain(request.clone())
+                ModelSystem::new_for_initial_domain(
+                    request.clone(),
+                    &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
                     .expect("original finite product"),
             );
             let read = fsl_package::read_evaluation_package(
@@ -146,13 +148,22 @@ protocol Flow using p over (input: Boolean) on origin {
                 )
                 .expect("strict Bare supply");
             let input =
-                PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
+                PackageModelInput::of(
+                &bare,
+                &packages,
+                ModelNormalizationLimits::default(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
                     .expect("original Bare model context");
             let mut request = request;
             request.input = input.input();
             run(
                 "bare",
-                ModelSystem::new_for_initial_domain(request).expect("original Bare finite product"),
+                ModelSystem::new_for_initial_domain(
+                    request,
+                    &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
+                .expect("original Bare finite product"),
             );
         },
     );
@@ -166,11 +177,11 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         // nonempty Text. No private stage/domain/value or error is installed.
         let ordinary = model
             .generated_initial()
-            .next()
+            .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
             .expect("original nonempty finite product")
             .expect("fixture native state generation succeeds");
         assert!(ordinary.state().populations.values().flat_map(|rows| rows.values())
-            .flat_map(|object| object.fields.values()).any(|value| matches!(value, filament_exact::Value::Text(text) if !text.payload().as_str().is_empty())));
+            .flat_map(|object| object.fields.values()).any(|value| matches!(&**value, filament_exact::Value::Text(text) if !text.payload().as_str().is_empty())));
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(
             100_000_000,
