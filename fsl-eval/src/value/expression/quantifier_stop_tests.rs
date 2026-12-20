@@ -14,10 +14,10 @@ use super::native_allocation_tests::{observations, observations_from, test_bound
 use super::{CheckedPackageEvaluation, QualifiedName};
 use crate::simulation::model::PackageModelInput;
 
-/// The source route's and the admitted package's stop report, as `Debug`
-/// text, at each quantifier of the invariant `clause` of the model's
-/// clock fixture.
-fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
+/// Asserts the source route's and the admitted package's stop reports equal
+/// at each quantifier of the invariant `clause` of the model's clock fixture,
+/// and returns whether any quantifier stopped.
+fn source_and_package_stops(clause: &str, body: &str) -> bool {
     let checked = crate::test_native_clock::checked_with(&format!(
         "invariant {clause} using m on C::Call at current {{ {body} }}
          invariant {clause}Twin using m on C::Call at current {{ {body} }}"
@@ -147,17 +147,47 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         .expect("checked clause")
         .body()
         .root()];
-    let mut stops = Vec::new();
+    let mut stopped = false;
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), NodeKind::Query { .. }) {
-            stops.push((
-                format!("{:?}", from_source.stop(node.location())),
-                format!("{:?}", from_package.stop(node.location())),
-            ));
+            let source = from_source.stop(node.location());
+            let admitted = from_package.stop(node.location());
+            match (source, admitted) {
+                (Some(source), Some(admitted)) => {
+                    assert_eq!(admitted.quantifier, source.quantifier, "{body}");
+                    assert_eq!(admitted.index, source.index, "{body}");
+                    // The path holds no kernel value; it has no `PartialEq`.
+                    assert_eq!(
+                        format!("{:?}", admitted.value_path),
+                        format!("{:?}", source.value_path),
+                        "{body}"
+                    );
+                    // A value's `Debug` names only its kind.
+                    let storage = filament_exact::StorageBudget::new(
+                        filament_exact::StorageClass::Builder,
+                        1 << 30,
+                    );
+                    assert!(
+                        matches!(
+                            filament_exact::member_equal(
+                                &admitted.element,
+                                &source.element,
+                                &bounds,
+                                &storage,
+                            ),
+                            filament_exact::Outcome::Completed(true)
+                        ),
+                        "{body}: the two routes stop at different elements"
+                    );
+                    stopped = true;
+                }
+                (None, None) => {}
+                (source, admitted) => panic!("{body}: {source:?} against {admitted:?}"),
+            }
         }
         pending.extend(node.children().into_iter().rev());
     }
-    stops
+    stopped
 }
 
 /// FR-1039-AC-14: a `forall` over a collection built in the claim stops at the
@@ -165,17 +195,13 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
 #[trace("TC-3019", "FR-1039-AC-14")]
 #[test]
 fn a_forall_over_a_built_domain_stops_the_same_from_the_package() {
-    let stops = source_and_package_stops(
-        "Built",
-        "let q: Sequence<Integer>[2, 2] = sequence[0, 5] in forall(n in q: n < 2)",
-    );
     assert!(
-        stops.iter().any(|(source, _)| source != "None"),
-        "the source route stops at its counterexample: {stops:?}"
+        source_and_package_stops(
+            "Built",
+            "let q: Sequence<Integer>[2, 2] = sequence[0, 5] in forall(n in q: n < 2)",
+        ),
+        "the source route stops at its counterexample"
     );
-    for (source, package) in &stops {
-        assert_eq!(package, source);
-    }
 }
 
 /// FR-1039-AC-14: a `forall` over a named population stops at the same
@@ -183,12 +209,8 @@ fn a_forall_over_a_built_domain_stops_the_same_from_the_package() {
 #[trace("TC-3019", "FR-1039-AC-14")]
 #[test]
 fn a_forall_over_a_population_stops_the_same_from_the_package() {
-    let stops = source_and_package_stops("Populated", "forall(c in C::calls: c.n > 1)");
     assert!(
-        stops.iter().any(|(source, _)| source != "None"),
-        "the source route stops at its counterexample: {stops:?}"
+        source_and_package_stops("Populated", "forall(c in C::calls: c.n > 1)"),
+        "the source route stops at its counterexample"
     );
-    for (source, package) in &stops {
-        assert_eq!(package, source);
-    }
 }

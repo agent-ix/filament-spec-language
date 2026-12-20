@@ -944,10 +944,12 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             through_package.outcome
         );
         assert_eq!(
-            format!("{:?}", through_execute),
-            format!("{:?}", through_package),
+            crate::support::family_text(&through_execute.outcome),
+            crate::support::family_text(&through_package.outcome),
             "the execute and checked-package routes agree"
         );
+        assert_eq!(through_execute.location, through_package.location);
+        assert_eq!(through_execute.losses, through_package.losses);
     }
 
     let checked = check(&package, &parameters, &expression);

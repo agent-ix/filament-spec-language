@@ -252,7 +252,7 @@ fn stack_safe_collection_write_matches_recursive() {
         else {
             panic!("one initial state");
         };
-        let run = || oracle::logged(|| format!("{:?}", timed.steps(initial, &mut crate::ctx())));
+        let run = || oracle::logged(|| stepped_text(timed.steps(initial, &mut crate::ctx())));
         let (walk, walk_log) = run();
         let (recursive, recursive_log) = oracle::recursive(run);
         assert_eq!(walk, recursive, "{write}");

@@ -409,10 +409,10 @@ impl Orders {
             .expect("the evaluation does not fault")
     }
 
-    fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> String {
+    fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> Shown {
         let element = ValueType::Reference(self.id("Pump"));
         let bound = filament_exact::CardinalityBound::new(bounds.0, bounds.1).expect("a bound");
-        shown(crate::admitted(
+        Shown(crate::admitted(
             CollectionType::new(kind, element, Some(bound)),
             pumps
                 .iter()
@@ -421,23 +421,49 @@ impl Orders {
         ))
     }
 
-    fn option_of_tank(&self, tank: Option<&str>) -> String {
-        shown(crate::admitted_option(
+    fn option_of_tank(&self, tank: Option<&str>) -> Shown {
+        Shown(crate::admitted_option(
             ValueType::Reference(self.id("Tank")),
             tank.map(|tank| Value::Reference(self.at("Tank", tank))),
         ))
     }
 }
 
-/// `Value` has no equality; two values are the same when their canonical
-/// debug renderings are (references, kinds, bounds and element order).
-fn shown(value: Value) -> String {
-    format!("{value:?}")
+/// A value compared by what it holds: `Value` has no equality and its `Debug`
+/// names only its kind. Collections agree on their type and their elements in
+/// order, options on their payload type and payload.
+struct Shown(Value);
+
+impl PartialEq for Shown {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Value::Collection(left), Value::Collection(right)) => {
+                left.collection_type() == right.collection_type()
+                    && crate::support::kernel::same_values(left.elements(), right.elements())
+            }
+            (Value::Option(left), Value::Option(right)) => {
+                left.payload_type() == right.payload_type()
+                    && match (left.payload(), right.payload()) {
+                        (Some(left), Some(right)) => {
+                            crate::support::kernel::same_value(left, right)
+                        }
+                        (left, right) => left.is_none() && right.is_none(),
+                    }
+            }
+            (left, right) => crate::support::kernel::same_value(left, right),
+        }
+    }
 }
 
-fn completed(evaluation: Evaluation) -> String {
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::support::kernel::value_text(&self.0))
+    }
+}
+
+fn completed(evaluation: Evaluation) -> Shown {
     match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(value)) => shown(value),
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Shown(value),
         other => panic!("expected a completed value, got {other:?}"),
     }
 }
@@ -597,7 +623,7 @@ fn a_single_valued_end_returns_its_reference_after_model_navigate_alone() {
             orders.navigate("home", &orders.at("Pump", pump), &objects, &route::bounds());
         assert_eq!(
             completed(evaluation),
-            shown(Value::Reference(orders.at("Tank", "t1")))
+            Shown(Value::Reference(orders.at("Tank", "t1")))
         );
     }
 }
@@ -639,7 +665,7 @@ fn a_traversal_from_the_target_end_reads_the_sources_of_the_extent() {
     let evaluation = orders.navigate("pump", &t1, &one, &route::bounds());
     assert_eq!(
         completed(evaluation),
-        shown(Value::Reference(orders.at("Pump", "p1")))
+        Shown(Value::Reference(orders.at("Pump", "p1")))
     );
 }
 

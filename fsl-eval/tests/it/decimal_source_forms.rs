@@ -8,7 +8,9 @@
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Bounds, Integer, LimitKind, Outcome, SemanticStop, Stop, Value, ValueLimits};
+use filament_exact::{
+    Bounds, Integer, LimitKind, Needed, Outcome, SemanticStop, Stop, Value, ValueLimits,
+};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
@@ -244,22 +246,36 @@ fn product(mode: &str) -> CheckedPackage {
 
 /// TC-185 D26: the retained operand `(100,2)` is a member of the scale-0
 /// type. Both modes return `(3,0)` with no loss (the discarded digits `00`
-/// are no rounding step); the multiplication amount is `bits(100) + bits(3)
-/// = 9` on the retained operand, not `3` on the normalized `(1,0)`, so an
-/// 8-bit integer bound stops it. The bounded kernel counts the retained
-/// scale 2 against the target scale 0 as a scale-expansion amount of 2
-/// (FR-418), so both runs admit it.
+/// are no rounding step). The multiplication admits the retained
+/// coefficient `100`, which needs exactly 7 integer bits (FSpec TC-185 D26 at
+/// the pinned revision): an 8-bit bound completes and a 6-bit bound stops
+/// with the exact need 7. The bounded kernel counts the retained scale 2 against
+/// the target scale 0 as a scale-expansion amount of 2 (FR-418), so both
+/// runs admit it.
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-3", "FSpec-FR-140-AC-8")]
 #[test]
 fn d26_a_member_literal_multiplies_at_its_retained_representation() {
     for mode in ["toward-zero", "exact"] {
         let package = product(mode);
-        let run = call(&package, vec![], &limits(9, 4, 2));
-        assert_eq!(run.decimal(), (int(3), 0), "{mode}");
-        assert!(run.losses.is_empty(), "{mode}: {:?}", run.losses);
+        for integer_bits in [9, 8] {
+            let run = call(&package, vec![], &limits(integer_bits, 4, 2));
+            assert_eq!(run.decimal(), (int(3), 0), "{mode} at {integer_bits} bits");
+            assert!(run.losses.is_empty(), "{mode}: {:?}", run.losses);
+        }
 
-        let narrow = call(&package, vec![], &limits(8, 4, 2));
-        assert_eq!(narrow.stop(), (LimitKind::IntegerBits, 8), "{mode}");
+        let narrow = call(&package, vec![], &limits(6, 4, 2));
+        assert!(
+            matches!(
+                &narrow.outcome,
+                Outcome::Stopped(Stop::ValueLimit {
+                    limit: LimitKind::IntegerBits,
+                    bound: 6,
+                    needed: Needed::Exact(7),
+                })
+            ),
+            "{mode}: {:?}",
+            narrow.outcome
+        );
     }
 }
 

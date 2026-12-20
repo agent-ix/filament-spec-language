@@ -905,7 +905,7 @@ fn row_15_repeated_runs_are_equal_and_leave_the_observation_unchanged() {
     let live = route::bounds();
     let seen: Vec<String> = [&live, &live, &cancelled, &live]
         .into_iter()
-        .map(|bounds| format!("{:?}", row_1(&orders, &environment, bounds).outcome))
+        .map(|bounds| crate::support::family_text(&row_1(&orders, &environment, bounds).outcome))
         .collect();
     assert_eq!(seen[0], seen[1]);
     assert_eq!(
@@ -1523,8 +1523,8 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
         );
     };
     assert_eq!(
-        format!("{:?}", at_the_bound.outcome),
-        format!("{:?}", reference.outcome),
+        crate::support::family_text(&at_the_bound.outcome),
+        crate::support::family_text(&reference.outcome),
         "decided as for an unbounded population"
     );
 

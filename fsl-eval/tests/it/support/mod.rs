@@ -18,6 +18,18 @@ pub(crate) mod kernel {
     pub(crate) use super::kernel_model::*;
 }
 
+/// `family` with an evaluated outcome rendered by
+/// [`kernel::outcome_text`]; the other arms hold no kernel value.
+#[allow(dead_code)]
+pub(crate) fn family_text(family: &filament_eval::FamilyOutcome<filament_exact::Value>) -> String {
+    match family {
+        filament_eval::FamilyOutcome::Evaluated(evaluated) => {
+            format!("Evaluated({})", kernel::outcome_text(evaluated))
+        }
+        other => format!("{other:?}"),
+    }
+}
+
 #[path = "../../../../tests/support/cargo_artifacts.rs"]
 pub(crate) mod cargo_artifacts;
 
