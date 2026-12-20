@@ -6113,14 +6113,17 @@ fn restore_stop(error: ModelRestoreError) -> ExpansionStop {
 }
 
 /// A model key or domain expansion failure met while admitting a system. A
-/// kernel stop stays the stop; a stopped expansion keeps its catalog cause
-/// and the limit it reached, as the explorer reports it; a broken invariant
-/// or a key refusal outside a stop is a fault of the admitted model.
+/// kernel stop, bare or carried by the expansion stop, stays the stop; a
+/// stopped expansion without one is genuinely incomplete and keeps its
+/// catalog cause and the limit it reached, as the explorer reports it; a
+/// broken invariant or a key refusal outside a stop is a fault of the
+/// admitted model.
 fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
     match error {
-        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-            AdmissionFailure::Stopped(stop)
-        }
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))
+        | ModelKeyExpansionError::Expansion(ExpansionStop {
+            kernel: Some(stop), ..
+        }) => AdmissionFailure::Stopped(stop),
         ModelKeyExpansionError::Key(_) => fault("model-key-of-an-admitted-model"),
         ModelKeyExpansionError::Expansion(stop) if stop.is_internal_failure() => {
             fault("model-domain-expansion")

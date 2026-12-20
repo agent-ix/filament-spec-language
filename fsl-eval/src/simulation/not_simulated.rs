@@ -141,11 +141,12 @@ impl NotSimulated {
         }
     }
 
-    /// Preserve an initial constructor's actual typed refusal.
+    /// Preserve an initial constructor's actual typed refusal; a kernel stop
+    /// stays the stop.
     pub(crate) fn initial(refusal: crate::simulation::protocol::ProtocolRefusal) -> Self {
         match refusal {
             crate::simulation::protocol::ProtocolRefusal::InitialStop(stop)
-                if stop.allocation_requested.is_some() =>
+                if stop.allocation_requested.is_some() || stop.kernel.is_some() =>
             {
                 Self::native_construction(stop)
             }
@@ -153,9 +154,13 @@ impl NotSimulated {
         }
     }
 
-    /// Preserve a physical failure from ordinary native domain construction.
-    /// A no-quota reservation denial is an internal invariant failure.
+    /// The refusal a stopped native domain construction is. A carried kernel
+    /// stop stays the stop; a physical allocation failure keeps its measured
+    /// size; any other expansion stop is an internal invariant failure.
     pub fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
+        if let Some(stop) = stop.kernel {
+            return Self::Stopped(stop);
+        }
         match stop.allocation_requested {
             Some(requested) => Self::KeyEncoding(EncodingRefusal::Allocation { requested }),
             None => Self::Extent(ClassifyFailure::Fault(
