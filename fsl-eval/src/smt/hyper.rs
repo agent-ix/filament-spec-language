@@ -158,7 +158,7 @@ pub fn encode_hyper_script(
         let system = systems
             .get(*slot)
             .ok_or_else(|| FAULT("a system for each alias"))?;
-        symbolics.push(system.symbolic()?);
+        symbolics.push(system.symbolic(ctx)?);
     }
 
     let property = shape(clause.formula());
@@ -239,7 +239,7 @@ pub fn encode_hyper_script(
         let mut identities = Vec::new();
         for application in &apps_of[at] {
             identities.push(application.transition(symbolic)?);
-            shown.push(application.label(symbolic));
+            shown.push(application.label(symbolic, bounds, storage)?);
         }
         shown.push("stutter".to_owned());
         transitions.push(identities);

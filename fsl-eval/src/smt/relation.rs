@@ -523,7 +523,15 @@ impl Application<'_, '_> {
     /// The application as a refusal names it: the operation applied to its
     /// arguments, led by the receiver's key when the subject holds several
     /// objects.
-    pub(crate) fn label(&self, subject: &SymbolicSubject<'_>) -> String {
+    ///
+    /// # Errors
+    /// The kernel stop of rendering an argument.
+    pub(crate) fn label(
+        &self,
+        subject: &SymbolicSubject<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<String, filament_exact::Stop> {
         let receiver = if subject.objects.len() > 1 {
             subject
                 .objects
@@ -532,7 +540,8 @@ impl Application<'_, '_> {
         } else {
             None
         };
-        self.operation.label(receiver, &self.arguments)
+        self.operation
+            .label(receiver, &self.arguments, bounds, storage)
     }
 }
 
