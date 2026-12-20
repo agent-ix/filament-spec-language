@@ -428,7 +428,8 @@ impl TimedSystem<'_, '_> {
             if self.system.initial_domain {
                 // The no-snapshot data product has no staged count or bit
                 // pulls. Its unbounded fields are refused by FR-120.
-                for state in super::super::initial_domain::states(self.system) {
+                let mut states = super::super::initial_domain::states(self.system);
+                while let Some(state) = states.next_with(ctx) {
                     if let Err(done) = visit_base(&state?)? {
                         return Ok(Err(done));
                     }

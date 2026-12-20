@@ -1964,7 +1964,7 @@ pub fn classify_accesses(
     if !governing.values().any(|model| model.is_weak()) {
         return Ok(accesses);
     }
-    let first_model = model.precheck_observation()?;
+    let first_model = model.precheck_observation(ctx)?;
     for index in 0..over_values.len() {
         let Some(over) = over_values.nth(index, ctx)? else {
             break;
@@ -2047,7 +2047,7 @@ pub fn classify_package_accesses(
         return Ok(WeakAccesses::default());
     }
     let values = package_over_values(model, program, over, ctx)?;
-    let first = model.precheck_observation()?;
+    let first = model.precheck_observation(ctx)?;
     let mut accesses = WeakAccesses::default();
     for index in 0..values.len() {
         let Some(value) = values.nth(index, ctx)? else {
@@ -2088,7 +2088,7 @@ pub fn package_load_buffering_shapes(
             &runtime,
             program,
             &governing,
-            model.precheck_observation()?,
+            model.precheck_observation(ctx)?,
             over,
             ClassificationMode::Contracted,
             ctx,
@@ -2634,7 +2634,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut contracted = WeakAccesses::default();
             let mut weak = WeakAccesses::default();
             if governing.values().any(|model| model.is_weak()) {
-                let first_model = model.precheck_observation()?;
+                let first_model = model.precheck_observation(ctx)?;
                 for index in 0..over_values.len() {
                     let Some(over) = over_values.nth(index, ctx)? else {
                         break;
@@ -2928,7 +2928,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut contracted = WeakAccesses::default();
             let mut weak = WeakAccesses::default();
             if governing.values().any(|resolved| resolved.is_weak()) {
-                let first_model = model.precheck_observation()?;
+                let first_model = model.precheck_observation(ctx)?;
                 for index in 0..over_values.len() {
                     let Some(over) = over_values.nth(index, ctx)? else {
                         break;
@@ -4551,8 +4551,8 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
     fn initial_iter(
         &self,
     ) -> impl crate::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
-        crate::simulation::explore::Staged {
-            source: self.model_roots(),
+        RootStream {
+            roots: self.model_roots(),
             build: move |root: Result<_, ExpansionStop>, ctx: &mut EvalContext<'_>| {
                 let (model, index): (Rc<ModelSimState>, u128) = root?;
                 let over = self.over_at(index, ctx)?;
@@ -4674,10 +4674,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &mut EvalContext<'_>,
     ) -> Option<Result<Self::State, InitialStateRefusal>>
            + 'a {
-        let mut roots = self.initial_candidates();
+        let mut roots = self.model_roots();
         move |admitted: &[(usize, P)], ctx: &mut EvalContext<'_>| {
-            roots.next().map(|root| {
-                let (model, index) = root?;
+            let root = roots.pull(ctx)?;
+            Some((|| {
+                let (model, index) = root.map_err(InitialStateRefusal::Expansion)?;
                 let over = self
                     .over_at(index, ctx)
                     .map_err(InitialStateRefusal::Construction)?;
@@ -4695,7 +4696,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
                 }
                 self.initial_state(&model, &over, ctx)
                     .map_err(InitialStateRefusal::Construction)
-            })
+            })())
         }
     }
 
@@ -4927,7 +4928,7 @@ fn admit_initial_root<T: Clone>(
     Ok(state)
 }
 
-impl<M: MemoryModel> ProtocolSystem<'_, M> {
+impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
     fn initial_for_check_using_identity(
         &self,
@@ -4936,10 +4937,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> impl crate::simulation::explore::InitialStream<ProtocolState<M>, InitialStateRefusal> + '_
     {
         let mut admitted = BTreeMap::new();
-        crate::simulation::explore::Staged {
-            source: self.initial_candidates(),
-            build: move |root: Result<_, InitialStateRefusal>, ctx: &mut EvalContext<'_>| {
-                let (model, index): (Rc<ModelSimState>, u128) = root?;
+        RootStream {
+            roots: self.model_roots(),
+            build: move |root: Result<_, ExpansionStop>, ctx: &mut EvalContext<'_>| {
+                let (model, index): (Rc<ModelSimState>, u128) =
+                    root.map_err(InitialStateRefusal::Expansion)?;
                 let over = self
                     .over_at(index, ctx)
                     .map_err(InitialStateRefusal::Construction)?;
@@ -4951,32 +4953,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
     }
 
-    #[implements("FR-126-AC-26")]
-    fn initial_candidates(
-        &self,
-    ) -> impl Iterator<Item = Result<(Rc<ModelSimState>, u128), InitialStateRefusal>> + '_ {
-        self.model_roots()
-            .map(|root| root.map_err(InitialStateRefusal::Expansion))
-    }
-
     /// Each generated model state paired with each `over` value, in order;
-    /// a stopped model generation is its own item.
-    fn model_roots(
-        &self,
-    ) -> impl Iterator<Item = Result<(Rc<ModelSimState>, u128), ExpansionStop>> + '_ {
-        self.model.generated_initial().flat_map(|model| {
-            let roots: Box<dyn Iterator<Item = Result<_, ExpansionStop>> + '_> = match model {
-                Ok(model) => {
-                    let model = Rc::new(model);
-                    Box::new(
-                        (0..self.over_values.len())
-                            .map(move |index| Ok((Rc::clone(&model), index))),
-                    )
-                }
-                Err(stop) => Box::new(std::iter::once(Err(stop))),
-            };
-            roots
-        })
+    /// a stopped model generation is its own item. Each model state is
+    /// built when pulled, under the caller's context.
+    fn model_roots(&self) -> ModelRoots<'_, 'a> {
+        ModelRoots {
+            initial: self.model.generated_initial(),
+            current: None,
+            index: 0,
+            over: self.over_values.len(),
+        }
     }
 
     /// Both the semantic model and over input are part of the final root.
@@ -6288,3 +6274,57 @@ impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
 }
 
 include!("protocol_tests.rs");
+
+/// Each generated model state paired with each `over` value, in order.
+struct ModelRoots<'s, 'a> {
+    initial: crate::simulation::model::GeneratedInitial<'s, 'a>,
+    current: Option<Rc<ModelSimState>>,
+    index: u128,
+    over: u128,
+}
+
+impl ModelRoots<'_, '_> {
+    /// The next root under the bounds of `ctx`.
+    #[implements("FR-126-AC-26")]
+    fn pull(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<(Rc<ModelSimState>, u128), ExpansionStop>> {
+        loop {
+            if let Some(model) = &self.current {
+                if self.index < self.over {
+                    let index = self.index;
+                    self.index += 1;
+                    return Some(Ok((Rc::clone(model), index)));
+                }
+                self.current = None;
+            }
+            match self.initial.pull(ctx)? {
+                Ok(model) => {
+                    self.current = Some(Rc::new(model));
+                    self.index = 0;
+                }
+                Err(stop) => return Some(Err(stop)),
+            }
+        }
+    }
+}
+
+/// An initial stream that builds each state from the next model root.
+struct RootStream<'s, 'a, F> {
+    roots: ModelRoots<'s, 'a>,
+    build: F,
+}
+
+impl<S, E, F> crate::simulation::explore::InitialStream<S, E> for RootStream<'_, '_, F>
+where
+    F: FnMut(
+        Result<(Rc<ModelSimState>, u128), ExpansionStop>,
+        &mut EvalContext<'_>,
+    ) -> Result<S, E>,
+{
+    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> Option<Result<S, E>> {
+        let root = self.roots.pull(ctx)?;
+        Some((self.build)(root, ctx))
+    }
+}

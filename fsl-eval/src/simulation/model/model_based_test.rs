@@ -4727,10 +4727,10 @@ fn ordered_initial_states(
     max_states: usize,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
-    let states = system
-        .generated_initial_for_check(max_states, None)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| match error {
+    let mut admitted = system.generated_initial_for_check(max_states, None);
+    let mut states = Vec::new();
+    while let Some(state) = admitted.pull(ctx) {
+        let state = state.map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
                 ModelBasedTestError::Key(error)
             }
@@ -4739,6 +4739,12 @@ fn ordered_initial_states(
             }
             other => ModelBasedTestError::InitialStates(other),
         })?;
+        super::timed::initial_nested::funded(ctx, |policy| {
+            super::key_budget::reserve(Some(policy), &mut states, 1)
+        })
+        .map_err(ModelBasedTestError::Expansion)?;
+        states.push(state);
+    }
     crate::simulation::order::sort_initial(system, super::identity_limits(), states, ctx)
         .map_err(ModelBasedTestError::from)
 }

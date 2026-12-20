@@ -2193,7 +2193,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if !self.free_delay && !self.system.nested_counts.is_empty() {
             return self.collect_nested(policy, ctx);
         }
-        let initial = self.system.initial_states()?;
+        let initial = self.system.initial_states(ctx)?;
         let mut result = Vec::new();
         let stopped = ExpansionStop::from_stop;
         if self.free_delay {
