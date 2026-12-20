@@ -22,6 +22,143 @@ pub(super) fn limits() -> (Bounds, StorageBudget) {
     )
 }
 
+/// Constructors for the Exact values the tests build, under the test bounds.
+#[derive(Clone, Copy)]
+pub(super) struct Kit<'b> {
+    pub(super) bounds: &'b Bounds,
+    pub(super) storage: &'b StorageBudget,
+}
+
+impl<'b> Kit<'b> {
+    pub(super) fn of(bounds: &'b Bounds, storage: &'b StorageBudget) -> Self {
+        Self { bounds, storage }
+    }
+
+    pub(super) fn keys(&self) -> OriginalKeys<'_> {
+        OriginalKeys {
+            bounds: self.bounds,
+            storage: self.storage,
+        }
+    }
+
+    pub(super) fn node_key(
+        &self,
+        package: &str,
+        path: Vec<filament_exact::PathSegment>,
+        ordinal: u64,
+    ) -> NodeKey {
+        fsl_semantics::check::structural_node_key(package, path, ordinal, self.bounds, self.storage)
+            .unwrap()
+    }
+
+    fn origin(&self, role: &str, ordinal: u64) -> Origin {
+        crate::exact::origin(role, ordinal, self.bounds, self.storage).unwrap()
+    }
+
+    fn location(&self, node: NodeKey, origin: Origin) -> Location {
+        Location::construct(node, origin, self.bounds, self.storage).unwrap()
+    }
+
+    fn integer_interval(&self, lower: i64, upper: i64) -> IntegerInterval {
+        IntegerInterval::construct(
+            Integer::from(lower),
+            Integer::from(upper),
+            self.bounds,
+            self.storage,
+        )
+        .unwrap()
+    }
+
+    fn rational_domain(
+        &self,
+        numerator: IntegerInterval,
+        denominator: IntegerInterval,
+    ) -> RationalDomain {
+        RationalDomain::construct(numerator, denominator, self.bounds, self.storage).unwrap()
+    }
+
+    fn rational(&self, numerator: i64, denominator: i64) -> Rational {
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            self.bounds,
+            self.storage,
+        )
+        .unwrap()
+    }
+
+    fn decimal(
+        &self,
+        lower: i64,
+        upper: i64,
+        min_scale: u64,
+        max_scale: u64,
+        rounding: RoundingMode,
+    ) -> DecimalType {
+        DecimalType::from_bounds(
+            Integer::from(lower),
+            Integer::from(upper),
+            min_scale,
+            max_scale,
+            rounding,
+            self.bounds,
+            self.storage,
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    fn compound(&self, terms: Vec<(NodeKey, Integer)>) -> UnitId {
+        UnitId::from_compound_terms(terms, self.bounds, self.storage).unwrap()
+    }
+
+    fn variant(&self, owner: NodeKey, case: &str) -> VariantId {
+        VariantId::construct(owner, case.to_owned(), self.bounds, self.storage).unwrap()
+    }
+
+    fn enum_shape(&self, ordered: bool, variants: Vec<VariantId>) -> EnumShape {
+        EnumShape::construct(ordered, variants, self.bounds, self.storage).unwrap()
+    }
+
+    fn original(&self, package: &str, node: &str) -> OriginalDeclarationKey {
+        crate::exact::original_key(package, node, self.bounds, self.storage).unwrap()
+    }
+
+    fn effective(
+        &self,
+        owner: Option<&EffectiveId>,
+        original: OriginalDeclarationKey,
+    ) -> EffectiveId {
+        crate::exact::effective_id(owner, original, self.bounds, self.storage).unwrap()
+    }
+
+    pub(super) fn option(&self, payload: ValueType) -> ValueType {
+        ValueType::option(payload, self.bounds, self.storage).unwrap()
+    }
+
+    pub(super) fn collection(&self, collection: CollectionType) -> ValueType {
+        ValueType::collection(collection, self.bounds, self.storage).unwrap()
+    }
+
+    pub(super) fn map(&self, map: MapType) -> ValueType {
+        ValueType::map(map, self.bounds, self.storage).unwrap()
+    }
+
+    fn carried(&self, carried: CarriedQuantityType) -> ValueType {
+        ValueType::carried_quantity(carried, self.bounds, self.storage).unwrap()
+    }
+
+    fn bounded(&self, unit: UnitId, min: Option<Quantity>, max: Option<Quantity>) -> ValueType {
+        let bounded =
+            BoundedQuantityType::construct(unit, min, max, self.bounds, self.storage).unwrap();
+        ValueType::bounded_quantity(bounded, self.bounds, self.storage).unwrap()
+    }
+
+    fn copy(&self, value: &ValueType) -> ValueType {
+        value.checked_copy(self.bounds, self.storage).unwrap()
+    }
+}
+
 fn id(name: &str) -> CheckedNodeId {
     serde_json::from_value(json!({ "package": "p", "path": [name], "ordinal": 0 })).unwrap()
 }
@@ -32,7 +169,7 @@ fn joins<'b>(
     storage: &'b StorageBudget,
 ) -> (Joins<'b>, BTreeMap<&'static str, NodeKey>) {
     let ids = ["E", "U", "V"].map(id);
-    let graph = crate::wire_id::WireGraph::new(ids.iter()).unwrap();
+    let graph = crate::wire_id::WireGraph::new(ids.iter(), bounds, storage).unwrap();
     let mut joins = Joins {
         ids: BTreeMap::new(),
         keys: BTreeMap::new(),
@@ -42,7 +179,7 @@ fn joins<'b>(
     };
     let mut named = BTreeMap::new();
     for (name, node) in [("E", id("E")), ("U", id("U")), ("V", id("V"))] {
-        let key = graph.key(&node).unwrap();
+        let key = graph.key(&node, bounds, storage).unwrap();
         joins.ids.insert(key.clone(), node.clone());
         joins.keys.insert(node, key.clone());
         named.insert(name, key);
@@ -79,12 +216,12 @@ fn fact_row(
             authority: "a".into(),
             identity: "s".into(),
         }),
-        value_type,
+        value_type: value_type.map(Arc::new),
         fact,
     }
 }
 
-fn vector_rows(keys: &BTreeMap<&str, NodeKey>) -> ReadEqualityRows {
+fn vector_rows(kit: Kit<'_>, keys: &BTreeMap<&str, NodeKey>) -> ReadEqualityRows {
     ReadEqualityRows {
         package: "p".to_owned(),
         applications: vec![SelectedEqualityApplicationRow::new(
@@ -92,7 +229,7 @@ fn vector_rows(keys: &BTreeMap<&str, NodeKey>) -> ReadEqualityRows {
             occurrence(),
             entry(),
             keys["E"].clone(),
-            Location::new(keys["E"].clone(), Origin::new("expression".into(), 0)),
+            kit.location(keys["E"].clone(), kit.origin("expression", 0)),
         )],
         facts: vec![fact_row(
             keys,
@@ -107,7 +244,7 @@ fn vector_rows(keys: &BTreeMap<&str, NodeKey>) -> ReadEqualityRows {
             "a",
             "s",
             vec!["U".into()],
-            UnitId::declared(keys["U"].clone()),
+            UnitId::Declared(keys["U"].clone()),
         )],
     }
 }
@@ -139,8 +276,9 @@ fn vector() -> Vec<u8> {
 #[test]
 fn the_vector_rows_encode_to_the_vector_bytes_and_read_back() {
     let (bounds, storage) = limits();
+    let kit = Kit::of(&bounds, &storage);
     let (joins, keys) = joins(&bounds, &storage);
-    let rows = vector_rows(&keys);
+    let rows = vector_rows(kit, &keys);
     let bytes = rows.encode(&joins).unwrap();
     assert_eq!(
         String::from_utf8(bytes.clone()).unwrap(),
@@ -153,10 +291,8 @@ fn the_vector_rows_encode_to_the_vector_bytes_and_read_back() {
 #[test]
 fn a_clock_place_reference_type_roundtrips() {
     let (bounds, storage) = limits();
-    let keys = OriginalKeys {
-        bounds: &bounds,
-        storage: &storage,
-    };
+    let kit = Kit::of(&bounds, &storage);
+    let keys = kit.keys();
     let encoded = value_type(&keys, &ValueType::ClockReference)
         .expect("clock-place reference has an equality-file form");
     assert_eq!(encoded, object(vec![("kind", text("clock_reference"))]));
@@ -166,10 +302,10 @@ fn a_clock_place_reference_type_roundtrips() {
     );
 }
 
-fn every_value_type(keys: &BTreeMap<&str, NodeKey>) -> Vec<ValueType> {
-    let int = |lo: i64, hi: i64| IntegerInterval::new(lo.into(), hi.into()).unwrap();
-    let unit = UnitId::compound(vec![(keys["U"].clone(), Integer::from(-2_i64))]);
-    let element = ValueType::Option(ValueType::String.into());
+fn every_value_type(kit: Kit<'_>, keys: &BTreeMap<&str, NodeKey>) -> Vec<ValueType> {
+    let int = |lo: i64, hi: i64| kit.integer_interval(lo, hi);
+    let unit = kit.compound(vec![(keys["U"].clone(), Integer::from(-2_i64))]);
+    let element = kit.option(ValueType::String);
     vec![
         ValueType::Boolean,
         ValueType::Integer,
@@ -178,49 +314,37 @@ fn every_value_type(keys: &BTreeMap<&str, NodeKey>) -> Vec<ValueType> {
         ValueType::Timestamp,
         ValueType::ClockReference,
         ValueType::Int(int(-5, 7)),
-        ValueType::Rational(RationalDomain::new(int(-3, 3), int(1, 9)).unwrap()),
-        ValueType::Decimal(
-            DecimalType::new(
-                Integer::from(0_i64),
-                Integer::from(99_i64),
-                1,
-                4,
-                RoundingMode::NearestEven,
-            )
-            .unwrap(),
-        ),
+        ValueType::Rational(kit.rational_domain(int(-3, 3), int(1, 9))),
+        ValueType::Decimal(kit.decimal(0, 99, 1, 4, RoundingMode::NearestEven)),
         ValueType::Float(FloatType::new(
             IeeeWidth::Binary32,
             RoundingMode::TowardZero,
         )),
         ValueType::Quantity(unit),
-        ValueType::Quantity(UnitId::declared(keys["U"].clone())),
+        ValueType::Quantity(UnitId::Declared(keys["U"].clone())),
         ValueType::Text(TextType::new(1, 8, TextProfile::Nfkc).unwrap()),
-        ValueType::Enum(EnumShape::new(
+        ValueType::Enum(kit.enum_shape(
             true,
-            [
-                VariantId::new(keys["V"].clone(), "on").unwrap(),
-                VariantId::new(keys["V"].clone(), "off").unwrap(),
+            vec![
+                kit.variant(keys["V"].clone(), "on"),
+                kit.variant(keys["V"].clone(), "off"),
             ],
         )),
-        element.clone(),
+        kit.copy(&element),
         ValueType::Composite(keys["V"].clone()),
-        ValueType::collection(CollectionType::new(
+        kit.collection(CollectionType::new(
             CollectionKind::Bag,
             element,
             CardinalityBound::new(1, 4).ok(),
         )),
-        ValueType::collection(CollectionType::new(
+        kit.collection(CollectionType::new(
             CollectionKind::Set,
             ValueType::Integer,
             None,
         )),
-        ValueType::Reference(EffectiveId::new(
-            Some(EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new("m", "root"),
-            )),
-            OriginalDeclarationKey::new("m", "member"),
+        ValueType::Reference(kit.effective(
+            Some(&kit.effective(None, kit.original("m", "root"))),
+            kit.original("m", "member"),
         )),
         ValueType::Population(Some(3)),
         ValueType::Population(None),
@@ -231,61 +355,43 @@ fn every_value_type(keys: &BTreeMap<&str, NodeKey>) -> Vec<ValueType> {
 #[test]
 fn original_value_types_round_trip_without_a_graph_key_substitution() {
     let (bounds, storage) = limits();
+    let kit = Kit::of(&bounds, &storage);
     let (_, mut keys) = joins(&bounds, &storage);
     keys.insert(
         "U",
-        NodeKey::new(
+        kit.node_key(
             "original-owner",
             vec![filament_exact::PathSegment::Text("unit".into())],
             17,
-        )
-        .unwrap(),
+        ),
     );
     keys.insert(
         "V",
-        NodeKey::new(
+        kit.node_key(
             "original-owner",
             vec![filament_exact::PathSegment::Text("record".into())],
             23,
-        )
-        .unwrap(),
+        ),
     );
-    let unit = UnitId::declared(keys["U"].clone());
-    let mut types = every_value_type(&keys);
+    let unit = UnitId::Declared(keys["U"].clone());
+    let mut types = every_value_type(kit, &keys);
     types.extend([
-        ValueType::CarriedQuantity(
-            CarriedQuantityType::new(
-                unit.clone(),
-                QuantityCarrier::Decimal(
-                    DecimalType::new(0_i64.into(), 20_i64.into(), 0, 2, RoundingMode::Exact)
-                        .unwrap(),
-                ),
-            )
-            .into(),
+        kit.carried(CarriedQuantityType::new(
+            unit.clone(),
+            QuantityCarrier::Decimal(kit.decimal(0, 20, 0, 2, RoundingMode::Exact)),
+        )),
+        kit.bounded(
+            unit.clone(),
+            Some(Quantity::new(kit.rational(0, 1), unit.clone())),
+            Some(Quantity::new(kit.rational(5, 1), unit)),
         ),
-        ValueType::BoundedQuantity(
-            BoundedQuantityType::new(
-                unit.clone(),
-                Some(Quantity::new(
-                    Rational::new(0_i64.into(), 1_i64.into()).unwrap(),
-                    unit.clone(),
-                )),
-                Some(Quantity::new(
-                    Rational::new(5_i64.into(), 1_i64.into()).unwrap(),
-                    unit,
-                )),
-            )
-            .unwrap()
-            .into(),
-        ),
-        ValueType::Map(
+        kit.map(
             MapType::new(
                 ValueType::String,
                 ValueType::Composite(keys["V"].clone()),
                 Some(CardinalityBound::new(0, 2).unwrap()),
             )
-            .unwrap()
-            .into(),
+            .unwrap(),
         ),
     ]);
     for wanted in types {
@@ -297,12 +403,7 @@ fn original_value_types_round_trip_without_a_graph_key_substitution() {
         assert_eq!(serde_json::to_vec(&read).unwrap(), bytes);
     }
     let wire = serde_json::to_value(
-        OriginalValueType::of(
-            &ValueType::Composite(keys["V"].clone()),
-            &bounds,
-            &storage,
-        )
-        .unwrap(),
+        OriginalValueType::of(&ValueType::Composite(keys["V"].clone()), &bounds, &storage).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -324,21 +425,21 @@ fn original_value_types_round_trip_without_a_graph_key_substitution() {
 #[test]
 fn original_identity_nesting_has_the_same_finite_write_and_read_boundary() {
     let (bounds, storage) = limits();
-    let mut key = NodeKey::new(
+    let kit = Kit::of(&bounds, &storage);
+    let mut key = kit.node_key(
         "original",
         vec![filament_exact::PathSegment::Text("leaf".into())],
         0,
-    )
-    .unwrap();
+    );
     for ordinal in 1..32 {
-        key = NodeKey::new(
+        key = kit.node_key(
             "original",
             vec![filament_exact::PathSegment::Node(key)],
             ordinal as u64,
-        )
-        .unwrap();
+        );
     }
-    let encoded = OriginalNodeKey::of(&key, &bounds, &storage).expect("the documented nesting bound encodes");
+    let encoded =
+        OriginalNodeKey::of(&key, &bounds, &storage).expect("the documented nesting bound encodes");
     assert_eq!(encoded.key(&bounds, &storage).unwrap(), key);
     let value =
         OriginalValueType::of(&ValueType::Composite(key.clone()), &bounds, &storage).unwrap();
@@ -346,11 +447,9 @@ fn original_identity_nesting_has_the_same_finite_write_and_read_boundary() {
         value.value(&bounds, &storage).unwrap(),
         ValueType::Composite(key.clone())
     );
-    let over = NodeKey::new("original", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
+    let over = kit.node_key("original", vec![filament_exact::PathSegment::Node(key)], 0);
     assert!(OriginalNodeKey::of(&over, &bounds, &storage).is_err());
-    assert!(
-        OriginalValueType::of(&ValueType::Composite(over.clone()), &bounds, &storage).is_err()
-    );
+    assert!(OriginalValueType::of(&ValueType::Composite(over.clone()), &bounds, &storage).is_err());
     let text = fsl_foundation::node_wire::node_key_to_text(&over, &bounds, &storage).unwrap();
     let parsed: OriginalNodeKey = serde_json::from_str(&text).unwrap();
     assert!(parsed.key(&bounds, &storage).is_err());
@@ -364,8 +463,9 @@ fn original_identity_nesting_has_the_same_finite_write_and_read_boundary() {
 fn every_fact_tag_value_type_owner_and_compound_unit_round_trips() {
     use EqualityFactWitness as F;
     let (bounds, storage) = limits();
+    let kit = Kit::of(&bounds, &storage);
     let (joins, keys) = joins(&bounds, &storage);
-    let unit = UnitId::compound(vec![
+    let unit = kit.compound(vec![
         (keys["U"].clone(), Integer::from(2_i64)),
         (keys["V"].clone(), Integer::from(-1_i64)),
     ]);
@@ -423,8 +523,8 @@ fn every_fact_tag_value_type_owner_and_compound_unit_round_trips() {
             ordered: true,
         },
     ];
-    let mut rows = vector_rows(&keys);
-    rows.facts = every_value_type(&keys)
+    let mut rows = vector_rows(kit, &keys);
+    rows.facts = every_value_type(kit, &keys)
         .into_iter()
         .map(Some)
         .chain([None])
@@ -459,14 +559,15 @@ fn every_fact_tag_value_type_owner_and_compound_unit_round_trips() {
 fn non_canonical_rationals_and_a_compound_source_unit_are_malformed() {
     use EqualityFactWitness as F;
     let (bounds, storage) = limits();
+    let kit = Kit::of(&bounds, &storage);
     let (joins, keys) = joins(&bounds, &storage);
     let edge = |scale: CheckedRational| {
-        let mut rows = vector_rows(&keys);
+        let mut rows = vector_rows(kit, &keys);
         rows.facts = vec![fact_row(
             &keys,
             None,
             F::ConversionEdge {
-                unit_id: UnitId::declared(keys["U"].clone()),
+                unit_id: UnitId::Declared(keys["U"].clone()),
                 operand_position: 0,
                 ordinal: 0,
                 target: keys["V"].clone(),
@@ -525,9 +626,9 @@ fn non_canonical_rationals_and_a_compound_source_unit_are_malformed() {
             "read {numerator}/{denominator}"
         );
     }
-    let mut compound = vector_rows(&keys);
+    let mut compound = vector_rows(kit, &keys);
     compound.source_units[0].unit_id =
-        UnitId::compound(vec![(keys["U"].clone(), Integer::from(1_i64))]);
+        kit.compound(vec![(keys["U"].clone(), Integer::from(1_i64))]);
     assert!(matches!(
         compound.encode(&joins),
         Err(EqualityFileRefusal::Malformed { .. })
@@ -547,8 +648,9 @@ fn non_canonical_rationals_and_a_compound_source_unit_are_malformed() {
 #[test]
 fn a_row_naming_a_node_the_package_does_not_hold_is_not_encoded() {
     let (bounds, storage) = limits();
+    let kit = Kit::of(&bounds, &storage);
     let (joins, keys) = joins(&bounds, &storage);
-    let mut rows = vector_rows(&keys);
+    let mut rows = vector_rows(kit, &keys);
     let (partial, _) = {
         let mut partial = Joins {
             ids: joins.ids.clone(),
@@ -561,7 +663,7 @@ fn a_row_naming_a_node_the_package_does_not_hold_is_not_encoded() {
         partial.ids.remove(&keys["U"]);
         (partial, ())
     };
-    rows.source_units[0].unit_id = UnitId::declared(keys["U"].clone());
+    rows.source_units[0].unit_id = UnitId::Declared(keys["U"].clone());
     assert!(matches!(
         rows.encode(&partial),
         Err(EqualityFileRefusal::Malformed { .. })
@@ -576,68 +678,44 @@ fn a_row_naming_a_node_the_package_does_not_hold_is_not_encoded() {
 #[test]
 fn quantity_and_map_value_types_encode_as_the_spec_states() {
     let (bounds, storage) = limits();
+    let kit = Kit::of(&bounds, &storage);
     let (joins, keys) = joins(&bounds, &storage);
-    let unit = UnitId::declared(keys["U"].clone());
-    let quantity = |n: i64, u: &UnitId| {
-        Quantity::new(
-            Rational::new(Integer::from(n), Integer::from(1_i64)).unwrap(),
-            u.clone(),
-        )
-    };
-    let bounded = |min: Option<Quantity>, max: Option<Quantity>| {
-        ValueType::BoundedQuantity(
-            BoundedQuantityType::new(unit.clone(), min, max)
-                .unwrap()
-                .into(),
-        )
-    };
-    let int =
-        |lo: i64, hi: i64| IntegerInterval::new(Integer::from(lo), Integer::from(hi)).unwrap();
-    let carried = |carrier| {
-        ValueType::CarriedQuantity(CarriedQuantityType::new(unit.clone(), carrier).into())
-    };
-    let example = ValueType::Map(
+    let unit = UnitId::Declared(keys["U"].clone());
+    let quantity = |n: i64, u: &UnitId| Quantity::new(kit.rational(n, 1), u.clone());
+    let bounded =
+        |min: Option<Quantity>, max: Option<Quantity>| kit.bounded(unit.clone(), min, max);
+    let int = |lo: i64, hi: i64| kit.integer_interval(lo, hi);
+    let carried = |carrier| kit.carried(CarriedQuantityType::new(unit.clone(), carrier));
+    let example = kit.map(
         MapType::new(
             ValueType::String,
             bounded(None, Some(quantity(5, &unit))),
             CardinalityBound::new(0, 4).ok(),
         )
-        .unwrap()
-        .into(),
+        .unwrap(),
     );
     let types = vec![
-        carried(QuantityCarrier::Decimal(
-            DecimalType::new(
-                Integer::from(0_i64),
-                Integer::from(9_i64),
-                0,
-                2,
-                RoundingMode::TowardZero,
-            )
-            .unwrap(),
-        )),
+        carried(QuantityCarrier::Decimal(kit.decimal(
+            0,
+            9,
+            0,
+            2,
+            RoundingMode::TowardZero,
+        ))),
         carried(QuantityCarrier::Integer {
             domain: int(-3, 3),
             rounding: RoundingMode::NearestAway,
         }),
         carried(QuantityCarrier::Rational(
-            RationalDomain::new(int(-1, 1), int(1, 4)).unwrap(),
+            kit.rational_domain(int(-1, 1), int(1, 4)),
         )),
         bounded(Some(quantity(-2, &unit)), Some(quantity(5, &unit))),
         bounded(None, None),
-        ValueType::Map(
-            MapType::new(ValueType::String, ValueType::String, None)
-                .unwrap()
-                .into(),
-        ),
-        ValueType::Map(
-            MapType::new(ValueType::Integer, ValueType::String, None)
-                .unwrap()
-                .into(),
-        ),
-        example.clone(),
+        kit.map(MapType::new(ValueType::String, ValueType::String, None).unwrap()),
+        kit.map(MapType::new(ValueType::Integer, ValueType::String, None).unwrap()),
+        kit.copy(&example),
     ];
-    let mut rows = vector_rows(&keys);
+    let mut rows = vector_rows(kit, &keys);
     rows.facts = types
         .into_iter()
         .map(|ty| {
@@ -667,7 +745,7 @@ fn quantity_and_map_value_types_encode_as_the_spec_states() {
     // keys, and a key that nests another type is refused on read.
     let by_key = |key| {
         let map = MapType::new(key, ValueType::Boolean, None).unwrap();
-        value_type(&joins, &ValueType::Map(map.into())).unwrap()
+        value_type(&joins, &kit.map(map)).unwrap()
     };
     assert_ne!(by_key(ValueType::String), by_key(ValueType::Integer));
     let nested: Json = serde_json::from_str(

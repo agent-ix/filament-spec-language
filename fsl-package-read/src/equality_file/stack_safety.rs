@@ -156,26 +156,32 @@ fn nested_type(depth: usize) -> Json {
 /// The recursive form of `value_type_from` this module replaced: its
 /// three nesting tags recurse, every other tag is the shared reader.
 fn recursive_value_type_from(joins: &impl TypeKeys, json: &Json) -> Result<ValueType, Bad> {
+    let (bounds, storage) = (joins.bounds(), joins.storage());
     let (tag, m) = json.tagged(VALUE_TYPES)?;
     Ok(match tag {
-        "option" => ValueType::Option(recursive_value_type_from(joins, m[0])?.into()),
+        "option" => ValueType::option(recursive_value_type_from(joins, m[0])?, bounds, storage)?,
         "collection" => {
             let bound = cardinality_from(m[2])?;
-            ValueType::collection(CollectionType::new(
-                unspelled(&KINDS, m[0])?,
-                recursive_value_type_from(joins, m[1])?,
-                bound,
-            ))
+            ValueType::collection(
+                CollectionType::new(
+                    unspelled(&KINDS, m[0])?,
+                    recursive_value_type_from(joins, m[1])?,
+                    bound,
+                ),
+                bounds,
+                storage,
+            )?
         }
-        "map" => ValueType::Map(
+        "map" => ValueType::map(
             MapType::new(
                 recursive_value_type_from(joins, m[0])?,
                 recursive_value_type_from(joins, m[1])?,
                 cardinality_from(m[2])?,
             )
-            .or_else(|_| malformed("a map key that nests another type"))?
-            .into(),
-        ),
+            .or_else(|_| malformed("a map key that nests another type"))?,
+            bounds,
+            storage,
+        )?,
         _ => flat_value_type_from(joins, tag, &m)?,
     })
 }
@@ -211,6 +217,7 @@ fn recursive_value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json
 #[test]
 fn value_type_writer_matches_recursive_bytes_and_ordered_members() {
     let (bounds, storage) = super::tests::limits();
+    let kit = super::tests::Kit::of(&bounds, &storage);
     let keys = OriginalKeys {
         bounds: &bounds,
         storage: &storage,
@@ -220,19 +227,21 @@ fn value_type_writer_matches_recursive_bytes_and_ordered_members() {
         .collect::<Vec<_>>();
     for (_, kind) in KINDS {
         for bound in [None, Some(CardinalityBound::new(1, 4).unwrap())] {
-            cases.push(ValueType::collection(CollectionType::new(
+            cases.push(kit.collection(CollectionType::new(
                 kind,
-                ValueType::option(ValueType::Boolean),
+                kit.option(ValueType::Boolean),
                 bound,
             )));
-            cases.push(ValueType::map(
-                MapType::new(
-                    ValueType::String,
-                    ValueType::collection(CollectionType::new(kind, ValueType::Integer, bound)),
-                    bound,
-                )
-                .unwrap(),
-            ));
+            cases.push(
+                kit.map(
+                    MapType::new(
+                        ValueType::String,
+                        kit.collection(CollectionType::new(kind, ValueType::Integer, bound)),
+                        bound,
+                    )
+                    .unwrap(),
+                ),
+            );
         }
     }
     for value in cases {
@@ -250,6 +259,7 @@ fn value_type_writer_matches_recursive_bytes_and_ordered_members() {
 #[test]
 fn value_type_writer_preserves_key_visit_and_first_refusal_order() {
     let (bounds, storage) = super::tests::limits();
+    let kit = super::tests::Kit::of(&bounds, &storage);
     struct RecordingKeys<'b> {
         calls: std::cell::RefCell<Vec<String>>,
         denied: Option<&'static str>,
@@ -276,14 +286,13 @@ fn value_type_writer_preserves_key_visit_and_first_refusal_order() {
             self.inner.storage
         }
     }
-    let key =
-        |name| NodeKey::new(name, vec![filament_exact::PathSegment::Text("T".into())], 0).unwrap();
-    let value = ValueType::map(
+    let key = |name| kit.node_key(name, vec![filament_exact::PathSegment::Text("T".into())], 0);
+    let value = kit.map(
         MapType::new(
             ValueType::Composite(key("first")),
-            ValueType::collection(CollectionType::new(
+            kit.collection(CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::option(ValueType::Composite(key("second"))),
+                kit.option(ValueType::Composite(key("second"))),
                 None,
             )),
             None,
@@ -390,7 +399,8 @@ fn value_type_from_matches_the_recursive_form() {
 fn original_value_type_encodes_a_100000_deep_option_on_a_two_mib_stack() {
     const LEVELS: usize = 100_000;
     let (bounds, storage) = super::tests::limits();
-    let input = (0..LEVELS).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
+    let kit = super::tests::Kit::of(&bounds, &storage);
+    let input = (0..LEVELS).fold(ValueType::Boolean, |inner, _| kit.option(inner));
     let encoded = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("original-value-type-writer".to_owned())
@@ -420,10 +430,11 @@ fn original_value_type_encodes_a_100000_deep_option_on_a_two_mib_stack() {
 fn original_value_type_encodes_100000_mixed_type_layers_on_a_two_mib_stack() {
     const LEVELS: usize = 100_000;
     let (bounds, storage) = super::tests::limits();
+    let kit = super::tests::Kit::of(&bounds, &storage);
     let input = (0..LEVELS).fold(ValueType::Boolean, |inner, level| match level % 3 {
-        0 => ValueType::option(inner),
-        1 => ValueType::collection(CollectionType::new(CollectionKind::Sequence, inner, None)),
-        _ => ValueType::map(MapType::new(ValueType::String, inner, None).unwrap()),
+        0 => kit.option(inner),
+        1 => kit.collection(CollectionType::new(CollectionKind::Sequence, inner, None)),
+        _ => kit.map(MapType::new(ValueType::String, inner, None).unwrap()),
     });
     let encoded = std::thread::scope(|scope| {
         std::thread::Builder::new()

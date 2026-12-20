@@ -961,10 +961,12 @@ mod tests {
             None,
             &mut |node| {
                 found.push(
-                    crate::reader_protocol_projection::parameter_name(&node.body, &bounds, &storage)
-                        .expect("the parameter name reads")
-                        .unwrap_or_default()
-                        .to_owned(),
+                    crate::reader_protocol_projection::parameter_name(
+                        &node.body, &bounds, &storage,
+                    )
+                    .expect("the parameter name reads")
+                    .unwrap_or_default()
+                    .to_owned(),
                 );
             },
             &bounds,
@@ -1216,10 +1218,12 @@ mod tests {
             form: "scope_walk",
         };
         let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
-            let mut budget = crate::input_preparation::InputPreparation::new(bounds, storage, locus);
+            let mut budget =
+                crate::input_preparation::InputPreparation::new(bounds, storage, locus);
             let mut found: Vec<&CheckedSemanticNodeV2> = Vec::new();
             let mut lookup =
-                |id: &CheckedNodeId, budget: &mut crate::input_preparation::InputPreparation<'_>| {
+                |id: &CheckedNodeId,
+                 budget: &mut crate::input_preparation::InputPreparation<'_>| {
                     for node in nodes.values() {
                         if crate::reader_protocol_projection::compare_node_ids(
                             &node.node_id,
@@ -1233,24 +1237,19 @@ mod tests {
                     }
                     Ok::<_, Error>(None)
                 };
-            let mut report =
-                |node, budget: &mut crate::input_preparation::InputPreparation<'_>| {
-                    budget.reserve_bytes(std::mem::size_of::<&CheckedSemanticNodeV2>() as u128)?;
-                    found.try_reserve_exact(1)?;
-                    found.push(node);
-                    Ok::<_, Error>(())
-                };
+            let mut report = |node, budget: &mut crate::input_preparation::InputPreparation<'_>| {
+                budget.reserve_bytes(std::mem::size_of::<&CheckedSemanticNodeV2>() as u128)?;
+                found.try_reserve_exact(1)?;
+                found.push(node);
+                Ok::<_, Error>(())
+            };
             let result = reach_term_with(&mut lookup, &start, None, &mut report, &mut budget);
             let mut names = found
                 .into_iter()
                 .map(|node| {
-                    crate::reader_protocol_projection::parameter_name(
-                        &node.body,
-                        bounds,
-                        storage,
-                    )
-                    .expect("the parameter name reads")
-                    .expect("actual native parameter")
+                    crate::reader_protocol_projection::parameter_name(&node.body, bounds, storage)
+                        .expect("the parameter name reads")
+                        .expect("actual native parameter")
                 })
                 .collect::<Vec<_>>();
             names.sort();
@@ -1306,9 +1305,7 @@ mod tests {
                     names.try_reserve_exact(1)?;
                     names.push(
                         crate::reader_protocol_projection::parameter_name(
-                            &node.body,
-                            bounds,
-                            storage,
+                            &node.body, bounds, storage,
                         )
                         .expect("the parameter name reads")
                         .expect("native parameter name"),
