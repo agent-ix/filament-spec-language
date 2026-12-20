@@ -47,6 +47,7 @@ pub(crate) fn selection_failure(failure: fsl_package_read::SlotSelectionFailure)
             CallAdmissionLocus::Member { name, index },
         ),
         SlotSelectionFailure::Fault(fault) => CallFailure::Fault(fault),
+        SlotSelectionFailure::Stopped(stop) => super::super::bare::package_stop(stop),
     }
 }
 
@@ -54,24 +55,23 @@ pub(crate) fn foreign_reference_refused(
     required: Option<&filament_exact::UniverseId>,
     supplied: &filament_exact::UniverseId,
     locus: CallAdmissionLocus,
+    parameter: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> CallFailure {
     let identity_hex = |universe: &filament_exact::UniverseId| {
-        fsl_foundation::node_wire::node_key_to_text(universe.root_type(), ctx.bounds(), ctx.builder())
+        fsl_foundation::node_wire::node_key_to_text(universe.root_type(), bounds, storage)
             .map(|text| lowercase_hex(text.as_bytes()))
     };
-    let Ok(supplied_hex) = identity_hex(supplied) else {
-        return CallFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
-            "FR-390",
-            "foreign-reference-universe-has-a-canonical-identity",
-        ));
+    let supplied_hex = match identity_hex(supplied) {
+        Ok(text) => text,
+        Err(stop) => return super::super::bare::call_stop(parameter, stop),
     };
     let mut fields = std::collections::BTreeMap::new();
     if let Some(required) = required {
-        let Ok(required_hex) = identity_hex(required) else {
-            return CallFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "FR-390",
-                "foreign-reference-universe-has-a-canonical-identity",
-            ));
+        let required_hex = match identity_hex(required) {
+            Ok(text) => text,
+            Err(stop) => return super::super::bare::call_stop(parameter, stop),
         };
         fields.insert("required", required_hex);
     }
@@ -103,12 +103,14 @@ pub(crate) fn shape_matches(
     value_type: &ValueType,
     value: &filament_exact::Value,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> bool {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
     use filament_exact::{Value, ValueType};
     if let (ValueType::Composite(expected), Value::Composite(actual)) = (value_type, value) {
-        return types.composite_conforms(actual.declaration().clone(), expected.clone());
+        return types.composite_conforms(actual.declaration(), expected, bounds, storage);
     }
-    matches!(
+    Ok(matches!(
         (value_type, value),
         (ValueType::Boolean, Value::Boolean(_))
             | (ValueType::Integer | ValueType::Int(_), Value::Integer(_))
@@ -133,5 +135,5 @@ pub(crate) fn shape_matches(
             )
             | (ValueType::Collection(_), Value::Collection(_))
             | (ValueType::Reference(_), Value::Reference(_))
-    )
+    ))
 }

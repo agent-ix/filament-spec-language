@@ -266,7 +266,7 @@ fn original_factor<'a, N: PlanNode<'a>>(
                     Value::Integer(integer) => Some(copy_policy_integer(ctx, integer)?),
                     Value::Rational(rational) => Some(copy_policy_delay(rational, ctx)?),
                     Value::Decimal(decimal) => {
-                        Some(decimal.to_rational(ctx.bounds(), ctx.builder())?)
+                        Some(decimal.representation().to_rational(ctx.bounds(), ctx.builder())?)
                     }
                     _ => None,
                 };

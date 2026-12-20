@@ -149,7 +149,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .iter()
             .map(|(identity, _)| identity.clone())
             .collect();
-        let model_identities = self.model.transition_identities(&state.model)?;
+        let model_identities = self.model.transition_identities(&state.model, ctx)?;
         for instance in state.instances.values() {
             for (path, thread) in &instance.threads {
                 if thread.disposition != ProtocolThreadDisposition::Running {
@@ -172,9 +172,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if application.operation() != operation {
                         continue;
                     }
-                    let Some(receiver) = application
-                        .receiver()
-                        .and_then(super::super::model::encode::parse_reference)
+                    let Some(receiver) = application.receiver() else {
+                        return Err(super::broken());
+                    };
+                    let Some(receiver) = super::super::model::encode::parse_reference(
+                        receiver,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionStop::from_stop)?
                     else {
                         return Err(super::broken());
                     };
@@ -305,7 +311,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             identity,
             budget,
             successors: Vec::new(),
-            findings: self.model.invariant_findings(&state.model)?,
+            findings: self.model.invariant_findings(&state.model, ctx)?,
             cut: Cut::default(),
         };
         gathered
@@ -608,21 +614,28 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 .is_some_and(|control| control.constraint.is_some());
                             let enabled: Vec<(ModelTransition, Option<Value>)> =
                                 if attempt.constraint.is_some() || package_constraint {
-                                    self.model
-                                        .apply_attempt(
-                                            &format!("{node:?}"),
-                                            observed,
-                                            &operation,
-                                            &select,
-                                            selected_transitions,
-                                            budget,
-                                        )?
-                                        .successors
-                                        .iter()
-                                        .map(|applied| {
-                                            (applied.transition.clone(), applied.result.clone())
-                                        })
-                                        .collect()
+                                    let applications = self.model.apply_attempt(
+                                        &format!("{node:?}"),
+                                        observed,
+                                        &operation,
+                                        &select,
+                                        selected_transitions,
+                                        budget,
+                                        ctx,
+                                    )?;
+                                    let mut enabled =
+                                        Vec::with_capacity(applications.successors.len());
+                                    for applied in &applications.successors {
+                                        let result = applied
+                                            .result
+                                            .as_ref()
+                                            .map(|result| {
+                                                result.checked_copy(ctx.bounds(), ctx.builder())
+                                            })
+                                            .transpose()?;
+                                        enabled.push((applied.transition.clone(), result));
+                                    }
+                                    enabled
                                 } else {
                                     self.model
                                         .enabled_attempt(
@@ -632,6 +645,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                             &select,
                                             selected_transitions,
                                             budget,
+                                            ctx,
                                         )?
                                         .into_iter()
                                         .map(|transition| (transition, None))
@@ -661,12 +675,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                     continue;
                                 }
                                 if attempt.constraint.is_some() || package_constraint {
-                                    let mut frame = self.frame(instance, &observation_path, node);
+                                    let mut frame =
+                                        self.frame(instance, &observation_path, node, ctx)?;
                                     if let (Some(slot), Some(result)) =
-                                        (self.program.binder_of.get(&node), &result)
+                                        (self.program.binder_of.get(&node), result)
                                     {
                                         if let Some(entry) = frame.get_mut(*slot) {
-                                            *entry = Some(result.clone());
+                                            *entry = Some(result);
                                         }
                                     }
                                     let verdict = if let Some(constraint) = attempt.constraint {
@@ -727,6 +742,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 &state.model,
                 applications,
                 readers,
+                ctx,
             )
         } else {
             let orderings = self
@@ -752,6 +768,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 applications,
                 readers,
                 &orderings,
+                ctx,
             )
         };
         classified.map_err(ExpansionStop::from)
@@ -990,9 +1007,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             path,
             node,
         } = reader;
-        let mut frame = self.frame(instance, path, node);
+        let mut frame = self.frame(instance, path, node, ctx)?;
         if let Some(entry) = frame.get_mut(slot) {
-            *entry = Some(record.clone());
+            *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
         }
         let verdict = if let Some(constraint) = constraint {
             self.evaluate(constraint, frame, observed, ctx)?
@@ -1033,10 +1050,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         let text = self.program.text(node)?;
         for (index, clause) in clauses.iter().enumerate() {
-            let mut frame = self.frame(instance, path, node);
+            let mut frame = self.frame(instance, path, node, ctx)?;
             if let (Some(slot), Some(record)) = (slot, record) {
                 if let Some(entry) = frame.get_mut(slot) {
-                    *entry = Some(record.clone());
+                    *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
                 }
             }
             let [first, second] = self.related_values(&clause.ends, frame, observed, ctx)?;
@@ -1078,56 +1095,74 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Replay uses this only after expansion reports that the transition is
     /// not enabled, so a node-constraint or control-flow refusal keeps its
     /// ordinary cause instead of being mislabeled as a relationship failure.
+    ///
+    /// # Errors
+    /// The stop of evaluating a constraint or relationship end under `ctx`.
     pub fn related_by_failure(
         &self,
         state: &ProtocolState<M>,
         transition: &ProtocolTransition,
         ctx: &mut EvalContext<'_>,
-    ) -> Option<String> {
-        let path = transition.node()?;
-        let thread = transition.thread()?;
-        let node = *self
+    ) -> Result<Option<String>, ExpansionStop> {
+        let (Some(path), Some(thread)) = (transition.node(), transition.thread()) else {
+            return Ok(None);
+        };
+        let Some((&node, _)) = self
             .program
             .controls
             .iter()
-            .find(|(_, control)| control.text == path)?
-            .0;
-        let clauses = self.program.related.get(&node)?;
-        let instance = state.instances.get(&thread.instance)?;
+            .find(|(_, control)| control.text == path)
+        else {
+            return Ok(None);
+        };
+        let (Some(clauses), Some(instance)) = (
+            self.program.related.get(&node),
+            state.instances.get(&thread.instance),
+        ) else {
+            return Ok(None);
+        };
+        let at_node = |instance: &Instance| {
+            instance.threads.get(thread).is_some_and(|running| {
+                running.disposition == ProtocolThreadDisposition::Running
+                    && running.rest == Rest::Node(node)
+            })
+        };
         if let Some(message) = self.program.messages.get(&node) {
-            let running = instance.threads.get(thread)?;
-            if running.disposition != ProtocolThreadDisposition::Running
-                || running.rest != Rest::Node(node)
-            {
-                return None;
+            if !at_node(instance) {
+                return Ok(None);
             }
-            if !instance.pending_sends.contains_key(&(thread.clone(), node))
-                && !self
-                    .admits(
-                        Reader {
-                            instance,
-                            path: thread,
-                            node,
-                        },
-                        message.record.constraint,
-                        message.record.slot,
-                        transition.binder_record()?,
-                        &state.model,
-                        &mut Vec::new(),
-                        ctx,
-                    )
-                    .ok()?
-            {
-                return None;
+            if !instance.pending_sends.contains_key(&(thread.clone(), node)) {
+                let Some(record) = transition.binder_record() else {
+                    return Ok(None);
+                };
+                let reader = Reader {
+                    instance,
+                    path: thread,
+                    node,
+                };
+                let constraint = message.record.constraint;
+                let slot = message.record.slot;
+                let admitted = self.admits(
+                    reader,
+                    constraint,
+                    slot,
+                    record,
+                    &state.model,
+                    &mut Vec::new(),
+                    ctx,
+                )?;
+                if !admitted {
+                    return Ok(None);
+                }
             }
         }
-        let mut frame = self.frame(instance, thread, node);
+        let mut frame = self.frame(instance, thread, node, ctx)?;
         if let (Some(slot), Some(record)) = (
             self.program.binder_of.get(&node).copied(),
             transition.binder_record(),
         ) {
             if let Some(entry) = frame.get_mut(slot) {
-                *entry = Some(record.clone());
+                *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
             }
         }
         if let Some(attempt) = self
@@ -1136,31 +1171,26 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .get(&node)
             .filter(|_| self.weak_parallel_paths.is_empty())
         {
-            let running = instance.threads.get(thread)?;
-            if running.disposition != ProtocolThreadDisposition::Running
-                || running.rest != Rest::Node(node)
-            {
-                return None;
+            if !at_node(instance) {
+                return Ok(None);
             }
+            let frame = super::copy_frame(&frame, ctx)?;
             let verdict = if let Some(constraint) = attempt.constraint {
-                self.evaluate(constraint, frame.clone(), &state.model, ctx)
-                    .ok()?
+                self.evaluate(constraint, frame, &state.model, ctx)?
             } else {
-                self.evaluate_package_control(node, frame.clone(), &state.model, ctx)
-                    .ok()?
+                self.evaluate_package_control(node, frame, &state.model, ctx)?
                     .unwrap_or(ClauseEvaluationVerdict::True)
             };
             if !matches!(verdict, ClauseEvaluationVerdict::True) {
-                return None;
+                return Ok(None);
             }
         }
         for clause in clauses {
-            let [first, second] = self
-                .related_values(&clause.ends, frame.clone(), &state.model, ctx)
-                .ok()?;
+            let ends = super::copy_frame(&frame, ctx)?;
+            let [first, second] = self.related_values(&clause.ends, ends, &state.model, ctx)?;
             let (Ok(Value::Reference(source)), Ok(Value::Reference(target))) = (first, second)
             else {
-                return Some(clause.alias.to_owned());
+                return Ok(Some(clause.alias.to_owned()));
             };
             let holds = state.model.state().extents.iter().any(|extent| {
                 extent.relationship == clause.relationship
@@ -1170,10 +1200,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .any(|instance| instance.source == source && instance.target == target)
             });
             if !holds {
-                return Some(clause.alias.to_owned());
+                return Ok(Some(clause.alias.to_owned()));
             }
         }
-        None
+        Ok(None)
     }
 
     /// ST-2: for a domain `event` or `commit` node, one step per record of
@@ -1835,7 +1865,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         }
         let instance = Self::instance(state, step.ordinal)?;
-        let frame = self.frame(instance, step.path, step.node);
+        let frame = self.frame(instance, step.path, step.node, ctx)?;
         let constraint = if let Some(constraint) = recommendation.constraint {
             self.evaluate(constraint, frame, &observed, ctx)?
         } else {
@@ -2112,7 +2142,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .and_then(|package| package.controls.get(&node))
                     .is_some_and(|control| control.constraint.is_some())
             {
-                let mut frame = self.frame(instance, path, node);
+                let mut frame = self.frame(instance, path, node, ctx)?;
                 if let (Some(slot), Some(bound)) = (self.program.binder_of.get(&node), &bound) {
                     if let Some(entry) = frame.get_mut(*slot) {
                         *entry = bound.value.clone();
@@ -2531,7 +2561,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .and_then(|package| package.controls.get(&node))
                     .is_some_and(|control| control.constraint.is_some())
             {
-                let mut frame = self.frame(instance, path, node);
+                let mut frame = self.frame(instance, path, node, ctx)?;
                 if let (Some(slot), Some(result)) = (
                     self.program.binder_of.get(&node),
                     attempt.binds.and(applied.result.as_ref()),
@@ -3097,7 +3127,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-type-is-bounded"))?;
         for record in records {
             let admitted = if self.package_program.is_some() {
-                let mut frame = self.frame(instance, path, finish.node);
+                let mut frame = self.frame(instance, path, finish.node, ctx)?;
                 if let Some(value) = frame.get_mut(*slot) {
                     *value = Some(record.clone());
                 }
@@ -3390,7 +3420,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if !self.gate(state, path, GatedStep::Attempt) {
                         WaitCause::Gate
                     } else {
-                        self.attempt_cause(state, path, node)?
+                        self.attempt_cause(state, path, node, ctx)?
                     }
                 }
                 ControlStep::Send => {
@@ -3427,7 +3457,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 node: self.program.text(node)?.to_owned(),
             },
             Rest::Compensate(template) => {
-                self.compensation_cause(state, instance, path, template)?
+                self.compensation_cause(state, instance, path, template, ctx)?
             }
             // `cend` is always enabled at a retry point.
             Rest::Retry(_) => return Ok(None),
@@ -3460,6 +3490,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         path: &ThreadPath,
         node: ProtocolNodeId,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WaitCause, ExpansionStop> {
         let attempt = self
             .program
@@ -3472,7 +3503,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         Ok(
             match self
                 .model
-                .first_application(&observed, &operation, &select)?
+                .first_application(&observed, &operation, &select, ctx)?
             {
                 FirstApplication::Precondition(clause) => WaitCause::Precondition { clause },
                 FirstApplication::None => WaitCause::NoPostState,
@@ -3480,7 +3511,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let mut budget = self.model.budget();
                     let applications =
                         self.model
-                            .apply_operation(&observed, &operation, &select, &mut budget)?;
+                            .apply_operation(&observed, &operation, &select, &mut budget, ctx)?;
                     if applications
                         .successors
                         .iter()

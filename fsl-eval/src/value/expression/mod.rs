@@ -916,7 +916,7 @@ pub fn evaluate_operation_contract<
     use filament_semantic_value::location::OperationClauseKind;
 
     let (bindings, reference_origins) =
-        imported::bind(observations, clause.parameters().len(), clause.has_result())?;
+        imported::bind(observations, clause.parameters().len(), clause.has_result(), ctx)?;
 
     let (current, pre) = operation_contract_context(clause.kind(), observations);
     // A requires clause's current observation is already the invocation's
@@ -929,7 +929,7 @@ pub fn evaluate_operation_contract<
             .map(|(location, observation)| (location.clone(), observation))
             .collect()
     });
-    Machine::with_pre(
+    let (machine, bindings) = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -942,7 +942,8 @@ pub fn evaluate_operation_contract<
         package.checked().dispatch_tables(),
     )
     .with_reference_origins(reference_origins)
-    .run(clause.body().root(), clause.slots(), bindings)
+    .with_entry(bindings);
+    machine.run(clause.body().root(), clause.slots(), bindings)
 }
 
 /// Borrow the original pre/post authority for either stored or borrowed

@@ -20,6 +20,7 @@
 //! reads outside its own writes (FR-155 "Derivation"), so a write whose
 //! postcondition only fixes the new value is a store.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::{CheckedProtocol, ControlStep};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -673,6 +674,7 @@ pub(crate) fn classify(
     initial: Option<&ModelSimState>,
     over: &Value,
     mode: ClassificationMode,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     classify_with(
         model,
@@ -682,6 +684,7 @@ pub(crate) fn classify(
         initial,
         over,
         mode,
+        ctx,
     )
 }
 
@@ -695,6 +698,7 @@ pub(crate) fn classify_package(
     initial: Option<&ModelSimState>,
     over: &Value,
     mode: ClassificationMode,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     classify_with(
         model,
@@ -707,6 +711,7 @@ pub(crate) fn classify_package(
         initial,
         over,
         mode,
+        ctx,
     )
 }
 
@@ -728,6 +733,7 @@ fn classify_with(
     initial: Option<&ModelSimState>,
     over: &Value,
     mode: ClassificationMode,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     let (protocol, package_constraints) = match source {
         ClassificationSource::Checked(protocol) => (Some(protocol), None),
@@ -765,11 +771,14 @@ fn classify_with(
     // it. A `finish` and a node outside every weak `parallel` are not.
     let mut node_reads: BTreeMap<ProtocolNodeId, BTreeSet<Location>> = BTreeMap::new();
     let mut reader_chains: BTreeMap<ProtocolNodeId, Chain> = BTreeMap::new();
-    let parameters: Vec<(String, ValueType)> = protocol
+    let mut parameters: Vec<(String, ValueType)> = Vec::new();
+    for binder in protocol
         .into_iter()
         .flat_map(|protocol| protocol.slots().scopes().binders().iter())
-        .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
-        .collect();
+    {
+        let value_type = binder.value_type().checked_copy(ctx.bounds(), ctx.builder())?;
+        parameters.push((binder.name().to_owned(), value_type));
+    }
     let constraints = program
         .events
         .iter()
@@ -861,12 +870,12 @@ fn classify_with(
         };
         let transitions = match mode {
             ClassificationMode::Potential => model
-                .attempt_identities(initial, &operation)
+                .attempt_identities(initial, &operation, ctx)
                 .map_err(classification_stop)?,
             ClassificationMode::Contracted => {
                 let selected = |clause| attempt.contracts.contains(&clause);
                 model
-                    .apply_operation(initial, &operation, &selected, &mut model.budget())
+                    .apply_operation(initial, &operation, &selected, &mut model.budget(), ctx)
                     .map_err(classification_stop)?
                     .successors
                     .into_iter()
@@ -967,7 +976,7 @@ fn classify_with(
             cells.entry(touch.location.clone())
         {
             if let Some(cell) = model
-                .cell_of(initial, &touch.location)
+                .cell_of(initial, &touch.location, ctx)
                 .map_err(classification_stop)?
             {
                 slot.insert(cell);
@@ -1070,6 +1079,7 @@ pub(crate) fn classify_enabled_state(
     observed: &ModelSimState,
     applications: Vec<EnabledApplication>,
     readers: Vec<EnabledReader>,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     let ordering_of = protocol
         .memory()
@@ -1085,6 +1095,7 @@ pub(crate) fn classify_enabled_state(
         applications,
         readers,
         &ordering_of,
+        ctx,
     )
 }
 
@@ -1097,6 +1108,7 @@ pub(crate) fn classify_enabled_package_state(
     applications: Vec<EnabledApplication>,
     readers: Vec<EnabledReader>,
     orderings: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     classify_enabled_with_orderings(
         model,
@@ -1106,6 +1118,7 @@ pub(crate) fn classify_enabled_package_state(
         applications,
         readers,
         orderings,
+        ctx,
     )
 }
 
@@ -1117,6 +1130,7 @@ fn classify_enabled_with_orderings(
     applications: Vec<EnabledApplication>,
     readers: Vec<EnabledReader>,
     ordering_of: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
+    ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     let chain_of = |node: ProtocolNodeId| {
         weak_ancestors
@@ -1247,10 +1261,7 @@ fn classify_enabled_with_orderings(
     let mut cells = BTreeMap::new();
     for (_, _, _, location, _) in &touches {
         if let std::collections::btree_map::Entry::Vacant(slot) = cells.entry(location.clone()) {
-            if let Some(cell) = model
-                .cell_of(observed, location)
-                .map_err(|_| ProtocolRefusal::fault("enabled-footprint-cell-is-listable"))?
-            {
+            if let Some(cell) = model.cell_of(observed, location, ctx)? {
                 slot.insert(cell);
             }
         }

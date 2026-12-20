@@ -49,7 +49,7 @@ impl std::fmt::Display for RequiresBound {
         for site in &self.clock_references {
             write!(
                 formatter,
-                "; member {} references clock {} slot {:?}",
+                "; member {:?} references clock {:?} slot {:?}",
                 site.member, site.clock, site.slot
             )?;
         }
@@ -280,16 +280,21 @@ impl Root for (NodeKey, Vec<u32>, &ValueType) {
 /// Classify `domains`' extent (ADR-014 §4) before any `TransitionSystem`
 /// method is called, shared by `explore_request` and `sample_request`
 /// (FR-101).
+///
+/// The walk is bounded by `bounds` and `storage`; a stop of it is the
+/// request's stop.
 pub(crate) fn check_requires_bound<R: Root>(
     domains: &[R],
     types: &TypeEnvironment,
     position_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), NotSimulated> {
     let rooted: Vec<(NodeKey, Vec<u32>, &ValueType)> = domains
         .iter()
         .map(|root| (root.node().clone(), root.base().to_vec(), root.value_type()))
         .collect();
-    match classify_extent_at(&rooted, types, position_limit) {
+    match classify_extent_at(&rooted, types, position_limit, bounds, storage) {
         Ok(ClaimExtent::Bounded) => Ok(()),
         Ok(ClaimExtent::Unbounded(domains)) => Err(NotSimulated::RequiresBound(RequiresBound {
             domains: Some(domains),

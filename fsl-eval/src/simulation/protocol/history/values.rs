@@ -361,7 +361,7 @@ impl<'owner> NativeValues<'owner> {
         self.retained
             .retain_copy(&raw)
             .map_err(ValueConstructionStop::Projection)?;
-        Ok(Some(raw.clone()))
+        Ok(Some(raw))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -423,7 +423,8 @@ impl<'owner> NativeValues<'owner> {
         work(self.owner)?;
         self.retained.retain_copy(value)?;
         self.reserve_root()?;
-        Ok(self.store_root(value.clone()))
+        let copy = value.checked_copy(self.owner.bounds(), self.owner.workspace())?;
+        Ok(self.store_root(copy))
     }
 
     /// Admit a whole original runtime Value COPY without performing it.
@@ -533,7 +534,7 @@ impl<'owner> NativeValues<'owner> {
             return Ok(None);
         };
         self.retained.retain_copy(value.as_ref())?;
-        Ok(Some(value.as_ref().clone()))
+        Ok(Some(value.as_ref().checked_copy(self.owner.bounds(), self.owner.workspace())?))
     }
 }
 

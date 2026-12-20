@@ -136,6 +136,7 @@ pub(super) fn produce(
             clause_storage: &clause_storage,
         },
         &visit,
+        &mut super::admission::diagnostic_context(native.owner),
     );
     if let Some(original) = failed.into_inner() {
         return Err(original);

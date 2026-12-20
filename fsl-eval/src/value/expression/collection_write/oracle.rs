@@ -65,20 +65,20 @@ impl Walk<'_, '_, '_, '_> {
                 let Value::Collection(collection) = self.value(node)? else {
                     return Err(shape());
                 };
-                Ok(collection
+                collection
                     .elements()
                     .iter()
                     .enumerate()
                     .map(|(slot, element)| {
-                        (
-                            element.clone(),
+                        Ok((
+                            self.copy(element)?,
                             Provenance::Carried {
                                 field: field.clone(),
                                 slot,
                             },
-                        )
+                        ))
                     })
-                    .collect())
+                    .collect()
             }
             (
                 CheckedClockWritten::Literal { occurrences, .. },
@@ -127,7 +127,7 @@ impl Walk<'_, '_, '_, '_> {
                 let mut kept = Vec::new();
                 for (value, provenance) in self.occurrences_recursive(source, node.at(*from))? {
                     if matches!(
-                        self.bound(*slot, value.clone(), |walk| walk.value(node.at(*body)))?,
+                        self.bound(*slot, self.copy(&value)?, |walk| walk.value(node.at(*body)))?,
                         Value::Boolean(true)
                     ) {
                         kept.push((value, provenance));

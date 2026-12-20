@@ -394,7 +394,7 @@ fn widen_integer_ranges(
     let mut widened = loop {
         let (layer, inner) = match value_type {
             ValueType::Int(_) => break ValueType::Integer,
-            ValueType::Option(payload) => (Layer::Option, &**payload),
+            ValueType::Option(payload) => (Layer::Option, payload.payload()),
             ValueType::Collection(collection) => {
                 (Layer::Collection(collection), collection.element())
             }

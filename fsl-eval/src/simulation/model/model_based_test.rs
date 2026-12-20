@@ -9,8 +9,8 @@ use std::ops::Deref;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, Integer, IntegerInterval, NodeKey, ObjectReference, Outcome, SemanticStop, Stop,
-    Value, ValueType,
+    Bounds, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey, ObjectReference,
+    Outcome, SemanticStop, Stop, StorageBox, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -171,7 +171,7 @@ pub struct ModelBasedCaseProvenance {
     /// The seeded trace draw.
     pub sample: Option<SampleProvenance>,
     /// The typed parameter assignment for a value or pure-Boolean case.
-    pub assignment: Option<Vec<Value>>,
+    pub assignment: Option<StorageBox<Vec<Value>>>,
     /// The requested size bound for otherwise-unbounded integer roots.
     pub max_value_bits: Option<u64>,
 }
@@ -322,7 +322,7 @@ pub enum ModelBasedCounterexample {
     /// A shrunk trace replayable against the model system.
     Trace(Box<ModelTrace>),
     /// A typed assignment replayable against the checked value function.
-    ValueAssignment(Vec<Value>),
+    ValueAssignment(StorageBox<Vec<Value>>),
 }
 
 /// The evidence produced by a model-based test run.
@@ -591,10 +591,28 @@ pub struct ModelBasedTestSubject<'a> {
 /// Admission policy for each generated root (FR-752 "Partitions").
 pub trait RootAdmission {
     /// Whether a value is admitted at a parameter root.
-    fn parameter(&self, value_type: &ValueType, value: &Value) -> bool;
+    ///
+    /// # Errors
+    /// The caller's bounds or storage stop the admission check.
+    fn parameter(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop>;
 
     /// Whether a value is admitted at a field or initial-state root.
-    fn value(&self, value_type: &ValueType, value: &Value) -> bool;
+    ///
+    /// # Errors
+    /// The caller's bounds or storage stop the admission check.
+    fn value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop>;
 }
 
 /// The production admission policy for model-based test roots.
@@ -602,12 +620,24 @@ pub trait RootAdmission {
 pub struct NativeAdmission;
 
 impl RootAdmission for NativeAdmission {
-    fn parameter(&self, value_type: &ValueType, value: &Value) -> bool {
-        value_type.admits(value)
+    fn parameter(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        value_type.admits(value, bounds, storage)
     }
 
-    fn value(&self, value_type: &ValueType, value: &Value) -> bool {
-        value_type.admits(value)
+    fn value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        value_type.admits(value, bounds, storage)
     }
 }
 
@@ -781,8 +811,8 @@ fn run_model_based_test_with_model(
             .find(|clause| Some(&clause.identity) == clause_node.as_ref())
             .map(|clause| clause.claim.clone());
         contract.operation_anchor = input
-            .contract_operation(declaring, name)
-            .map_err(ModelBasedTestError::Fault)?
+            .contract_operation(declaring, name, ctx.bounds(), ctx.builder())
+            .map_err(subject_error)?
             .map(|(anchor, _)| anchor);
     }
     Ok(record)
@@ -817,8 +847,9 @@ fn run_selected_package_clause(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    let selected = preparation::select(package, request)?;
-    let prepared = package.prepared_model_based_target(request, &selected)?;
+    let selected = preparation::select(package, request, ctx.bounds(), ctx.builder())?;
+    let prepared =
+        package.prepared_model_based_target(request, &selected, ctx.bounds(), ctx.builder())?;
     let identity = request_identity(request).map_err(request_error)?;
     if let preparation::PreparedTarget::Value(target) = prepared {
         if request.subject.is_some() {
@@ -923,7 +954,7 @@ fn run_selected_clause(
         if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(request_error(cancelled(cause)));
         }
-        let target = ValueTarget::source(declaring, identity)
+        let target = ValueTarget::source(declaring, identity, ctx.bounds(), ctx.builder())?
             .ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
         return run_model_based_value_function_entry(
             &target,
@@ -992,18 +1023,21 @@ fn run_model_subject(
         },
     };
     let system = match (model, subject.initial.is_empty()) {
-        (Some(model), _) => ModelSystem::for_model_based_test_in_model(simulation, model),
-        (None, true) => ModelSystem::new_for_initial_domain(simulation),
-        (None, false) => ModelSystem::new(simulation),
+        (Some(model), _) => ModelSystem::for_model_based_test_in_model(simulation, model, ctx),
+        (None, true) => ModelSystem::new_for_initial_domain(simulation, ctx),
+        (None, false) => ModelSystem::new(simulation, ctx),
     }
     .map_err(subject_error)?;
     let _initial_bits = if subject.initial.is_empty() {
-        Some(install_value_bits(&system, request.max_value_bits, &[], true).map_err(entry_error)?)
+        Some(
+            install_value_bits(&system, request.max_value_bits, &[], true, ctx)
+                .map_err(entry_error)?,
+        )
     } else {
         None
     };
     if subject.initial.is_empty() {
-        super::check_model_bounds(&system, request.position_limit)
+        super::check_model_bounds(&system, request.position_limit, ctx)
             .map_err(|error| entry_error(ModelBasedTestError::NotSimulated(error)))?;
     }
     if let Some(cause) = ctx.bounds().cancel().cause() {
@@ -1016,16 +1050,16 @@ fn run_model_subject(
         Some((declaring, name)) => {
             if system
                 .input()
-                .contract_operation(&declaring, &name)
-                .map_err(ModelBasedTestError::Fault)?
+                .contract_operation(&declaring, &name, ctx.bounds(), ctx.builder())
+                .map_err(subject_error)?
                 .is_some_and(|(_, bound)| bound)
             {
                 return Err(request_error(refuse("clause", "unknown-member")));
             }
             Some((name, ModelBasedTestCause::NoContractLevelReading))
         }
-        None if bound_postcondition(&system, identity).map_err(ModelBasedTestError::Fault)? => {
-            let Some(name) = clause_name(&system, identity) else {
+        None if bound_postcondition(&system, identity, ctx).map_err(subject_error)? => {
+            let Some(name) = clause_name(&system, identity, ctx)? else {
                 return Err(request_error(refuse("clause", "unknown-member")));
             };
             Some((name, ModelBasedTestCause::NoImplementationEngine))
@@ -1074,7 +1108,8 @@ fn run_model_subject(
 fn bound_postcondition(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
-) -> Result<bool, filament_semantic_value::catalog::InternalFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<bool, AdmissionFailure> {
     for (declaring, name) in system
         .contract_clauses()
         .into_iter()
@@ -1085,7 +1120,7 @@ fn bound_postcondition(
     {
         if system
             .input()
-            .contract_operation(&declaring, &name)?
+            .contract_operation(&declaring, &name, ctx.bounds(), ctx.builder())?
             .is_some_and(|(_, bound)| bound)
         {
             return Ok(true);
@@ -1119,6 +1154,7 @@ fn subject_error(failure: AdmissionFailure) -> ModelBasedTestError {
             })
         }
         AdmissionFailure::Fault(original) => ModelBasedTestError::Fault(original),
+        AdmissionFailure::Stopped(stop) => stop.into(),
     }
 }
 
@@ -1272,6 +1308,59 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
+impl From<ExpansionStop> for ModelBasedTestError {
+    fn from(stop: ExpansionStop) -> Self {
+        Self::Expansion(stop)
+    }
+}
+
+impl From<Stop> for ModelBasedTestError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(Box::new(stop))
+    }
+}
+
+/// A key or domain expansion failure as the run's error: a kernel stop stays
+/// the stop; any other failure is the simulation refusal it already reads as.
+impl From<super::ModelKeyExpansionError> for ModelBasedTestError {
+    fn from(error: super::ModelKeyExpansionError) -> Self {
+        match crate::simulation::NotSimulated::from(error) {
+            crate::simulation::NotSimulated::Stopped(stop) => Self::Stopped(Box::new(stop)),
+            other => Self::NotSimulated(other),
+        }
+    }
+}
+
+/// The package input failure of `node`; a preparation stop stays the run's stop.
+fn package_input(node: &NodeKey, failure: super::PendingPackageForm) -> ModelBasedTestError {
+    match failure {
+        super::PendingPackageForm::Preparation(original) => match *original {
+            fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop) => stop.into(),
+            original => ModelBasedTestError::PackageValueInput {
+                node: node.clone(),
+                failure: Box::new(super::PendingPackageForm::Preparation(Box::new(original))),
+            },
+        },
+        failure => ModelBasedTestError::PackageValueInput {
+            node: node.clone(),
+            failure: Box::new(failure),
+        },
+    }
+}
+
+/// A bounded copy of a typed assignment.
+fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
+    values
+        .iter()
+        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .collect()
+}
+
+/// A bounded copy of a typed assignment, held under the run's storage.
+fn boxed_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<StorageBox<Vec<Value>>, Stop> {
+    StorageBox::admitted(copied_values(values, ctx)?, ctx.bounds(), ctx.builder())
+}
+
 impl ModelBasedTestError {
     /// The FR-331 tool-failure defect this stop settles as, when it is one:
     /// FR-190 "Refusals" writes a run stopped by it as `failed`, never as a
@@ -1346,7 +1435,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     validate_limits(max_cases, max_trace_length)?;
-    let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
+    let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
     let valid_invariant = system
         .input()
         .state_clauses
@@ -1484,7 +1573,7 @@ fn run_model_based_test_with_system_and_admission(
         }
     }
     let reached = match &outcome {
-        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(ctx, system, stop),
+        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(system, stop),
         Err(ModelBasedTestError::Stopped(stop)) => ReachedBound::of_stop(ctx, stop),
         Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Stopped(stop))) => {
             ReachedBound::of_stop(ctx, stop)
@@ -1492,8 +1581,8 @@ fn run_model_based_test_with_system_and_admission(
         _ => None,
     };
     if let Some(reached) = reached {
-        if let Some(name) = clause_name(system, identity) {
-            return Ok(limit_record(
+        if let Some(name) = clause_name(system, identity, ctx)? {
+            return limit_record(
                 Some(system),
                 ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
                 name,
@@ -1503,7 +1592,8 @@ fn run_model_based_test_with_system_and_admission(
                 max_trace_length,
                 max_value_bits,
                 reached,
-            ));
+                ctx,
+            );
         }
     }
     let Some(defect) = outcome
@@ -1513,7 +1603,7 @@ fn run_model_based_test_with_system_and_admission(
     else {
         return outcome;
     };
-    let Some(name) = clause_name(system, identity) else {
+    let Some(name) = clause_name(system, identity, ctx)? else {
         return outcome;
     };
     tool_failure_record(
@@ -1565,7 +1655,7 @@ impl ReachedBound {
             _ => setting,
         };
         Some(Self {
-            limit: ExpansionLimit::Kernel(stop.clone()),
+            limit: ExpansionStop::from_stop(stop.clone()).limit?,
             counter: name,
             value,
             setting: setting.to_owned(),
@@ -1579,41 +1669,46 @@ impl ReachedBound {
 
     /// The bound a stopped expansion reached; `None` when it stopped for
     /// another reason.
-    fn of_expansion(
-        ctx: &EvalContext<'_>,
-        system: &ModelSystem<'_>,
-        stop: &ExpansionStop,
-    ) -> Option<Self> {
+    fn of_expansion(system: &ModelSystem<'_>, stop: &ExpansionStop) -> Option<Self> {
         match stop.limit.as_ref()? {
             ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
-            ExpansionLimit::Kernel(stop) => Self::of_stop(ctx, stop),
+            // The expansion stop keeps the limit, not the kernel stop whose
+            // setting and bound the portable record reads.
+            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
         }
     }
 }
 
 /// The checked name of the clause or value function `identity` selects.
-fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
+fn clause_name(
+    system: &ModelSystem<'_>,
+    identity: &NodeKey,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<String>, Stop> {
     if let Some(clause) = system
         .input()
         .state_clauses
         .iter()
         .find(|clause| clause.identity == *identity)
     {
-        return Some(clause.name.clone());
+        return Ok(Some(clause.name.clone()));
     }
     if let Some(package) = system.input().package_owner() {
         use fsl_package_read::analysis_view::AnalysisView;
-        if let Some(row) = package
-            .package()
-            .clause_names()
-            .iter()
-            .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity))
-        {
-            return Some(row.name.to_string());
+        for row in package.package().clause_names() {
+            let key = package
+                .package()
+                .node_key(&row.declaration, ctx.bounds(), ctx.builder())?;
+            if key.as_ref() == Some(identity) {
+                return Ok(Some(row.name.to_string()));
+            }
         }
     }
-    let graph = system.source_package()?.checked();
-    state_clause_of(graph, identity)
+    let Some(package) = system.source_package() else {
+        return Ok(None);
+    };
+    let graph = package.checked();
+    Ok(state_clause_of(graph, identity)
         .map(|clause| clause.name().to_owned())
         .or_else(|| {
             graph
@@ -1627,7 +1722,7 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
                 .functions()
                 .function_by_identity(identity)
                 .map(|function| function.name().to_owned())
-        })
+        }))
 }
 
 #[allow(
@@ -1676,7 +1771,7 @@ fn dispatch_model_based_test(
             .ok_or_else(|| ModelBasedTestError::InvalidClause {
                 clause: checked.name.clone(),
             })?;
-        let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
+        let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
         return run_model_based_contract_clause(
             system,
             &contract,
@@ -1692,7 +1787,7 @@ fn dispatch_model_based_test(
         );
     }
     let temporal = if let Some(package) = system.input().package_owner() {
-        package.prepared_temporal_target(identity, position_limit)?
+        package.prepared_temporal_target(identity, position_limit, ctx.bounds(), ctx.builder())?
     } else {
         system
             .source_package()
@@ -1707,7 +1802,7 @@ fn dispatch_model_based_test(
     };
     if let Some(clause) = temporal {
         validate_limits(max_cases, max_trace_length)?;
-        let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
+        let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
         return run_model_based_temporal_clause(
             system,
             &clause,
@@ -1727,13 +1822,13 @@ fn dispatch_model_based_test(
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
-    if let Some(function) = ValueTarget::source(package, identity) {
+    if let Some(function) = ValueTarget::source(package, identity, ctx.bounds(), ctx.builder())? {
         validate_case_limit(max_cases)?;
-        let parameter_types: Vec<ValueType> = function
+        let parameter_types = function
             .parameters()
-            .map(|(_, value_type)| value_type.clone())
-            .collect();
-        let _value_bits = install_value_bits(system, max_value_bits, &parameter_types, false)?;
+            .map(|(_, value_type)| value_type.checked_copy(ctx.bounds(), ctx.builder()))
+            .collect::<Result<Vec<_>, Stop>>()?;
+        let _value_bits = install_value_bits(system, max_value_bits, &parameter_types, false, ctx)?;
         return run_model_based_value_function(
             identity,
             &function,
@@ -1771,10 +1866,17 @@ fn validate_case_limit(max_cases: u64) -> Result<(), ModelBasedTestError> {
     Ok(())
 }
 
-fn size_domain_count(bits: u64) -> Integer {
-    Integer::one()
-        .shifted_left(bits.saturating_add(1))
-        .sub(&Integer::one())
+/// `2^bits - 1`, saturating at `u128::MAX`.
+fn size_magnitude(bits: u64) -> u128 {
+    u32::try_from(bits)
+        .ok()
+        .and_then(|shift| 1_u128.checked_shl(shift))
+        .map_or(u128::MAX, |power| power - 1)
+}
+
+/// The number of integers of at most `bits` magnitude bits and a sign.
+fn size_domain_count(bits: u64) -> u128 {
+    size_magnitude(bits.saturating_add(1))
 }
 
 fn discard_counts() -> BTreeMap<ModelBasedTestDiscardReason, ModelBasedTestDiscardCount> {
@@ -1820,8 +1922,8 @@ fn partition_coverage(partitions: &[ModelBoundaryPartition]) -> ModelBasedPartit
 /// Admit the longest boundary string of each text root against the normalized
 /// scalar bound before any of them is built, including the refusal value, and
 /// poll cancellation.
-fn prepare_text_roots(
-    roots: impl IntoIterator<Item = ValueType>,
+fn prepare_text_roots<'a>(
+    roots: impl IntoIterator<Item = &'a ValueType>,
     ctx: &EvalContext<'_>,
 ) -> Result<(), Stop> {
     for root in roots {
@@ -1858,7 +1960,8 @@ fn limit_record(
     max_trace_length: usize,
     max_value_bits: Option<u64>,
     reached: ReachedBound,
-) -> ModelBasedTestResult {
+    ctx: &EvalContext<'_>,
+) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let ReachedBound {
         limit,
         value,
@@ -1882,7 +1985,7 @@ fn limit_record(
         ModelBasedTestEvidence::Incomplete,
         cause,
     );
-    undetermined_coverage(record, model, stopped_by)
+    undetermined_coverage(record, model, stopped_by, ctx)
 }
 
 #[implements("FR-752-AC-13", "FR-752-AC-22")]
@@ -1890,7 +1993,8 @@ fn undetermined_coverage(
     mut record: ModelBasedTestResult,
     model: Option<&ModelSystem<'_>>,
     stopped_by: ModelStoppedBy,
-) -> ModelBasedTestResult {
+    ctx: &EvalContext<'_>,
+) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let operations = model.map(|system| {
         system
             .operations()
@@ -1924,12 +2028,13 @@ fn undetermined_coverage(
         },
     });
     record.state_model = model.is_some();
-    record.provenance.size_bounded = model
-        .map(|system| model_size_bounded_roots(system, record.max_value_bits))
-        .unwrap_or_default();
+    record.provenance.size_bounded = match model {
+        Some(system) => model_size_bounded_roots(system, record.max_value_bits, ctx)?,
+        None => Vec::new(),
+    };
     record.operations = operations;
     record.coverage = coverage;
-    record
+    Ok(record)
 }
 
 /// A record that settles with no case: zero counts, empty arrays and no
@@ -2018,12 +2123,13 @@ fn value_tool_failure_record(
 fn model_size_bounded_roots(
     system: &ModelSystem<'_>,
     max_value_bits: Option<u64>,
-) -> Vec<ModelBasedSizeBoundedRoot> {
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<ModelBasedSizeBoundedRoot>, super::ModelKeyExpansionError> {
     let Some(bits) = max_value_bits else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    system
-        .member_domains(super::MemberDomainView::ModelBasedTest)
+    Ok(system
+        .member_domains(super::MemberDomainView::ModelBasedTest, ctx)?
         .into_iter()
         .filter(|(_, _, value_type)| matches!(value_type, ValueType::Integer))
         .map(|(node, path, value_type)| ModelBasedSizeBoundedRoot {
@@ -2032,7 +2138,7 @@ fn model_size_bounded_roots(
             measures: size_measures(&value_type),
             values: size_domain_count(bits).to_string(),
         })
-        .collect()
+        .collect())
 }
 
 fn validate_value_bound<'a>(
@@ -2086,9 +2192,9 @@ fn run_model_based_value_function_entry(
             member: "max_trace_length",
         }
     })?;
-    if let Err(stop) = prepare_text_roots(function.parameters().map(|(_, ty)| ty.clone()), ctx) {
+    if let Err(stop) = prepare_text_roots(function.parameters().map(|(_, ty)| ty), ctx) {
         return match ReachedBound::of_stop(ctx, &stop) {
-            Some(reached) => Ok(limit_record(
+            Some(reached) => limit_record(
                 None,
                 limits,
                 name,
@@ -2098,7 +2204,8 @@ fn run_model_based_value_function_entry(
                 trace_length,
                 max_value_bits,
                 reached,
-            )),
+                ctx,
+            ),
             None => Err(settled_stop(stop)),
         };
     }
@@ -2115,7 +2222,7 @@ fn run_model_based_value_function_entry(
         ctx,
     ) {
         Err(ModelBasedTestError::Stopped(stop)) => match ReachedBound::of_stop(ctx, &stop) {
-            Some(reached) => Ok(limit_record(
+            Some(reached) => limit_record(
                 None,
                 limits,
                 name,
@@ -2125,7 +2232,8 @@ fn run_model_based_value_function_entry(
                 trace_length,
                 max_value_bits,
                 reached,
-            )),
+                ctx,
+            ),
             None => Err(settled_stop(*stop)),
         },
         Err(error) => match error.tool_failure_defect() {
@@ -2163,11 +2271,13 @@ fn run_model_based_value_function(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let name = function.name().to_owned();
-    let qualified_name = QualifiedName::unqualified(name.clone()).map_err(|_| {
-        ModelBasedTestError::InvalidClause {
-            clause: name.clone(),
-        }
-    })?;
+    let qualified_name = QualifiedName::unqualified(name.clone(), ctx.bounds(), ctx.builder())
+        .map_err(|error| match error {
+            fsl_foundation::QualifiedNameError::Stopped(stop) => stop.into(),
+            fsl_foundation::QualifiedNameError::Invalid(_) => ModelBasedTestError::InvalidClause {
+                clause: name.clone(),
+            },
+        })?;
     let mut domains = Vec::with_capacity(function.parameter_count());
     let mut text_cache = super::domain::TextCache::default();
     let types = function.types();
@@ -2178,133 +2288,108 @@ fn run_model_based_value_function(
         // A Clock reference is a place of an admitted object: a bare function
         // parameter has no population or declaration table to range it over,
         // and `&[]` would enumerate only its absence, so it is refused.
-        if !super::domain::clock_reference_paths(value_type, types).is_empty() {
+        if !super::domain::clock_reference_paths(value_type, types, ctx)?.is_empty() {
             return Err(ModelBasedTestError::ValueDomain {
                 parameter: parameter.clone(),
             });
         }
-        let domain =
-            Domain::of_bounded(value_type, &[], types, &orders, bits).ok_or_else(|| {
-                ModelBasedTestError::ValueDomain {
-                    parameter: parameter.clone(),
-                }
-            })?;
-        if domain.len_with_cache(&mut text_cache) == 0 {
-            return Err(ModelBasedTestError::ValueDomain {
-                parameter: parameter.clone(),
-            });
+        let value_domain = || ModelBasedTestError::ValueDomain {
+            parameter: parameter.clone(),
+        };
+        let domain = Domain::of_bounded(value_type, &[], types, &orders, bits, ctx)?
+            .ok_or_else(value_domain)?;
+        if domain.len_with_cache(&mut text_cache, ctx)? == 0 {
+            return Err(value_domain());
         }
-        if let ValueType::Int(interval) = value_type {
-            let path =
-                vec![
-                    u32::try_from(index).map_err(|_| ModelBasedTestError::ValueDomain {
-                        parameter: parameter.clone(),
-                    })?,
-                ];
-            let node = identity.clone();
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let path = vec![u32::try_from(index).map_err(|_| value_domain())?];
+        let boundaries: Vec<_> = if let ValueType::Int(interval) = value_type {
             let one = Integer::one();
-            for (kind, value) in [
+            let bound =
+                StorageBox::admitted(interval.checked_copy(bounds, storage)?, bounds, storage)?;
+            let (lower, upper) = (interval.lower(), interval.upper());
+            let values = [
                 (
                     super::ModelBoundaryKind::LowerRefusal,
-                    interval.lower().sub(&one),
+                    super::integer_arithmetic(IntegerArithmetic::Subtract(lower, &one), ctx)?,
                 ),
-                (
-                    super::ModelBoundaryKind::LowerEndpoint,
-                    interval.lower().clone(),
-                ),
-                (
-                    super::ModelBoundaryKind::UpperEndpoint,
-                    interval.upper().clone(),
-                ),
+                (super::ModelBoundaryKind::LowerEndpoint, lower.checked_copy(bounds, storage)?),
+                (super::ModelBoundaryKind::UpperEndpoint, upper.checked_copy(bounds, storage)?),
                 (
                     super::ModelBoundaryKind::UpperRefusal,
-                    interval.upper().add(&one),
+                    super::integer_arithmetic(IntegerArithmetic::Add(upper, &one), ctx)?,
                 ),
-            ] {
-                partitions.push((
-                    index,
-                    parameter.clone(),
-                    value_type.clone(),
-                    ModelBoundaryPartition {
-                        node: node.clone(),
-                        path: path.clone(),
-                        domain: interval.clone(),
-                        kind,
-                        value,
-                        text_value: None,
-                        text_profile: None,
-                        status: None,
-                    },
-                ));
-            }
+            ];
+            values
+                .into_iter()
+                .map(|(kind, value)| (kind, value, None, None, bound.clone()))
+                .collect()
         } else if matches!(value_type, ValueType::Integer) {
             let bits = max_value_bits.ok_or(ModelBasedTestError::MissingValueBits)?;
-            let magnitude = Integer::one().shifted_left(bits).sub(&Integer::one());
-            let lower = magnitude.neg();
-            let interval =
-                IntegerInterval::new(lower.clone(), magnitude.clone()).map_err(|_| {
-                    ModelBasedTestError::ValueDomain {
-                        parameter: parameter.clone(),
-                    }
-                })?;
-            let path =
-                vec![
-                    u32::try_from(index).map_err(|_| ModelBasedTestError::ValueDomain {
-                        parameter: parameter.clone(),
-                    })?,
-                ];
-            for (kind, value) in [
+            let magnitude = i128::try_from(size_magnitude(bits)).map_err(|_| {
+                ModelBasedTestError::InvalidLimit {
+                    member: "max_value_bits",
+                }
+            })?;
+            let magnitude = Integer::from(magnitude);
+            let lower = super::integer_arithmetic(IntegerArithmetic::Negate(&magnitude), ctx)?;
+            let bound = StorageBox::admitted(
+                IntegerInterval::construct(
+                    lower.checked_copy(bounds, storage)?,
+                    magnitude.checked_copy(bounds, storage)?,
+                    bounds,
+                    storage,
+                )?,
+                bounds,
+                storage,
+            )?;
+            [
                 (super::ModelBoundaryKind::SizeLeast, Integer::zero()),
                 (super::ModelBoundaryKind::SizeUnit, Integer::from(-1_i64)),
                 (super::ModelBoundaryKind::SizeUnit, Integer::one()),
                 (super::ModelBoundaryKind::SizeExtremeLow, lower),
                 (super::ModelBoundaryKind::SizeExtremeHigh, magnitude),
-            ] {
-                partitions.push((
-                    index,
-                    parameter.clone(),
-                    value_type.clone(),
-                    ModelBoundaryPartition {
-                        node: identity.clone(),
-                        path: path.clone(),
-                        domain: interval.clone(),
-                        kind,
-                        value,
-                        text_value: None,
-                        text_profile: None,
-                        status: None,
-                    },
-                ));
-            }
+            ]
+            .into_iter()
+            .map(|(kind, value)| (kind, value, None, None, bound.clone()))
+            .collect()
         } else if let ValueType::Text(text_type) = value_type {
-            let domain = IntegerInterval::new(
-                Integer::from(text_type.min()),
-                Integer::from(text_type.max()),
-            )
-            .map_err(|_| ModelBasedTestError::ValueDomain {
-                parameter: parameter.clone(),
-            })?;
-            for (kind, length, text) in super::text_boundary_specs(text_type) {
-                partitions.push((
-                    index,
-                    parameter.clone(),
-                    value_type.clone(),
-                    ModelBoundaryPartition {
-                        node: identity.clone(),
-                        path: vec![u32::try_from(index).map_err(|_| {
-                            ModelBasedTestError::ValueDomain {
-                                parameter: parameter.clone(),
-                            }
-                        })?],
-                        domain: domain.clone(),
-                        kind,
-                        value: Integer::from(length),
-                        text_value: Some(text),
-                        text_profile: Some(text_type.profile()),
-                        status: None,
-                    },
-                ));
-            }
+            let bound = StorageBox::admitted(
+                IntegerInterval::construct(
+                    Integer::from(text_type.min()),
+                    Integer::from(text_type.max()),
+                    bounds,
+                    storage,
+                )?,
+                bounds,
+                storage,
+            )?;
+            super::text_boundary_specs(text_type, bounds, storage)?
+                .into_iter()
+                .map(|(kind, length, text)| {
+                    let profile = Some(text_type.profile());
+                    (kind, Integer::from(length), Some(text), profile, bound.clone())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (kind, value, text_value, text_profile, bound) in boundaries {
+            partitions.push((
+                index,
+                parameter.clone(),
+                value_type.checked_copy(bounds, storage)?,
+                ModelBoundaryPartition {
+                    node: identity.clone(),
+                    path: path.clone(),
+                    domain: bound,
+                    kind,
+                    value: StorageBox::admitted(value, bounds, storage)?,
+                    text_value,
+                    text_profile,
+                    status: None,
+                },
+            ));
         }
         domains.push(domain);
     }
@@ -2341,7 +2426,7 @@ fn run_model_based_value_function(
         let mut assignment = domains
             .iter()
             .map(|domain| {
-                domain.nth_with_cache(0, &mut text_cache).ok_or_else(|| {
+                domain.nth_with_cache(0, &mut text_cache, ctx)?.ok_or_else(|| {
                     ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
                     }
@@ -2350,34 +2435,36 @@ fn run_model_based_value_function(
             .collect::<Result<Vec<_>, _>>()?;
         let partition_value = if refusal {
             Some(
-                value_partition_refusal(partition, ctx)
-                    .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
+                value_partition_refusal(partition, ctx)?
                     .ok_or_else(|| ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
                     })?,
             )
         } else {
             Some(
-                value_partition_native(partition, ctx)
-                    .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
+                value_partition_native(partition, ctx)?
                     .ok_or_else(|| ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
                     })?,
             )
         };
         if let Some(value) = &partition_value {
-            assignment[*parameter_index] = value.clone();
+            assignment[*parameter_index] = value.checked_copy(ctx.bounds(), ctx.builder())?;
         }
         counts.generated = counts.generated.saturating_add(1);
         provenance.push(ModelBasedCaseProvenance {
             sample: None,
-            assignment: partition_value.as_ref().map(|_| assignment.clone()),
+            assignment: partition_value
+                .as_ref()
+                .map(|_| boxed_values(&assignment, ctx))
+                .transpose()?,
             max_value_bits,
         });
 
-        let admitted = partition_value
-            .as_ref()
-            .is_some_and(|value| admission.parameter(value_type, value));
+        let admitted = match &partition_value {
+            Some(value) => admission.parameter(value_type, value, ctx.bounds(), ctx.builder())?,
+            None => false,
+        };
         match partition.kind {
             super::ModelBoundaryKind::LowerRefusal | super::ModelBoundaryKind::UpperRefusal => {
                 if admitted {
@@ -2413,7 +2500,12 @@ fn run_model_based_value_function(
                 let outcome = value_function_result(function, &qualified_name, &assignment, ctx)?;
                 checks.evaluated += 1;
                 if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
-                    cover_value_partitions(ctx, &assignment, &mut generated_partitions, case_index);
+                    cover_value_partitions(
+                        ctx,
+                        &assignment,
+                        &mut generated_partitions,
+                        case_index,
+                    )?;
                 }
                 match outcome {
                     CaseResult::Pass => counts.passing = counts.passing.saturating_add(1),
@@ -2423,15 +2515,16 @@ fn run_model_based_value_function(
                     CaseResult::Fail(disposition) => {
                         counts.failing = counts.failing.saturating_add(1);
                         counterexample_disposition = Some(disposition);
+                        let shrunk = shrink_value_assignment(
+                            function,
+                            &qualified_name,
+                            &domains,
+                            &assignment,
+                            &mut text_cache,
+                            ctx,
+                        )?;
                         counterexample = Some(ModelBasedCounterexample::ValueAssignment(
-                            shrink_value_assignment(
-                                function,
-                                &qualified_name,
-                                &domains,
-                                &assignment,
-                                &mut text_cache,
-                                ctx,
-                            )?,
+                            StorageBox::admitted(shrunk, ctx.bounds(), ctx.builder())?,
                         ));
                         case_index = case_index.saturating_add(1);
                         break;
@@ -2448,7 +2541,7 @@ fn run_model_based_value_function(
             function.parameters().zip(&domains).enumerate()
         {
             let count = domain
-                .exact_len_with_cache(&mut text_cache)
+                .exact_len_with_cache(&mut text_cache, ctx)?
                 .ok_or_else(|| ModelBasedTestError::ValueDomain {
                     parameter: parameter.clone(),
                 })?;
@@ -2466,7 +2559,7 @@ fn run_model_based_value_function(
             })?;
             assignment.push(
                 domain
-                    .nth_exact_with_cache(&index, &mut text_cache)
+                    .nth_exact_with_cache(&index, &mut text_cache, ctx)?
                     .ok_or_else(|| ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
                     })?,
@@ -2475,12 +2568,12 @@ fn run_model_based_value_function(
         counts.generated = counts.generated.saturating_add(1);
         provenance.push(ModelBasedCaseProvenance {
             sample: None,
-            assignment: Some(assignment.clone()),
+            assignment: Some(boxed_values(&assignment, ctx)?),
             max_value_bits,
         });
         let outcome = value_function_result(function, &qualified_name, &assignment, ctx)?;
         if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
-            cover_value_partitions(ctx, &assignment, &mut generated_partitions, case_index);
+            cover_value_partitions(ctx, &assignment, &mut generated_partitions, case_index)?;
         }
         match outcome {
             CaseResult::Pass => counts.passing = counts.passing.saturating_add(1),
@@ -2490,15 +2583,16 @@ fn run_model_based_value_function(
             CaseResult::Fail(disposition) => {
                 counts.failing = counts.failing.saturating_add(1);
                 counterexample_disposition = Some(disposition);
+                let shrunk = shrink_value_assignment(
+                    function,
+                    &qualified_name,
+                    &domains,
+                    &assignment,
+                    &mut text_cache,
+                    ctx,
+                )?;
                 counterexample = Some(ModelBasedCounterexample::ValueAssignment(
-                    shrink_value_assignment(
-                        function,
-                        &qualified_name,
-                        &domains,
-                        &assignment,
-                        &mut text_cache,
-                        ctx,
-                    )?,
+                    StorageBox::admitted(shrunk, ctx.bounds(), ctx.builder())?,
                 ));
             }
         }
@@ -2660,22 +2754,22 @@ fn shrink_value_assignment(
             ModelShrinkError::NotCounterexample,
         ));
     };
-    let mut minimized = assignment.to_vec();
+    let mut minimized = copied_values(assignment, ctx)?;
     loop {
         let mut changed = false;
         for (parameter, domain) in domains.iter().enumerate() {
-            while let Some(current) = domain.index_of_with_cache(&minimized[parameter], text_cache)
+            while let Some(current) =
+                domain.index_of_with_cache(&minimized[parameter], text_cache, ctx)?
             {
                 if current == 0 {
                     break;
                 }
-                let candidate =
-                    domain
-                        .nth_with_cache(current - 1, text_cache)
-                        .ok_or_else(|| ModelBasedTestError::ValueDomain {
-                            parameter: parameter.to_string(),
-                        })?;
-                let mut reduced = minimized.clone();
+                let candidate = domain
+                    .nth_with_cache(current - 1, text_cache, ctx)?
+                    .ok_or_else(|| ModelBasedTestError::ValueDomain {
+                        parameter: parameter.to_string(),
+                    })?;
+                let mut reduced = copied_values(&minimized, ctx)?;
                 reduced[parameter] = candidate;
                 match value_function_result(target, function, &reduced, ctx)? {
                     CaseResult::Fail(candidate_disposition)
@@ -2755,13 +2849,13 @@ fn run_model_based_contract_clause(
     let identity = clause.identity.clone();
     system.reset_value_bound_cuts();
     if let Err(stop) = prepare_text_roots(
-        system.rooted_domains().into_iter().map(|(_, _, ty)| ty),
+        system.rooted_domains(ctx)?.iter().map(|(_, _, ty)| ty),
         ctx,
     ) {
         let Some(reached) = ReachedBound::of_stop(ctx, &stop) else {
             return Err(settled_stop(stop));
         };
-        return Ok(limit_record(
+        return limit_record(
             Some(system),
             ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
             clause.name.clone(),
@@ -2771,7 +2865,8 @@ fn run_model_based_contract_clause(
             max_trace_length,
             max_value_bits,
             reached,
-        ));
+            ctx,
+        );
     }
     let stops = RunStops::default();
     let detail = RefCell::new(None);
@@ -2860,13 +2955,13 @@ where
 {
     let outcome = (|| {
         if let Err(stop) = prepare_text_roots(
-            system.rooted_domains().into_iter().map(|(_, _, ty)| ty),
+            system.rooted_domains(ctx)?.iter().map(|(_, _, ty)| ty),
             ctx,
         ) {
             let Some(reached) = ReachedBound::of_stop(ctx, &stop) else {
                 return Err(settled_stop(stop));
             };
-            return Ok(limit_record(
+            return limit_record(
                 Some(system),
                 ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
                 clause.to_owned(),
@@ -2876,13 +2971,14 @@ where
                 max_trace_length,
                 max_value_bits,
                 reached,
-            ));
+                ctx,
+            );
         }
         let mut generated_cases = Vec::new();
-        let mut partitions = partition_cases.as_ref().map_or_else(
-            || system.boundary_partitions(),
-            |cases| cases.iter().map(|case| case.partition.clone()).collect(),
-        );
+        let mut partitions = match partition_cases.as_ref() {
+            Some(cases) => cases.iter().map(|case| case.partition.clone()).collect(),
+            None => system.boundary_partitions(ctx)?,
+        };
         let mut provenance = Vec::new();
         let mut counts = ModelBasedTestCounts::default();
         let mut checks = ModelBasedTestChecks::default();
@@ -3199,7 +3295,7 @@ where
             partitions,
             provenance: ModelBasedProvenance {
                 max_value_bits,
-                size_bounded: model_size_bounded_roots(system, max_value_bits),
+                size_bounded: model_size_bounded_roots(system, max_value_bits, ctx)?,
                 value_bound_cuts: ModelBasedValueBoundCuts {
                     count: u64::try_from(value_bound_cuts.len()).unwrap_or(u64::MAX),
                     first: first_cut,
@@ -3221,7 +3317,7 @@ where
     match outcome {
         Err(ModelBasedTestError::InitialStates(
             crate::simulation::InitialStateRefusal::OverBudget(value),
-        )) => Ok(undetermined_coverage(
+        )) => undetermined_coverage(
             caseless_record(
                 ModelBasedRunLimits::for_run(system, ctx, position_limit, reachability_limits),
                 clause.to_owned(),
@@ -3238,7 +3334,8 @@ where
             Some(system),
             ModelOperationCoverageLimit::States
                 .stopped_by(u128::try_from(value).unwrap_or(u128::MAX)),
-        )),
+            ctx,
+        ),
         other => other,
     }
 }
@@ -3248,7 +3345,7 @@ fn cover_value_partitions(
     assignment: &[Value],
     partitions: &mut [ModelBoundaryPartition],
     case: u64,
-) {
+) -> Result<(), Stop> {
     for partition in partitions {
         if matches!(
             partition.status,
@@ -3262,14 +3359,17 @@ fn cover_value_partitions(
         let [position] = partition.path.as_slice() else {
             continue;
         };
-        if usize::try_from(*position)
+        let Some(value) = usize::try_from(*position)
             .ok()
             .and_then(|position| assignment.get(position))
-            .is_some_and(|value| value_partition_has_value(ctx, partition, value))
-        {
+        else {
+            continue;
+        };
+        if value_partition_has_value(ctx, partition, value)? {
             partition.status = Some(ModelPartitionStatus::Covered { first_case: case });
         }
     }
+    Ok(())
 }
 
 fn record_partition(
@@ -3310,11 +3410,11 @@ fn cover_trace_partitions(
         ) {
             continue;
         }
-        let Some((operation, parameter)) = partition_operation(system, partition) else {
+        let Some((operation, parameter)) = partition_operation(system, partition, ctx)? else {
             continue;
         };
         let Some(expected) =
-            value_partition_native(partition, ctx).and_then(|value| super::value_json(&value))
+            value_partition_native(partition, ctx)?.and_then(|value| super::value_json(&value))
         else {
             continue;
         };
@@ -3330,22 +3430,21 @@ fn cover_trace_partitions(
             partition.status = Some(ModelPartitionStatus::Covered { first_case: case });
         }
     }
-    let candidates: Vec<_> = partitions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, partition)| {
-            if matches!(
-                partition.status,
-                Some(ModelPartitionStatus::Covered { .. } | ModelPartitionStatus::Refused { .. })
-            ) || matches!(
-                partition.kind,
-                super::ModelBoundaryKind::LowerRefusal | super::ModelBoundaryKind::UpperRefusal
-            ) {
-                return None;
-            }
-            Some((index, partition_field_key(system, partition)?))
-        })
-        .collect();
+    let mut candidates = Vec::new();
+    for (index, partition) in partitions.iter().enumerate() {
+        if matches!(
+            partition.status,
+            Some(ModelPartitionStatus::Covered { .. } | ModelPartitionStatus::Refused { .. })
+        ) || matches!(
+            partition.kind,
+            super::ModelBoundaryKind::LowerRefusal | super::ModelBoundaryKind::UpperRefusal
+        ) {
+            continue;
+        }
+        if let Some(field) = partition_field_key(system, partition, ctx)? {
+            candidates.push((index, field));
+        }
+    }
     if candidates.is_empty() {
         return Ok(());
     }
@@ -3364,11 +3463,11 @@ fn cover_trace_partitions(
         ));
     };
     for (index, field) in candidates {
-        if states
-            .iter()
-            .any(|state| state_has_field_value(ctx, state, &field, &partitions[index]))
-        {
-            partitions[index].status = Some(ModelPartitionStatus::Covered { first_case: case });
+        for state in &states {
+            if state_has_field_value(ctx, state, &field, &partitions[index])? {
+                partitions[index].status = Some(ModelPartitionStatus::Covered { first_case: case });
+                break;
+            }
         }
     }
     Ok(())
@@ -3733,8 +3832,7 @@ fn contract_evidence(
         declaring,
         operation,
     } = site;
-    let receiver = ModelSystem::transition_receiver(transition, ctx.bounds(), ctx.builder())
-        .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?;
+    let receiver = ModelSystem::transition_receiver(transition, ctx.bounds(), ctx.builder())?;
     let context = system
         .declaration_key_of_type(context)
         .ok_or(ModelBasedTestError::Unspelled)?;
@@ -3905,24 +4003,25 @@ fn contract_partition_cases(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
     let mut cases = Vec::new();
-    for mut partition in system.boundary_partitions() {
+    for mut partition in system.boundary_partitions(ctx)? {
         let refusal = matches!(
             partition.kind,
             super::ModelBoundaryKind::LowerRefusal | super::ModelBoundaryKind::UpperRefusal
         );
         if refusal {
-            let parameter = partition_parameter_name(system, &partition)
+            let parameter = partition_parameter_name(system, &partition, ctx)?
                 .unwrap_or_else(|| format!("{:?}", partition.node));
-            let admitted = value_partition_refusal(&partition, ctx)
-                .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
-                .zip(partition_value_type(system, &partition))
-                .is_some_and(|(value, value_type)| {
-                    if partition.path.first() == Some(&1) {
-                        admission.parameter(&value_type, &value)
-                    } else {
-                        admission.value(&value_type, &value)
-                    }
-                });
+            let admitted = match value_partition_refusal(&partition, ctx)?
+                .zip(partition_value_type(system, &partition, ctx)?)
+            {
+                Some((value, value_type)) if partition.path.first() == Some(&1) => {
+                    admission.parameter(&value_type, &value, ctx.bounds(), ctx.builder())?
+                }
+                Some((value, value_type)) => {
+                    admission.value(&value_type, &value, ctx.bounds(), ctx.builder())?
+                }
+                None => false,
+            };
             require_refusal(admitted, parameter)?;
             cases.push(PartitionRunCase {
                 partition,
@@ -3933,7 +4032,7 @@ fn contract_partition_cases(
         }
         match partition.path.first().copied() {
             Some(0) => {
-                let Some(field) = partition_field_key(system, &partition) else {
+                let Some(field) = partition_field_key(system, &partition, ctx)? else {
                     partition.status = Some(ModelPartitionStatus::Uncovered {
                         reason: ModelPartitionUncoveredReason::NotGenerated,
                         bounds: Vec::new(),
@@ -3951,7 +4050,7 @@ fn contract_partition_cases(
                     &partition,
                     max_trace_length,
                     limits,
-                    |state, ctx| state_has_field_value(ctx, state, &field, &partition),
+                    |state, ctx| Ok(state_has_field_value(ctx, state, &field, &partition)?),
                     None,
                     stops,
                     ctx,
@@ -3991,7 +4090,9 @@ fn contract_partition_cases(
                 }
             }
             Some(1) => {
-                let Some((operation, parameter)) = partition_operation(system, &partition) else {
+                let Some((operation, parameter)) =
+                    partition_operation(system, &partition, ctx)?
+                else {
                     partition.status = Some(ModelPartitionStatus::Uncovered {
                         reason: ModelPartitionUncoveredReason::NotGenerated,
                         bounds: Vec::new(),
@@ -4019,7 +4120,7 @@ fn contract_partition_cases(
                         &partition,
                         max_trace_length,
                         limits,
-                        |_, _| false,
+                        |_, _| Ok(false),
                         Some(&attempt),
                         stops,
                         ctx,
@@ -4069,20 +4170,22 @@ fn contract_partition_cases(
 fn partition_value_type(
     system: &ModelSystem<'_>,
     partition: &ModelBoundaryPartition,
-) -> Option<ValueType> {
-    system
-        .rooted_domains()
+    ctx: &EvalContext<'_>,
+) -> Result<Option<ValueType>, super::ModelKeyExpansionError> {
+    Ok(system
+        .rooted_domains(ctx)?
         .into_iter()
         .find(|(node, path, _)| node == &partition.node && path == &partition.path)
-        .map(|(_, _, value_type)| value_type)
+        .map(|(_, _, value_type)| value_type))
 }
 
 fn partition_parameter_name(
     system: &ModelSystem<'_>,
     partition: &ModelBoundaryPartition,
-) -> Option<String> {
-    system
-        .rooted_domains()
+    ctx: &EvalContext<'_>,
+) -> Result<Option<String>, super::ModelKeyExpansionError> {
+    Ok(system
+        .rooted_domains(ctx)?
         .into_iter()
         .find(|(node, path, _)| node == &partition.node && path == &partition.path)
         .and_then(|(_, path, _)| {
@@ -4090,7 +4193,7 @@ fn partition_parameter_name(
                 .then(|| path.get(2).copied())
                 .flatten()
                 .map(|parameter| format!("parameter[{parameter}]"))
-        })
+        }))
 }
 
 /// The value a refusal partition supplies, admitted under a type widened to
@@ -4106,7 +4209,7 @@ fn value_partition_refusal(
         let Some(profile) = partition.text_profile else {
             return Ok(None);
         };
-        let length = profile.length(text);
+        let length = profile.length(text, ctx.bounds(), ctx.builder())?;
         let Ok(widened) = filament_exact::TextType::new(0, length.max(1), profile) else {
             return Ok(None);
         };
@@ -4139,9 +4242,8 @@ fn value_partition_native(
         let Ok(text_type) = filament_exact::TextType::new(lower, upper, profile) else {
             return Ok(None);
         };
-        let Ok(payload) = filament_exact::TextPayload::from_utf8(text.as_bytes()) else {
-            return Ok(None);
-        };
+        let payload =
+            filament_exact::TextPayload::construct(text, None, ctx.bounds(), ctx.builder())?;
         let admitted =
             filament_exact::admit_text(&payload, &text_type, ctx.bounds(), ctx.builder());
         return match admitted {
@@ -4182,7 +4284,7 @@ fn tool_failure_record(
     defect: ModelBasedTestDefect,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
-    let partitions = system.boundary_partitions();
+    let partitions = system.boundary_partitions(ctx)?;
     let declared: Vec<ModelOperation> = system
         .operations()
         .into_iter()
@@ -4229,7 +4331,7 @@ fn tool_failure_record(
         partitions,
         provenance: ModelBasedProvenance {
             max_value_bits,
-            size_bounded: model_size_bounded_roots(system, max_value_bits),
+            size_bounded: model_size_bounded_roots(system, max_value_bits, ctx)?,
             value_bound_cuts: ModelBasedValueBoundCuts {
                 count: u64::try_from(value_bound_cuts.len()).unwrap_or(u64::MAX),
                 first: first_cut,
@@ -4265,7 +4367,7 @@ fn first_partition_attempt(
     attempt: impl Fn(
         &ModelSimState,
         &mut EvalContext<'_>,
-    ) -> Option<filament_semantic_value::model_transition::ModelTransition>,
+    ) -> Result<Option<ModelTransition>, ModelBasedTestError>,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
 ) -> Result<PathSearch, ModelBasedTestError> {
@@ -4279,7 +4381,7 @@ fn first_partition_attempt(
         }
     };
     for initial in initial {
-        if let Some(attempted) = attempt(&initial.state, ctx) {
+        if let Some(attempted) = attempt(&initial.state, ctx)? {
             return build_partition_trace(
                 system,
                 clause,
@@ -4306,7 +4408,7 @@ type PartitionAttempt<'a> =
     &'a dyn Fn(
         &ModelSimState,
         &mut EvalContext<'_>,
-    ) -> Option<filament_semantic_value::model_transition::ModelTransition>;
+    ) -> Result<Option<ModelTransition>, ModelBasedTestError>;
 
 #[allow(
     clippy::too_many_arguments,
@@ -4319,7 +4421,7 @@ fn shortest_partition_path(
     partition: &ModelBoundaryPartition,
     max_depth: usize,
     limits: ExplorationLimits,
-    target: impl Fn(&ModelSimState, &EvalContext<'_>) -> bool,
+    target: impl Fn(&ModelSimState, &EvalContext<'_>) -> Result<bool, ModelBasedTestError>,
     attempt: Option<PartitionAttempt<'_>>,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
@@ -4387,7 +4489,7 @@ fn shortest_partition_path(
                 successors
             }
             Ok(Expanded::Stopped(stop)) => {
-                let Some(reached) = ReachedBound::of_expansion(ctx, system, &stop) else {
+                let Some(reached) = ReachedBound::of_expansion(system, &stop) else {
                     return Err(ModelBasedTestError::Expansion(stop));
                 };
                 if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {
@@ -4397,12 +4499,12 @@ fn shortest_partition_path(
             }
             Err(error) => return Err(ModelBasedTestError::Key(error)),
         };
-        if target(&current.state, ctx) {
+        if target(&current.state, ctx)? {
             return build_partition_trace(system, clause, current, None, partition, stops, ctx)
                 .map(PathSearch::Found);
         }
         if let Some(attempt) = attempt {
-            if let Some(attempted) = attempt(&current.state, ctx) {
+            if let Some(attempted) = attempt(&current.state, ctx)? {
                 if expanded
                     .iter()
                     .any(|successor| successor.transition == attempted)
@@ -4515,7 +4617,7 @@ fn shortest_partition_path(
         .map(PathSearch::Attempted);
     }
     if let (Some(attempt), Some((state, initial, initial_context))) = (attempt, first_initial) {
-        if let Some(attempted) = attempt(&state, ctx) {
+        if let Some(attempted) = attempt(&state, ctx)? {
             return build_partition_trace(
                 system,
                 clause,
@@ -4558,7 +4660,7 @@ fn ordered_initial_states(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
     let states = system
-        .generated_initial_for_check(max_states, None, ctx)
+        .generated_initial_for_check(max_states, None)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
@@ -4622,7 +4724,7 @@ fn build_partition_trace(
             }
             Expanded::Stopped(_) => {
                 return Err(ModelBasedTestError::ClauseUndetermined {
-                    clause: clause.to_string(),
+                    clause: format!("{clause:?}"),
                     outcome: "a partition trace stopped before its final state".to_owned(),
                 });
             }
@@ -4666,9 +4768,10 @@ fn build_partition_trace(
 fn partition_field_key(
     system: &ModelSystem<'_>,
     partition: &ModelBoundaryPartition,
-) -> Option<filament_checked::key::DeclarationKey> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<filament_checked::key::DeclarationKey>, Stop> {
     let [0, wanted_ordinal] = partition.path.as_slice() else {
-        return None;
+        return Ok(None);
     };
     for declaration in system.types.object_types() {
         let Some(type_key) = system.model.type_key(declaration.key()) else {
@@ -4681,9 +4784,12 @@ fn partition_field_key(
             continue;
         };
         for field in fields.iter() {
-            let attribute = attributes
+            let Some(attribute) = attributes
                 .iter()
-                .find(|attribute| attribute.field().name() == field.name)?;
+                .find(|attribute| attribute.field().name() == field.name)
+            else {
+                return Ok(None);
+            };
             let owner = attribute.owner();
             let original = owner.original();
             let node = fsl_semantics::model::key::model_node_key(
@@ -4691,17 +4797,21 @@ fn partition_field_key(
                 "model",
                 "object_type",
                 original.node(),
-            )
-            .ok()?;
-            let ordinal = system
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
+            let Some(ordinal) = system
                 .own_field_ordinal(&owner, attribute.field().name())
-                .and_then(|ordinal| u32::try_from(ordinal).ok())?;
+                .and_then(|ordinal| u32::try_from(ordinal).ok())
+            else {
+                return Ok(None);
+            };
             if node == partition.node && ordinal == *wanted_ordinal {
-                return Some(field.key.clone());
+                return Ok(Some(field.key.clone()));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 fn state_has_field_value(
@@ -4709,22 +4819,28 @@ fn state_has_field_value(
     state: &ModelSimState,
     field: &filament_checked::key::DeclarationKey,
     partition: &ModelBoundaryPartition,
-) -> bool {
-    state
+) -> Result<bool, Stop> {
+    let candidates = state
         .state()
         .populations
         .values()
         .flat_map(|objects| objects.values())
-        .filter_map(|object| object.fields.get(field))
-        .any(|candidate| value_partition_has_value(ctx, partition, candidate))
+        .filter_map(|object| object.fields.get(field));
+    for candidate in candidates {
+        if value_partition_has_value(ctx, partition, candidate)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn partition_operation(
     system: &ModelSystem<'_>,
     partition: &ModelBoundaryPartition,
-) -> Option<(String, usize)> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<(String, usize)>, Stop> {
     let [1, wanted_operation, parameter] = partition.path.as_slice() else {
-        return None;
+        return Ok(None);
     };
     let mut by_type: BTreeMap<NodeKey, Vec<(String, String)>> = BTreeMap::new();
     for (declaring, name, text) in system.operations() {
@@ -4734,17 +4850,22 @@ fn partition_operation(
             "model",
             "object_type",
             original.node(),
-        )
-        .ok()?;
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         by_type
             .entry(node)
             .or_default()
             .push((name.to_owned(), text.to_owned()));
     }
-    let operations = by_type.get_mut(&partition.node)?;
+    let Some(operations) = by_type.get_mut(&partition.node) else {
+        return Ok(None);
+    };
     operations.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    let (_, text) = operations.get(*wanted_operation as usize)?;
-    Some((text.clone(), *parameter as usize))
+    let Some((_, text)) = operations.get(*wanted_operation as usize) else {
+        return Ok(None);
+    };
+    Ok(Some((text.clone(), *parameter as usize)))
 }
 
 fn partition_attempt(
@@ -4756,16 +4877,23 @@ fn partition_attempt(
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
-) -> Option<filament_semantic_value::model_transition::ModelTransition> {
-    let expected = super::value_json(&value_partition_native(partition, ctx)?)?;
+) -> Result<Option<ModelTransition>, ModelBasedTestError> {
+    let Some(expected) =
+        value_partition_native(partition, ctx)?.and_then(|value| super::value_json(&value))
+    else {
+        return Ok(None);
+    };
     let clauses = system.contract_clauses();
-    let selected = clauses
-        .iter()
-        .find(|candidate| candidate.identity == *clause)?;
-    let (declaring, _, _) = system
+    let Some(selected) = clauses.iter().find(|candidate| candidate.identity == *clause) else {
+        return Ok(None);
+    };
+    let Some((declaring, _, _)) = system
         .operations()
         .into_iter()
-        .find(|(_, _, text)| *text == operation)?;
+        .find(|(_, _, text)| *text == operation)
+    else {
+        return Ok(None);
+    };
     let operation_identity = (declaring, operation.to_owned());
     let preconditions: Vec<_> = clauses
         .iter()
@@ -4777,10 +4905,15 @@ fn partition_attempt(
     let candidates = if selected.kind == ContractClauseKind::Precondition
         && selected.operation.as_ref() == Some(&operation_identity)
     {
-        stops.noted(system.precondition_cases(state, clause.clone(), ctx))?
+        match stops.noted(system.precondition_cases(state, clause.clone(), ctx))? {
+            Some(candidates) => candidates,
+            None => return Ok(None),
+        }
     } else if preconditions.is_empty() {
-        return stops
-            .noted(system.transition_identities(state, ctx))?
+        let Some(transitions) = stops.noted(system.transition_identities(state, ctx))? else {
+            return Ok(None);
+        };
+        return Ok(transitions
             .into_iter()
             .find(|transition| {
                 transition.operation() == operation
@@ -4791,35 +4924,43 @@ fn partition_attempt(
                             serde_json::from_str::<serde_json::Value>(argument).ok()
                         })
                         .is_some_and(|argument| argument == expected)
-            });
+            }));
     } else {
         let mut candidates = Vec::new();
         for precondition in preconditions {
-            candidates.extend(stops.noted(system.precondition_cases(
+            let Some(cases) = stops.noted(system.precondition_cases(
                 state,
                 precondition.identity.clone(),
                 ctx,
-            ))?);
+            ))?
+            else {
+                return Ok(None);
+            };
+            candidates.extend(cases);
         }
         candidates
     };
-    candidates.into_iter().find_map(|case| {
-        (case.transition.operation() == operation
-            && case
-                .arguments
-                .get(parameter)
-                .is_some_and(|value| value_partition_has_value(ctx, partition, value)))
-        .then_some(case.transition)
-    })
+    for case in candidates {
+        if case.transition.operation() != operation {
+            continue;
+        }
+        let Some(value) = case.arguments.get(parameter) else {
+            continue;
+        };
+        if value_partition_has_value(ctx, partition, value)? {
+            return Ok(Some(case.transition));
+        }
+    }
+    Ok(None)
 }
 
 fn value_partition_has_value(
     ctx: &EvalContext<'_>,
     partition: &ModelBoundaryPartition,
     value: &Value,
-) -> bool {
-    value_partition_native(partition, ctx)
-        .is_some_and(|expected| super::probabilistic::same_value(&expected, value))
+) -> Result<bool, Stop> {
+    Ok(value_partition_native(partition, ctx)?
+        .is_some_and(|expected| super::probabilistic::same_value(&expected, value)))
 }
 
 #[implements("FR-752-AC-22")]
@@ -5062,9 +5203,8 @@ fn temporal_result(
                     _ => CaseFailure::TemporalViolation,
                 };
                 failing = Some(disposition);
-                let over_type = node.clause().over().1.clone();
-                let over = match over_type {
-                    ValueType::Reference(ref parameter) => Some(
+                let over = match &node.clause().over().1 {
+                    ValueType::Reference(parameter) => Some(
                         system
                             .written_reference(parameter.clone(), &instance)
                             .map_err(|_| ModelBasedTestError::Coverage)?,
@@ -5355,14 +5495,15 @@ impl RunStops {
 
     /// The value of `expansion`, noting the candidate bound when it stopped
     /// there: partition search passes over every stopped state.
-    fn noted<T>(&self, expansion: Result<T, ExpansionStop>) -> Option<T> {
-        expansion
-            .map_err(|stop| {
-                if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {
-                    self.note(stop);
-                }
-            })
-            .ok()
+    fn noted<T>(&self, expansion: Result<T, ExpansionStop>) -> Result<Option<T>, ExpansionStop> {
+        match expansion {
+            Ok(value) => Ok(Some(value)),
+            Err(stop) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
+                self.note(stop);
+                Ok(None)
+            }
+            Err(stop) => Err(stop),
+        }
     }
 }
 

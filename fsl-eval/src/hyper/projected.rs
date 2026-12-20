@@ -50,8 +50,8 @@ use crate::hyper::product::{
     ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
+use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::{Expansion, ExpansionStop, InitialStream, Plain, TransitionSystem};
 
 /// What [`ProjectedProduct::new`] reads.
 pub struct ProjectedInputs<'r, 's, 'b> {
@@ -93,8 +93,8 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<super::HyperReconstruction, filament_canonical::Error> {
-        super::HyperReconstruction::capture(&self.joint.systems, state)
+    ) -> Result<super::HyperReconstruction, super::HyperReconstructionError> {
+        super::HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
     }
 
     /// Restore an admitted product state without evaluating model successors
@@ -102,8 +102,8 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
     pub fn restore_reconstruction(
         &self,
         reconstruction: &super::HyperReconstruction,
-    ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton())
+    ) -> Result<HyperState, super::HyperReconstructionError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
     }
 
     /// Translate the body to its safety automaton and bind the product to its
@@ -166,7 +166,7 @@ impl<'r, 's, 'b> ProjectedProduct<'r, 's, 'b> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
+                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -254,8 +254,8 @@ impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &HyperState) -> HyperKey {
@@ -269,6 +269,7 @@ impl TransitionSystem for ProjectedProduct<'_, '_, '_> {
     fn successors(
         &self,
         state: &HyperState,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
         self.joint.poll()?;
         let monitor = match &state.property {
