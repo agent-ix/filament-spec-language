@@ -20,7 +20,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::intake::{meaning, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use serde_json::{json, Value as Json};
 

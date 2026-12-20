@@ -1449,6 +1449,7 @@ pub(crate) fn admit(
         &packages,
         ModelNormalizationLimits::default(),
     )
+    .map_err(|refusal| *refusal)
 }
 
 /// Admits and assembles `document` into `PackageDeclarations`, over a unit

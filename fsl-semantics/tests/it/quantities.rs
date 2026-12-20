@@ -1291,7 +1291,7 @@ fn u03_incompatible_dimensions_refuse_before_arithmetic() {
     assert_eq!(
         convert_quantity(
             f.at(&metre),
-            &f.unit(f.s.clone()),
+            f.unit(f.s.clone()),
             &QuantityTarget::Exact,
             &unlimited()
         ),
@@ -1306,7 +1306,7 @@ fn u04_affine_conversions_compose_through_the_root() {
     for (value, unit) in [(whole(0), f.deg_c.clone()), (whole(32), f.deg_f.clone())] {
         let Outcome::Completed(conversion) = convert_quantity(
             f.at(&f.quantity(value, unit)),
-            &f.unit(f.kelvin.clone()),
+            f.unit(f.kelvin.clone()),
             &QuantityTarget::Exact,
             &unlimited(),
         )
@@ -1320,7 +1320,7 @@ fn u04_affine_conversions_compose_through_the_root() {
     assert_eq!(
         shown(&converted(
             f.at(&f.quantity(whole(0), f.deg_c.clone())),
-            &f.unit(f.deg_f.clone()),
+            f.unit(f.deg_f.clone()),
             &QuantityTarget::Exact,
             &unlimited()
         )),
@@ -1399,7 +1399,7 @@ fn u07_lossy_decimal_conversion_reports_or_refuses() {
     ));
     let Outcome::Completed(conversion) = convert_quantity(
         f.at(&inch),
-        &f.unit(f.m.clone()),
+        f.unit(f.m.clone()),
         &decimal_type(-1000, 1000, 2, RoundingMode::NearestEven),
         &unlimited(),
     )

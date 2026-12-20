@@ -89,8 +89,9 @@ pub(crate) fn admit_unit(
     selections: &[ModelSelection],
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
-) -> Result<SelectedModels, UnitIntakeRefusal> {
+) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
     fsl_semantics::model::intake::admit_unit(selections, packages, limits, &bounds(), &storage())
+        .map_err(Box::new)
 }
 
 pub(crate) fn assemble(
@@ -163,7 +164,7 @@ pub(crate) fn admit_units(
     selections_by_unit: &[&[ModelSelection]],
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
-) -> Result<SelectedModels, UnitIntakeRefusal> {
+) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
     fsl_semantics::model::intake::admit_units(
         selections_by_unit,
         packages,
@@ -171,6 +172,7 @@ pub(crate) fn admit_units(
         &bounds(),
         &storage(),
     )
+    .map_err(Box::new)
 }
 
 pub(crate) fn variant_id(owner: NodeKey, case: impl Into<String>) -> Result<VariantId, Stop> {
