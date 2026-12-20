@@ -4,6 +4,7 @@
 
 use ix_trace_rs::implements;
 
+use crate::numbers::Numbers;
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
@@ -12,50 +13,62 @@ use fsl_replay_base::proof_result::closed_form_outcome::{
     ClosedFormEvidence, ClosedFormOutcome, DemandWitness, MissEvidence,
 };
 
-use super::arith::{ceil, floor, int, quotient};
+use super::arith::{ceil_quotient, quotient};
 use super::{Analysed, Pace};
 
 #[implements("FR-247-AC-1", "FR-247-AC-11")]
-fn utilization(subject: &ScheduleSubject) -> Rational {
-    subject.task_set().tasks().iter().fold(int(0), |sum, task| {
-        sum.add(&quotient(
+fn utilization(num: &Numbers<'_>, subject: &ScheduleSubject) -> Analysed<Rational> {
+    let mut sum = num.zero()?;
+    for task in subject.task_set().tasks() {
+        let share = quotient(
+            num,
             admission::high_budget(&task.wcet),
             admission::interval(&task.arrival),
-        ))
-    })
+        )?;
+        sum = num.add(&sum, &share)?;
+    }
+    Ok(sum)
 }
 
 /// `dbf(t) = sum of max(0, floor((t - D) / T) + 1) * C`.
 #[implements("FR-247-AC-1")]
-fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
-    subject.task_set().tasks().iter().fold(int(0), |sum, task| {
-        let jobs = floor(&quotient(
-            &t.sub(&task.deadline),
+fn demand_bound(
+    num: &Numbers<'_>,
+    subject: &ScheduleSubject,
+    t: &Rational,
+) -> Analysed<Rational> {
+    let mut sum = num.zero()?;
+    for task in subject.task_set().tasks() {
+        let ratio = quotient(
+            num,
+            &num.sub(t, &task.deadline)?,
             admission::interval(&task.arrival),
-        ))
-        .add(&int(1));
-        if jobs > int(0) {
-            sum.add(&jobs.mul(admission::high_budget(&task.wcet)))
-        } else {
-            sum
+        )?;
+        let jobs = num.add(&num.floor(&ratio)?, &num.one()?)?;
+        if num.greater(&jobs, &num.zero()?)? {
+            sum = num.add(&sum, &num.mul(&jobs, admission::high_budget(&task.wcet))?)?;
         }
-    })
+    }
+    Ok(sum)
 }
 
 /// The synchronous busy period: the least `w` with
 /// `w = sum of ceil(w / T) * C`, which exists when utilization is at most 1.
 #[implements("FR-247-AC-10")]
 fn busy_period(subject: &ScheduleSubject, pace: &mut Pace<'_>) -> Analysed<Rational> {
+    let num = pace.num;
     let tasks = subject.task_set().tasks();
-    let mut window = tasks.iter().fold(int(0), |sum, task| {
-        sum.add(admission::high_budget(&task.wcet))
-    });
+    let mut window = num.zero()?;
+    for task in tasks {
+        window = num.add(&window, admission::high_budget(&task.wcet))?;
+    }
     loop {
         pace.step()?;
-        let next = tasks.iter().fold(int(0), |sum, task| {
-            let count = ceil(&quotient(&window, admission::interval(&task.arrival)));
-            sum.add(&count.mul(admission::high_budget(&task.wcet)))
-        });
+        let mut next = num.zero()?;
+        for task in tasks {
+            let count = ceil_quotient(&num, &window, admission::interval(&task.arrival))?;
+            next = num.add(&next, &num.mul(&count, admission::high_budget(&task.wcet))?)?;
+        }
         if next == window {
             return Ok(window);
         }
@@ -65,56 +78,64 @@ fn busy_period(subject: &ScheduleSubject, pace: &mut Pace<'_>) -> Analysed<Ratio
 
 /// The greatest absolute deadline strictly below `t`.
 #[implements("FR-247-AC-1")]
-fn deadline_below(subject: &ScheduleSubject, t: &Rational) -> Option<Rational> {
-    subject
-        .task_set()
-        .tasks()
-        .iter()
-        .filter(|task| *t > task.deadline)
-        .map(|task| {
-            let before = ceil(&quotient(
-                &t.sub(&task.deadline),
-                admission::interval(&task.arrival),
-            ))
-            .sub(&int(1));
-            task.deadline
-                .add(&before.mul(admission::interval(&task.arrival)))
-        })
-        .max()
+fn deadline_below(
+    num: &Numbers<'_>,
+    subject: &ScheduleSubject,
+    t: &Rational,
+) -> Analysed<Option<Rational>> {
+    let mut greatest: Option<Rational> = None;
+    for task in subject.task_set().tasks() {
+        if !num.greater(t, &task.deadline)? {
+            continue;
+        }
+        let period = admission::interval(&task.arrival);
+        let before = num.sub(
+            &ceil_quotient(num, &num.sub(t, &task.deadline)?, period)?,
+            &num.one()?,
+        )?;
+        let candidate = num.add(&task.deadline, &num.mul(&before, period)?)?;
+        greatest = match greatest {
+            Some(best) if !num.greater(&candidate, &best)? => Some(best),
+            _ => Some(candidate),
+        };
+    }
+    Ok(greatest)
 }
 
 pub(super) fn analyse(
     subject: &ScheduleSubject,
     pace: &mut Pace<'_>,
 ) -> Analysed<ClosedFormOutcome> {
-    let load = utilization(subject);
-    if load > int(1) {
+    let num = pace.num;
+    let load = utilization(&num, subject)?;
+    if num.greater(&load, &num.one()?)? {
         return Ok(ClosedFormOutcome::Miss(MissEvidence::Utilization(load)));
     }
     let length = busy_period(subject, pace)?;
-    let shortest = subject
-        .task_set()
-        .tasks()
-        .iter()
-        .map(|task| task.deadline.clone())
-        .min();
+    let mut shortest: Option<&Rational> = None;
+    for task in subject.task_set().tasks() {
+        shortest = match shortest {
+            Some(best) if !num.less(&task.deadline, best)? => Some(best),
+            _ => Some(&task.deadline),
+        };
+    }
     let mut sequence: Vec<Rational> = Vec::new();
-    let mut next = deadline_below(subject, &length);
-    while let (Some(t), Some(shortest)) = (next.take(), shortest.as_ref()) {
+    let mut next = deadline_below(&num, subject, &length)?;
+    while let (Some(t), Some(shortest)) = (next.take(), shortest) {
         pace.step()?;
-        let demand = demand_bound(subject, &t);
-        if demand > t {
+        let demand = demand_bound(&num, subject, &t)?;
+        if num.greater(&demand, &t)? {
             return Ok(ClosedFormOutcome::Miss(MissEvidence::Edf(DemandWitness {
                 t,
                 demand,
             })));
         }
-        sequence.push(t.clone());
-        if demand > *shortest {
-            next = if demand < t {
+        sequence.push(num.copy(&t)?);
+        if num.greater(&demand, shortest)? {
+            next = if num.less(&demand, &t)? {
                 Some(demand)
             } else {
-                deadline_below(subject, &t)
+                deadline_below(&num, subject, &t)?
             };
         }
     }

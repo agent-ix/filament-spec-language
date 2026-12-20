@@ -13,17 +13,21 @@ use fsl_replay_base::proof_result::closed_form_outcome::{
     ClosedFormEvidence, ClosedFormOutcome, MissEvidence, TaskFixpoint,
 };
 
-use super::arith::int;
 use super::busy_period::{jobs, Jobs, Level, Term};
 use super::{Analysed, Pace};
+use crate::numbers::Numbers;
 
 /// The level-`i` recurrence of `task` with every budget at its highest.
 #[implements("FR-247-AC-1")]
-fn level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Level<'a> {
-    Level {
+fn level<'a>(
+    num: &Numbers<'_>,
+    subject: &'a ScheduleSubject,
+    task: &'a ClosedFormTask,
+) -> Analysed<Level<'a>> {
+    Ok(Level {
         own: admission::high_budget(&task.wcet),
         blocking: &task.blocking,
-        constant: int(0),
+        constant: num.zero()?,
         terms: admission::higher_priority(subject, task)
             .map(|other| Term {
                 period: admission::interval(&other.arrival),
@@ -31,7 +35,7 @@ fn level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Level<'a
                 budget: admission::high_budget(&other.wcet),
             })
             .collect(),
-    }
+    })
 }
 
 /// Analyse each claimed task, highest priority first: the first to pass its
@@ -41,11 +45,12 @@ pub(super) fn analyse(
     subject: &ScheduleSubject,
     pace: &mut Pace<'_>,
 ) -> Analysed<ClosedFormOutcome> {
+    let num = pace.num;
     let mut fixpoints = Vec::new();
     for task in admission::analysed(subject) {
         match jobs(
             task,
-            &level(subject, task),
+            &level(&num, subject, task)?,
             admission::bound(subject, task),
             pace,
         )? {

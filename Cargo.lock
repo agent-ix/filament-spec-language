@@ -1518,6 +1518,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-semantics",
  "ix-trace-rs",
+ "num-bigint",
  "serde_json",
  "thiserror",
 ]
@@ -1617,6 +1618,7 @@ dependencies = [
  "fsl-definitional-reference",
  "fsl-engine-kernel",
  "fsl-eval",
+ "fsl-eval-kernel",
  "fsl-forms",
  "fsl-foundation",
  "fsl-model-intake",

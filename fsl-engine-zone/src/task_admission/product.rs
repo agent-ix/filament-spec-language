@@ -3,8 +3,10 @@
 
 use ix_trace_rs::implements;
 
+use crate::numbers::{not_positive, Numbers};
 use filament_checked::model::task::{Arrival, CheckedTaskSet, Criticality, Wcet};
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Rational, Stop};
+use fsl_foundation::exec::Exec;
 use fsl_replay_base::certificate::task_product::vocabulary::{
     TaskArrivalKind, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskProductCertificate, TaskQueueBound, TaskSubtraction,
@@ -12,25 +14,36 @@ use fsl_replay_base::certificate::task_product::vocabulary::{
 };
 
 #[implements("FR-249-AC-7")]
-fn slots(interarrival: &Rational, deadline: &Rational) -> Option<u64> {
-    let zero = Rational::from_integer(Integer::zero());
-    if interarrival <= &zero || deadline <= &zero {
-        return None;
+fn slots(
+    num: &Numbers<'_>,
+    interarrival: &Rational,
+    deadline: &Rational,
+) -> Result<Option<u64>, Stop> {
+    if not_positive(interarrival) || not_positive(deadline) {
+        return Ok(None);
     }
-    let ratio = deadline.div(interarrival)?;
-    let denominator = NonZeroInteger::try_from(ratio.denominator()).ok()?;
-    let (whole, remainder) = ratio.numerator().div_mod_floor(denominator);
-    let rounded = if remainder.is_zero() {
-        whole
-    } else {
-        whole.add(&Integer::one())
+    let Some(ratio) = num.div(deadline, interarrival)? else {
+        return Ok(None);
     };
-    rounded.to_u64()?.checked_add(1)
+    let rounded = num.ceiling(&ratio)?;
+    Ok(rounded
+        .numerator()
+        .to_u64()
+        .and_then(|whole| whole.checked_add(1)))
 }
 
 /// Derive queue rows in checked declaration order using exact `ceil(D/T)+1`.
+/// `None` when a row has no finite bound.
+///
+/// # Errors
+///
+/// The kernel stop of an exact operation or copy under `exec`.
 #[implements("FR-249-AC-7")]
-pub fn queue_bounds(task_set: &CheckedTaskSet) -> Option<Vec<TaskQueueBound>> {
+pub fn queue_bounds(
+    task_set: &CheckedTaskSet,
+    exec: &Exec<'_>,
+) -> Result<Option<Vec<TaskQueueBound>>, Stop> {
+    let num = Numbers::of(exec);
     let mut rows = Vec::with_capacity(task_set.tasks().len());
     for task in task_set.tasks() {
         let (arrival, interarrival) = match task.arrival() {
@@ -41,22 +54,25 @@ pub fn queue_bounds(task_set: &CheckedTaskSet) -> Option<Vec<TaskQueueBound>> {
             (Wcet::Single(value), Criticality::Lo) => value,
             (Wcet::Dual { hi, .. }, Criticality::Hi) => hi,
             (Wcet::Single(_), Criticality::Hi) | (Wcet::Dual { .. }, Criticality::Lo) => {
-                return None
+                return Ok(None)
             }
+        };
+        let Some(max_jobs) = slots(&num, interarrival, task.deadline())? else {
+            return Ok(None);
         };
         rows.push(TaskQueueBound {
             task_set: task_set.name().to_owned(),
             task: task.name().to_owned(),
             arrival,
-            interarrival: interarrival.clone(),
-            relative_deadline: task.deadline().clone(),
-            max_jitter: task.jitter().clone(),
-            work_lower: task.bcet().clone(),
-            work_upper: work_upper.clone(),
-            max_jobs: slots(interarrival, task.deadline())?,
+            interarrival: num.copy(interarrival)?,
+            relative_deadline: num.copy(task.deadline())?,
+            max_jitter: num.copy(task.jitter())?,
+            work_lower: num.copy(task.bcet())?,
+            work_upper: num.copy(work_upper)?,
+            max_jobs,
         });
     }
-    Some(rows)
+    Ok(Some(rows))
 }
 
 /// State a finite-product closure only for singleton work and a finite live cap.

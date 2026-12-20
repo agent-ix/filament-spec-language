@@ -9,6 +9,8 @@
 //! negotiation settles it `ambiguous-backend`.
 
 use filament_checked::model::capability::Capability;
+use filament_exact::Stop;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::contract_selection::select_contract;
 use fsl_foundation::BackendId;
@@ -27,6 +29,11 @@ use fsl_engine_kernel::engine_kernel::manifest_ids::CONTRACT_BACKEND_ID;
 /// contract and a frame obligation. EN-1 is first excluded from the set of
 /// any item that is not such an invariant (FR-962,
 /// [`fsl_route::tie::exclude_en1`]). Every other set is returned whole.
+///
+/// # Errors
+///
+/// The kernel stop that interrupted the contract selection under the route's bounds
+/// and storage; the set is then not narrowed.
 pub fn resolve_tie(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
@@ -34,24 +41,23 @@ pub fn resolve_tie(
     named: Option<&BackendId>,
     model_subject: bool,
     candidates: CandidateOutcome,
-) -> CandidateOutcome {
+    exec: &Exec<'_>,
+) -> Result<CandidateOutcome, Stop> {
     if named.is_some() {
-        return candidates;
+        return Ok(candidates);
     }
     if kind == Capability::Schedulability {
-        return narrow_task_product_default(candidates);
+        return Ok(narrow_task_product_default(candidates));
     }
     if kind != Capability::OperationContract {
-        return candidates;
+        return Ok(candidates);
     }
-    let invariant_over_model = model_subject
-        && matches!(
-            select_contract(package, claim).map(|contract| contract.form()),
-            Ok(ContractForm::Invariant)
-        );
+    let form = select_contract(package, claim, exec.bounds(), exec.storage().budget())?
+        .map(|contract| contract.form());
+    let invariant_over_model = model_subject && matches!(form, Ok(ContractForm::Invariant));
     let candidates = fsl_route::tie::exclude_en1(candidates, kind, named, invariant_over_model);
     let CandidateOutcome::Candidates(set) = &candidates else {
-        return candidates;
+        return Ok(candidates);
     };
     let mut members: Vec<&str> = set
         .candidates()
@@ -62,19 +68,19 @@ pub fn resolve_tie(
     let mut tied = [CONTRACT_BACKEND_ID, fsl_route::tie::EN1];
     tied.sort_unstable();
     if members != tied {
-        return candidates;
+        return Ok(candidates);
     }
-    let selected = match select_contract(package, claim).map(|contract| contract.form()) {
+    let selected = match form {
         Ok(ContractForm::Invariant) if model_subject => fsl_route::tie::EN1,
         Ok(ContractForm::Invariant | ContractForm::Clause | ContractForm::Frame) => {
             CONTRACT_BACKEND_ID
         }
-        _ => return candidates,
+        _ => return Ok(candidates),
     };
-    match set.narrowed_to(&BackendId::new(selected)) {
+    Ok(match set.narrowed_to(&BackendId::new(selected)) {
         Some(narrowed) => CandidateOutcome::Candidates(narrowed),
         None => candidates,
-    }
+    })
 }
 
 /// FR-962: among exactly EN-6 and EN-7, an unnamed schedulability item

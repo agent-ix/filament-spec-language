@@ -4,13 +4,14 @@
 
 use ix_trace_rs::implements;
 
+use crate::numbers::Numbers;
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary::ClosedFormTask;
 use fsl_replay_base::proof_result::closed_form_outcome::JobIterates;
 
-use super::arith::{ceil, int, quotient};
+use super::arith::ceil_quotient;
 use super::{Analysed, Pace};
 
 /// One higher-priority task's term: `ceil((w + J) / T) * C`.
@@ -30,19 +31,20 @@ pub(super) struct Level<'a> {
 }
 
 impl Level<'_> {
-    fn start(&self, job: u64) -> Rational {
-        int(job)
-            .add(&int(1))
-            .mul(self.own)
-            .add(self.blocking)
-            .add(&self.constant)
+    fn start(&self, num: &Numbers<'_>, job: u64) -> Analysed<Rational> {
+        let jobs = num.add(&num.count(job)?, &num.one()?)?;
+        let own = num.mul(&jobs, self.own)?;
+        let blocked = num.add(&own, self.blocking)?;
+        Ok(num.add(&blocked, &self.constant)?)
     }
 
-    fn step(&self, job: u64, window: &Rational) -> Rational {
-        self.terms.iter().fold(self.start(job), |sum, term| {
-            let count = ceil(&quotient(&window.add(term.jitter), term.period));
-            sum.add(&count.mul(term.budget))
-        })
+    fn step(&self, num: &Numbers<'_>, job: u64, window: &Rational) -> Analysed<Rational> {
+        let mut sum = self.start(num, job)?;
+        for term in &self.terms {
+            let count = ceil_quotient(num, &num.add(window, term.jitter)?, term.period)?;
+            sum = num.add(&sum, &num.mul(&count, term.budget)?)?;
+        }
+        Ok(sum)
     }
 }
 
@@ -63,19 +65,20 @@ pub(super) fn jobs(
     bound: &Rational,
     pace: &mut Pace<'_>,
 ) -> Analysed<Jobs> {
+    let num = pace.num;
     let period = admission::interval(&task.arrival);
     let mut met = Vec::new();
     for job in 0_u64.. {
-        let shift = task.jitter.sub(&int(job).mul(period));
-        let mut window = level.start(job);
-        let mut iterates = vec![window.clone()];
+        let shift = num.sub(&task.jitter, &num.mul(&num.count(job)?, period)?)?;
+        let mut window = level.start(&num, job)?;
+        let mut iterates = vec![num.copy(&window)?];
         loop {
             pace.step()?;
-            if window.add(&shift) > *bound {
+            if num.greater(&num.add(&window, &shift)?, bound)? {
                 return Ok(Jobs::Missed { job, iterates });
             }
-            let next = level.step(job, &window);
-            iterates.push(next.clone());
+            let next = level.step(&num, job, &window)?;
+            iterates.push(num.copy(&next)?);
             if next == window {
                 break;
             }
@@ -83,7 +86,11 @@ pub(super) fn jobs(
         }
         // The next job is released at (q + 1) * T - J; the busy period
         // stays open while this job completes after that.
-        let open = window > int(job).add(&int(1)).mul(period).sub(&task.jitter);
+        let released = num.sub(
+            &num.mul(&num.add(&num.count(job)?, &num.one()?)?, period)?,
+            &task.jitter,
+        )?;
+        let open = num.greater(&window, &released)?;
         met.push(JobIterates(iterates));
         if !open {
             break;

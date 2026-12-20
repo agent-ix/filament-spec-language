@@ -14,6 +14,7 @@ filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 fsl-eval = { path = "../fsl-eval" }
+fsl-eval-kernel = { path = "../fsl-eval-kernel" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-replay-base = { workspace = true }

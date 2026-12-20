@@ -30,7 +30,7 @@ mod task_certificate;
 mod task_product;
 mod task_symbolic;
 #[cfg(test)]
-mod test_exec;
+pub(crate) mod test_exec;
 mod time_lock;
 
 pub use refine::{

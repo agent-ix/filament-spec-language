@@ -5,7 +5,7 @@ use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::exec::StorageOwner;
 
 /// Value bounds that no test model reaches, over `cancel`.
-pub(super) fn bounds(cancel: Cancel) -> Bounds {
+pub(crate) fn bounds(cancel: Cancel) -> Bounds {
     Bounds::new(
         ValueLimits {
             integer_bits: 1 << 16,
@@ -22,7 +22,7 @@ pub(super) fn bounds(cancel: Cancel) -> Bounds {
 }
 
 /// A retained-byte owner no test model fills.
-pub(super) fn owner() -> StorageOwner {
+pub(crate) fn owner() -> StorageOwner {
     StorageOwner::new(
         StorageBudget::new(StorageClass::Retained, 1 << 30),
         "analysis.retained_bytes",

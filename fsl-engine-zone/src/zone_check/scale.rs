@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Scaling a check's constants to integers (ADR-026 EZ-2, FR-238).
 
-use filament_exact::Rational;
+use filament_exact::{Rational, Stop};
+use fsl_foundation::exec::Exec;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::One;
+
+use crate::numbers::Numbers;
 
 /// Every constant of a check multiplied by one scale factor, the least
 /// common multiple of their denominators, so each is an integer.
@@ -29,18 +32,24 @@ impl ScaledConstants {
 
 /// Scale every constant of the model and the claim by the least common
 /// multiple of their denominators.
-pub fn scale_constants(constants: &[Rational]) -> ScaledConstants {
-    let factor = constants.iter().fold(BigInt::one(), |factor, constant| {
-        factor.lcm(constant.denominator().as_big())
-    });
-    let constants = constants
-        .iter()
-        .map(|constant| {
-            let multiplier = &factor / constant.denominator().as_big();
-            constant.numerator().as_big() * multiplier
-        })
+///
+/// # Errors
+///
+/// The kernel stop of reading a part of a constant under the route `exec`.
+pub fn scale_constants(constants: &[Rational], exec: &Exec<'_>) -> Result<ScaledConstants, Stop> {
+    let num = Numbers::of(exec);
+    let mut parts = Vec::with_capacity(constants.len());
+    let mut factor = BigInt::one();
+    for constant in constants {
+        let denominator = num.to_big(constant.denominator())?;
+        factor = factor.lcm(&denominator);
+        parts.push((num.to_big(constant.numerator())?, denominator));
+    }
+    let constants = parts
+        .into_iter()
+        .map(|(numerator, denominator)| numerator * (&factor / denominator))
         .collect();
-    ScaledConstants { factor, constants }
+    Ok(ScaledConstants { factor, constants })
 }
 
 #[cfg(test)]
