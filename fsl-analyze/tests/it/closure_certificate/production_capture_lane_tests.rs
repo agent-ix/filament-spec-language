@@ -32,7 +32,7 @@ fn routes(
     );
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = vec![documents.start("initial", &[("c", 0)])];
-    let source = counter::subject(&package, &documents, initial, &["c"], counter::UNLIMITED);
+    let source = counter::subject(&package, &documents, initial, &["c"]);
     let system = ModelSystem::new(source.simulation.clone()).expect("source subject admits");
     let node = &package.checked().temporal_clauses()[0];
     let claim = fsl_replay::node_occurrence(node);

@@ -41,6 +41,7 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request,
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -102,9 +103,9 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
         .as_ref()
         .expect("strict replay accepted the fair counterexample")
         .evidence();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
         .expect("checked W model");
-    let initial = &system.try_initial().expect("the initial states construct")[0];
+    let initial = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("the initial states construct")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")
@@ -156,9 +157,9 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
         .as_ref()
         .expect("strict replay accepted the fair counterexample")
         .evidence();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
         .expect("checked R model");
-    let initial = &system.try_initial().expect("the initial states construct")[0];
+    let initial = &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("the initial states construct")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")
@@ -425,6 +426,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         row["rank"] = serde_json::json!(0);
                     }
                 }
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let checked = world
                     .checker()
                     .check_document_as(
@@ -432,11 +435,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         &claim_identity(world.claim(claim)).expect("claim identity"),
                         &serde_json::to_vec(&forged).expect("JSON"),
                         fsl_replay::CertificateRole::Counterpart,
-                        fsl_replay::ProbabilityDocumentLimits::for_interval(
-                            &request_limits,
-                            prob_world::UNLIMITED,
-                        ),
-                        &Cancel::new(),
+                        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits),
+                        &mut exec,
                     )
                     .expect("the forged upper is checked");
                 let ExactProbabilityCertificateCheck::Rejected(rejection) = &checked else {

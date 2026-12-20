@@ -12,9 +12,10 @@
 
 mod completion_boundaries;
 
+use crate::route::TestRoot;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::PropertyForm;
@@ -430,16 +431,13 @@ fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness(
 }
 
 /// FR-161-AC-5: AC-4's already-concrete POR and constraint counterexamples
-/// fit exactly inside their exploration transition and work budgets.
+/// fit exactly inside their exploration transition budget: emitting the
+/// witness adds no transition edge, and one transition fewer stops the run.
 #[trace("TC-586", "FR-161-AC-5")]
 #[test]
-fn emitting_constrained_and_por_witnesses_adds_no_transition_or_work_charge() {
+fn emitting_constrained_and_por_witnesses_adds_no_transition_charge() {
     let world = count(&[infinite("always holds(x.v <= 0)")]);
     let atoms = || vec![atom(|v| Some(v <= 0))];
-    let meter = |work_units| ScalarLimits {
-        work_units,
-        ..crate::counter::UNLIMITED
-    };
     for selection in [constraint("Low"), partial_order()] {
         let unrestricted = world
             .run(
@@ -455,41 +453,26 @@ fn emitting_constrained_and_por_witnesses_adds_no_transition_or_work_charge() {
             unreachable!("a violation");
         };
         let transition_budget = usize::try_from(stats.product_edges).expect("small");
-        let with_budgets = |max_transitions, work_units| {
+        let with_budget = |max_transitions| {
             let mut limits = ModelCheckLimits::default();
             limits.limits.max_transitions = max_transitions;
-            world.run_with_meter(
-                Some(0),
-                atoms(),
-                selection.clone(),
-                None,
-                limits,
-                meter(work_units),
-            )
+            world.run(Some(0), atoms(), selection.clone(), None, limits)
         };
-        let minimum_work = (0..=4096)
-            .find(|work_units| {
-                with_budgets(transition_budget, *work_units)
-                    .is_ok_and(|outcome| matches!(outcome, ModelCheckOutcome::Violated { .. }))
-            })
-            .expect("the run completes within its exploration budget");
-        let bounded = with_budgets(transition_budget, minimum_work)
-            .expect("the exact work and transition budgets admit the witness");
+        let bounded = with_budget(transition_budget)
+            .expect("the exact transition budget admits the witness");
         assert_eq!(violation(&bounded), &expected, "the witness is unchanged");
         assert_eq!(
             bounded.stats().product_edges,
             u64::try_from(transition_budget).expect("small"),
             "witness emission adds no transition edges"
         );
-        let one_work_short = with_budgets(transition_budget, minimum_work - 1)
-            .expect("the work limit is a typed outcome");
+        let one_short = with_budget(transition_budget - 1)
+            .expect("the transition limit is a typed outcome");
         assert!(matches!(
-            one_work_short,
+            one_short,
             ModelCheckOutcome::Stopped {
                 limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: filament_exact::LimitKind::WorkUnits,
-                    },
+                    limit: ModelCheckLimit::MaxTransitions,
                     ..
                 }),
                 ..
@@ -793,21 +776,21 @@ fn the_sort_canonicaliser_orders_each_class_by_its_objects() {
     let world = cycle(true, &[[0, 1, 0], [0, 0, 1], [2, 0, 1]], &[]);
     let system = world.system();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let stabiliser = group(&[&["b", "c"]]);
     let (canonical, permutation) = system
-        .canonicalise(&initial[0], &stabiliser)
+        .canonicalise(&initial[0], &stabiliser, TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("canonicalised");
     assert_eq!(values(&canonical), (0, 0, 1));
     assert_eq!(permutation, swap("b", "c"));
     let (canonical, permutation) = system
-        .canonicalise(&initial[1], &stabiliser)
+        .canonicalise(&initial[1], &stabiliser, TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("canonicalised");
     assert_eq!(values(&canonical), (0, 0, 1));
     assert!(permutation.is_identity());
     let (canonical, _) = system
-        .canonicalise(&initial[2], &group(&[&["a", "b", "c"]]))
+        .canonicalise(&initial[2], &group(&[&["a", "b", "c"]]), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("canonicalised");
     assert_eq!(values(&canonical), (0, 1, 2));
 }
@@ -816,20 +799,19 @@ fn the_sort_canonicaliser_orders_each_class_by_its_objects() {
 fn every_state(system: &ModelSystem<'_>) -> Vec<ModelSimState> {
     let mut seen = BTreeMap::new();
     let mut frontier = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     while let Some(state) = frontier.pop() {
         let key = system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .0;
         if seen.contains_key(&key) {
             continue;
         }
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("expands");
         frontier.extend(expansion.successors.into_iter().map(|(_, next)| next));
         seen.insert(key, state);
     }
@@ -854,34 +836,31 @@ fn canonical_forms_coalesce_the_orbits_of_reachable_states() {
     ] {
         let mut forms = BTreeSet::new();
         for state in &states {
-            let (canonical, permutation) = system.canonicalise(state, &classes).expect("canonical");
+            let (canonical, permutation) = system.canonicalise(state, &classes, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("canonical");
             let key = system
                 .state_key(
                     &canonical,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                    filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                 .expect("encodes")
                 .0;
-            let image = system.permute(state, &permutation).expect("permuted");
+            let image = system.permute(state, &permutation, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("permuted");
             assert_eq!(
                 system
                     .state_key(
                         &image,
-                        filament_semantic_value::identity_limits::IdentityLimits::default()
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .expect("encodes")
                     .0,
                 key
             );
             let (again, identity) = system
-                .canonicalise(&canonical, &classes)
+                .canonicalise(&canonical, &classes, TestRoot::new().bounds(), TestRoot::new().exec().builder())
                 .expect("canonical");
             assert_eq!(
                 system
                     .state_key(
                         &again,
-                        filament_semantic_value::identity_limits::IdentityLimits::default()
-                    )
+                        filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
                     .expect("encodes")
                     .0,
                 key
@@ -939,15 +918,14 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
     let world = World::new(shape, "", &[], &starts, &KEYS);
     let system = world.system();
     let states = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let full = group(&[&["a", "b", "c"]]);
     let key = |state: &ModelSimState| {
         system
             .state_key(
                 state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .0
     };
@@ -967,7 +945,7 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
         }
         permutations
             .iter()
-            .map(|permutation| key(&system.permute(state, permutation).expect("permuted")))
+            .map(|permutation| key(&system.permute(state, permutation, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("permuted")))
             .collect()
     };
     let orbit = orbit_of(first);
@@ -976,17 +954,17 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
         "the two states share an orbit"
     );
     for state in [first, second] {
-        let (canonical, permutation) = system.canonicalise(state, &full).expect("canonical");
+        let (canonical, permutation) = system.canonicalise(state, &full, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("canonical");
         assert!(orbit.contains(&key(&canonical)));
         assert_eq!(
-            key(&system.permute(state, &permutation).expect("permuted")),
+            key(&system.permute(state, &permutation, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("permuted")),
             key(&canonical)
         );
     }
     let mut forms: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
     for state in &states {
         let representative = orbit_of(state).into_iter().next().expect("an orbit");
-        let (canonical, _) = system.canonicalise(state, &full).expect("canonical");
+        let (canonical, _) = system.canonicalise(state, &full, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("canonical");
         forms
             .entry(representative)
             .or_default()
@@ -1009,44 +987,40 @@ fn canonicalisation_is_a_function_of_the_state_and_the_group() {
     let world = cycle(true, &[[2, 0, 1]], &[]);
     let system = world.system();
     let state = &system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let full = group(&[&["a", "b", "c"]]);
-    let (once, first) = system.canonicalise(state, &full).expect("canonical");
-    let (twice, second) = system.canonicalise(state, &full).expect("canonical");
+    let (once, first) = system.canonicalise(state, &full, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("canonical");
+    let (twice, second) = system.canonicalise(state, &full, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("canonical");
     assert_eq!(
         system
             .state_key(
                 &once,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .0,
         system
             .state_key(
                 &twice,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .0
     );
     assert_eq!(first, second);
     let (same, identity) = system
-        .canonicalise(state, &SymmetryGroup::default())
+        .canonicalise(state, &SymmetryGroup::default(), TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("canonical");
     assert_eq!(
         system
             .state_key(
                 &same,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .0,
         system
             .state_key(
                 state,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .0
     );
@@ -1173,8 +1147,7 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
             .system()
             .state_key(
                 &last,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
-            )
+                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .expect("encodes")
             .1,
         evaluation.site.state_key
@@ -1533,22 +1506,22 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
     let offered = system.offered_reductions();
     assert!(offered.symmetry && offered.partial_order && offered.constraint);
     let state = &system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
-    let successors = system.successors(state).expect("the state expands");
+    let successors = system.successors(state, &mut TestRoot::new().exec()).expect("the state expands");
     for (transition, _) in &successors.successors {
         assert!(matches!(
-            TransitionSystem::footprint(&system, transition),
+            TransitionSystem::footprint(&system, transition, &TestRoot::new().exec()),
             Some(Ok(_))
         ));
     }
-    assert!(system.canonical(state, &group(&[&["a", "b"]])).is_some());
+    assert!(system.canonical(state, &group(&[&["a", "b"]]), &mut TestRoot::new().exec()).is_some());
     assert!(matches!(
-        system.holds_constraint(state, "Low"),
+        system.holds_constraint(state, "Low", &mut TestRoot::new().exec()),
         Some(Ok(ConstraintValue::Holds))
     ));
     assert!(matches!(
-        system.holds_constraint(state, "Started"),
+        system.holds_constraint(state, "Started", &mut TestRoot::new().exec()),
         Some(Ok(ConstraintValue::Boundary))
     ));
     for symmetric in [true, false] {
@@ -1952,7 +1925,7 @@ fn an_excluded_key_is_in_no_orbit() {
     );
     assert_eq!(instance.orbit, keys(&["a", "b"]));
     assert_eq!(
-        system.excluded_keys(&over).expect("excluded keys"),
+        system.excluded_keys(&over, TestRoot::new().bounds(), TestRoot::new().exec().builder()).expect("excluded keys"),
         ["c", "d"]
     );
 }

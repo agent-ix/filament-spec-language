@@ -19,7 +19,7 @@ mod tests {
     fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         )
@@ -570,22 +570,9 @@ mod tests {
         let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(output_limits);
         let request = Cancel::new();
-        let _counting = request.count_charges();
         let grant = DiagnosticGrant {
-            retained_bytes: 0,
-            scalar_limits: ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 2,
-                result_units: 0,
-                projection_bytes: 0,
-            },
+            retained_bytes: 2,
+            scalar_limits: crate::test_context::value_limits(),
             max_candidates: 0,
         };
         let observations = std::cell::RefCell::new(Vec::<(
@@ -608,12 +595,7 @@ mod tests {
                         let context = context.expect("the actual request owner");
                         let arena = std::ptr::from_ref(context.load_buffering) as *const ();
                         let owner = context.load_buffering.diagnostic_budget();
-                        let result = owner.charge(
-                            filament_exact::Charge::new(
-                                filament_exact::ChargePoint::CollectionVisit,
-                            )
-                            .work(filament_exact::Integer::one()),
-                        );
+                        let result = owner.retain(1);
                         observations.borrow_mut().push((
                             owner.clone(),
                             arena,
@@ -651,17 +633,13 @@ mod tests {
             .iter()
             .all(|(_, arena, _, _)| std::ptr::eq(*arena, observations[0].1)));
         assert!(observations[0].3.is_ok() && observations[1].3.is_ok());
-        assert_eq!(observations[0].2.work_units, 1);
-        assert_eq!(observations[1].2.work_units, 2);
-        assert_eq!(observations[2].2.work_units, 2);
-        assert!(matches!(&observations[2].3,
-            Err(fsl_foundation::budget::BudgetStop::Accounting(denied))
-                if denied.limit_kind == filament_exact::LimitKind::WorkUnits
-                && denied.limit == 2 && denied.consumed == 2
+        assert_eq!(observations[0].2.retained_bytes, 1);
+        assert_eq!(observations[1].2.retained_bytes, 2);
+        assert_eq!(observations[2].2.retained_bytes, 2);
+        assert!(matches!(
+            &observations[2].3,
+            Err(fsl_foundation::budget::BudgetStop::Limit(_))
         ));
-        assert!(observations
-            .iter()
-            .all(|(_, _, usage, _)| usage.retained_bytes == 0));
         assert_eq!(
             records
                 .iter()
@@ -674,7 +652,6 @@ mod tests {
             ]
         );
         assert_eq!(request.tripped(), None);
-        assert_eq!(request.charges(), 0);
     }
 
     #[trace("FSpec-FR-520-AC-11", "FSpec-FR-331-AC-81")]
@@ -761,19 +738,7 @@ mod tests {
         let active = vec![required(9, "native"), quiet];
         let zero = fsl_foundation::budget::DiagnosticGrant {
             retained_bytes: 0,
-            scalar_limits: ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0,
-            },
+            scalar_limits: crate::test_context::value_limits(),
             max_candidates: 0,
         };
         diagnostics::admit_request(&engines, &active, Some(&zero))
@@ -2730,7 +2695,7 @@ mod tests {
         };
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );

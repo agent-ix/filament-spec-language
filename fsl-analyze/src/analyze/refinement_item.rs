@@ -93,7 +93,6 @@ pub(super) fn refinement_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
@@ -171,7 +170,9 @@ fn run(
         binding,
     } = target;
     let search = limits.effective_model_check_search();
-    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
+    let retained = limits.engines.item_budget(cancel);
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
         core.set_limit("max_candidates", concrete.limits.expansion.max_candidates)?;
@@ -234,6 +235,7 @@ fn run(
                 retained: Some(&retained),
             },
             cancel,
+            &mut exec,
             &mut accounting,
         );
         let outcome = match checked {
@@ -258,7 +260,6 @@ fn run(
             .universe_selectors
             .clone_from(&binding.universe_selectors);
         let replay_request = RefinementReplayRequest {
-            cancel,
             subject: SimulationCertificateRequest {
                 concrete: checked,
                 refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
@@ -285,13 +286,13 @@ fn run(
                 replayed.borrowed_settlement()
             {
                 let visit = |systems: RefinementSystems<'_>| {
-                    steps = Some(counterexample_steps(refinement, &systems, mapped)?);
+                    steps = Some(counterexample_steps(refinement, &systems, mapped, &exec)?);
                     output = super::reference_output::refinement(
                         &systems,
                         payload,
                         steps.as_ref(),
                         claim,
-                        cancel,
+                        &exec,
                     );
                     Ok::<_, fsl_replay::ReplayRefusal>(())
                 };
@@ -349,6 +350,7 @@ fn counterexample_steps(
     refinement: &dyn fsl_replay::RefinementRead,
     systems: &RefinementSystems<'_>,
     mapped: &[ModelState],
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, fsl_replay::ReplayRefusal> {
     let fault =
         |invariant| fsl_replay::ReplayRefusal::Fault(InternalFault::new("analyze", invariant));
@@ -358,8 +360,13 @@ fn counterexample_steps(
         .map(|(position, state)| {
             let (_, key) = systems
                 .abstract_system
-                .state_key_of(state)
-                .map_err(|_| fault("a-mapped-state-encodes"))?;
+                .state_key_of(state, exec)
+                .map_err(|error| match error {
+                    fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+                        super::clause_item::replay_stop(stop, exec)
+                    }
+                    _ => fault("a-mapped-state-encodes"),
+                })?;
             let state: Value = serde_json::from_slice(key.as_bytes())
                 .map_err(|_| fault("a-mapped-state-key-is-json"))?;
             Ok(json!({"position": position, "abstract_state": state}))
@@ -585,7 +592,6 @@ impl<'a> PackageRefinementSubject<'a> {
                         expansion: ExpansionLimits {
                             max_candidates: self.form.max_candidates,
                         },
-                        meter: self.limits.subject.meter,
                         emit: self.limits.subject.emit,
                     },
                 };

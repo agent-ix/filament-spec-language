@@ -1,31 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The original operation's cumulative accounting and stop handle.
+//! The original operation's storage owner and stop handle.
+//!
+//! Discrete planner work is not counted against the original operation: each
+//! unit observes cancellation and the deadline instead. Bytes the planner
+//! processes are leased from the original operation's live storage owner
+//! before they are processed, and stay leased until the last clone of the
+//! context is dropped, so the operation's storage bound covers them for the
+//! life of the request.
+
+use std::sync::{Arc, Mutex};
 
 use ix_trace_rs::implements;
 
-use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Cancel, CancelCause};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Cancel, CancelCause, Needed, PhysicalStop, Stop, StorageLease};
 use fsl_eval::simulation::model::ReferenceBudget;
 
 use super::RequestRefusal;
 
-/// The original operation's cumulative accounting and cancellation context
-/// for a bound settlement request.
+/// The original operation's storage owner and cancellation context for a
+/// bound settlement request.
 #[derive(Clone, Debug)]
 pub struct AccountingContext {
     pub(super) original: ReferenceBudget,
     pub(super) cancel: Cancel,
     pub(super) documents: Option<super::ag1::RetainedDocuments>,
+    /// The bytes this request holds on the original storage owner.
+    held: Arc<Mutex<Option<StorageLease>>>,
 }
 
 impl AccountingContext {
-    /// Retain the original operation's accounting ledger and cancellation handle.
+    /// Retain the original operation's storage owner and cancellation handle.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn new(original: &ReferenceBudget, cancel: &Cancel) -> Self {
         Self {
             original: original.clone(),
             cancel: cancel.clone(),
             documents: None,
+            held: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -40,44 +52,54 @@ impl AccountingContext {
         }
     }
 
+    /// One unit of planner work of `_work` steps that processes `storage`
+    /// bytes: cancellation and the deadline are observed, and the bytes are
+    /// leased from the original storage owner before the step.
+    ///
+    /// # Errors
+    ///
+    /// [`RequestRefusal::Cancelled`] for an observed cancellation and
+    /// [`RequestRefusal::Stopped`] when the storage owner refuses the bytes.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn charge(
         &self,
-        work: u128,
+        _work: u128,
         storage: u128,
         form: &'static str,
     ) -> Result<(), RequestRefusal> {
         self.poll()?;
-        let mut original = self
-            .original
-            .0
-            .lock()
-            .map_err(|_| RequestRefusal::BudgetPoisoned)?;
-        self.poll()?;
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form,
-        };
-        for (kind, amount) in [
-            (NativeJoinChargeKind::Work, work),
-            (NativeJoinChargeKind::Storage, storage),
-        ] {
-            if let Err(denied) = original.accounted_charge(kind, amount, locus) {
-                let (configured_bound, consumed) = match denied.kind {
-                    NativeJoinChargeKind::Work => (original.work_limit(), original.consumed().work),
-                    NativeJoinChargeKind::Storage => {
-                        (original.storage_limit(), original.consumed().storage)
-                    }
-                };
-                return Err(RequestRefusal::Native {
-                    denied,
-                    locus: original.first_unpaid_locus(),
-                    configured_bound,
-                    attempted_total: u128::from(consumed).saturating_add(denied.amount),
-                });
+        if storage > 0 {
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form,
+            };
+            let stopped = |stop| RequestRefusal::stopped(stop, Some(locus));
+            let bytes = u64::try_from(storage).map_err(|_| {
+                stopped(Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }))
+            })?;
+            let owner = self
+                .original
+                .0
+                .lock()
+                .map_err(|_| RequestRefusal::BudgetPoisoned)?
+                .storage()
+                .clone();
+            let mut held = self.held.lock().map_err(|_| RequestRefusal::BudgetPoisoned)?;
+            match held.as_mut() {
+                Some(lease) => {
+                    let total = lease.bytes().checked_add(bytes).ok_or_else(|| {
+                        stopped(Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        }))
+                    })?;
+                    lease.resize(total).map_err(stopped)?;
+                }
+                None => *held = Some(owner.reserve(bytes).map_err(stopped)?),
             }
         }
-        Ok(())
+        self.poll()
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -94,13 +116,13 @@ impl AccountingContext {
         value: &T,
         form: &'static str,
     ) -> Result<(), RequestRefusal> {
-        struct Meter<'a> {
+        struct BudgetedWriter<'a> {
             context: &'a AccountingContext,
             form: &'static str,
             bytes: u64,
             failure: Option<RequestRefusal>,
         }
-        impl std::io::Write for Meter<'_> {
+        impl std::io::Write for BudgetedWriter<'_> {
             #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 let result = (|| {
@@ -121,7 +143,7 @@ impl AccountingContext {
                 Ok(())
             }
         }
-        let mut meter = Meter {
+        let mut meter = BudgetedWriter {
             context: self,
             form,
             bytes: 0,
@@ -132,35 +154,44 @@ impl AccountingContext {
     }
 }
 
+/// The native context of a request read with no original operation: the
+/// fixed wire limits and storage owner every context-free reader shares
+/// (`fsl_replay_base::shared_wire::serde_context`), no visit limit of its own,
+/// and the published identity ceiling. A stop under it is still a stop.
+pub(super) fn unbound_native() -> (
+    filament_contract_model::NativeJoinBudget,
+    filament_semantic_value::identity_limits::IdentityLimits,
+) {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, storage.bound())
+        .with_execution(bounds, storage);
+    (
+        native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    )
+}
+
 impl AccountingContext {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn graph_error(
         error: fsl_package_base::wire_id::WireGraphError,
-        native: &filament_contract_model::NativeJoinBudget,
         pointer: &str,
         identity_limit: u64,
     ) -> RequestRefusal {
-        use fsl_package_base::wire_id::{StructuralKeyMaterializationError, WireGraphError};
+        use fsl_package_base::wire_id::{
+            StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError,
+        };
         match error {
             WireGraphError::Cancelled(cause) => RequestRefusal::Cancelled(cause),
             WireGraphError::IdentityLimit(_) => RequestRefusal::IdentityLimit {
                 configured_bound: identity_limit,
             },
-            WireGraphError::Materialization(StructuralKeyMaterializationError::Budget {
-                denied,
-                configured_bound,
+            WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
+                stop,
                 locus,
-            }) => {
-                let consumed = match denied.kind {
-                    NativeJoinChargeKind::Work => native.consumed().work,
-                    NativeJoinChargeKind::Storage => native.consumed().storage,
-                };
-                RequestRefusal::Native {
-                    denied,
-                    configured_bound,
-                    locus,
-                    attempted_total: u128::from(consumed).saturating_add(denied.amount),
-                }
+            }) => RequestRefusal::stopped(stop, Some(locus)),
+            WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)) => {
+                RequestRefusal::stopped(stop, None)
             }
             _ => super::Fault::invalid(pointer.to_owned()).into(),
         }
@@ -172,20 +203,18 @@ impl AccountingContext {
         bytes: &[u8],
     ) -> Result<fsl_package_base::wire_id::WireGraph, RequestRefusal> {
         self.poll()?;
-        let mut native = self
+        let native = self
             .original
             .0
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
         fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
             bytes,
-            &mut native,
+            &native,
             self.original.1,
             &self.cancel,
         )
-        .map_err(|error| {
-            Self::graph_error(error, &native, "/item/node", self.original.1.input_bytes)
-        })
+        .map_err(|error| Self::graph_error(error, "/item/node", self.original.1.input_bytes))
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -196,16 +225,14 @@ impl AccountingContext {
         pointer: &str,
     ) -> Result<serde_json::Value, RequestRefusal> {
         self.poll()?;
-        let mut native = self
+        let native = self
             .original
             .0
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
         graph
-            .structural_value_accounted(value, &mut native, self.original.1, &self.cancel)
-            .map_err(|error| {
-                Self::graph_error(error, &native, pointer, self.original.1.input_bytes)
-            })
+            .structural_value_accounted(value, &native, self.original.1, &self.cancel)
+            .map_err(|error| Self::graph_error(error, pointer, self.original.1.input_bytes))
     }
 }
 
@@ -220,7 +247,7 @@ impl AccountingContext {
         pointer: &str,
     ) -> Result<serde_json::Value, RequestRefusal> {
         self.poll()?;
-        let mut native = self
+        let native = self
             .original
             .0
             .lock()
@@ -230,10 +257,10 @@ impl AccountingContext {
             package,
             value,
             assumptions,
-            &mut native,
+            &native,
             self.original.1,
             &self.cancel,
         )
-        .map_err(|error| Self::graph_error(error, &native, pointer, self.original.1.input_bytes))
+        .map_err(|error| Self::graph_error(error, pointer, self.original.1.input_bytes))
     }
 }

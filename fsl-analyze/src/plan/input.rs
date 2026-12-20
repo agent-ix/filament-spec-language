@@ -2,6 +2,7 @@
 //! Whole-plan admission over source or admitted package facts.
 
 use super::*;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 use fsl_eval::simulation::model::{
     ModelBasedTestInput, ModelCheckInput, PackageModelInput, ReferenceBudget,
@@ -72,6 +73,8 @@ impl<'a> ResolvedPlan<'a> {
             }
         }
         .map_err(|error| StageFailure::Refused(PlanRefusal::Reader(error)))?;
+        let root = limits.route_root(cancel);
+        let exec = root.exec();
         let order = execution_order(document)?;
         let budget = match &owner {
             PlanPackage::Source(_) => (
@@ -162,7 +165,8 @@ impl<'a> ResolvedPlan<'a> {
                     }
                 }
                 PlanPackage::Package(package) => {
-                    let (declaring, candidate, found, location) = package_claim(package, node, &pointer)?;
+                    let (declaring, candidate, found, location) =
+                        package_claim(package, node, &pointer, &exec)?;
                     let state_subject = package.model.state_clause_at(found.node()).is_some()
                         || declaring
                             .package()
@@ -174,7 +178,8 @@ impl<'a> ResolvedPlan<'a> {
                             }) || (node.method.name == "model_based_test" && declaring.package().node_kind(&candidate.node_id) == Some(
                                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame)));
                     let read_parameters = node.method.name == "model_based_test" && node.bound.is_some();
-                    let (clause, value_bits, callable_index) = package_callable(package, declaring, &found, read_parameters)?;
+                    let (clause, value_bits, callable_index) =
+                        package_callable(package, declaring, &found, read_parameters, &exec)?;
                     let callable = matches!(declaring.package().node_kind(&candidate.node_id), Some(
                         filament_contract_model::CheckedNodeKind::Function(
                             filament_contract_model::FunctionForm::PureFunction | filament_contract_model::FunctionForm::Predicate)));
@@ -322,6 +327,7 @@ fn package_preflight_failure(package: &str, failure: fsl_eval::simulation::model
 #[implements("FR-753-AC-8", "FR-752-AC-23", "FR-752-AC-26")]
 fn package_claim<'p>(
     package: &PackagePlanInput<'p>, node: &VerificationPlanNode, pointer: &str,
+    exec: &EvalContext<'_>,
 ) -> Result<(&'p fsl_package::BarePackage<'p>, &'p filament_contract_model::CheckedSemanticNodeV2, OccurrenceKey, (usize, usize)), StageFailure<PlanRefusal>> {
     let root = package.model.package();
     let mut package_found = false;
@@ -332,7 +338,8 @@ fn package_claim<'p>(
                 continue;
             }
             package_found = true;
-            let key = package.model.prepare_node_key(declaring, &candidate.node_id)
+            let key = package.model
+                .prepare_node_key(declaring, &candidate.node_id, exec.bounds(), exec.builder())
                 .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
             if node.claim.node.matches_structural(&fsl_package_base::wire_id::structural_id(&key)) {
                 if !candidate.occurrences.iter().any(|occurrence|
@@ -386,11 +393,12 @@ fn source_claim(
 #[implements("FR-753-AC-8", "FR-752-AC-26")]
 fn package_callable(
     package: &PackagePlanInput<'_>, declaring: &fsl_package::BarePackage<'_>,
-    selected: &OccurrenceKey, read_parameters: bool,
+    selected: &OccurrenceKey, read_parameters: bool, exec: &EvalContext<'_>,
 ) -> Result<(filament_exact::NodeKey, bool, Option<usize>), StageFailure<PlanRefusal>> {
     use filament_contract_model::{CheckedNodeKind, CheckedTerm, FunctionForm};
+    let (bounds, storage) = (exec.bounds(), exec.builder());
     for (index, candidate) in declaring.package().resolved_graph().nodes.iter().enumerate() {
-        let key = package.model.prepare_node_key(declaring, &candidate.node_id)
+        let key = package.model.prepare_node_key(declaring, &candidate.node_id, bounds, storage)
             .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
         if !matches!(declaring.package().node_kind(&candidate.node_id),
             Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate))) { continue }
@@ -398,7 +406,7 @@ fn package_callable(
         let mut body = None;
         for member in members {
             // Every original binding inspection borrows the same funded key owner.
-            package.model.prepare_node_key(declaring, &candidate.node_id)
+            package.model.prepare_node_key(declaring, &candidate.node_id, bounds, storage)
                 .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
             if let CheckedTerm::Binding { name, value, .. } = member {
                 if name.kind() == filament_contract_model::CheckedBindingNameKind::Body {
@@ -408,7 +416,7 @@ fn package_callable(
             }
         }
         let Some(CheckedTerm::Reference { target }) = body else { continue };
-        let body = package.model.prepare_node_key(declaring, target)
+        let body = package.model.prepare_node_key(declaring, target, bounds, storage)
             .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
         if key != *selected.node() && body != *selected.node() { continue }
         let Some(occurrence) = candidate.occurrences.iter().find(|occurrence|
@@ -419,12 +427,17 @@ fn package_callable(
         let function = fsl_package::ValueFunction {
             node: candidate.node_id.clone(), name: String::new(), declaration: occurrence.clone(),
         };
-        let world = package.model.value_world_for(declaring)
+        let world = package.model.value_world_for(declaring, bounds, storage)
             .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
-        let parameters = package.model.value_parameters_for(declaring, &function, &declaration)
+        let parameters = package.model
+            .value_parameters_for(declaring, &function, &declaration, bounds, storage)
             .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
         let bits = match parameters {
-            Some(parameters) => super::types_consume_value_bits(parameters.iter().map(|parameter| parameter.value_type.clone()).collect(), world.types())?,
+            Some(parameters) => super::types_consume_value_bits(
+                parameters.iter().map(|parameter| parameter.value_type.clone()).collect(),
+                world.types(),
+                exec,
+            )?,
             None => false,
         };
         return Ok((key, bits, Some(index)));

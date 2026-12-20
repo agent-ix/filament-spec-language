@@ -123,7 +123,6 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             letters: &letters,
         },
         Some(&claim),
-        UNLIMITED,
     );
     request.temporal_clock_selections = &temporal_clock_selections;
     let expected_query = fsl_replay::encode_smt_query(
@@ -252,7 +251,6 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             letters: &second_letters,
         },
         Some(&second_claim),
-        UNLIMITED,
     );
     second_request.temporal_clock_selections = &second_temporal_clock_selections;
     let second_bound_request = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
@@ -396,7 +394,6 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             letters: &unknown_letters,
         },
         Some(&claim),
-        UNLIMITED,
     );
     unknown_request.temporal_clock_selections = &temporal_clock_selections;
     let unknown_bound = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(

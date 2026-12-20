@@ -8,8 +8,10 @@
 //! the run from the stated delays (FR-921, ruling Q20).
 
 use crate::exact_probabilistic::ProductAction;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, ModelSystem, TimedSystem};
+use fsl_eval::simulation::StateKeyError;
 use fsl_replay::ClockPlace;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -70,6 +72,7 @@ pub(super) fn region_key_places(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
+    exec: &EvalContext<'_>,
 ) -> Option<KeyPlaces> {
     let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
     let keyed = root.get(4)?.get(1)?;
@@ -78,7 +81,7 @@ pub(super) fn region_key_places(
     }
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
+    let timed = TimedSystem::for_subject(system, claim.subject(), exec).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }
@@ -168,9 +171,25 @@ fn holds_claim_clock(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
+    exec: &EvalContext<'_>,
 ) -> Option<bool> {
-    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
-    Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
+    let timed = TimedSystem::for_subject(system, claim.subject(), exec).ok()?;
+    Some(region_key_places(system, claim, key, exec)?.places.len() > timed.places().len())
+}
+
+/// The raw key of a model state: `None` for one with no encoding, the stop
+/// for an encoding the kernel stopped.
+fn raw_state_key(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    limits: filament_semantic_value::identity_limits::IdentityLimits,
+    exec: &EvalContext<'_>,
+) -> Result<Option<Vec<u8>>, fsl_eval::simulation::ExpansionStop> {
+    match system.state_key(state, limits, exec) {
+        Ok(key) => Ok(Some(key.0)),
+        Err(StateKeyError::Encoding(_)) => Ok(None),
+        Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
+    }
 }
 
 /// The walk at the selected model initial, whose product key is `key`.
@@ -180,29 +199,34 @@ pub(super) fn initial_walk(
     claim: fsl_replay::ClaimRef<'_>,
     key: &fsl_replay::ProbabilityProductKey,
     selected: &ModelSimState,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
-    let Ok(timed) = TimedSystem::for_subject(system, claim.subject()) else {
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), exec) else {
         return Ok(None);
     };
     let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let Some(selected_key) = system.state_key(selected, limits).ok().map(|key| key.0) else {
+    let Some(selected_key) = raw_state_key(system, selected, limits, exec)? else {
         return Ok(None);
     };
     // Timed initial enumeration may expand and reorder collection counts;
     // select by concrete identity rather than an ordinal in that enumeration.
-    let Some(initial) = timed.initial()?.into_iter().find(|initial| {
-        initial.discrete().anchor() == selected.anchor()
+    let mut found = None;
+    for initial in timed.initial(exec)? {
+        if initial.discrete().anchor() == selected.anchor()
             && initial.discrete().reached_by() == selected.reached_by()
-            && system
-                .state_key(initial.discrete(), limits)
-                .ok()
-                .is_some_and(|key| key.0 == selected_key)
-    }) else {
+            && raw_state_key(system, initial.discrete(), limits, exec)?
+                .is_some_and(|key| key == selected_key)
+        {
+            found = Some(initial);
+            break;
+        }
+    }
+    let Some(initial) = found else {
         return Ok(None);
     };
     let window = match window_member(key) {
         Some(member) => {
-            let Some(places) = region_key_places(system, claim, key) else {
+            let Some(places) = region_key_places(system, claim, key, exec) else {
                 return Ok(None);
             };
             let Some(window) = crate::exact_probabilistic::window_run(
@@ -219,7 +243,7 @@ pub(super) fn initial_walk(
         None => None,
     };
     let clocks = initial.clocks().clone();
-    let Some(holds_clock) = holds_claim_clock(system, claim, key) else {
+    let Some(holds_clock) = holds_claim_clock(system, claim, key, exec) else {
         return Ok(None);
     };
     Ok(Some(Walk {
@@ -239,15 +263,16 @@ impl Walk {
         &self,
         system: &ModelSystem<'_>,
         claim: fsl_replay::ClaimRef<'_>,
-        run: (&ModelSimState, &Cancel),
+        source: &ModelSimState,
         action: &ProductAction,
         post: &fsl_replay::ProbabilityProductKey,
         stated: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Option<Rational> {
         match action {
             ProductAction::EnterIdleTail => Some(whole(0)),
             ProductAction::UnitDelay | ProductAction::EnterIdleDelay | ProductAction::IdleDelay => {
-                let target = region_key_places(system, claim, post)?;
+                let target = region_key_places(system, claim, post, exec)?;
                 let mut values = self.clocks.values().to_vec();
                 if target.places.len() == values.len() + 1 {
                     values.push(self.z.clone()?);
@@ -276,7 +301,7 @@ impl Walk {
                 let [row] = rows.as_slice() else {
                     return None;
                 };
-                self.race_elapsed(system, claim, run.0, row, post, run.1)
+                self.race_elapsed(system, claim, source, row, post, exec)
             }
             _ => Some(stated.clone()),
         }
@@ -290,9 +315,9 @@ impl Walk {
         source: &ModelSimState,
         row: &fsl_replay::FreeDelayRow,
         post: &fsl_replay::ProbabilityProductKey,
-        cancel: &Cancel,
+        exec: &mut EvalContext<'_>,
     ) -> Option<Rational> {
-        let keyed = region_key_places(system, claim, post)?;
+        let keyed = region_key_places(system, claim, post, exec)?;
         let scale = whole(keyed.scale);
         let mut values: Vec<_> = self
             .clocks
@@ -310,7 +335,7 @@ impl Walk {
             values.push(clock.mul(&scale));
             caps.push(*keyed.caps.last()?);
         }
-        let enabled = system.actions_with_cancel(source, cancel).ok()?.ok()?;
+        let enabled = system.actions(source, exec).ok()?.ok()?;
         let mut max_draw = 0;
         for action in enabled {
             let distribution = system.input().probabilistic.delays().iter().find(|delay| {
@@ -373,8 +398,9 @@ impl Walk {
         elapsed: &Rational,
         stepped: Option<ClockValuation>,
         post: &fsl_replay::ProbabilityProductKey,
+        exec: &EvalContext<'_>,
     ) -> Option<()> {
-        self.z = holds_claim_clock(system, claim, post)?.then(|| {
+        self.z = holds_claim_clock(system, claim, post, exec)?.then(|| {
             self.z
                 .as_ref()
                 .map_or_else(|| whole(0), |clock| clock.add(elapsed))
@@ -383,7 +409,7 @@ impl Walk {
         let Some(run) = self.window.as_mut() else {
             return Some(());
         };
-        let target = region_key_places(system, claim, post)?;
+        let target = region_key_places(system, claim, post, exec)?;
         let scale = whole(target.scale);
         let ticks: Vec<Rational> = self
             .clocks

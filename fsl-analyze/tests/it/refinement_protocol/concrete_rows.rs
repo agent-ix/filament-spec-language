@@ -2,8 +2,8 @@
 //! Concrete rows with operation fallback or no operation at all.
 
 use super::{compensated_increment, protocol_refinement, run_binding, run_peeks};
-use crate::refinement_fixture::{Variant, World, UNLIMITED};
-use filament_exact::Cancel;
+use crate::refinement_fixture::{Variant, World};
+use crate::route::TestRoot;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use fsl_replay::{
     check_simulation_certificate, ConcreteTransition, ModelCheckLimits, SafetyOutcome,
@@ -18,7 +18,7 @@ fn certified(world: World) -> SimulationCertificate {
     };
     let request = SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             Vec::new(),
         )
         .expect("checked"),
@@ -31,7 +31,7 @@ fn certified(world: World) -> SimulationCertificate {
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the protocol opens independently");
     assert!(

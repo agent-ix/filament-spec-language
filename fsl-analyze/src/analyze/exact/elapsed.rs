@@ -24,7 +24,6 @@ struct Refutation<'a> {
     cancel: &'a Cancel,
     subject: SubjectLimits<'a>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &'a filament_exact::WorkScope,
 }
 
 #[implements("FR-877-AC-19", "FR-920-AC-4")]
@@ -58,6 +57,7 @@ fn refute_symbolic(
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
+    exec: &mut EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if solution.initial != request.start {
@@ -66,12 +66,7 @@ fn refute_symbolic(
     let finite = if crate::exact_probabilistic::every_delay_given(request.system, request.claim) {
         Ok(None)
     } else {
-        solution.finite_paths(
-            request.product,
-            request.limits,
-            request.cancel,
-            request.work,
-        )
+        solution.finite_paths(request.product, request.limits, request.cancel, &mut *exec)
     };
     match finite {
         Ok(Some(produced)) => {
@@ -87,7 +82,7 @@ fn refute_symbolic(
                 request.cancel,
                 request.subject,
                 request.tamper_witness,
-                request.work,
+                exec,
                 accounting,
             )
         }
@@ -145,6 +140,7 @@ fn refute_symbolic(
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
         request.claim.subject(),
+        exec,
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -177,8 +173,7 @@ fn refute_symbolic(
         ranking: Vec::new(),
         policy: None,
     };
-    let document_limits =
-        ProbabilityDocumentLimits::for_exact(request.limits, request.system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(request.limits);
     let bytes = match fsl_replay::write_elapsed_quantile_subsystem(
         &document,
         accounting::document(accounting, document_limits),
@@ -212,7 +207,7 @@ fn refute_symbolic(
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
     let initial_state =
-        match super::model_initial_state(request.system, request.product, request.start) {
+        match super::model_initial_state(request.system, request.product, request.start, exec) {
             Ok(Some(initial)) => initial,
             Ok(None) => return broken(),
             Err(stop) => {
@@ -237,12 +232,11 @@ fn refute_symbolic(
         tamper(&mut witness);
     }
     finish_replay(
-        request.checker.replay_witness_with_work_scope(
+        request.checker.replay_witness(
             &identity,
             &witness,
             accounting::replay(accounting, request.limits),
             request.cancel,
-            Some(request.work),
         ),
         request.claim,
         request.system,
@@ -253,6 +247,7 @@ fn refute_symbolic(
         request.limits,
         request.subject,
         request.cancel,
+        exec,
     )
 }
 
@@ -285,6 +280,7 @@ fn refute_symbolic(
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -304,12 +300,9 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let work = WorkScope::new(simulation.limits.meter);
     let limits = request.limits;
-    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits {
         bytes: limits.document.bytes,
@@ -317,11 +310,10 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
-        accounting: meter,
     };
     let admitted =
-        crate::exact_probabilistic::admit_in_scope(simulation.clone(), work.clone(), cancel);
-    let checker = check_subject(&simulation, cancel);
+        crate::exact_probabilistic::admit_in_scope(simulation.clone(), &mut *exec, cancel);
+    let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -335,7 +327,7 @@ pub(super) fn run(
         None => return broken(),
     };
     let timed =
-        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject(), exec) {
             Ok(timed) => timed,
             Err(error) => return EngineReport::Refused(subject_refusal(&error)),
         };
@@ -362,8 +354,11 @@ pub(super) fn run(
         limits,
     };
     let (built, monitor, region_analysis) = if exact_kernel {
-        let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
+        let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
+            &system,
+            claim.subject(),
+            exec,
+        ) {
                 Ok(timed) => timed,
                 Err(error) => return EngineReport::Refused(subject_refusal(&error)),
             };
@@ -382,7 +377,7 @@ pub(super) fn run(
     } else {
         match build_retaining_monitor_routed(
             accounting::timed_product(accounting, product_request),
-            work.clone(),
+            &mut *exec,
             region_route,
             cancel,
             candidate::NativeProbabilityOperations,
@@ -406,7 +401,7 @@ pub(super) fn run(
                 cancel,
                 subject,
                 tamper_witness,
-                &work,
+                exec,
                 accounting,
             );
         }
@@ -468,14 +463,13 @@ pub(super) fn run(
                 accounting::document(accounting, document_limits),
                 cancel,
             )?;
-            checker.check_document_as_with_work_scope(
+            checker.check_document_as(
                 claims,
                 &identity,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
             )
         })();
         return checked_report_in(
@@ -499,7 +493,7 @@ pub(super) fn run(
         region_analysis.as_ref(),
         accounting::solver(accounting, &limits),
         cancel,
-        &work,
+        exec,
     ) {
         Ok(solution) => solution,
         Err(refusal) => return build_refusal(refusal, subject),
@@ -548,7 +542,7 @@ pub(super) fn run(
                     region_analysis.as_ref(),
                     accounting::solver(accounting, &limits),
                     cancel,
-                    &work,
+                    exec,
                 ) {
                     Ok(solution) => solution,
                     Err(refusal) => return build_refusal(refusal, subject),
@@ -571,7 +565,7 @@ pub(super) fn run(
             region_analysis.as_ref(),
             accounting::solver(accounting, &limits),
             cancel,
-            &work,
+            exec,
         ) {
             Ok(solution) => solution,
             Err(refusal) => return build_refusal(refusal, subject),
@@ -600,7 +594,6 @@ pub(super) fn run(
             cancel,
             subject,
             tamper_witness,
-            work: &work,
         };
         drop(values);
         return refute_symbolic(
@@ -608,6 +601,7 @@ pub(super) fn run(
             &solved,
             region_route,
             certificate_scale,
+            exec,
             accounting,
         );
     }
@@ -679,14 +673,13 @@ pub(super) fn run(
             accounting::document(accounting, document_limits),
             cancel,
         )?;
-        checker.check_document_as_with_work_scope(
+        checker.check_document_as(
             claims,
             &identity,
             &bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
             cancel,
-            &work,
         )
     })();
     let extremum = if at_least {

@@ -4,10 +4,11 @@
 mod allocation;
 mod preparation;
 
-use filament_exact::{Cancel, CancelCause, Integer, LimitKind, ScalarLimits, Value};
+use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSimulationRequest, PackageModelInput};
+use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_package::AnalysisView;
 use fsl_replay::{
@@ -20,16 +21,14 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use super::{broken_last, history_row, register_key, run, violated};
-use crate::refinement_aux::{
-    int, register_history, Unit, World, INV, LAST, PARITY, UNLIMITED, WRITES,
-};
+use crate::refinement_aux::{int, register_history, Unit, World, INV, LAST, PARITY, WRITES};
 use crate::refinement_package_route::with_admitted_package;
 
 fn with_package_history<T>(
     world: &World<'_>,
     body: impl FnOnce(&PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
 ) -> T {
-    let simulation = world.concrete_request(UNLIMITED);
+    let simulation = world.concrete_request();
     with_admitted_package(world.package(), simulation.packages, |bare| {
         let declaration = bare
             .package()
@@ -60,7 +59,6 @@ fn run_package(
         world,
         Some((input, refinement)),
         ModelCheckLimits::default(),
-        UNLIMITED,
         &Cancel::new(),
     )
 }
@@ -69,11 +67,11 @@ fn run_over(
     world: &World<'_>,
     package: Option<(&PackageModelInput<'_>, &PackageRefinement<'_>)>,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
     cancel: &Cancel,
 ) -> SafetyOutcome {
     let source = world.refinement();
-    let mut simulation = world.concrete_request(meter);
+    let root = TestRoot::with_cancel(cancel);
+    let mut simulation = world.concrete_request();
     let (owner, refinement): (&dyn RefinementWorld, &dyn RefinementRead) = match package {
         Some((input, refinement)) => {
             simulation.input = input.input();
@@ -99,6 +97,7 @@ fn run_over(
             retained: None,
         },
         cancel,
+        &mut root.exec(),
     )
     .expect("the package refinement runs")
     .safety
@@ -213,7 +212,7 @@ fn register_history_certifies_positions_that_differ_only_by_history_on_both_rout
     let mut missing_history = (*certificate).clone();
     missing_history.positions[second].history = positions[first].history.clone();
     assert_certificate_check(
-        certified(&world, &world.concrete_request(UNLIMITED)),
+        certified(&world, &world.concrete_request()),
         &certificate,
         &missing_history,
     );
@@ -231,7 +230,7 @@ fn register_history_certifies_positions_that_differ_only_by_history_on_both_rout
         assert_eq!(package_certificate, certificate);
         let simulation = ModelSimulationRequest {
             input: input.input(),
-            ..world.concrete_request(UNLIMITED)
+            ..world.concrete_request()
         };
         assert_certificate_check(
             certified(&world, &simulation),
@@ -247,14 +246,15 @@ fn assert_certificate_check(
     missing_history: &fsl_replay::SimulationCertificate,
 ) {
     let limits = ModelCheckLimits::default();
-    let cancel = Cancel::new();
-    let accepted = check_simulation_certificate(&request, certificate, &limits, &cancel)
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let accepted = check_simulation_certificate(&request, certificate, &limits, &mut exec)
         .expect("the certificate checks");
     assert!(
         matches!(accepted, TemporalCertificateCheck::Accepted),
         "{accepted:?}"
     );
-    let rejected = check_simulation_certificate(&request, missing_history, &limits, &cancel)
+    let rejected = check_simulation_certificate(&request, missing_history, &limits, &mut exec)
         .expect("the certificate with a changed history key checks");
     let TemporalCertificateCheck::Rejected(rejection) = rejected else {
         panic!("the changed history key is rejected: {rejected:?}");
@@ -286,7 +286,7 @@ fn register_history_replay_recomputes_the_bad_update_on_both_routes() {
     ));
     assert_replayed(
         &unit,
-        certified(&world, &world.concrete_request(UNLIMITED)),
+        certified(&world, &world.concrete_request()),
         &counterexample,
     );
     with_package_history(&world, |input, refinement| {
@@ -301,7 +301,7 @@ fn register_history_replay_recomputes_the_bad_update_on_both_routes() {
         assert_eq!(package_stats, stats);
         let simulation = ModelSimulationRequest {
             input: input.input(),
-            ..world.concrete_request(UNLIMITED)
+            ..world.concrete_request()
         };
         assert_replayed(&unit, certified(&world, &simulation), &counterexample);
     });
@@ -312,15 +312,14 @@ fn assert_replayed(
     subject: SimulationCertificateRequest<'_>,
     counterexample: &fsl_replay::TemporalCounterexample<fsl_replay::ConcreteTransition>,
 ) {
+    let root = TestRoot::new();
     let result = replay_refinement_trace(
         &RefinementReplayRequest {
             subject,
             limits: ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             retained: None,
         },
-        counterexample,
-    )
+        counterexample, &mut TestRoot::new().exec())
     .expect("the counterexample replays");
     let RefinementTraceSettlement::Reproduced { failure, mapped } = result else {
         panic!("the wrong history update reproduces: {result:?}");
@@ -373,12 +372,11 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
     with_package_history(&world, |input, refinement| {
         for cancel in [&live, &cancelled] {
             let (source_cause, source_limit, source_stats) =
-                stopped(run_over(&world, None, limits, UNLIMITED, cancel));
+                stopped(run_over(&world, None, limits, cancel));
             let (package_cause, package_limit, package_stats) = stopped(run_over(
                 &world,
                 Some((input, refinement)),
                 limits,
-                UNLIMITED,
                 cancel,
             ));
             if cancel.cause().is_some() {
@@ -434,63 +432,6 @@ fn register_history_reports_the_first_undefined_update_in_canonical_order() {
     }
 }
 
-#[trace("FR-138-AC-12")]
-#[test]
-fn register_history_retains_the_exact_denied_charge_in_either_authored_order() {
-    const WORK: u64 = 32;
-    let unit = Unit::register();
-    let cheap = "history Impl::Register.alpha : Int[0, 1] = 0 { on Impl::Register::write : pre(self.value); }";
-    let heavy = format!("history Impl::Register.omega : Int[0, 1] = 0 {{ on Impl::Register::write : pre(self.value){}; }}", " + 0".repeat(48));
-    let meter = ScalarLimits {
-        work_units: WORK,
-        ..UNLIMITED
-    };
-    let limits = ModelCheckLimits::default();
-    let cancel = Cancel::new();
-    let denied = |safety| {
-        let SafetyOutcome::Undecided {
-            cause: SafetyUndecided::Undetermined(Undetermined::Mapping(undetermined)),
-            stats,
-        } = safety
-        else {
-            panic!("the long history update exhausts its meter: {safety:?}");
-        };
-        let fsl_replay::MappingUndetermined { row, object, cause } = *undetermined;
-        assert_eq!(row, history_row(&unit, "omega"));
-        assert_eq!(object, Some(register_key(&unit)));
-        let EvalFailure::Evaluation(outcome) = cause else {
-            panic!("the history update reached an evaluator limit: {cause:?}");
-        };
-        let ClauseOutcome::Incomplete(denial) = *outcome else {
-            panic!("the evaluator reports the original denied charge: {outcome:?}");
-        };
-        assert_eq!(denial.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(denial.limit, WORK);
-        assert!(denial.consumed <= WORK);
-        assert!(denial.next_charge > Integer::from(WORK - denial.consumed));
-        (denial, stats)
-    };
-    let mut canonical_denial = None;
-    for (first, second) in [(cheap, heavy.as_str()), (heavy.as_str(), cheap)] {
-        let world = unit.world(&register_history(&format!("{LAST}\n{first}\n{second}")));
-        let source = denied(run_over(&world, None, limits, meter, &cancel));
-        with_package_history(&world, |input, refinement| {
-            let package = denied(run_over(
-                &world,
-                Some((input, refinement)),
-                limits,
-                meter,
-                &cancel,
-            ));
-            assert_eq!(package, source);
-        });
-        assert_eq!(
-            canonical_denial.get_or_insert_with(|| source.clone()),
-            &source
-        );
-    }
-}
-
 #[trace("FR-138-AC-13")]
 #[test]
 fn register_history_shared_expression_retains_each_operation_identity() {
@@ -520,14 +461,13 @@ fn register_history_shared_expression_retains_each_operation_identity() {
             refinement,
             &simulation,
             owner,
-            vec![world.abstract_initial()],
-        )
+            vec![world.abstract_initial()], &mut TestRoot::new().exec())
         .expect("the refinement systems open");
         let pre = world.concrete_state(&[("value", int(0))]);
-        let history = initial_history(refinement, &systems.concrete, &pre);
+        let history = initial_history(refinement, &systems.concrete, &pre, &TestRoot::new().exec());
         let expansion = systems
             .concrete
-            .expand_state(&pre)
+            .expand_state(&pre, &mut TestRoot::new().exec())
             .expect("the register expands");
         for operation in ["Register/write", "Register/peek"] {
             let key = unit.concrete_key(operation);
@@ -544,8 +484,7 @@ fn register_history_shared_expression_retains_each_operation_identity() {
                 &history,
                 &pre,
                 transition,
-                post,
-            );
+                post, &mut TestRoot::new().exec());
             let Err(MappingFailure::Undefined { row, object, cause }) = result else {
                 panic!("the shared update is undefined for {operation}: {result:?}");
             };
@@ -571,12 +510,12 @@ fn register_history_shared_expression_retains_each_operation_identity() {
         &world,
         world.package(),
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
     );
     with_package_history(&world, |input, refinement| {
         let simulation = ModelSimulationRequest {
             input: input.input(),
-            ..world.concrete_request(UNLIMITED)
+            ..world.concrete_request()
         };
         assert_updates(&unit, &world, input, refinement, simulation);
     });

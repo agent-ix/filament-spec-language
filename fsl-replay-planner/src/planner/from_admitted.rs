@@ -3,10 +3,11 @@
 
 use filament_contract_model::{
     CheckedComponentClause, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge,
-    NativeJoinLocus, TemporalClauseName,
+    CheckedFairnessKind, NativeJoinBudget, NativeJoinLocus, TemporalClauseName,
 };
-use filament_exact::{EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role};
+use filament_exact::{
+    EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role, SemanticStop, Stop, StorageLease,
+};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
 };
@@ -104,8 +105,15 @@ fn push_raw_supply(
     supply: &filament_contract_model::CheckedFairnessSupply,
     constraint: &FairnessConstraint,
 ) -> Result<(), PackageCompositionRefusal> {
-    let operation = filament_exact::Identifier::new(work.text(&supply.operation)?)
-        .map_err(|_| PackageCompositionRefusal::Member)?;
+    let text = work.text(&supply.operation)?;
+    let operation =
+        filament_exact::Identifier::construct(text, work.budget.bounds(), work.budget.storage())
+            .map_err(|stop| match stop {
+                Stop::Semantic(SemanticStop::InvalidIdentifier) => {
+                    PackageCompositionRefusal::Member
+                }
+                stop => work.stopped(stop),
+            })?;
     work.room(&mut result.raw_supplies)?;
     result.raw_supplies.push(RawSupply {
         context: context.node().clone(),
@@ -169,15 +177,14 @@ pub enum PackageCompositionRefusal {
     /// The existing key wire projection refused.
     #[error(transparent)]
     Key(#[from] super::key::KeyWireError),
-    /// The original first unpaid native charge, unchanged.
-    #[error("composition projection exceeded {denied:?} at {locus:?}")]
-    Native {
-        /// The first native work or storage charge that exceeded its bound.
-        denied: NativeJoinDeniedCharge,
-        /// The source locus associated with the unpaid charge, when available.
+    /// The original operation's bounds, live storage owner or cancellation
+    /// stopped the projection; the kernel stop is kept as it arose.
+    #[error("composition projection stopped: {stop:?} at {locus:?}")]
+    Stopped {
+        /// The kernel stop.
+        stop: Stop,
+        /// The projection step the stop refused, when known.
         locus: Option<NativeJoinLocus>,
-        /// The configured limit for the denied charge kind.
-        configured_bound: u64,
     },
     /// A prepaid reservation failed.
     #[error(transparent)]
@@ -186,45 +193,55 @@ pub enum PackageCompositionRefusal {
     #[error("composition projection size overflow")]
     Size,
 }
+/// The projection's original operation context: each step observes its
+/// cancellation and bounds, and every retained byte is leased from its live
+/// storage owner before it is allocated, held until the projection ends.
 struct Work<'b> {
     budget: &'b mut NativeJoinBudget,
     locus: NativeJoinLocus,
+    held: Option<StorageLease>,
 }
 impl Work<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-    ) -> Result<(), PackageCompositionRefusal> {
-        self.budget
-            .accounted_charge(kind, amount, self.locus)
-            .map_err(|denied| PackageCompositionRefusal::Native {
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => self.budget.work_limit(),
-                    NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                },
-                locus: self.budget.first_unpaid_locus(),
-                denied,
-            })
+    fn stopped(&self, stop: Stop) -> PackageCompositionRefusal {
+        PackageCompositionRefusal::Stopped {
+            stop,
+            locus: Some(self.locus),
+        }
+    }
+    fn reserve(&mut self, bytes: u128) -> Result<(), PackageCompositionRefusal> {
+        self.visit()?;
+        let bytes = u64::try_from(bytes).map_err(|_| PackageCompositionRefusal::Size)?;
+        let leased = match self.held.as_mut() {
+            Some(lease) => match lease.bytes().checked_add(bytes) {
+                Some(total) => lease.resize(total),
+                None => return Err(PackageCompositionRefusal::Size),
+            },
+            None => self
+                .budget
+                .storage()
+                .reserve(bytes)
+                .map(|lease| self.held = Some(lease)),
+        };
+        leased.map_err(|stop| self.stopped(stop))
     }
     fn visit(&mut self) -> Result<(), PackageCompositionRefusal> {
-        self.charge(NativeJoinChargeKind::Work, 1)
+        self.budget
+            .bounds()
+            .poll()
+            .map_err(|stop| self.stopped(stop))
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), PackageCompositionRefusal> {
         if list.len() == list.capacity() {
             let extra = list.len().max(1);
-            self.charge(
-                NativeJoinChargeKind::Storage,
-                1 + list.len() as u128 + extra as u128,
-            )?;
+            self.reserve((extra * std::mem::size_of::<T>()) as u128)?;
             list.try_reserve_exact(extra)?;
         }
         Ok(())
     }
     fn text_cost(&mut self, text: &str) -> Result<(), PackageCompositionRefusal> {
-        self.charge(NativeJoinChargeKind::Work, 1 + text.len() as u128)?;
+        self.visit()?;
         if !text.is_empty() {
-            self.charge(NativeJoinChargeKind::Storage, 1 + text.len() as u128)?;
+            self.reserve(text.len() as u128)?;
         }
         Ok(())
     }
@@ -237,11 +254,11 @@ impl Work<'_> {
             .iter()
             .try_fold(0usize, |n, part| n.checked_add(part.len()))
             .ok_or(PackageCompositionRefusal::Size)?;
-        self.charge(NativeJoinChargeKind::Storage, 1 + len as u128)?;
+        self.reserve(len as u128)?;
         let mut text = String::new();
         text.try_reserve_exact(len)?;
         for part in parts {
-            self.charge(NativeJoinChargeKind::Work, 1 + part.len() as u128)?;
+            self.visit()?;
             text.push_str(part);
         }
         Ok(text)
@@ -254,9 +271,9 @@ impl Work<'_> {
     }
     fn effective_cost(&mut self, value: &EffectiveId) -> Result<(), PackageCompositionRefusal> {
         if !value.owner_chain().is_empty() {
-            self.charge(
-                NativeJoinChargeKind::Storage,
-                1 + value.owner_chain().len() as u128,
+            self.reserve(
+                (value.owner_chain().len() * std::mem::size_of::<OriginalDeclarationKey>())
+                    as u128,
             )?;
         }
         for original in value.owner_chain() {
@@ -265,6 +282,14 @@ impl Work<'_> {
             self.text_cost(original.node())?;
         }
         Ok(())
+    }
+    /// The claim occurrence `claim#0` of a composition clause.
+    fn claim_origin(&mut self) -> Result<Origin, PackageCompositionRefusal> {
+        let role = self.text("claim")?;
+        let (bounds, storage) = (self.budget.bounds(), self.budget.storage());
+        Role::construct(role, bounds, storage)
+            .and_then(|role| Origin::construct(role, 0, bounds, storage))
+            .map_err(|stop| self.stopped(stop))
     }
     fn text_equal(&mut self, left: &str, right: &str) -> Result<bool, PackageCompositionRefusal> {
         let (mut left, mut right) = (left.bytes(), right.bytes());
@@ -291,15 +316,12 @@ impl Work<'_> {
             Ok(key) => Ok(key),
             Err(StructuralKeyMaterializationError::Wire(e)) => Err(e.into()),
             Err(StructuralKeyMaterializationError::Allocation(e)) => Err(e.into()),
-            Err(StructuralKeyMaterializationError::Budget {
-                denied,
-                configured_bound,
-                locus,
-            }) => Err(PackageCompositionRefusal::Native {
-                denied,
-                configured_bound,
-                locus,
-            }),
+            Err(StructuralKeyMaterializationError::Stopped { stop, locus }) => {
+                Err(PackageCompositionRefusal::Stopped {
+                    stop,
+                    locus: Some(locus),
+                })
+            }
         }
     }
 }
@@ -321,14 +343,9 @@ fn fairness_error(error: fsl_package::BareFairnessRefusal) -> PackageComposition
 }
 fn key_error(error: KeyBuildRefusal) -> PackageCompositionRefusal {
     match error {
-        KeyBuildRefusal::Native {
-            denied,
-            locus,
-            configured_bound,
-        } => PackageCompositionRefusal::Native {
-            denied,
-            locus,
-            configured_bound,
+        KeyBuildRefusal::Stopped { stop, locus } => PackageCompositionRefusal::Stopped {
+            stop,
+            locus: Some(locus),
         },
         KeyBuildRefusal::Canonical(e) => e.into(),
         KeyBuildRefusal::Wire(e) => e.into(),
@@ -455,6 +472,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "composition_selected_node",
             },
+            held: None,
         };
         let mut selected = None;
         for row in root.claim_names() {
@@ -514,7 +532,11 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "composition_mismatch_facts",
         };
-        let mut work = Work { budget, locus };
+        let mut work = Work {
+            budget,
+            locus,
+            held: None,
+        };
         work.visit()?;
         if !self.cycles.is_empty() {
             return Err(PackageCompositionRefusal::Cyclic);
@@ -615,18 +637,11 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "composition_slots",
         };
-        if let Some(denied) = budget.first_unpaid() {
-            return Err(PackageCompositionRefusal::Native {
-                denied,
-                locus: budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => budget.work_limit(),
-                    NativeJoinChargeKind::Storage => budget.storage_limit(),
-                },
-            });
-        }
-        budget.resume();
-        let mut work = Work { budget, locus };
+        let mut work = Work {
+            budget,
+            locus,
+            held: None,
+        };
         work.visit()?;
         if root.package().admission_binding() != view.package().admission_binding() {
             return Err(PackageCompositionRefusal::ForeignView);
@@ -635,7 +650,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             CompositionRule::from_spelling(view.rule()).ok_or(PackageCompositionRefusal::Rule)?;
         let count = view.member_count()?;
         if count != 0 {
-            work.charge(NativeJoinChargeKind::Storage, 1 + count as u128)?;
+            work.reserve((count * std::mem::size_of::<CompositionSourceMember<'_>>()) as u128)?;
         }
         let mut authored = Vec::new();
         authored.try_reserve_exact(count)?;
@@ -921,10 +936,10 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 .ok_or(PackageCompositionRefusal::Member)?;
             let fairness = key_build::fairness_keys_with_budget(&form.fairness, work.budget)
                 .map_err(key_error)?;
-            let role = work.text("claim")?;
+            let origin = work.claim_origin()?;
             let mut key = key_build::item_key(
                 ItemKeyInput {
-                    claim: OccurrenceKey::new(clause.node.clone(), Origin::new(Role::new(role), 0)),
+                    claim: OccurrenceKey::new(clause.node.clone(), origin),
                     kind: ClaimKind::TemporalSatisfaction,
                     subject_identity: &clause.subject,
                     assumptions: &assumption_indices,
@@ -1157,8 +1172,10 @@ fn supplied(
         let display =
             key_build::node_display_text(context.node(), Some(work.budget)).map_err(key_error)?;
         let package = work.text(context.node().package())?;
-        work.charge(NativeJoinChargeKind::Storage, 2)?;
-        EffectiveId::new(None, OriginalDeclarationKey::new(package, display))
+        let (bounds, storage) = (work.budget.bounds(), work.budget.storage());
+        OriginalDeclarationKey::construct(package, display, bounds, storage)
+            .and_then(|original| EffectiveId::construct(None, original, bounds, storage))
+            .map_err(|stop| work.stopped(stop))?
     };
     let operation = work.text(&supply.operation)?;
     Ok(FairnessConstraint::new(
@@ -1338,9 +1355,9 @@ mod tests {
                 .all(|c| c.context != supply.context || c.operation != supply.operation),
             "fallback is exercised by a genuine operation absent from every F_P"
         );
-        let expected = EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new(supply.context.package(), supply.context.to_string()),
+        let expected = super::super::test_values::effective(
+            supply.context.package(),
+            &super::super::test_values::display(&supply.context),
         );
         assert_eq!(
             projected
@@ -1390,44 +1407,26 @@ mod tests {
                 .expect("bounded authenticated mismatch");
             assert_eq!(actual, super::super::interface_mismatch(source));
             assert_eq!(actual.as_ref().map(|witness| witness.reason), reason);
-            let paid = measured.consumed();
-            let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
-            assert_eq!(
-                projected
-                    .interface_mismatch_with_budget(&mut exact)
-                    .expect("exact cumulative allowance"),
-                actual
+            assert_eq!(measured.storage().live(), 0, "the fact leases end with the call");
+            // A storage owner with no room stops the first retained fact row
+            // with the kernel storage stop at the fact-collection step.
+            let mut short = NativeJoinBudget::new(1_000_000, 0);
+            let error = projected
+                .interface_mismatch_with_budget(&mut short)
+                .expect_err("no storage for the facts");
+            assert!(
+                matches!(
+                    &error,
+                    PackageCompositionRefusal::Stopped {
+                        stop: Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+                        locus: Some(NativeJoinLocus {
+                            form: "composition_mismatch_facts",
+                            ..
+                        }),
+                    }
+                ),
+                "{error:?}"
             );
-            for (work, storage) in [(paid.work - 1, paid.storage), (paid.work, paid.storage - 1)] {
-                let mut short = NativeJoinBudget::new(work, storage);
-                let error = projected
-                    .interface_mismatch_with_budget(&mut short)
-                    .expect_err("first unpaid fact or decision operation");
-                let (denied, locus, configured_bound) = match error {
-                    PackageCompositionRefusal::Native {
-                        denied,
-                        locus,
-                        configured_bound,
-                    }
-                    | PackageCompositionRefusal::Mismatch(
-                        super::super::MismatchRefusal::Native {
-                            denied,
-                            locus,
-                            configured_bound,
-                        },
-                    ) => (denied, locus, configured_bound),
-                    other => panic!("native refusal metadata was lost: {other:?}"),
-                };
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert_eq!(
-                    configured_bound,
-                    match denied.kind {
-                        NativeJoinChargeKind::Work => work,
-                        NativeJoinChargeKind::Storage => storage,
-                    }
-                );
-            }
         }
     }
 
@@ -1540,7 +1539,7 @@ mod tests {
 
     /// Trace: FR-251-AC-49, FR-1044-AC-10
     #[test]
-    fn admitted_slot_projection_preserves_the_same_remaining_native_allowance() {
+    fn admitted_slot_projection_stops_on_its_original_context() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let mut setup = NativeJoinBudget::new(10_000_000, 10_000_000);
         let bare = fixture.bare(&mut setup).expect("owning views");
@@ -1550,30 +1549,51 @@ mod tests {
             .expect("view");
         let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
         let actual =
-            PackageComposition::from_view(&bare, &view, &mut measured).expect("paid metadata");
-        let paid = measured.consumed();
-        let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
-        assert_eq!(
-            PackageComposition::from_view(&bare, &view, &mut exact)
-                .expect("exact allowance")
-                .slots()
-                .len(),
-            actual.slots().len()
-        );
-        assert_eq!(exact.consumed(), paid);
-        for (work, storage) in [(paid.work - 1, 10_000_000), (10_000_000, paid.storage - 1)] {
-            let mut short = NativeJoinBudget::new(work, storage);
-            assert!(PackageComposition::from_view(&bare, &view, &mut short).is_err());
-            let denied = short.first_unpaid().expect("original unpaid native charge");
-            assert_eq!(
-                denied.kind,
-                if work == paid.work - 1 {
-                    NativeJoinChargeKind::Work
-                } else {
-                    NativeJoinChargeKind::Storage
+            PackageComposition::from_view(&bare, &view, &mut measured).expect("projection");
+        assert!(!actual.slots().is_empty());
+        drop(actual);
+        assert_eq!(measured.storage().live(), 0, "the projection leases end with it");
+        // No storage room: the first retained member row stops with the
+        // kernel storage stop, never a member or wire refusal.
+        let mut short = NativeJoinBudget::new(10_000_000, 0);
+        let error = PackageComposition::from_view(&bare, &view, &mut short)
+            .expect_err("no storage for the projection");
+        assert!(
+            matches!(
+                &error,
+                PackageCompositionRefusal::Stopped {
+                    stop: Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+                    locus: Some(_),
                 }
-            );
-            assert!(short.first_unpaid_locus().is_some());
-        }
+            ),
+            "{error:?}"
+        );
+        // A cancelled operation stops at its first step with the cause kept.
+        let cancel = filament_exact::Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_replay_spine::route::test_limits(),
+            cancel.clone(),
+        );
+        let owner = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            10_000_000,
+        );
+        let mut cancelled =
+            NativeJoinBudget::new(10_000_000, 10_000_000).with_execution(&bounds, &owner);
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let error = PackageComposition::from_view(&bare, &view, &mut cancelled)
+            .expect_err("cancelled projection");
+        assert!(
+            matches!(
+                error,
+                PackageCompositionRefusal::Stopped {
+                    stop: Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Deadline
+                    },
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 }

@@ -128,7 +128,7 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
@@ -152,7 +152,6 @@ fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, Probabil
             states: 4096,
             edges: 65_536,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
         },
         &Cancel::new(),
     )
@@ -282,6 +281,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -401,7 +401,7 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
@@ -545,6 +545,7 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -621,6 +622,7 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,

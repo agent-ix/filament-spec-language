@@ -80,7 +80,6 @@ fn assert_route(
     let replay = RefinementReplayRequest {
         subject: certified(world, simulation),
         limits,
-        cancel: &cancel,
         retained: None,
     };
     let mut output = crate::analyze_cli_support::output_admission_for_limits(

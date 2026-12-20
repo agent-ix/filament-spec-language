@@ -80,9 +80,9 @@ impl At {
             subject: world.subject(),
             letters: &seams,
             limits,
+            value: crate::route::value_limits(),
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
         };

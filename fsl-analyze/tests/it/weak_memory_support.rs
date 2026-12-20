@@ -21,7 +21,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{
@@ -84,7 +85,6 @@ impl Case {
     pub(crate) fn diagnostic_terminal<'s>(
         &'s self,
         mut subject: impl FnMut() -> ProtocolSubject<'s>,
-        work_units: u64,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_replay::TerminalRecord,
@@ -112,7 +112,7 @@ impl Case {
         let cancel = Cancel::new();
         let grant = DiagnosticGrant {
             retained_bytes: 1_073_741_824,
-            scalar_limits: filament_exact::ScalarLimits {
+            scalar_limits: filament_exact::ValueLimits {
                 integer_bits: 1_048_576,
                 decimal_digits: 1_048_576,
                 scale_expansion: 1_048_576,
@@ -121,9 +121,6 @@ impl Case {
                 normalized_scalars: 16_777_216,
                 unit_edges: 1_048_576,
                 value_occurrences: 16_777_216,
-                work_units,
-                result_units: 16_777_216,
-                projection_bytes: 16_777_216,
             },
             max_candidates: 1_000_000,
         };
@@ -408,7 +405,7 @@ impl Case {
     /// The applications selected by the operation contracts of `SB`.
     pub(crate) fn accesses(&self, selection: &[MemorySelection]) -> WeakAccesses {
         let subject = self.subject(selection);
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
         let protocol = self.checked.checked().protocol("SB").expect("SB");
         classify_accesses(
             &model,
@@ -554,7 +551,7 @@ impl Case {
         subject: &ProtocolSubject<'s>,
         memory: M,
     ) -> Result<ProtocolSystem<'s, M>, ProtocolRefusal> {
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("admits");
         ProtocolSystem::new(model, subject, memory)
     }
 
@@ -899,7 +896,7 @@ impl ModelLetters for NoBothZero {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let both = field(state, "cores", &instance.key, "r1") == 0
             && field(state, "cores", &instance.key, "r2") == 0;

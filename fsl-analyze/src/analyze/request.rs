@@ -715,9 +715,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
             None
         }
     };
+    // The run's own route: model normalization and the shared subject
+    // admission run under the request's bounds and cancel.
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     analysis
         .model
-        .prepare_normalized_models(binding.packages, limits.subject.normalization)
+        .prepare_normalized_models(
+            binding.packages,
+            limits.subject.normalization,
+            exec.bounds(),
+            exec.builder(),
+        )
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     // Continuation users share the prepared owners and their spent meters.
     let source_input = analysis.model.clone();
@@ -731,9 +740,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
     // Probability items admit reward work against their own scopes. Other
     // requests retain the ordinary shared binding preflight, including rewards.
     let admission = if probability_only {
-        fsl_eval::simulation::model::ModelSystem::validate_probability_binding(simulation)
+        fsl_eval::simulation::model::ModelSystem::validate_probability_binding(
+            simulation, &mut exec,
+        )
     } else {
-        fsl_eval::simulation::model::ModelSystem::new(simulation).map(|_| ())
+        fsl_eval::simulation::model::ModelSystem::new(simulation, &mut exec).map(|_| ())
     };
     admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     check_provision(package, provision)
@@ -845,7 +856,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let execute = Box::new(|| {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
@@ -1533,6 +1544,7 @@ fn work<'a>(
                 item.request_index,
                 form,
                 shared,
+                cancel,
             )
             .unwrap_or_else(absent)
         }
@@ -1668,7 +1680,7 @@ fn work<'a>(
                 item.request_index,
                 &item.claim,
                 form,
-                limits.subject.meter.work_units,
+                *limits,
                 limits.deadline,
                 engines.options().provider_limits,
                 engines.manifest_wire(),
@@ -1690,7 +1702,7 @@ fn work<'a>(
         {
             match probability_work(analysis, binding, &item.claim, form, limits) {
                 Some(ProbabilityWork::Exact(request)) => {
-                    super::exact_probabilistic_item(item.request_index, request)
+                    super::exact_probabilistic_item(item.request_index, request, limits.value)
                 }
                 Some(ProbabilityWork::Statistical(request)) => {
                     super::statistical_item(item.request_index, request)
@@ -1713,7 +1725,7 @@ fn work<'a>(
                     .find_map(|name| select(name.as_str()).ok())
                     .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm),
             }
-            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter)));
+            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.value)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
@@ -1760,9 +1772,10 @@ fn work<'a>(
             });
             match protocol {
                 Some(protocol) => {
+                    let root = limits.route_root(cancel);
+                    let exec = root.exec();
                     let trace = crate::protocol_analysis::finite_replay::admit_trace(
-                        limits,
-                        cancel,
+                        &exec,
                         binding,
                         item.options.trace.as_ref(),
                     );
@@ -2373,16 +2386,16 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let preflight = super::simulation(&analysis.model, &binding, &limits);
         assert_eq!(preflight.limits.expansion.max_candidates, 200_000);
-        fsl_eval::simulation::model::ModelSystem::new(preflight)
+        let root = crate::test_context::TestRoot::new();
+        let mut exec = root.exec();
+        fsl_eval::simulation::model::ModelSystem::new(preflight, &mut exec)
             .expect("the real native Link subject admits");
         let mut named = limits;
         named
             .engines
             .set(fsl_foundation::Setting::ExpansionMaxCandidates, 7);
-        named.subject.meter.work_units = 11;
         let supplied = super::probability_simulation(&analysis.model, &binding, &named);
         assert_eq!(supplied.limits.expansion.max_candidates, 7);
-        assert_eq!(supplied.limits.meter.work_units, 11);
         let claim = analysis
             .package
             .checked()
@@ -2438,7 +2451,6 @@ mod tests {
                 _ => panic!("the adapter must construct the requested evidence kind"),
             };
             assert_eq!(simulation.limits.expansion.max_candidates, 1_000_000);
-            assert_eq!(simulation.limits.meter, limits.subject.meter);
         }
     }
 
@@ -2518,7 +2530,7 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );

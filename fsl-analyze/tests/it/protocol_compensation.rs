@@ -708,7 +708,7 @@ fn assert_changes_are_written(system: &ProtocolSystem<'_, Sc>, reached: &[Reache
     for state in reached {
         let pre = key_json(system, state);
         for (step, next) in &state.steps {
-            let footprint = system.footprint(&state.state, step).expect("a footprint");
+            let footprint = system.footprint(&state.state, step, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
             let (locations, model) = changes(&pre, &key_json(system, &reached[*next]));
             for location in &locations {
                 assert!(
@@ -756,7 +756,7 @@ fn footprint_at(
     step: &ProtocolTransition,
 ) -> Footprint {
     system
-        .footprint(&reached[at].state, step)
+        .footprint(&reached[at].state, step, &mut crate::route::TestRoot::new().exec())
         .expect("a footprint")
 }
 
@@ -1170,7 +1170,7 @@ fn assert_keys_determine_successors(system: &ProtocolSystem<'_, Sc>) -> usize {
     };
     let mut known: std::collections::BTreeMap<Vec<u8>, Successors> =
         std::collections::BTreeMap::new();
-    let mut pending = system.try_initial().expect("initial states settle");
+    let mut pending = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle");
     let mut again = 0;
     while let Some(state) = pending.pop() {
         let successors = system
@@ -1326,7 +1326,7 @@ fn a_location_outside_the_reads_changes_no_step() {
                     let mut identities = Vec::new();
                     let mut changed = Vec::new();
                     for (step, next) in &state.steps {
-                        let footprint = system.footprint(&state.state, step).expect("a footprint");
+                        let footprint = system.footprint(&state.state, step, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
                         assert!(
                             !footprint.reads.iter().any(|read| matches!(
                                 read,
@@ -1432,7 +1432,7 @@ fn bounded_cends(
 
     const MAX_STATES: usize = 256;
     let mut queue: VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .into_iter()
         .collect();
@@ -2272,7 +2272,7 @@ fn compensation_environment_outcomes_need_no_operation_post_state() {
                 );
                 assert!(step.application().is_none());
                 let footprint = system
-                    .footprint(&reached[active].state, step)
+                    .footprint(&reached[active].state, step, &mut crate::route::TestRoot::new().exec())
                     .expect("the dispatch has a footprint without a post-state");
                 assert!(footprint
                     .enabling

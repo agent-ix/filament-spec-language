@@ -3,14 +3,14 @@
 //! in the independently implemented timed producer and certificate checker.
 
 use super::*;
-use filament_exact::LimitKind;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::zone_check::{check_timed_model, ZoneCheckItem, ZoneCheckRequest, ZoneUndecided};
 use fsl_eval::simulation::model::{
     ModelSimulationRequest, ModelSystem, TerminalClass, TimedStop, TimedSubjectRefusal,
 };
-use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
+use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{CertifiedItem, CounterexampleKind, UndefinedLocus};
+use crate::route::TestRoot;
 use serde_json::json;
 
 const SAFE_CLAIM: &str = "temporal Safe using inf over (c: M::Call) clock \"model-steps\" on origin { always holds(true) }\n";
@@ -68,8 +68,8 @@ fn run_derived(
         .first()
         .expect("one timed model")
         .model();
-    let system = ModelSystem::new(simulation).expect("the native subject admits");
-    let timed = TimedSystem::new(&system, model).expect("dense time");
+    let system = ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).expect("the native subject admits");
+    let timed = TimedSystem::new(&system, model, &TestRoot::new().exec()).expect("dense time");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -136,7 +136,7 @@ fn check_derived(
         expected,
         &fsl_replay::read_stored_certificate(certificate).expect("matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -433,11 +433,13 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
         let terminal = format!("terminal Done using v on M when {{ exists(p in M::calls : true) }};\nterminal Stop using v on N when {{ {sibling} }};\n");
         let world = terminal_world(&terminal, &[0, 0], bound);
         with_routes(&world, |simulation| {
-            let system = ModelSystem::new(simulation.clone()).expect("the subject admits");
-            let state = system.try_initial().expect("initial domain").remove(0);
+            let root = TestRoot::new();
+            let mut exec = root.exec();
+            let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+            let state = system.try_initial(&mut exec).expect("initial domain").remove(0);
             if sibling == "true" {
                 assert!(matches!(
-                    system.terminal_class(&state, false),
+                    system.terminal_class(&state, false, &mut exec),
                     Ok(TerminalClass::Intended)
                 ));
                 let certificate = proved(run(simulation.clone()));
@@ -448,7 +450,7 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                 );
             } else {
                 let Ok(TerminalClass::Undecided { model: expected }) =
-                    system.terminal_class(&state, false)
+                    system.terminal_class(&state, false, &mut exec)
                 else {
                     panic!("the bounded population makes Done undecided")
                 };
@@ -501,45 +503,6 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
             }
         });
     }
-}
-
-/// A terminal predicate's actual evaluation meter stop keeps its native limit;
-/// it is not evidence that the state is intended or deadlock-free.
-#[test]
-#[trace("FR-239-AC-17", "FR-245-AC-17", "FR-235-AC-10")]
-fn a_terminal_evaluation_stop_is_preserved_by_both_timed_paths() {
-    let world = terminal_world(
-        "terminal Done using v on M when { self.phase + 1 > self.phase };\n",
-        &[0, 0],
-        "",
-    );
-    let certificate = proved(run(world.request()));
-    with_routes(&world, |mut simulation| {
-        simulation.limits.meter.work_units = 0;
-        let outcome = run(simulation.clone());
-        assert!(
-            matches!(&outcome, ZoneCheckOutcome::Undecided { cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)), .. } if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits)))
-        );
-        let record = settled(&world, &outcome);
-        assert!(matches!(
-            record.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
-        ));
-        assert_eq!(
-            record.limit_reached(),
-            Some(fsl_replay::ReachedLimit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits
-                },
-                value: 0,
-            })
-        );
-        let checked = check_over(&world, simulation, &certificate);
-        assert!(
-            matches!(&checked, Err(ZoneCertificateRefusal::NativeConstruction(stop)) if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))),
-            "{checked:?}"
-        );
-    });
 }
 
 /// A declaration intending a terminal state also governs the zone slice

@@ -102,6 +102,7 @@ fn settled(
             )
             .expect("the certificate request names the subject's package and clause"),
             cancel: &Cancel::new(),
+            exec: &mut crate::route::TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(model_settle_support::source_trace_data(
@@ -159,7 +160,7 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
         panic!("the actual fairness warning");
     };
     let subject = world.unlimited();
-    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec())
         .expect("the original ConfigVersion model");
     let operations =
         fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
@@ -664,9 +665,8 @@ fn operation_names(base_name: &str, reversed: bool, admitted: &str) -> (Vec<Stri
             &fixture.documents,
             fixture.initial.clone(),
             &fixture.keys,
-            crate::counter::UNLIMITED,
         )
-        .simulation,
+        .simulation, &mut crate::route::TestRoot::new().exec(),
     )
     .expect("admits");
     // The ids of the declaring types of `zap` and of the inherited `inc`

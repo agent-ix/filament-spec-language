@@ -2,7 +2,7 @@
 //! The producer's own expected-reward subject admission (FR-1051 P-5): the
 //! eligible acyclic, cyclic-DTMC or cyclic-MDP reward profile, the claim's
 //! declared reward and unit, and every reached draw's cost, under the
-//! certificate's ceilings and the item's work. It computes no value. The
+//! certificate's ceilings and the item's execution context. It computes no value. The
 //! checker admits the same subject with its own code; neither calls the
 //! other.
 //!
@@ -22,14 +22,15 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };
 
 use ix_trace_rs::implements;
 
-use super::model_graph::{self, charge, poll, tick, Built, Graph, Question, Reading, Scope};
+use super::model_graph::{self, charge, poll, Built, Graph, Question, Reading, Scope};
 
 /// The largest rank a document may carry (2^53 - 1).
 const MAX_RANK: u64 = 9_007_199_254_740_991;
@@ -46,7 +47,7 @@ test_support_public!(pub(super),
 ///
 /// # Errors
 /// `Unsupported` outside every reward profile; the exhausted ceiling; the
-/// key owner's, accounting or expansion refusal; an undefined or refused
+/// key owner's, stop or expansion refusal; an undefined or refused
 /// predicate; or the cancellation cause.
 #[implements("FR-201-AC-45")]
 fn admit_expected_reward_subject(
@@ -54,12 +55,14 @@ fn admit_expected_reward_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_expected_reward_subject_with_identity(
         system,
         claim,
         limits,
         cancel,
+        exec,
         IdentityLimits::default(),
     )
 }
@@ -76,16 +79,16 @@ fn admit_expected_reward_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
     let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0_u64;
     let mut scope = Scope {
-        meter: &mut meter,
+        exec,
         storage: &mut storage,
     };
     let subject = Subject {
@@ -131,7 +134,7 @@ pub(super) fn admit_cyclic_dtmc_reward_subject(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
     let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
@@ -166,10 +169,14 @@ fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
         == Some(TemporalProfile::InfiniteTrace)
 }
 
-fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
+fn untimed(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    exec: &EvalContext<'_>,
+) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::for_subject(system, claim.subject()),
+        TimedSystem::for_subject(system, claim.subject(), exec),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
@@ -189,13 +196,13 @@ impl Subject<'_, '_> {
     fn markov(
         &self,
         profile: Profile,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
     ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
         if profile == Profile::CyclicDtmc && !infinite_trace(claim) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        if !claim.fairness().is_empty() || !untimed(self.system, claim) {
+        if !claim.fairness().is_empty() || !untimed(self.system, claim, scope.exec) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         let bindings = super::claim_subject::claim_bindings(self.system, claim)?;
@@ -240,14 +247,14 @@ impl Subject<'_, '_> {
     #[implements("FSpec-FR-412-AC-5")]
     fn mdp(
         &self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         expand: Option<&BTreeSet<Vec<u8>>>,
     ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
         if !matches!(claim.scheduler(), ProbScheduler::Every)
             || !claim.fairness().is_empty()
             || !infinite_trace(claim)
-            || !untimed(self.system, claim)
+            || !untimed(self.system, claim, scope.exec)
         {
             return Err(ProbabilityDocumentError::Unsupported);
         }
@@ -273,7 +280,7 @@ impl Subject<'_, '_> {
         binding: Option<&ObjectReference>,
         additional_bindings: &[ObjectReference],
         workload: Option<&Workload>,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         expand: Option<&BTreeSet<Vec<u8>>>,
     ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let limits = self.limits;
@@ -395,7 +402,7 @@ pub(super) fn reward_subject(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
     expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<RewardSubject, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -415,7 +422,10 @@ pub(super) fn reward_subject(
         (Profile::CyclicMdp, _) => subject.mdp(scope, expand),
         (_, None) => subject.markov(profile, scope),
         (_, Some(_)) => {
-            if !claim.fairness().is_empty() || !untimed(system, claim) || !infinite_trace(claim) {
+            if !claim.fairness().is_empty()
+                || !untimed(system, claim, scope.exec)
+                || !infinite_trace(claim)
+            {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
             let bindings = super::claim_subject::claim_bindings(system, claim)?;
@@ -543,39 +553,33 @@ struct Costs<'a, 'm> {
 impl Reading for Costs<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
+        let exec: &EvalContext<'_> = scope.exec;
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, exec)
+            .and_then(|raw| {
+                super::keys::model_state_key_with_budget(binding, &raw, self.identity, exec)
+            })
+            .map(|key| key.as_bytes().to_vec())
+            .map_err(|error| super::candidate::key_refusal(exec, error))?;
+        // The key is retained in the graph: it counts against the
+        // document's working storage.
+        charge(
             scope.storage,
             self.limits.storage_bytes,
-            self.cancel,
-        );
-        let key = (|| {
-            let raw = self.system.state_key_bytes_with_budget(
-                state,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )?;
-            super::keys::model_state_key_with_budget(
-                binding,
-                &raw,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )
-        })();
-        key.map(|key| key.as_bytes().to_vec())
-            .map_err(|error| admission.refusal(error))
+            u64::try_from(key.len()).unwrap_or(u64::MAX),
+        )?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
         charge(scope.storage, self.limits.storage_bytes, bytes as u64)
@@ -583,7 +587,7 @@ impl Reading for Costs<'_, '_> {
 
     fn visit(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         key: &[u8],
         state: &ModelSimState,
         terminal: Option<bool>,
@@ -611,7 +615,7 @@ impl Costs<'_, '_> {
     /// kept, since admission computes no expected value.
     fn step_costs(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
     ) -> Result<Vec<Vec<Rational>>, ProbabilityDocumentError> {
         let limits = self.limits;
@@ -620,24 +624,11 @@ impl Costs<'_, '_> {
         if let Some(workload) = self.workload {
             let workload = super::claim_subject::evaluator_workload(self.system, workload)
                 .ok_or(ProbabilityDocumentError::Unsupported)?;
-            let steps = {
-                let mut admission = ProbabilityKeyAdmission::new(
-                    scope.meter,
-                    scope.storage,
-                    limits.storage_bytes,
-                    cancel,
-                );
-                self.system
-                    .weighted_steps_with_budget(
-                        state,
-                        workload,
-                        self.identity,
-                        &mut admission,
-                        cancel,
-                    )
-                    .map_err(|error| admission.expansion_refusal(error))?
-                    .map_err(|stop| model_graph::unsteppable(self.system, stop, cancel))?
-            };
+            let steps = self
+                .system
+                .weighted_steps_with_budget(state, workload, self.identity, scope.exec)
+                .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
+                .map_err(|stop| model_graph::unsteppable(self.system, stop, cancel))?;
             poll(cancel)?;
             if steps.iter().any(|step| {
                 matches!(
@@ -662,22 +653,13 @@ impl Costs<'_, '_> {
             }
             return Ok(vec![costs]);
         }
-        let actions = {
-            let mut admission = ProbabilityKeyAdmission::new(
-                scope.meter,
-                scope.storage,
-                limits.storage_bytes,
-                cancel,
-            );
-            self.system
-                .actions_with_budget(state, self.identity, &mut admission, cancel)
-                .map_err(|error| admission.expansion_refusal(error))?
-                .map_err(|_| {
-                    ProbabilityDocumentError::Build(Box::new(
-                        ExactProbBuildIssue::UndecidedSuccessor,
-                    ))
-                })?
-        };
+        let actions = self
+            .system
+            .actions_with_budget(state, self.identity, scope.exec)
+            .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
+            .map_err(|_| {
+                ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::UndecidedSuccessor))
+            })?;
         poll(cancel)?;
         let mut rows = Vec::new();
         for action in actions {
@@ -705,7 +687,7 @@ impl Costs<'_, '_> {
     fn cost(
         &mut self,
         rewards: &[(Identifier, Value)],
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
         let limits = self.limits;
         let cancel = self.cancel;
@@ -727,21 +709,6 @@ impl Costs<'_, '_> {
         let Some((_, value)) = rewards.iter().find(|(name, _)| name == self.name) else {
             return Ok(Rational::from_integer(filament_exact::Integer::from(0_i64)));
         };
-        if let Value::Integer(integer) = value {
-            scope
-                .meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain)
-                        .size(
-                            filament_exact::LimitKind::IntegerBits,
-                            integer.magnitude_bits(),
-                        ),
-                )
-                .map_err(|error| match cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(error)),
-                })?;
-        }
         let (numerator, denominator) = match value {
             Value::Integer(integer) => (integer.magnitude_bits(), 1),
             Value::Quantity(quantity) => (
@@ -804,7 +771,7 @@ pub(super) fn progress_ranks(
     graph: &Graph,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let reference = std::mem::size_of::<&Vec<u8>>() as u64;
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
@@ -812,7 +779,7 @@ pub(super) fn progress_ranks(
     let mut pending = VecDeque::new();
     for (key, node) in &graph.states {
         poll(cancel)?;
-        tick(cancel, scope.meter)?;
+        poll(cancel)?;
         charge(
             scope.storage,
             limits.storage_bytes,
@@ -827,7 +794,7 @@ pub(super) fn progress_ranks(
             pending.push_back(key.as_slice());
         }
         for edge in node.choices.iter().flatten() {
-            tick(cancel, scope.meter)?;
+            poll(cancel)?;
             if edge.probability > Rational::from_integer(filament_exact::Integer::from(0_i64)) {
                 charge(
                     scope.storage,
@@ -844,7 +811,7 @@ pub(super) fn progress_ranks(
     }
     let mut seen = BTreeSet::new();
     while let Some(key) = pending.pop_front() {
-        tick(cancel, scope.meter)?;
+        poll(cancel)?;
         let next = ranks
             .get(key)
             .copied()
@@ -853,7 +820,7 @@ pub(super) fn progress_ranks(
             .filter(|rank| *rank <= MAX_RANK)
             .ok_or_else(rank_limit)?;
         for previous in reverse.get(key).into_iter().flatten() {
-            tick(cancel, scope.meter)?;
+            poll(cancel)?;
             if graph
                 .states
                 .get(*previous)
@@ -877,7 +844,7 @@ pub(super) fn progress_ranks(
 /// an output key per state.
 fn reserve_order(
     graph: &Graph,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
     bound: u64,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -903,7 +870,7 @@ fn acyclic_ranks(
     expand: Option<&BTreeSet<Vec<u8>>>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
 ) -> Result<RewardSubject, ProbabilityDocumentError> {
     let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64;
     reserve_order(&graph, scope, limits.storage_bytes, cancel)?;

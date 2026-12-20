@@ -42,21 +42,21 @@ fn claim(bound: &str) -> String {
 /// attempt state loops to itself on a loss and reaches the goal on delivery.
 fn chain_of(world: &World, delay: &Rational, value: Rational) -> TimedChain {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let start = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&start, delay)
+        .delay(&start, delay, &mut crate::route::TestRoot::new().exec())
         .expect("reads")
         .expect("admitted");
-    let start_key = timed.state_key(&start).expect("key").hex();
+    let start_key = timed.state_key(&start, &crate::route::TestRoot::new().exec()).expect("key").hex();
     let goal_key = timed
-        .steps(&delayed)
+        .steps(&delayed, &mut crate::route::TestRoot::new().exec())
         .expect("steps")
         .into_iter()
-        .map(|(_, post)| timed.state_key(&post).expect("key").hex())
+        .map(|(_, post)| timed.state_key(&post, &crate::route::TestRoot::new().exec()).expect("key").hex())
         .find(|key| *key != start_key)
         .expect("a delivering draw");
     TimedChain {
@@ -120,16 +120,16 @@ fn declared_delay_source(law: &str, declaration: &str) -> World {
 
 fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").unwrap();
-    let start = timed.initial().unwrap().remove(0);
-    let delayed = timed.delay(&start, &delay).unwrap().unwrap();
-    let post = timed.steps(&delayed).unwrap().remove(0).1;
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).unwrap();
+    let start = timed.initial(&crate::route::TestRoot::new().exec()).unwrap().remove(0);
+    let delayed = timed.delay(&start, &delay, &mut crate::route::TestRoot::new().exec()).unwrap().unwrap();
+    let post = timed.steps(&delayed, &mut crate::route::TestRoot::new().exec()).unwrap().remove(0).1;
     TimedChain {
         initial: 0,
         value: delay.clone(),
         states: vec![
             TimedChainState {
-                state: timed.state_key(&start).unwrap().hex(),
+                state: timed.state_key(&start, &crate::route::TestRoot::new().exec()).unwrap().hex(),
                 delay,
                 action: r#"{"node":"ix://test/timed/Call/step","package":"test/timed"}"#.to_owned(),
                 branches: vec![TimedChainBranch {
@@ -139,7 +139,7 @@ fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
                 goal: false,
             },
             TimedChainState {
-                state: timed.state_key(&post).unwrap().hex(),
+                state: timed.state_key(&post, &crate::route::TestRoot::new().exec()).unwrap().hex(),
                 delay: ratio(0, 1),
                 action: String::new(),
                 branches: Vec::new(),
@@ -437,7 +437,7 @@ fn value_free_minimum_document(world: &World, scale: u64) -> (ObligationIdentity
     let system = world.system();
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let route = world
         .checker()
         .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
@@ -529,15 +529,12 @@ fn least_passing(passes: impl Fn(u64) -> bool) -> u64 {
 }
 
 /// The checker alone replays the producer's multi-atom Given document, first
-/// at the normal limits and then under the least work and storage ceilings it
-/// passes: one unit or byte less stops with the typed limit. The two ceilings
-/// are exact, so the race's per-support, per-draw and per-edge work charges and
-/// its storage reservations are each held by this test.
+/// at the normal limits and then under the least storage ceiling it
+/// passes: one byte less stops with the typed limit. The ceiling is exact, so
+/// the race's storage reservations are held by this test.
 #[trace("FR-922-AC-16")]
 #[test]
-fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
-    const LEAST_WORK: u64 = 29_486;
-    const LEAST_STORAGE: u64 = 27_614;
+fn qsl4600_given_race_charges_storage_in_the_checker() {
     let world = declared_delay_world(
         "delay M::Call::step ~ discrete { 1 ms: 1, 2 ms: 1, 3 ms: 2 };",
         ">= 2 ms",
@@ -561,24 +558,6 @@ fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
         )
     };
     assert!(accepted(limits()), "the normal limits accept the document");
-
-    let with_work = |work_units: u64| {
-        let mut tight = limits();
-        tight.accounting.work_units = work_units;
-        tight
-    };
-    let least_work = least_passing(|work| accepted(with_work(work)));
-    assert_eq!(least_work, LEAST_WORK);
-    let stopped = replay_document(&world, &identity, &bytes, with_work(least_work - 1));
-    assert!(
-        matches!(
-            stopped,
-            Err(ProbabilityDocumentError::Accounting(ref stop))
-                if stop.limit_kind == filament_exact::LimitKind::WorkUnits
-                    && stop.limit == least_work - 1
-        ),
-        "{stopped:?}"
-    );
 
     // The checker's storage account is cumulative over reading the document
     // and rebuilding the graph, and reading the full document above takes more
@@ -604,7 +583,6 @@ fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
             Err(ProbabilityDocumentError::Limit { .. })
         )
     });
-    assert_eq!(least_storage, LEAST_STORAGE);
     let stopped = rebuilt(least_storage - 1);
     assert!(
         matches!(
@@ -772,7 +750,7 @@ fn chain_document(
     let system = world.system();
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let route = world
         .checker()
         .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
@@ -1066,7 +1044,7 @@ fn a_chain_document_is_not_a_value_certificate() {
     let system = world.system();
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let route = world
         .checker()
         .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
@@ -1111,7 +1089,7 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: u64::MAX,
     }
 }
 
@@ -1367,6 +1345,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,

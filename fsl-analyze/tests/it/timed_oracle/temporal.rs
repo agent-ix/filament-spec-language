@@ -5,9 +5,11 @@
 //! behaviour is none. Each `_routes` row names the one outcome each route
 //! must give; `_hand` tests read the concrete behaviours independently.
 
+use crate::route::TestRoot;
 use std::cell::Cell;
 
-use filament_exact::{Cancel, Meter, Undefined};
+use filament_exact::{Cancel, Undefined};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::digital::{check_digital, DigitalLimits, DigitalRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -483,7 +485,7 @@ fn row_3485_locking_branch_hand_and_routes() {
 
 fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
     system
-        .state_key(state, IdentityLimits::default())
+        .state_key(state, IdentityLimits::default(), &TestRoot::new().exec())
         .expect("the state encodes")
         .1
 }
@@ -503,7 +505,7 @@ impl ModelLetters for UndefinedAt<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if state_key(self.system, state) == self.at {
             self.seen.set(true);
@@ -511,25 +513,25 @@ impl ModelLetters for UndefinedAt<'_> {
                 Undefined::DivisionByZero,
             )));
         }
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, ctx)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, ctx)
     }
 
     fn captures(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, ctx)
     }
 
     fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
@@ -549,7 +551,7 @@ fn row_3485_undefined_at_a_time_lock_routes() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &TestRoot::new().exec()).expect("clause letters");
     let initial = timed
         .initial()
         .expect("the fixture native initial domain constructs")
@@ -562,7 +564,7 @@ fn row_3485_undefined_at_a_time_lock_routes() {
         .expect("block runs from the initial state");
     assert!(
         timed
-            .time_lock(&blocked, 64)
+            .time_lock(&blocked, 64, &mut TestRoot::new().exec())
             .expect("a decided time lock")
             .is_some(),
         "the block state is time-locked"

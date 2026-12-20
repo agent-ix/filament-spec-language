@@ -63,7 +63,6 @@ pub(super) fn invariant_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
@@ -130,6 +129,7 @@ pub(super) fn invariant_item<'a>(
                 stutter_closure: false,
                 certificate,
                 engines: limits.engines,
+                value: limits.value,
                 replay,
             },
         )
@@ -216,7 +216,6 @@ impl<'a> PackageInvariantSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
@@ -276,6 +275,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 stutter_closure: false,
                 certificate,
                 engines: self.limits.engines,
+                value: self.limits.value,
                 replay: self.settlement_replay_data(),
             },
         )

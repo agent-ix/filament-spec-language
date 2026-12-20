@@ -12,7 +12,7 @@
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json, NodeWireError};
+use fsl_foundation::node_wire::{node_key_from_json, WireNodeId};
 pub(crate) use fsl_semantics::check::ExtentClass;
 use serde_json::{json, Map, Value};
 
@@ -243,14 +243,15 @@ pub enum SlotKey {
 #[error("a slot key member could not be written")]
 pub struct KeyWireError;
 
-impl From<NodeWireError> for KeyWireError {
-    fn from(_: NodeWireError) -> Self {
+impl From<serde_json::Error> for KeyWireError {
+    fn from(_: serde_json::Error) -> Self {
         Self
     }
 }
 
-fn node_value(node: &NodeKey) -> Result<Value, KeyWireError> {
-    Ok(node_key_to_json(node)?)
+/// `node`'s FSpec FR-322 structural `NodeId` object.
+pub(crate) fn node_value(node: &NodeKey) -> Result<Value, KeyWireError> {
+    Ok(serde_json::to_value(WireNodeId(node.clone()))?)
 }
 
 fn operation_value(operation: &OperationRef) -> Result<Value, KeyWireError> {
@@ -350,10 +351,25 @@ impl ItemKey {
     }
 }
 
-/// A structural node id member, `wrong-value-kind` when it is no object.
+/// A structural node id member, `wrong-value-kind` when it is no object and
+/// `invalid-value` when it names no admissible node. The key is built under
+/// the fixed wire limits every context-free reader shares
+/// (`fsl_replay_base::shared_wire::serde_context`); a member those limits
+/// cannot hold is the reader's stage limit (`input-bytes-exceeded`).
 pub(crate) fn read_node(value: &Value, pointer: &str) -> Result<NodeKey, Fault> {
     object(value, pointer)?;
-    node_key_from_json(value).map_err(|_| Fault::invalid(pointer.to_owned()))
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    node_key_from_json(value, bounds, storage).map_err(|stop| wire_fault(stop, pointer))
+}
+
+/// The reader defect of a kernel stop while building a wire member at
+/// `pointer` under the fixed wire limits: an inadmissible member is
+/// `invalid-value`, and a member over those limits is `input-bytes-exceeded`.
+pub(crate) fn wire_fault(stop: filament_exact::Stop, pointer: &str) -> Fault {
+    match stop {
+        filament_exact::Stop::Semantic(_) => Fault::invalid(pointer.to_owned()),
+        _ => Fault::new(super::json::Cause::InputBytesExceeded, pointer),
+    }
 }
 
 #[ix_trace_rs::string_edge]
@@ -377,7 +393,13 @@ fn read_occurrence(value: &Value, pointer: &str) -> Result<Origin, Fault> {
         require(members, "ordinal", pointer)?,
         &child(pointer, "ordinal"),
     )?;
-    Ok(Origin::new(Role::new(role), ordinal))
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    Role::construct(role.to_owned(), bounds, storage)
+        .map_err(|stop| wire_fault(stop, &role_pointer))
+        .and_then(|role| {
+            Origin::construct(role, ordinal, bounds, storage)
+                .map_err(|stop| wire_fault(stop, pointer))
+        })
 }
 
 fn read_fairness_entry(value: &Value, pointer: &str) -> Result<FairnessKey, Fault> {

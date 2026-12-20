@@ -19,13 +19,15 @@ use crate::liveness_support::{
     lasso_of, violated, Fixture,
 };
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Meter};
+use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
+use crate::route::TestRoot;
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
 use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace, UndefinedCause,
 };
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     check_components_over_stutter_closure, ComponentWitness, CounterexampleKind, IncompleteCause,
     Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
@@ -34,7 +36,7 @@ use fsl_replay::{
 use fsl_semantics::model::observation::AnchorKind;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, document_with_ranged_parameter, value, CONTRACT, UNLIMITED, ZERO};
+use crate::counter::{document, document_with_ranged_parameter, value, CONTRACT, UNLIMITED};
 
 /// FR-125-AC-7: an empty universe has no instance and must settle
 /// inconclusive, without asking the closure checker to validate a proof.
@@ -148,12 +150,13 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
     let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
     let (certificate, _) = fixture.certified(is_three);
     let letters = fixture.letters(is_three);
-    let request = fixture.certificate_request(&letters, UNLIMITED);
+    let request = fixture.certificate_request(&letters);
+    let root = TestRoot::new();
     let over_closure = check_components_over_stutter_closure(
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the request is checked");
     let initial = certificate.components[0].states[0].clone();
@@ -492,9 +495,8 @@ fn an_undefined_letter_refutes_a_liveness_claim_before_any_lasso() {
 /// settles `BoundReached{3}` and a horizon of 4 finds it, found by the
 /// second phase over the retained graph although the frontier is not empty;
 /// `max_states` 2 and `max_transitions` 3 stop the run naming the limit; an
-/// already-cancelled handle stops it with no limit; a zero evaluation meter
-/// stops it at `inc`'s precondition; `max_automaton_states` 1 stops it at
-/// the negation's second state.
+/// already-cancelled handle stops it with no limit; `max_automaton_states` 1
+/// stops it at the negation's second state.
 #[trace("TC-521")]
 #[test]
 fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
@@ -545,15 +547,6 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
     crate::liveness_support::assert_stop(
         stopped(with(None, automaton, UNLIMITED, &live)),
         reached(ModelCheckLimit::MaxAutomatonStates, 1),
-    );
-    crate::liveness_support::assert_stop(
-        stopped(with(None, defaults, ZERO, &live)),
-        reached(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            0,
-        ),
     );
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
@@ -699,7 +692,7 @@ fn evaluated(
             &mut self,
             _atom: FormulaNodeId,
             position: TemporalPosition,
-            _meter: &mut Meter,
+            _exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             let index = usize::try_from(position.index()).expect("a small position");
             Ok(match (self.atom)(self.values[index]) {
@@ -711,20 +704,15 @@ fn evaluated(
         fn activation(
             &mut self,
             _position: TemporalPosition,
-            _meter: &mut Meter,
+            _exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             panic!("an `on origin` clause has no activation condition")
         }
     }
     let mut letters = Positions { values, atom };
     let evaluator_clause = &fixture.clauses[0];
-    evaluate(
-        &evaluator_clause,
-        trace,
-        &mut letters,
-        &mut Meter::new(UNLIMITED),
-    )
-    .expect("the trace is readable")
+    let root = TestRoot::new();
+    evaluate(&evaluator_clause, trace, &mut letters, &mut root.exec()).expect("the trace is readable")
 }
 
 /// FR-125-AC-2, over the `Counter` subject whose one behaviour is `0, 1, 2,
@@ -931,7 +919,6 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
-                UNLIMITED,
             ),
             item: fsl_replay::ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
@@ -949,8 +936,9 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 fixture.temporal_clock_selections.clone(),
             ),
-            certificate: fixture.certificate_request(&letters, UNLIMITED),
+            certificate: fixture.certificate_request(&letters),
             engines: Default::default(),
+            value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -1077,7 +1065,6 @@ fn liveness_expands_each_model_key_once() {
             &fixture.documents,
             fixture.initial.clone(),
             &fixture.keys,
-            UNLIMITED,
         ),
         item: fsl_replay::ModelCheckItem::Clause {
             clause: &fixture.clauses[0],

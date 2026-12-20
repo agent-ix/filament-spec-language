@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original producer acquisition of graph replay DATA, before independent checking.
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_package::CheckedPackage;
@@ -56,7 +56,7 @@ pub(crate) fn prepare_graph_replay_data<'a>(
     reductions: fsl_route::reductions::ObligationReductions,
     limits: fsl_replay_base::bounds::ReplayLimits,
     stage_limits: std::collections::BTreeMap<String, u64>,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<GraphReplayData<'a>, Box<ReplayRefusal>> {
     let (method, claim) = (request.method, request.claim);
     let fault = |cause| Box::new(ReplayRefusal::Fault(InternalFault::new("analyze", cause)));
@@ -75,22 +75,33 @@ pub(crate) fn prepare_graph_replay_data<'a>(
         .ok_or_else(|| fault("graph-claim-occurrence"))?;
     let node = occurrence.node().clone();
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
+    let stopped = |stop| Box::new(ReplayRefusal::ValueMaterialization(stop));
     let subject_obligation = ItemObligation {
-        subject: SubjectIdentity::of(&ModelSubject {
-            simulation: request.simulation(),
-            proof_bounds: request.proof_bounds.to_vec(),
-        }),
+        subject: SubjectIdentity::of(
+            &ModelSubject {
+                simulation: request.simulation(),
+                proof_bounds: request.proof_bounds.to_vec(),
+            },
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(stopped)?,
         kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
         reductions,
     };
-    let system = ModelSystem::new_with_cancel(request.simulation(), cancel)
+    let system = ModelSystem::new(request.simulation(), exec)
         .map_err(|error| Box::new(ReplayRefusal::Admission(error)))?
         .with_identity_limits(method.limits.identity);
-    system.cancel_plan_with(cancel);
     let over = match (claim.over(), evidence.over().first()) {
         (Some(parameter), Some(instance)) => Some(
             system
-                .written_reference(parameter.object().clone(), instance)
+                .written_reference(
+                    parameter.object().clone(),
+                    instance,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .map_err(stopped)?
                 .map_err(|_| fault("graph-over-reference"))?,
         ),
         _ => None,
@@ -108,7 +119,10 @@ pub(crate) fn prepare_graph_replay_data<'a>(
                 input,
                 evidence,
                 claim.occurrence(),
+                exec.bounds(),
+                exec.builder(),
             )
+            .map_err(stopped)?
         }
     };
     let form = match claim.form().view() {
@@ -138,7 +152,7 @@ pub(crate) fn prepare_graph_replay_data<'a>(
         occurrence,
         node,
         Vec::<ProfileSelection>::new(),
-        request.limits.meter,
+        *exec.bounds().limits(),
         Vec::new(),
         fsl_foundation::BackendId::new(fsl_route::tie::EN1),
         document,

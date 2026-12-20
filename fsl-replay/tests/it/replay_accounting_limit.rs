@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Replay accounting and recompile-limit behavior for TC-921.
 
-use filament_semantic_value::catalog::Category;
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
-use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::SpineStage;
 use fsl_replay::{
-    DisagreementCause, ReplayLimits, ReplayRefusal, ReplayRequest, ReplayRequestWire,
-    ReplayResultVerdict, WitnessValue,
+    ReplayLimits, ReplayRefusal, ReplayRequest, ReplayRequestWire, WitnessValue,
 };
 use crate::input_replay_fixture::request_with_value;
 use ix_trace_rs::trace;
@@ -19,16 +16,6 @@ mod function_observation;
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function p using v(x: Int[0, 9]): Boolean pure { x < 5 and x >= 0 and x != 8 }\n";
-
-const S3_LIMIT_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
-    profile v = \"filament.value.complete/v1\";\n\
-    function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n\
-    function flag using v(b: Boolean): Boolean pure { b }\n\
-    function id using v(x: Int[0, 9]): Int[0, 9] pure { x }\n\
-    function lt using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a < b }\n\
-    function maybe using v(t: Option<Boolean>): Boolean pure { true }\n\
-    function f using v(x: Int[0, 9]): Integer pure { x + 1 }\n\
-    function p using v(x: Int[0, 9]): Boolean pure { f(x) > 3 }\n";
 
 const RATIONAL_LIMIT_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -66,10 +53,12 @@ fn execute_as_source(
             output_bytes: u64::MAX,
         },
     );
+    let cancel = fsl_replay::Cancel::new();
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         Ok(request),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
+        &cancel,
         &mut owner,
     ));
     assert_eq!(
@@ -85,13 +74,16 @@ fn execute_as_source(
 fn replay_rejects_an_admission_over_the_job_limit_without_an_s1_override() {
     let wire = request(SOURCE, "p", 3);
     assert!(wire.stage_limits.is_empty());
-    let request =
-        fsl_replay::decode_replay_request(wire, ReplayLimits::default()).expect("admitted");
-    let other = request.clone();
+    // `ReplayRequest` is not `Clone`: each run decodes its own admission.
+    let admit = || {
+        fsl_replay::decode_replay_request(crate::clone_wire(&wire), ReplayLimits::default())
+            .expect("admitted")
+    };
     assert!(fsl_replay::replay(fsl_replay::ReplayJob::new(
-        Ok(other),
+        Ok(admit()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
+        &fsl_replay::Cancel::new(),
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: u64::MAX,
             output_bytes: u64::MAX
@@ -100,12 +92,12 @@ fn replay_rejects_an_admission_over_the_job_limit_without_an_s1_override() {
     .is_ok());
     let larger = ReplayLimits::default().with_input_bytes(u64::MAX);
     assert!(matches!(
-        execute_as_source(request.clone(), larger),
+        execute_as_source(admit(), larger),
         Err(ReplayRefusal::Request(
             fsl_replay::ReplayRequestRefusal::AdmissionMismatch
         ))
     ));
-    let result = execute_as_source(request, ReplayLimits::default().with_input_bytes(1));
+    let result = execute_as_source(admit(), ReplayLimits::default().with_input_bytes(1));
     assert!(
         matches!(
             result,
@@ -124,7 +116,7 @@ fn replay_rejects_a_package_only_provision_on_the_source_route() {
     wire.byte_provision.clear();
     let limits = ReplayLimits::default();
     assert!(matches!(
-        fsl_replay::decode_replay_request(wire.clone(), limits),
+        fsl_replay::decode_replay_request(crate::clone_wire(&wire), limits),
         Err(fsl_replay::ReplayRequestRefusal::IncompleteByteProvision { .. })
     ));
     let request =
@@ -141,81 +133,28 @@ fn replay_rejects_a_package_only_provision_on_the_source_route() {
     );
 }
 
-/// TC-921 (FR-263-AC-5): accounting work exhaustion is an incomplete
-/// no-value result, while an S3 work limit remains a located stage refusal.
+/// TC-921 (FR-263-AC-5): the work-unit accounting entries are no replay
+/// setting (S1 removed the work counter), so decode refuses them by name.
 #[trace("TC-921", "FR-263-AC-5")]
 #[test]
-fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
-    let mut wire = request(SOURCE, "p", 3);
-    wire.stage_limits
-        .insert("accounting.work_units".to_owned(), 1);
-    let result = crate::replay_with_model_input(wire, ReplayLimits::default())
-        .expect("the request is admitted");
-    assert!(result.pre_call_limit().is_none());
-    assert_eq!(result.category(), Category::Incomplete);
-    let Some(DisagreementCause::NoValue { proved, replayed }) = result.disagreement() else {
-        panic!("accounting exhaustion preserves its no-value disagreement");
-    };
-    assert_eq!(
-        *proved,
-        ReplayResultVerdict::from_category(Category::Violation)
-    );
-    assert_eq!(
-        *replayed,
-        ReplayResultVerdict::from_category(Category::Incomplete)
-    );
-    let fsl_replay::ReplayResult::Input(input) = &result else {
-        panic!("accounting exhaustion returns an input arm, got {result:?}");
-    };
-    assert_eq!(input.value(), None);
-    let limit = result.limit().expect("execution names its denied charge");
-    assert_eq!(limit.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(limit.limit, 1);
-    assert_eq!(limit.consumed, 1);
-    assert_eq!(limit.next_charge, filament_exact::Integer::from(1_i64));
-    assert_eq!(
-        limit.charge_point,
-        filament_exact::ChargePoint::OrderingOperands
-    );
-    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000,
-        output_bytes: 16_384,
-    });
-    let json = replay_result_function_json(&result, Some(&mut output_owner))
-        .expect("the incomplete result serializes under its output owner");
-    assert!(output_owner.output_bytes() > 0);
-    let written: serde_json::Value = serde_json::from_str(&json).expect("the result is JSON");
-    assert_eq!(written["arm"], "input");
-    assert_eq!(written["category"], "incomplete");
-    assert_eq!(written["value"], serde_json::Value::Null);
-    assert_eq!(
-        written["limit"],
-        serde_json::json!({
-            "kind": "work_units",
-            "bound": "1",
-            "counter": "2",
-            "field": "work_units",
-            "setting": "accounting.work_units",
-            "consumed": "1",
-            "next_charge": "1",
-            "charge_point": "ordering.operands"
-        })
-    );
-    let mut wire = request(S3_LIMIT_SOURCE, "small", 7);
-    wire.stage_limits.insert("s3.work_units".to_owned(), 0);
-    let refused = crate::replay_with_model_input(wire, ReplayLimits::default())
-        .expect_err("zero S3 work refuses");
-    let ReplayRefusal::Recompile { refusal, .. } = &refused else {
-        panic!("expected an S3 refusal, got {refused:?}");
-    };
-    assert_eq!(refusal.stage(), SpineStage::Check);
-    assert_eq!(refusal.code(), Code::StageLimitExceeded);
-    let limit = refusal
-        .limit()
-        .expect("the stage refusal carries its limit");
-    assert_eq!(limit.setting().name(), "s3.work_units");
-    assert_eq!(limit.configured_bound(), 0);
-    assert_eq!(limit.actual(), 15);
+fn accounting_work_entries_are_refused_by_name() {
+    for name in [
+        "accounting.work_units",
+        "accounting.result_units",
+        "accounting.projection_bytes",
+    ] {
+        let mut wire = request(SOURCE, "p", 3);
+        wire.stage_limits.insert(name.to_owned(), 1);
+        let refused = fsl_replay::decode_replay_request(wire, ReplayLimits::default());
+        assert!(
+            matches!(
+                &refused,
+                Err(fsl_replay::ReplayRequestRefusal::StageLimitEntry { name: found })
+                    if found == name
+            ),
+            "{name}: {refused:?}"
+        );
+    }
 }
 
 /// TC-737's replay route maps each reached S1/S3 setting to its named
@@ -269,15 +208,6 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
             16_777_216,
             SpineStage::Check,
             385,
-        ),
-        (
-            "s3.work_units",
-            S3_LIMIT_SOURCE,
-            "small",
-            0,
-            16_777_216,
-            SpineStage::Check,
-            15,
         ),
         (
             "s3.rational_bits",
@@ -350,7 +280,10 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     diagnostic_limit
         .stage_limits
         .insert("s1.diagnostics".to_owned(), 0);
-    let refused = crate::replay_with_model_input(diagnostic_limit.clone(), ReplayLimits::default())
+    let refused = crate::replay_with_model_input(
+        crate::clone_wire(&diagnostic_limit),
+        ReplayLimits::default(),
+    )
         .expect_err("the diagnostic ceiling is reached");
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a parser refusal, got {refused:?}");
@@ -394,7 +327,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
 #[trace("TC-921", "FR-263-AC-4")]
 #[test]
 fn replay_accounting_entries_replace_only_the_named_counter() {
-    let base = ScalarLimits {
+    let base = ValueLimits {
         integer_bits: 101,
         decimal_digits: 102,
         scale_expansion: 103,
@@ -403,15 +336,12 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         normalized_scalars: 106,
         unit_edges: 107,
         value_occurrences: 108,
-        work_units: 109,
-        result_units: 110,
-        projection_bytes: 110,
     };
     let cases = [
         (
             "accounting.integer_bits",
             201,
-            ScalarLimits {
+            ValueLimits {
                 integer_bits: 201,
                 ..base
             },
@@ -419,7 +349,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.decimal_digits",
             202,
-            ScalarLimits {
+            ValueLimits {
                 decimal_digits: 202,
                 ..base
             },
@@ -427,7 +357,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.scale_expansion",
             203,
-            ScalarLimits {
+            ValueLimits {
                 scale_expansion: 203,
                 ..base
             },
@@ -435,7 +365,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.text_input_bytes",
             204,
-            ScalarLimits {
+            ValueLimits {
                 text_input_bytes: 204,
                 ..base
             },
@@ -443,7 +373,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.text_scalars",
             205,
-            ScalarLimits {
+            ValueLimits {
                 text_scalars: 205,
                 ..base
             },
@@ -451,7 +381,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.normalized_scalars",
             206,
-            ScalarLimits {
+            ValueLimits {
                 normalized_scalars: 206,
                 ..base
             },
@@ -459,7 +389,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.unit_edges",
             207,
-            ScalarLimits {
+            ValueLimits {
                 unit_edges: 207,
                 ..base
             },
@@ -467,32 +397,8 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         (
             "accounting.value_occurrences",
             208,
-            ScalarLimits {
+            ValueLimits {
                 value_occurrences: 208,
-                ..base
-            },
-        ),
-        (
-            "accounting.work_units",
-            209,
-            ScalarLimits {
-                work_units: 209,
-                ..base
-            },
-        ),
-        (
-            "accounting.result_units",
-            210,
-            ScalarLimits {
-                result_units: 210,
-                ..base
-            },
-        ),
-        (
-            "accounting.projection_bytes",
-            211,
-            ScalarLimits {
-                projection_bytes: 211,
                 ..base
             },
         ),
@@ -500,59 +406,47 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
 
     for (setting, bound, expected) in cases {
         let mut wire = request(SOURCE, "p", 3);
-        wire.accounting_limits = base;
+        wire.value_limits = base;
         wire.stage_limits.insert(setting.to_owned(), bound);
-        assert_eq!(wire.effective_accounting_limits(), expected, "{setting}");
+        assert_eq!(wire.effective_value_limits(), expected, "{setting}");
 
         let decoded = fsl_replay::decode_replay_request(wire, ReplayLimits::default())
             .expect("the accounting setting decodes");
-        assert_eq!(decoded.accounting_limits(), expected, "{setting}");
+        assert_eq!(decoded.value_limits(), expected, "{setting}");
         assert_eq!(decoded.stage_limits().iter().count(), 0, "{setting}");
         let entries = decoded
             .stage_limits()
-            .accounting_entries()
+            .value_entries()
             .map(|(setting, bound)| (setting.name(), bound))
             .collect::<Vec<_>>();
         assert_eq!(entries, [(setting, bound)], "{setting}");
     }
 
-    let published_defaults = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: 1_000_000,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
+    let published_defaults = fsl_replay_base::limits::default_value_limits();
     let mut omitted = request(SOURCE, "p", 3);
-    omitted.accounting_limits = published_defaults;
-    assert_eq!(omitted.effective_accounting_limits(), published_defaults);
+    omitted.value_limits = published_defaults;
+    assert_eq!(omitted.effective_value_limits(), published_defaults);
     let decoded = fsl_replay::decode_replay_request(omitted, ReplayLimits::default())
         .expect("omitted accounting entries decode");
-    assert_eq!(decoded.accounting_limits(), published_defaults);
-    assert_eq!(decoded.stage_limits().accounting_entries().count(), 0);
+    assert_eq!(decoded.value_limits(), published_defaults);
+    assert_eq!(decoded.stage_limits().value_entries().count(), 0);
 
     let mut stage_only = request(SOURCE, "p", 3);
-    stage_only.accounting_limits = base;
+    stage_only.value_limits = base;
     stage_only
         .stage_limits
-        .insert("s3.work_units".to_owned(), 17);
-    assert_eq!(stage_only.effective_accounting_limits(), base);
+        .insert("s3.nodes".to_owned(), 17);
+    assert_eq!(stage_only.effective_value_limits(), base);
     let decoded = fsl_replay::decode_replay_request(stage_only, ReplayLimits::default())
         .expect("a stage setting decodes");
-    assert_eq!(decoded.accounting_limits(), base);
+    assert_eq!(decoded.value_limits(), base);
     assert_eq!(
         decoded
             .stage_limits()
             .iter()
             .map(|(setting, bound)| (setting.name(), bound))
             .collect::<Vec<_>>(),
-        [("s3.work_units", 17)]
+        [("s3.nodes", 17)]
     );
-    assert_eq!(decoded.stage_limits().accounting_entries().count(), 0);
+    assert_eq!(decoded.stage_limits().value_entries().count(), 0);
 }

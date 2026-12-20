@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind, Rational};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use filament_semantic_value::catalog::Category::{self, Inconclusive, Success, Violation};
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_replay_base::hybrid_replay::counterexample::{
@@ -20,13 +20,26 @@ use fsl_replay_base::result::{
     HybridTraceDisagreement, InputArmResult, ObservedTemporalResult, ReplayResult,
     ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
-use fsl_replay_base::test_support::scalar_limits;
 use fsl_replay_settle::settle::replay_result_function_json;
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::{Operation, OutcomeDocument, OutcomeStage};
+
+/// A deterministic bound stop: one builder byte, already reached.
+fn bound_stop() -> StopRecord {
+    StopRecord {
+        cause: StopCause::StorageLimit,
+        setting: Some("storage.builder_bytes"),
+        bound: Some(1),
+        needed: None,
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    }
+}
 
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";
 const DISAGREED: &str = "inconclusive";
@@ -77,7 +90,6 @@ fn reproduced_input_counterexample_keeps_its_violation_row_in_a_success_document
         Some(EvaluatedValue::Boolean(false)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        scalar_limits(),
     ));
     let row = encoded_row(&counterexample);
     assert_eq!(row["arm"], "input");
@@ -101,7 +113,6 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
             Some(EvaluatedValue::Boolean(false)),
             WitnessCheck::Agrees(None),
             Vec::new(),
-            scalar_limits(),
         ))
     };
     let input_disagreement = ReplayResult::Input(InputArmResult::settle(
@@ -111,7 +122,6 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
         Some(EvaluatedValue::Boolean(false)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        scalar_limits(),
     ));
 
     let position = TemporalPosition::new(0);
@@ -121,16 +131,9 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
             position,
             outcome,
             None,
-            scalar_limits(),
         ))
     };
-    let temporal_stop = TemporalOutcome::Incomplete(Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: 1,
-        consumed: 1,
-        next_charge: Integer::from(1_u64),
-        charge_point: ChargePoint::TemporalVisit,
-    });
+    let temporal_stop = TemporalOutcome::Incomplete(Box::new(bound_stop()));
     let graph = |settlement| {
         ReplayResult::ModelGraph(GraphReplayResult {
             settlement,
@@ -242,7 +245,7 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
             22,
         ),
         (
-            hybrid(HybridReplaySettlement::Incomplete { work_units: 1 }),
+            hybrid(HybridReplaySettlement::Incomplete { stop: bound_stop() }),
             "hybrid",
             "incomplete",
             Category::Incomplete,
@@ -263,20 +266,28 @@ fn hybrid_settlements() -> (
     HybridReplaySettlement,
     HybridReplaySettlement,
 ) {
-    let counterexample = Box::new(HybridCounterexample {
-        kind: HybridCounterexampleKind::Formula,
-        trace: HybridTrace {
-            start: TraceState {
-                mode: ModeIndex::new(0),
-                time: ExactInterval::point(Rational::from_integer(Integer::from(0_u64))),
-                enclosure: Vec::new(),
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
+    let counterexample = || {
+        Box::new(HybridCounterexample {
+            kind: HybridCounterexampleKind::Formula,
+            trace: HybridTrace {
+                start: TraceState {
+                    mode: ModeIndex::new(0),
+                    time: ExactInterval::point(
+                        fixture_rational(0, 1),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("zero is a point under the fixture bounds"),
+                    enclosure: Vec::new(),
+                },
+                jumps: Vec::new(),
+                delta: None,
+                loop_to: None,
+                end: None,
             },
-            jumps: Vec::new(),
-            delta: None,
-            loop_to: None,
-            end: None,
-        },
-    });
+        })
+    };
     let not_exact = ReplayRecord {
         static_outcome: StaticReplay::Consistent,
         exact: Some(ExactRecord::NotExact),
@@ -287,14 +298,16 @@ fn hybrid_settlements() -> (
                 static_outcome: StaticReplay::Consistent,
                 exact_reproduced: true,
             },
-            counterexample: counterexample.clone(),
+            counterexample: counterexample(),
         },
         HybridReplaySettlement::ReproducedWithValidatedWitness {
             replay: not_exact.clone(),
         },
         HybridReplaySettlement::Inconclusive {
             replay: not_exact,
-            disagreement: HybridTraceDisagreement::NotExact { counterexample },
+            disagreement: HybridTraceDisagreement::NotExact {
+                counterexample: counterexample(),
+            },
         },
     )
 }

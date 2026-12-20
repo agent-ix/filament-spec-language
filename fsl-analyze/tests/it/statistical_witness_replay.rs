@@ -109,7 +109,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
 
     // A seed under which the recomputed attempt step draws `d = 1 ms`, where
     // the record has another `d`.
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let claim = world.claim("Two");
     let ProbScheduler::Workload(name) = claim.scheduler() else {
         panic!("a workload claim");
@@ -119,7 +119,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         .workload(name)
         .expect("the workload is declared");
     let start = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let is_one = |value: Option<&Value>| matches!(value, Some(Value::Integer(integer)) if *integer == Integer::from(1_i64));
@@ -407,7 +407,7 @@ fn a_measure_witness_converts_to_a_formula_counterexample() {
 fn a_cancelled_replay_is_refused_as_cancelled() {
     let world = World::new(&prob_world::service(&p95("Two", 2)));
     let verdict = decide(&world, "Two", StatisticalMethod::Okamoto, 1);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let checked = world.claim("Two");

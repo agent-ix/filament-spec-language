@@ -720,11 +720,11 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     };
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample, &mut replay_resources)
@@ -1485,12 +1485,11 @@ fn a_coincident_miss_refutation_replays_independently() {
     let counterexample = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter)
-        .with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     let replayed = fsl_replay::replay_task_product_trace(
         &subject,
@@ -1508,11 +1507,11 @@ fn refusal_pointer(
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     match fsl_replay::replay_task_product_trace(
         &subject,
@@ -1614,11 +1613,11 @@ fn tampered_task_steps_refuse_at_their_member() {
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     fsl_replay::replay_task_product_trace(
         &subject,

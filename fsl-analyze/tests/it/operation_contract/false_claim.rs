@@ -9,7 +9,6 @@ use fsl_replay::contract_check::replay_contract_counterexample;
 use ix_trace_rs::trace;
 
 use super::{clause, replay_request, target_and_violation, version, world};
-use crate::counter::UNLIMITED;
 
 /// R-62: `attemptUpdate` moves `versionNumber` 0 to 1 to 2 to 0 over
 /// `Int[0, 3]`, and `Small` (`versionNumber <= 2`) is preserved by it.
@@ -42,7 +41,7 @@ fn r62_a_counterexample_forged_for_a_preserved_invariant_is_not_reproduced() {
         ),
         2
     );
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let subject = world.subject(&["a"]).simulation;
     let checked = fsl_replay::checked_subject(&subject, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject).expect("admits");
     // Positive control: the same execution, recorded for the claim it does
@@ -95,7 +94,7 @@ fn r62_replay_reads_its_checked_operation_instead_of_a_foreign_producer_system()
         ),
         3
     );
-    let foreign_subject = foreign.subject(&["a"], UNLIMITED).simulation;
+    let foreign_subject = foreign.subject(&["a"]).simulation;
     let foreign_checked =
         fsl_replay::checked_subject(&foreign_subject, Vec::new()).expect("checked owner");
     assert!(
@@ -114,7 +113,7 @@ fn r62_replay_reads_its_checked_operation_instead_of_a_foreign_producer_system()
         counterexample.violated, claim,
         "native claim identity matches before replay"
     );
-    let subject = owner.subject(&["a"], UNLIMITED).simulation;
+    let subject = owner.subject(&["a"]).simulation;
     let checked = fsl_replay::checked_subject(&subject, Vec::new()).expect("checked owner");
     assert!(
         matches!(

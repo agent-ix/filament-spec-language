@@ -12,7 +12,7 @@ use super::reset_long_run::{bindings, build_error};
 use super::*;
 use crate::exact_probabilistic::fair_elapsed::{admits, Root};
 use crate::exact_probabilistic::reset_long_run::{self as kernel, BuildError};
-use filament_exact::{Charge, ChargePoint, Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::PredicateReading;
 
 /// Whether the claim has the shape the profile covers at all.
@@ -28,6 +28,7 @@ pub(super) fn admit(
     timed: &TimedSystem<'_, '_>,
     request: &ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     subject: SubjectLimits<'_>,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;
@@ -48,15 +49,13 @@ pub(super) fn admit(
         return Err(premise());
     }
     let limits = &request.limits;
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
-    let mut meter = work.meter().with_cancel(cancel.clone());
     let source = match kernel::source(
         system,
         timed,
         claim.subject(),
         limits,
         cancel,
-        &mut meter,
+        &mut *exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -68,10 +67,10 @@ pub(super) fn admit(
     }
     let bindings =
         bindings(system, claim).map_err(|error| Box::new(build_refusal(error, subject)))?;
-    // One shared allowance for this gate's retained vectors and scan work.
+    // One shared allowance for this gate's retained vectors.
     let failure = std::cell::RefCell::new(None);
     let mut retained = source.retained_bytes;
-    let mut charge = |count: usize, bytes: usize| -> Result<(), ()> {
+    let mut charge = |_: usize, bytes: usize| -> Result<(), ()> {
         let stop = |refusal| {
             *failure.borrow_mut() = Some(refusal);
         };
@@ -90,16 +89,7 @@ pub(super) fn admit(
             return Err(());
         }
         retained = next;
-        meter
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::from(u64::try_from(count).unwrap_or(u64::MAX))),
-            )
-            .map_err(|error| {
-                stop(ProductRefusal::predicate_refused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                ));
-            })
+        Ok(())
     };
     let stopped = || {
         failure
@@ -119,7 +109,7 @@ pub(super) fn admit(
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
             let readings = system
-                .state_predicates_with_cancel(&state.model, &[(until, reference.as_ref())], cancel)
+                .state_predicates(&state.model, &[(until, reference.as_ref())], exec)
                 .map_err(|error| {
                     Box::new(build_refusal(ProductRefusal::Expansion(error), subject))
                 })?;

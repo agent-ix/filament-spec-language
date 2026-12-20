@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use super::{timed_fixture::Prepared, CheckedPackage, EmitLimits, V2ReadLimits};
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -692,7 +692,7 @@ fn world_built_in_with_protocol_selection_and_source(
     }
 }
 
-pub(crate) const METER: ScalarLimits = ScalarLimits {
+pub(crate) const VALUE_LIMITS: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -701,9 +701,6 @@ pub(crate) const METER: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 impl World {
@@ -785,7 +782,6 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: METER,
                 emit: EmitLimits::fixture(),
             },
         }
@@ -1158,7 +1154,6 @@ impl Refining {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: METER,
                 emit: EmitLimits::fixture().with_read(V2ReadLimits::fixture()),
             },
         }

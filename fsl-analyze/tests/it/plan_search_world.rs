@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Meter, ScalarLimits, Value};
+use filament_exact::Value;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -485,7 +486,7 @@ impl World {
     }
 
     /// The subject from the initial snapshot with universe `keys`.
-    pub(crate) fn subject(&self, keys: &[&str], meter: ScalarLimits) -> ModelSubject<'_> {
+    pub(crate) fn subject(&self, keys: &[&str]) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -502,7 +503,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -511,12 +511,8 @@ impl World {
     }
 
     /// The same native subject with explicit existing key sets per population.
-    pub(crate) fn subject_populations(
-        &self,
-        keys: &[(&str, &[&str])],
-        meter: ScalarLimits,
-    ) -> ModelSubject<'_> {
-        let mut subject = self.subject(&[], meter);
+    pub(crate) fn subject_populations(&self, keys: &[(&str, &[&str])]) -> ModelSubject<'_> {
+        let mut subject = self.subject(&[]);
         subject.simulation.universes = keys
             .iter()
             .map(|(population, keys)| PopulationUniverse {
@@ -535,15 +531,15 @@ impl World {
         keys: &[&str],
         counterexample: &TemporalCounterexample,
     ) -> Vec<ModelSimState> {
-        let system = ModelSystem::new(self.subject(keys, crate::counter::UNLIMITED).simulation)
-            .expect("the subject admits");
+        let system =
+            ModelSystem::new(self.subject(keys).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
         let mut current = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current).expect("the state expands");
+            let expansion = system.successors(&current, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -553,6 +549,7 @@ impl World {
                             .state_key(
                                 state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &crate::route::TestRoot::new().exec(),
                             )
                             .expect("encodes")
                             .0
@@ -587,12 +584,8 @@ impl Letters {
     /// for the object under the instance's key. The atoms' node order is the
     /// translation's letter order (`PropertyAutomaton::atoms`).
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
-        let holds = translate(
-            clause,
-            1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-        )
-        .expect("the clause translates")
+        let holds = translate(clause, 1 << 20, filament_exact::Cancel::new())
+            .expect("the clause translates")
         .atoms()
         .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
@@ -640,7 +633,7 @@ impl ModelLetters for Letters {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .holds
@@ -654,7 +647,7 @@ impl ModelLetters for Letters {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let guard = self
             .guard

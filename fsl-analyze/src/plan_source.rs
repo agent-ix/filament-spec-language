@@ -7,6 +7,7 @@ use fsl_engine_plan::plan_search::{
     StepTotal,
 };
 use fsl_engine_plan::plan_source::{PlanOperations, PlanPrefix};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
@@ -43,8 +44,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         step: &Self::Step,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Self::StepKey, Self::Stop> {
-        PlanRules::step_key(rules, step)
+        PlanRules::step_key(rules, step, exec)
     }
     fn prepare_step(
         &self,
@@ -52,8 +54,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Self::Step>, Self::Stop> {
-        PlanRules::prepare_step(rules, &native_view(prefix), step, post)
+        PlanRules::prepare_step(rules, &native_view(prefix), step, post, exec)
     }
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn prepare_replayed_step(
@@ -63,8 +66,16 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         step: &PlanStep,
         post: &ModelSimState,
         recorded: &PlanStep,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<PlanStep>, RuleStop> {
-        PlanRules::prepare_replayed_step(rules, &native_view(prefix), step, post, recorded.delay())
+        PlanRules::prepare_replayed_step(
+            rules,
+            &native_view(prefix),
+            step,
+            post,
+            recorded.delay(),
+            exec,
+        )
     }
     fn dense_timed_system<'s>(
         &self,
@@ -75,8 +86,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn timed_goal_bounds(
         &self,
         rules: &CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Vec<(bool, Rational)>, RuleStop> {
-        rules.timed_goal_bounds()
+        rules.timed_goal_bounds(exec)
     }
     fn dense_policy_bounds<'s>(
         &self,
@@ -91,8 +103,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         policy: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<usize, RuleStop> {
-        rules.dense_policy_instances(policy)
+        rules.dense_policy_instances(policy, exec)
     }
     fn dense_policy_words<'r>(
         &self,
@@ -102,8 +115,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         history: &[&ModelSimState],
         state_limit: u64,
         prefix: bool,
+        exec: &mut EvalContext<'_>,
     ) -> Result<(&'r mut fsl_eval::automaton::TimedClaim, Vec<Vec<fsl_eval::automaton::Letter>>), RuleStop> {
-        rules.dense_policy_words(policy, instance, history, state_limit, prefix)
+        rules.dense_policy_words(policy, instance, history, state_limit, prefix, exec)
     }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
@@ -120,8 +134,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, PlanStep>,
         elapsed: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Rational, RuleStop> {
-        rules.objective_at_elapsed(&native_view(prefix), elapsed)
+        rules.objective_at_elapsed(&native_view(prefix), elapsed, exec)
     }
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
     fn timed_read_stop(
@@ -134,8 +149,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         &self,
         rules: &CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
-    ) -> Option<(Rational, bool)> {
-        PlanRules::objective_bound(rules, &native_view(prefix))
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<(Rational, bool)>, Self::Stop> {
+        PlanRules::objective_bound(rules, &native_view(prefix), exec)
     }
     fn native_operations(
         &self,
@@ -158,42 +174,51 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn has_empty_policy_instance(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Stop> {
-        PlanRules::has_empty_policy_instance(rules)
+        PlanRules::has_empty_policy_instance(rules, exec)
     }
-    fn policy_states(&self, rules: &mut CheckedPlanReader<'a, T>) -> Result<Vec<Vec<u8>>, Self::Stop> {
-        PlanRules::policy_states(rules)
+    fn policy_states(
+        &self,
+        rules: &mut CheckedPlanReader<'a, T>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Vec<Vec<u8>>, Self::Stop> {
+        PlanRules::policy_states(rules, exec)
     }
     fn copy_policy_states(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         monitors: &[Vec<u8>],
+        exec: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<u8>>, Self::Stop> {
-        PlanRules::copy_policy_states(rules, monitors)
+        PlanRules::copy_policy_states(rules, monitors, exec)
     }
     fn compare_policy_states(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         left: &[Vec<u8>],
         right: &[Vec<u8>],
+        exec: &mut EvalContext<'_>,
     ) -> Result<std::cmp::Ordering, Self::Stop> {
-        PlanRules::compare_policy_states(rules, left, right)
+        PlanRules::compare_policy_states(rules, left, right, exec)
     }
     fn push_policy_index(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         bucket: &mut Vec<usize>,
         node: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<(), Self::Stop> {
-        PlanRules::push_policy_index(rules, bucket, node)
+        PlanRules::push_policy_index(rules, bucket, node, exec)
     }
     fn policy_start(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         policy: usize,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, Self::Stop> {
-        PlanRules::policy_start(rules, policy, state)
+        PlanRules::policy_start(rules, policy, state, exec)
     }
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
     fn policy_advance(
@@ -203,9 +228,10 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         monitor: &[u8],
         step: &Self::Step,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, Self::Stop> {
-        let elapsed = PlanRules::policy_elapsed(rules, policy, step)?;
-        PlanRules::policy_advance(rules, policy, monitor, elapsed.as_ref(), state)
+        let elapsed = PlanRules::policy_elapsed(rules, policy, step, exec)?;
+        PlanRules::policy_advance(rules, policy, monitor, &*elapsed, state, exec)
     }
     #[implements("FR-1012-AC-15")]
     fn policy_accepts(
@@ -215,23 +241,26 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         monitor: &[u8],
         prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Stop> {
-        PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last)
+        PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last, exec)
     }
     fn goal(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, Self::Stop> {
-        PlanRules::goal(rules, &native_view(prefix))
+        PlanRules::goal(rules, &native_view(prefix), exec)
     }
     fn step_cost_typed(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
         index: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<StepTotal>, Self::Stop> {
-        PlanRules::step_cost_typed(rules, &native_view(prefix), index)
+        PlanRules::step_cost_typed(rules, &native_view(prefix), index, exec)
     }
     fn extend_step_sum(
         &self,
@@ -239,52 +268,62 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &StepTotal,
         cost: &StepTotal,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<StepTotal>, Self::Stop> {
-        PlanRules::extend_step_sum(rules, &native_view(prefix), total, cost)
+        PlanRules::extend_step_sum(rules, &native_view(prefix), total, cost, exec)
     }
     fn add_objective_values(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         left: &Rational,
         right: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::add_objective_values(rules, left, right)
+        PlanRules::add_objective_values(rules, left, right, exec)
     }
     fn objective_offset(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::objective_offset(rules, &native_view(prefix))
+        PlanRules::objective_offset(rules, &native_view(prefix), exec)
     }
     fn step_sum_objective(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::step_sum_objective(rules, &native_view(prefix), total)
+        PlanRules::step_sum_objective(rules, &native_view(prefix), total, exec)
     }
     fn objective(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, Self::Stop> {
-        PlanRules::objective(rules, &native_view(prefix))
+        PlanRules::objective(rules, &native_view(prefix), exec)
     }
     fn objective_evaluation(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
         prefix: PlanPrefix<'_, Self::Step>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
-        PlanRules::objective_evaluation(rules, &native_view(prefix))
+        PlanRules::objective_evaluation(rules, &native_view(prefix), exec)
     }
     #[implements("FR-1011-AC-2", "NFR-009-AC-1", "FSpec-FR-801-AC-3")]
     fn begin_replay(&self, rules: &mut CheckedPlanReader<'a, T>) {
         PlanRules::begin_replay(rules)
     }
-    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step {
-        PlanStep::from(invocation)
+    fn wrap_transition(
+        &self,
+        invocation: ModelTransition,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Self::Step, Self::Stop> {
+        PlanStep::new(invocation, None, exec).map_err(|stop| RuleStop::from_stop(exec, stop))
     }
     fn retain_native_step(
         &self,
@@ -292,9 +331,18 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         ordinal: Option<u64>,
         receiver: &ObjectReference,
         arguments: &[Value],
-        system: &ModelSystem<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop> {
-        PlanStep::from_native(invocation, ordinal, receiver, arguments, system)
+        let mut retained = Vec::new();
+        fsl_eval::automaton::grow_policy_storage(&mut retained, arguments.len(), exec)?;
+        for argument in arguments {
+            retained.push(
+                argument
+                    .checked_copy(exec.bounds(), exec.builder())
+                    .map_err(|stop| RuleStop::from_stop(exec, stop))?,
+            );
+        }
+        PlanStep::from_native(invocation, ordinal, receiver, retained, exec)
     }
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn retain_action_step(
@@ -302,8 +350,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop> {
-        PlanStep::from_action(action, draw, system)
+        PlanStep::from_action(action, draw, system, exec)
     }
     fn invocation<'s>(&self, step: &'s Self::Step) -> &'s ModelTransition {
         step.invocation()
@@ -323,9 +372,6 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn certificate_step(&self, step: Self::Step) -> CertificateStep {
         step.into_certificate_step()
     }
-    fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop {
-        RuleStop::Accounting { counter, value }
-    }
     fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop {
         RuleStop::RetainedFamilyIncomplete(source)
     }
@@ -336,8 +382,12 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<Self::Retained, SharedClauseOutcome> {
         RetainedPlanSemanticIncomplete::new(source)
     }
-    fn stop_cause(&self, stop: Self::Stop) -> PlanStopCause<Self::Stop, Self::Retained> {
-        stop_cause(stop)
+    fn stop_cause(
+        &self,
+        stop: Self::Stop,
+        exec: &EvalContext<'_>,
+    ) -> PlanStopCause<Self::Stop, Self::Retained> {
+        stop_cause(stop, exec)
     }
 }
 
@@ -347,25 +397,24 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub(crate) fn stop_cause(
     stop: RuleStop,
+    exec: &EvalContext<'_>,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
+    use fsl_eval::automaton::{AutomatonError, PolicyStateError};
     match stop {
-        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
-            PlanStopCause::MeterIncomplete(original)
+        RuleStop::Stopped(record) => record_cause(&record),
+        RuleStop::Kernel(stop)
+        | RuleStop::NativePolicy(PolicyStateError::Stopped(stop))
+        | RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
+            kernel_cause(stop, exec)
         }
-        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Cancelled(original)) => {
-            PlanStopCause::Cancelled(original)
-        }
-        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
-            fsl_eval::automaton::AutomatonError::StateLimit { limit },
-        )) => {
+        RuleStop::NativePolicy(
+            PolicyStateError::Cancelled(cause)
+            | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
+        ) => PlanStopCause::Cancelled(cause),
+        RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit { limit })) => {
             let setting = fsl_engine_plan::plan_search::PlanLimit::MaxStates;
             PlanStopCause::LimitReached { limit: setting.member(), value: limit, setting: setting.setting().to_owned() }
         }
-        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
-            fsl_eval::automaton::AutomatonError::Work { limit_kind, limit },
-        )) => PlanStopCause::LimitReached {
-            limit: limit_kind.as_str(), value: limit, setting: format!("accounting.{}", limit_kind.as_str()),
-        },
         RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(stop)),
         )),
@@ -377,9 +426,6 @@ pub(crate) fn stop_cause(
                 setting: limit.setting().to_owned(),
             }
         }
-        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
-            original,
-        )) => PlanStopCause::MeterIncomplete(original),
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original))
             if matches!(&*original, fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)) =>
         {
@@ -390,9 +436,6 @@ pub(crate) fn stop_cause(
         }
         RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
-        )),
-        RuleStop::NativeCopy(original) => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original))),
         )),
         RuleStop::NativeEvaluation(original) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::NativeEvaluation(original)))
@@ -418,11 +461,6 @@ pub(crate) fn stop_cause(
         RuleStop::NativeConstruction(stop) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(Box::new(*stop))))
         }
-        RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
-            limit: counter,
-            value,
-            setting: format!("accounting.{counter}"),
-        },
         RuleStop::IdentityLimit { value } => PlanStopCause::LimitReached {
             limit: "input_bytes",
             value,
@@ -437,7 +475,41 @@ pub(crate) fn stop_cause(
         RuleStop::RetainedFamilyIncomplete(source) => {
             PlanStopCause::RetainedFamilySemanticIncomplete(source)
         }
-        RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
+    }
+}
+
+/// The `incomplete` cause of a kernel stop observed under `exec`: a bound or
+/// interruption is classified by its record, an allocation failure is the
+/// native construction stop, and a semantic stop stays the rule's own stop.
+pub(crate) fn kernel_cause(
+    stop: filament_exact::Stop,
+    exec: &EvalContext<'_>,
+) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
+    match RuleStop::from_stop(exec, stop) {
+        RuleStop::Stopped(record) => record_cause(&record),
+        RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+        RuleStop::NativeConstruction(stop) => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(stop)))
+        }
+        other => PlanStopCause::NativeFailure(Box::new(PlanSearchError::RuleStopped(Box::new(other)))),
+    }
+}
+
+/// The `incomplete` cause of a stop record: an interruption keeps its
+/// observed cause, every bound stop names the setting that raises it.
+fn record_cause(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
+    use fsl_foundation::stop_record::StopCause;
+
+    match record.cause {
+        StopCause::Cancelled => PlanStopCause::Cancelled(filament_exact::CancelCause::Requested),
+        StopCause::Deadline => PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline),
+        cause => PlanStopCause::LimitReached {
+            limit: cause.as_str(),
+            value: record.bound.unwrap_or(0),
+            setting: record.setting.unwrap_or(cause.as_str()).to_owned(),
+        },
     }
 }
 
@@ -445,19 +517,23 @@ pub(crate) fn stop_cause(
 #[implements("FR-1012-AC-19")]
 pub(crate) fn checker_stop_cause(
     stop: fsl_replay::PlanCertificateCheckStop,
+    exec: &EvalContext<'_>,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
+    use fsl_eval::automaton::{AutomatonError, PolicyStateError};
     use fsl_replay::{PlanCertificateCheckFailure as Failure, PlanCertificateCheckStop as Stop};
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
-            Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
-                return PlanStopCause::MeterIncomplete(original);
+            Failure::NativePolicy(PolicyStateError::Stopped(stop))
+            | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
+                return kernel_cause(stop, exec);
             }
-            Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
-                original,
-            )) => return PlanStopCause::MeterIncomplete(original),
+            Failure::NativePolicy(
+                PolicyStateError::Cancelled(cause)
+                | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
+            ) => return PlanStopCause::Cancelled(cause),
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -466,9 +542,6 @@ pub(crate) fn checker_stop_cause(
             }
             Failure::NativeTimed(original) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original)))
-            }
-            Failure::NativeCopy(original) => {
-                PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original)))
             }
             Failure::NativeUse(original) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original)))
@@ -528,60 +601,34 @@ mod tests {
 
     #[test]
     #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn native_policy_denials_keep_original_meter_payload_on_both_stop_routes() {
-        use filament_exact::{Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits};
+    fn a_cancelled_context_stops_the_rule_as_cancelled_on_both_routes() {
+        use crate::test_context::TestRoot;
         use fsl_eval::automaton::PolicyStateError;
         use fsl_replay::{PlanCertificateCheckFailure, PlanCertificateCheckStop};
 
-        for checker in [false, true] {
-            for kind in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
-                let mut meter = Meter::new(ScalarLimits {
-                    work_units: 5,
-                    result_units: 7,
-                    ..crate::test_support::scalar_limits()
-                });
-                meter
-                    .charge(
-                        Charge::new(ChargePoint::ModelCandidate)
-                            .work(Integer::from(2_u64))
-                            .results(3),
-                    )
-                    .expect("the original prefix is admitted");
-                let (charge, bound, consumed, next) = match kind {
-                    LimitKind::WorkUnits => (
-                        Charge::new(ChargePoint::GraphEdge).work(Integer::from(4_u64)),
-                        5,
-                        2,
-                        4_u64,
-                    ),
-                    LimitKind::ResultUnits => {
-                        (Charge::new(ChargePoint::GraphEdge).results(5), 7, 3, 5_u64)
-                    }
-                    _ => unreachable!("only the two cumulative counters are listed"),
-                };
-                let original = meter.charge(charge).expect_err("the next charge is unpaid");
-                let stopped = if checker {
-                    super::checker_stop_cause(PlanCertificateCheckStop::NativeFailure(Box::new(
-                        PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Accounting(
-                            original,
-                        )),
-                    )))
-                } else {
-                    super::stop_cause(super::RuleStop::NativePolicy(PolicyStateError::Accounting(
-                        original,
-                    )))
-                };
-                let super::PlanStopCause::MeterIncomplete(actual) = stopped else {
-                    panic!(
-                        "the original meter denial stays incomplete on both routes: {stopped:?}"
-                    );
-                };
-                assert_eq!(actual.limit_kind, kind);
-                assert_eq!(actual.limit, bound);
-                assert_eq!(actual.consumed, consumed);
-                assert_eq!(actual.next_charge, Integer::from(next));
-                assert_eq!(actual.charge_point, ChargePoint::GraphEdge);
-            }
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let stop = exec.bounds().poll().expect_err("the cancelled context stops");
+        let search = super::stop_cause(
+            super::RuleStop::NativePolicy(PolicyStateError::Stopped(stop.clone())),
+            &exec,
+        );
+        let checker = super::checker_stop_cause(
+            PlanCertificateCheckStop::NativeFailure(Box::new(
+                PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Stopped(stop)),
+            )),
+            &exec,
+        );
+        for stopped in [search, checker] {
+            assert!(
+                matches!(
+                    stopped,
+                    super::PlanStopCause::Cancelled(filament_exact::CancelCause::Requested)
+                ),
+                "a cancel stop is never a verdict: {stopped:?}"
+            );
         }
     }
 
@@ -606,6 +653,8 @@ mod tests {
         let rule_source = search_source.clone();
         drop(original);
 
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let operations = NativePlanOperations;
         let stopped = <NativePlanOperations as PlanOperations<CheckedPlanReader<'_>>>::retain_semantic_incomplete(
             &operations, search_source,
@@ -621,6 +670,7 @@ mod tests {
                 )
                 .expect("the original rule source is semantic incomplete"),
             ),
+            &exec,
         );
         for stop in [&stopped, &replayed] {
             let super::PlanStopCause::RetainedFamilySemanticIncomplete(source) = stop else {

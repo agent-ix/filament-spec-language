@@ -26,8 +26,9 @@ use std::collections::BTreeMap;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::timed::CheckedTimeSourceRef;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Stop};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::{
@@ -701,6 +702,7 @@ pub fn admitted_analysis_read<'p>(
     else {
         return None;
     };
+    let emission = std::sync::Arc::new(emission);
     fsl_package::read_evaluation_emission(
         package,
         &emission,
@@ -808,10 +810,14 @@ fn with_package_settlement<R>(
         invocation,
         source_observation,
     } = run;
+    // The package run's own route: resolution, input preparation and the
+    // shared subject admission run under the request's bounds and cancel.
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()
-        .then(|| default_selections(package, &binding, &subject, &limits))
+        .then(|| default_selections(package, &binding, &subject, &limits, &mut budget))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let hybrid_reader = package.hybrid_reader();
@@ -832,7 +838,7 @@ fn with_package_settlement<R>(
             })
             .collect()
     } else {
-        resolve_names(package, items, &hybrid_reader, &mut budget, cancel)?
+        resolve_names(package, items, &hybrid_reader, &exec)?
     };
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so their native work and world work share this ledger.
@@ -883,8 +889,8 @@ fn with_package_settlement<R>(
     let mut selected_tasks = Vec::new();
     {
         let mut context = fsl_package::input_preparation::InputPreparation::new(
-            Some(&mut budget),
-            cancel,
+            exec.bounds(),
+            exec.builder(),
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "task-product-selection",
@@ -917,7 +923,6 @@ fn with_package_settlement<R>(
                 &selected_tasks,
                 binding.packages,
                 limits.subject.normalization,
-                cancel,
                 &mut budget,
                 &hybrid_reader,
                 whole_package_observation,
@@ -964,7 +969,6 @@ fn with_package_settlement<R>(
             &[],
             binding.packages,
             limits.subject.normalization,
-            cancel,
             &mut budget,
         )
         .map_err(input_refusal)?
@@ -978,6 +982,7 @@ fn with_package_settlement<R>(
             .map_err(|_| AnalyzeDocumentError::Fault)?;
     }
     let mut compositions = PackageCompositions {
+        exec: &exec,
         registry: &registry,
         subject: &subject,
         dependencies: supply.dependencies,
@@ -988,6 +993,7 @@ fn with_package_settlement<R>(
                 (
                     component.artifact.identity.as_str(),
                     ClaimReads {
+                        exec: &exec,
                         package: component.package,
                         input: Some(input),
                         package_bytes: &component.artifact.bytes,
@@ -1015,6 +1021,7 @@ fn with_package_settlement<R>(
     let mut groups = Vec::new();
     let mut composition_claims: Vec<OccurrenceKey> = Vec::new();
     let reads = ClaimReads {
+        exec: &exec,
         package,
         input: input.as_ref(),
         package_bytes,
@@ -1077,7 +1084,7 @@ fn with_package_settlement<R>(
                 resolved.push(selected.item);
                 groups.push((index, selected.premises));
             }
-            selected => match reads.resolve_named(selected, cancel)? {
+            selected => match reads.resolve_named(selected)? {
                 Resolution::Settled(settled) => resolved.push(settled),
                 Resolution::Claim(claim, route) => {
                     let index = claim.item.request_index;
@@ -1162,7 +1169,8 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
-    let resolved = source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs)
+    let resolved =
+        source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs, &exec)
         .map_err(input_refusal)?;
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
@@ -1238,9 +1246,9 @@ fn with_package_settlement<R>(
         })
         .and_then(|()| limits.engines.admit_resolved_spill(&resolved, is_invariant))
         .map_err(AnalyzeDocumentError::from)?;
-    let admit = |item: &mut ClaimItem| match &model_input {
-        Some(model) => super::admit_reductions(model, &binding, &limits, item),
-        None => Ok(()),
+    let admit = |item: &mut ClaimItem, exec: &mut EvalContext<'_>| match &model_input {
+        Some(model) => super::admit_reductions(model, &binding, &limits, item, exec),
+        None => Ok(Ok(())),
     };
     // As the source route's owning model: a clause's `over` object type's
     // package, else the package's one model selection.
@@ -1264,7 +1272,7 @@ fn with_package_settlement<R>(
         &ItemReads {
             admit: &admit,
             registrations: engines,
-            extent: &|item| {
+            extent: &|item, exec| {
                 if matches!(
                     routes.get(&item.request_index),
                     Some(Route::OperationContract(_))
@@ -1283,45 +1291,56 @@ fn with_package_settlement<R>(
                 let held = std::ptr::eq(owner, package)
                     .then(|| hybrid_reader.wire())
                     .flatten();
-                let row = owner.package().requirement_items().iter().find(|row| {
-                    held.map_or_else(
-                        || owner.node_key(&row.claim),
-                        |wire| wire.key(&row.claim).ok(),
-                    )
-                    .as_ref()
-                        == Some(item.claim.node())
-                        && row.occurrence.role.as_wire() == item.claim.origin().role().as_str()
+                let (bounds, storage) = (exec.bounds(), exec.builder());
+                let stopped = |stop| super::stopped(exec, stop);
+                let mut found = None;
+                for row in owner.package().requirement_items().iter() {
+                    let same_occurrence = row.occurrence.role.as_wire()
+                        == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
-                            == Some(&json!(capability_wire(item.kind)))
-                });
-                row.map(|row| {
-                    let extent = super::package_value::extent(owner, row).ok_or_else(|| {
-                        <serde_json::Error as serde::ser::Error>::custom(
-                            "original requirement extent is unreadable",
-                        )
-                    })?;
-                    if item.kind == Capability::OperationContract {
-                        super::native_operation_contract_extent(&extent)
-                    } else {
-                        super::native_requirement_extent(&extent)
+                            == Some(&json!(capability_wire(item.kind)));
+                    if !same_occurrence {
+                        continue;
                     }
-                })
-                .transpose()
+                    let key = match held {
+                        Some(wire) => wire.key(&row.claim).ok(),
+                        None => owner
+                            .node_key(&row.claim, bounds, storage)
+                            .map_err(stopped)?,
+                    };
+                    if key.as_ref() == Some(item.claim.node()) {
+                        found = Some(row);
+                        break;
+                    }
+                }
+                let Some(row) = found else { return Ok(None) };
+                let extent = super::package_value::extent(owner, row, bounds, storage)
+                    .map_err(stopped)?
+                    .ok_or(AnalyzeDocumentError::Fault)?;
+                if item.kind == Capability::OperationContract {
+                    super::native_operation_contract_extent(&extent)
+                } else {
+                    super::native_requirement_extent(&extent)
+                }
+                .map(Some)
+                .map_err(|_| AnalyzeDocumentError::Fault)
             },
             owner: &owner,
             family: &family,
             engines: limits.engines,
             operation,
         },
+        &mut exec,
     )?;
     let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
-        fsl_eval::simulation::model::ModelSystem::new(super::super::request::simulation(
-            model, &binding, &limits,
-        ))
+        fsl_eval::simulation::model::ModelSystem::new(
+            super::super::request::simulation(model, &binding, &limits),
+            &mut exec,
+        )
         .map_err(|failure| {
             AnalyzeDocumentError::from(super::super::AnalyzeRefusal::Binding(failure))
         })?;
@@ -1335,12 +1354,9 @@ fn with_package_settlement<R>(
         .iter()
         .any(|item| item.item.kind == Capability::OperationContract)
     {
-        let mut budget = reference_budget
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-            Some(&mut budget),
-            cancel,
+            exec.bounds(),
+            exec.builder(),
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "operation-contract-type-name",
@@ -1434,7 +1450,7 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
@@ -1609,7 +1625,7 @@ fn with_package_settlement<R>(
                 .and_then(|input| input.reference_budget())
                 .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
                 .as_ref(),
-            Some(cancel),
+            Some(&exec),
         )?)
     });
     Ok(visit(
@@ -1709,8 +1725,7 @@ fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
     hybrid_reader: &fsl_package::PackageHybridReader<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<Named<'s>>, PackageRunError> {
     let clauses = view.clause_names();
     let declared = view.declared_names();
@@ -1730,7 +1745,7 @@ fn resolve_names<'s>(
         let selected_hybrid = if unknown_kind {
             None
         } else {
-            hybrid::select(hybrid_reader, budget, cancel, selection)?
+            hybrid::select(hybrid_reader, exec, selection)?
         };
         if let Some(item) =
             selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
@@ -1886,7 +1901,7 @@ fn resolve_names<'s>(
             }
             if unknown_kind
                 && !derived
-                && hybrid::names_hybrid(hybrid_reader, budget, cancel, name)?
+                && hybrid::names_hybrid(hybrid_reader, exec, name)?
             {
                 return Ok(Named::Settled(invalid_kind(
                     index,
@@ -1916,17 +1931,12 @@ fn resolve_names<'s>(
                 if composition_kind {
                     return Ok(inapplicable(DeclarationFamily::TemporalTrace));
                 }
-                let key =
-                    fsl_package::checked_views::temporal_subject(view.package(), &row.declaration)
-                        .ok()
-                        .and_then(|subject| subject.declaration_key())
-                        .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
+                let key = clause_declaration_key(view, &row.declaration, exec)?
+                    .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
                 // W58: the declaration is its own `claim` occurrence of a
                 // node structurally equal clauses may share.
-                let claim = OccurrenceKey::new(
-                    key,
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-                );
+                let claim = super::occurrence_key(key, "claim", row.occurrence, exec)
+                    .map_err(|stop| PackageRunError::from(super::stopped(exec, stop)))?;
                 return Ok(Named::Clause {
                     index,
                     name,
@@ -2134,7 +2144,7 @@ fn resolve_names<'s>(
                 == Some(capability_wire(Capability::OperationContract)) =>
             {
                 let occurrences =
-                    super::package_operation_contract_simulation_occurrences(view, &declaration)
+                    super::package_operation_contract_simulation_occurrences(view, &declaration, exec)?
                         .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
                 for occurrence in occurrences {
                     let index = RequestIndex::new(named.len());
@@ -2325,7 +2335,10 @@ enum Resolution<R> {
 }
 
 /// What the package route's claim resolution reads.
-struct ClaimReads<'r, 'a> {
+struct ClaimReads<'e, 'r, 'a> {
+    /// The run's execution context: the bounds and storage owner every
+    /// identity the resolution builds is retained under.
+    exec: &'e EvalContext<'e>,
     package: &'a BarePackage<'a>,
     input: Option<&'r PackageModelInput<'a>>,
     package_bytes: &'a [u8],
@@ -2339,7 +2352,50 @@ struct ClaimReads<'r, 'a> {
     source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
+    /// The run's stop for a kernel `stop` under this route.
+    fn stopped(&self, stop: filament_exact::Stop) -> PackageRunError {
+        super::stopped(self.exec, stop).into()
+    }
+
+    /// The run's stop for a shared resolver's stopped selection: its kernel
+    /// stop, else the route's own stop.
+    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionStop) -> PackageRunError {
+        match stop.kernel {
+            Some(kernel) => self.stopped(*kernel),
+            None => self.refused(),
+        }
+    }
+
+    /// The error for a read whose refusal carries no stop of its own: the
+    /// route's stop when the route has stopped, else a fault.
+    fn refused(&self) -> PackageRunError {
+        match self.exec.poll() {
+            Err(record) => AnalyzeDocumentError::Stopped(record).into(),
+            Ok(()) => AnalyzeDocumentError::Fault.into(),
+        }
+    }
+
+    /// The key of `node` in the selected package, retained under the route.
+    fn node_key(
+        &self,
+        node: &CheckedNodeId,
+    ) -> Result<Option<filament_exact::NodeKey>, PackageRunError> {
+        self.package
+            .node_key(node, self.exec.bounds(), self.exec.builder())
+            .map_err(|stop| self.stopped(stop))
+    }
+
+    /// The `role` occurrence `ordinal` of `node`, retained under the route.
+    fn occurrence_key(
+        &self,
+        node: filament_exact::NodeKey,
+        role: &str,
+        ordinal: u64,
+    ) -> Result<OccurrenceKey, PackageRunError> {
+        super::occurrence_key(node, role, ordinal, self.exec).map_err(|stop| self.stopped(stop))
+    }
+
     #[implements("FR-940-AC-54")]
     #[implements("FR-940-AC-55")]
     #[implements("FR-940-AC-57")]
@@ -2352,7 +2408,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         selection: &ItemSelection,
     ) -> Result<Resolution<PackageOperationContractInput<'r>>, PackageRunError> {
         let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
-        if self.package.node_key(declaration).as_ref() != Some(occurrence.node())
+        if self.node_key(declaration)?.as_ref() != Some(occurrence.node())
             || !matches!(
                 self.package.package().term(declaration),
                 Some(filament_contract_model::CheckedTerm::Refinement { .. })
@@ -2490,8 +2546,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let pending = |fact| pending_refinement(index, selection, declaration, fact);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
-        let key = package.node_key(declaration).ok_or_else(fault)?;
-        let claim = OccurrenceKey::declaration(key.clone());
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
+        let key = package
+            .node_key(declaration, bounds, storage)
+            .map_err(|stop| self.stopped(stop))?
+            .ok_or_else(fault)?;
+        let claim = OccurrenceKey::declaration(key.clone(), bounds, storage)
+            .map_err(|stop| self.stopped(stop))?;
         let recorded = package
             .package()
             .requirement_items()
@@ -2839,8 +2900,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         };
         let pending = || unavailable(PendingFamily::Declaration, None);
         let shape_refusal = |note| unavailable(PendingFamily::ValueShape, Some(note));
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
         let inapplicable = |function: fsl_package::ValueFunction| {
-            let ValueClaim::NotAForm { claim, .. } = not_a_form(self.package, function) else {
+            let ValueClaim::NotAForm { claim, .. } =
+                not_a_form(self.package, function, bounds, storage)
+                    .map_err(|stop| self.stopped(stop))?
+            else {
                 return Err(pending());
             };
             let named = selection.backend.as_deref().map(BackendId::new);
@@ -2870,7 +2935,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             ))
         };
         let (function, claim, semantic_type) =
-            match package_value_claim(self.package, function_name, selected_claim) {
+            match package_value_claim(self.package, function_name, selected_claim, bounds, storage)
+                .map_err(|stop| self.stopped(stop))?
+            {
                 None | Some(ValueClaim::Pending { .. }) => return Err(pending()),
                 Some(ValueClaim::NotAForm { function, .. }) => return inapplicable(function),
                 Some(ValueClaim::Clause {
@@ -2880,7 +2947,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }) => (function, claim, semantic_type),
             };
         let claim = &claim;
-        let target = match clause_target(self.package, &function, claim) {
+        let target = match clause_target(self.package, &function, claim, bounds, storage) {
             ClauseTarget::Target(target) => *target,
             ClauseTarget::NotAForm if selected_claim.is_none() => {
                 return inapplicable(function);
@@ -2907,27 +2974,31 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let selected_expression =
             selected_role == Some(filament_contract_model::CheckedOccurrenceRole::Expression);
         let record = if selected_expression {
-            let rows = self
-                .package
-                .requirement_items()
-                .iter()
-                .filter(|row| {
-                    super::package_value::occurrence(self.package, row).as_ref() == Some(claim)
-                })
-                .collect::<Vec<_>>();
+            let mut rows = Vec::new();
+            for row in self.package.requirement_items().iter() {
+                let at = super::package_value::occurrence(self.package, row, bounds, storage)
+                    .map_err(|stop| self.stopped(stop))?;
+                if at.as_ref() == Some(claim) {
+                    rows.push(row);
+                }
+            }
             let [row] = rows.as_slice() else {
                 return Err(pending());
             };
-            Some(
-                super::package_value::requirement_item(
-                    self.package,
-                    row,
-                    index,
-                    self.registry,
-                    named.as_ref(),
-                )
-                .map_err(|_| pending())?,
-            )
+            match super::package_value::requirement_item(
+                self.package,
+                row,
+                index,
+                self.registry,
+                named.as_ref(),
+                (bounds, storage),
+            ) {
+                Ok(record) => Some(record),
+                Err(super::package_value::PackageRequirementRefusal::Stopped(stop)) => {
+                    return Err(self.stopped(stop))
+                }
+                Err(_) => return Err(pending()),
+            }
         } else {
             None
         };
@@ -2998,19 +3069,28 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )));
             }
         };
-        let assessed_root_draft = match super::recording_assessed_root(index, name, selection, kind)
-        {
-            Ok(root) => root,
-            Err(refused) => return Ok(Resolution::Settled(refused)),
-        };
+        let assessed_root_draft =
+            match super::recording_assessed_root(index, name, selection, kind, self.exec) {
+                Ok(root) => root,
+                Err(ResolvedItem::SelectionStopped(stop, _)) => {
+                    return Err(self.expansion_stopped(stop))
+                }
+                Err(refused) => return Ok(Resolution::Settled(refused)),
+            };
         let form = input
             .package()
             .protocol_execution_named(name)
             .map_err(|_| fault())?
             .ok_or_else(fault)?;
         let declaration = form.protocol.clause().clone();
-        let key = input.package().node_key(&declaration).ok_or_else(fault)?;
-        let claim = OccurrenceKey::declaration(key);
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
+        let key = input
+            .package()
+            .node_key(&declaration, bounds, storage)
+            .map_err(|stop| self.stopped(stop))?
+            .ok_or_else(fault)?;
+        let claim =
+            OccurrenceKey::declaration(key, bounds, storage).map_err(|stop| self.stopped(stop))?;
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
@@ -3028,8 +3108,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             && !crate::protocol_analysis::recording::package_recording_supported(
                 &input.input(),
                 name,
+                self.exec,
             )
-            .map_err(|_| fault())?
+            .map_err(|_| self.refused())?
         {
             return Err(PackageRunError::Pending(Box::new(PendingPackageFamily {
                 item: Some(PendingPackageItem::new(index, name, kind)),
@@ -3151,8 +3232,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             return Ok(Resolution::Settled(refused));
         }
         let mut settings =
-            match super::protocol_analysis_selection(index, name, selection, kind, role) {
+            match super::protocol_analysis_selection(index, name, selection, kind, role, self.exec)
+            {
                 Ok(settings) => settings,
+                Err(ResolvedItem::SelectionStopped(stop, _)) => {
+                    return Err(self.expansion_stopped(stop))
+                }
                 Err(refused) => return Ok(Resolution::Settled(refused)),
             };
         let own_subject = self.own_subject(index, selection)?;
@@ -3185,11 +3270,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .protocol_execution_named(name)
             .map_err(|_| fault())?
             .ok_or_else(fault)?;
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
         let key = input
             .package()
-            .node_key(form.protocol.clause())
+            .node_key(form.protocol.clause(), bounds, storage)
+            .map_err(|stop| self.stopped(stop))?
             .ok_or_else(fault)?;
-        let claim = OccurrenceKey::declaration(key);
+        let claim =
+            OccurrenceKey::declaration(key, bounds, storage).map_err(|stop| self.stopped(stop))?;
         settings.protocol = Some(protocol.clone());
         let candidates = self.registry.candidates(kind, named.as_ref());
         let mut item_options = options(selection, backend_options);
@@ -3288,9 +3376,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         else {
             return Ok(Resolution::Settled(unknown_claim(index, name)));
         };
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
         let protocol_key = input
             .package()
-            .node_key(form.protocol.clause())
+            .node_key(form.protocol.clause(), bounds, storage)
+            .map_err(|stop| self.stopped(stop))?
             .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let loop_kind = selection
             .temporal
@@ -3334,16 +3424,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             let key = input
                 .package()
-                .node_key(&repeat.node.node_id)
+                .node_key(&repeat.node.node_id, bounds, storage)
+                .map_err(|stop| self.stopped(stop))?
                 .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let ordinal = u64::try_from(repeat.id.index())
                 .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
-            OccurrenceKey::new(
-                key,
-                filament_exact::Origin::new(filament_exact::Role::new("declaration"), ordinal),
-            )
+            self.occurrence_key(key, "declaration", ordinal)?
         } else {
-            OccurrenceKey::declaration(protocol_key.clone())
+            OccurrenceKey::declaration(protocol_key.clone(), bounds, storage)
+                .map_err(|stop| self.stopped(stop))?
         };
         let temporal = selection.temporal.clone().unwrap_or_default();
         let form = temporal_settings(&temporal);
@@ -3409,15 +3498,22 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
-        let key = package.node_key(declaration).ok_or_else(fault)?;
-        let claim = OccurrenceKey::new(
-            key.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
-        );
-        let profile = package.hyper_clause_profile(&claim).map_err(|_| fault())?;
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
+        let read_refusal = |refusal| match refusal {
+            fsl_package::BareClauseRefusal::Stopped(stop) => self.stopped(stop),
+            _ => fault(),
+        };
+        let key = package
+            .node_key(declaration, bounds, storage)
+            .map_err(|stop| self.stopped(stop))?
+            .ok_or_else(fault)?;
+        let claim = self.occurrence_key(key.clone(), "claim", ordinal)?;
+        let profile = package
+            .hyper_clause_profile(&claim, bounds, storage)
+            .map_err(read_refusal)?;
         let unsupported_form = package
-            .hyper_clause_hp4_reason(&claim)
-            .map_err(|_| fault())?;
+            .hyper_clause_hp4_reason(&claim, bounds, storage)
+            .map_err(read_refusal)?;
         if !matches!(
             profile,
             filament_checked::model::temporal::TemporalProfile::InfiniteTrace
@@ -3443,11 +3539,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }))
         };
         let (clause, source) = input
-            .hyper_clause_with_source(&claim, crate::plan::MODEL_BASED_POSITIONS)
+            .hyper_clause_with_source(&claim, crate::plan::MODEL_BASED_POSITIONS, bounds, storage)
             .map_err(|refusal| match refusal {
                 PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
                     fact, ..
                 }) => pending(fact),
+                PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
+                    self.stopped(stop)
+                }
                 _ => fault(),
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
@@ -3553,13 +3652,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
+        let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
-        let key = package.node_key(declaration).ok_or_else(fault)?;
-        let claim = OccurrenceKey::new(
-            key.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
-        );
+        let key = package
+            .node_key(declaration, bounds, storage)
+            .map_err(|stop| self.stopped(stop))?
+            .ok_or_else(fault)?;
+        let claim = self.occurrence_key(key.clone(), "claim", ordinal)?;
         let selected = fsl_package::ClaimOccurrence {
             declaration: declaration.clone(),
             occurrence: filament_contract_model::CheckedOccurrence {
@@ -3589,14 +3689,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 ),
             )
         };
-        let form = match package.model_relation_form(&selected) {
+        let form = match package.model_relation_form(&selected, bounds, storage) {
             Ok(form) => form,
             Err(fsl_package::ModelRelationFormRefusal::MissingSubjectDeclarationOrder {
                 package,
                 node,
             }) => {
-                let locus =
-                    fsl_foundation::node_wire::node_key_to_json(&key).map_err(|_| fault())?;
+                let locus = fsl_foundation::node_wire::node_key_to_json(&key, bounds, storage)
+                    .map_err(|stop| self.stopped(stop))?;
                 let detail = serde_json::json!({"package": package, "node": node, "locus": locus, "reason": "missing-subject-declaration-order"});
                 return Ok(settled(TerminalRecord::disposition_unsupported(
                     index,
@@ -3604,10 +3704,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     detail.as_object().cloned().unwrap_or_default(),
                 )));
             }
+            Err(fsl_package::ModelRelationFormRefusal::Stopped(stop)) => {
+                return Err(self.stopped(stop))
+            }
             Err(_) => return Ok(malformed()),
         };
         let relation = match fsl_eval::simulation::model::ModelRelationDescriptor::of_package(
-            package, &form,
+            package, &form, bounds, storage,
         ) {
             Ok(relation) => relation,
             Err(failure) => {
@@ -3688,7 +3791,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 claim.clone(),
                 input,
                 self.limits.position_limit,
+                self.exec,
             )
+            .map_err(|stop| self.stopped(stop))?
             .map_err(|fact| {
                 PackageRunError::Pending(Box::new(PendingPackageFamily {
                     item: Some(PendingPackageItem::new(index, name, kind)),
@@ -3787,11 +3892,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<Box<PackageStateGraphSubject<'r>>>, PackageRunError> {
         let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let key = input.package().node_key(declaration).ok_or_else(fault)?;
-        let claim = OccurrenceKey::new(
-            key.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
-        );
+        let key = input
+            .package()
+            .node_key(declaration, self.exec.bounds(), self.exec.builder())
+            .map_err(|stop| self.stopped(stop))?
+            .ok_or_else(fault)?;
+        let claim = self.occurrence_key(key.clone(), "claim", ordinal)?;
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
@@ -3953,6 +4059,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             ItemKind::TimeLockFreedom => match PackageModelInput::prepared_timed_source(
                 self.input.ok_or(AnalyzeDocumentError::Fault)?,
                 name,
+                self.exec.bounds(),
+                self.exec.builder(),
             )
             .map_err(input_refusal)?
             {
@@ -3968,7 +4076,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             _ => return Ok(inapplicable()),
         };
-        let claim = model_deadlock_claim(name)?;
+        let claim = model_deadlock_claim(name, self.exec)?;
         Ok(
             match self.deadlock_item(index, name, claim, selection, source.is_some())? {
                 Resolution::Claim(claim, ()) => Resolution::Claim(claim, source),
@@ -3988,7 +4096,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         identity: &str,
         resolved: &[ResolvedItem],
     ) -> Result<Option<Resolution<()>>, PackageRunError> {
-        let claim = model_deadlock_claim(identity)?;
+        let claim = model_deadlock_claim(identity, self.exec)?;
         let written = resolved.iter().any(|item| {
             matches!(
                 item,
@@ -4621,8 +4729,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     result_bound,
                     record,
                 } = *value;
-                let target =
-                    target.with_limits(fsl_replay::AccountingLimits(self.limits.subject.meter));
+                let target = target.with_limits(fsl_replay::AccountingLimits(self.limits.value));
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())
@@ -4755,21 +4862,29 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 /// The named integer binder whose exact package requirement key is unbounded.
 /// This mirrors the source route's use of the requirement record: the package
 /// row's `DomainKey` is joined to the admitted clause binder key before its
-/// user-authored name is published.
+/// user-authored name is published. The identities read are retained under
+/// `bounds` and `storage`; a stop there is returned as the stop it is.
 #[implements("FR-104-AC-20")]
 fn package_operation_contract_unbounded_name(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     aliases: &BTreeMap<String, String>,
     claim: &OccurrenceKey,
-) -> Option<String> {
+    (bounds, storage): (&filament_exact::Bounds, &filament_exact::StorageBudget),
+) -> Result<Option<String>, Stop> {
     use filament_contract_model::{CapabilityKind, DomainKey, DomainKind, RequirementExtent};
 
-    let row = package.package().requirement_items().iter().find(|row| {
-        row.kind == CapabilityKind::OperationContract
-            && package.node_key(&row.claim) == Some(claim.node().clone())
+    let mut found = None;
+    for row in package.package().requirement_items().iter() {
+        if row.kind == CapabilityKind::OperationContract
             && row.occurrence.ordinal == claim.origin().ordinal()
-    })?;
+            && package.node_key(&row.claim, bounds, storage)?.as_ref() == Some(claim.node())
+        {
+            found = Some(row);
+            break;
+        }
+    }
+    let Some(row) = found else { return Ok(None) };
     let integer_domains: Vec<_> = match &row.extent {
         RequirementExtent::Bounded => Vec::new(),
         RequirementExtent::Unbounded(domains) => domains
@@ -4782,23 +4897,30 @@ fn package_operation_contract_unbounded_name(
             })
             .collect(),
     };
-    let declarations = package.state_clause_declarations().ok()?;
-    let declaration = declarations.iter().find(|declaration| {
+    let Ok(declarations) = package.state_clause_declarations(bounds, storage) else {
+        return Ok(None);
+    };
+    let Some(declaration) = declarations.iter().find(|declaration| {
         declaration.identity == *claim.node() && declaration.claim == *claim.origin()
-    })?;
-    let clause = package
-        .project_state_clause(&declaration.identity, &declaration.name)
-        .ok()?;
-    let parameter_name = clause.binders().iter().zip(clause.parameters()).find_map(
-        |(binder, (name, _))| {
-            let exact_input = integer_domains.iter().any(|domain| {
-                matches!(domain, DomainKey::Node { node, path } if path.is_empty() && package.node_key(node).as_ref() == Some(binder))
-            });
-            exact_input.then(|| name.clone())
-        },
-    );
-    if parameter_name.is_some() {
-        return parameter_name;
+    }) else {
+        return Ok(None);
+    };
+    let Ok(clause) =
+        package.project_state_clause(&declaration.identity, &declaration.name, bounds, storage)
+    else {
+        return Ok(None);
+    };
+    for (binder, (name, _)) in clause.binders().iter().zip(clause.parameters()) {
+        for domain in &integer_domains {
+            let DomainKey::Node { node, path } = domain else {
+                continue;
+            };
+            if path.is_empty()
+                && package.node_key(node, bounds, storage)?.as_ref() == Some(binder)
+            {
+                return Ok(Some(name.clone()));
+            }
+        }
     }
 
     // The selected clause is always read. Its effective operation candidate
@@ -4806,23 +4928,35 @@ fn package_operation_contract_unbounded_name(
     // receiver's type contributes its own invariants and inherited ones.
     // Clause projections retain recursively called predicates as functions.
     let selected_operation = declaration.operation.as_ref();
-    let receiver = declaration.context.clone();
-    let effective_declarations = declarations.iter().filter(|candidate| {
-        candidate.identity == declaration.identity && candidate.claim == declaration.claim
-            || (candidate.invariant && types.conforms(receiver.clone(), candidate.context.clone()))
-            || (candidate.observation == filament_checked::model::observation::Observation::Pre
-                && candidate.operation.as_ref().is_some_and(|effective| {
-                    selected_operation.is_some_and(|selected| {
-                        effective.operation == selected.operation
-                            && types
-                                .conforms(selected.declaring.clone(), effective.declaring.clone())
-                    })
-                }))
-    });
+    let receiver = &declaration.context;
+    let mut effective_declarations = Vec::new();
+    for candidate in &declarations {
+        let selected = candidate.identity == declaration.identity
+            && candidate.claim == declaration.claim;
+        let invariant = candidate.invariant
+            && types.conforms(receiver, &candidate.context, bounds, storage)?;
+        let precondition = match (
+            candidate.observation == filament_checked::model::observation::Observation::Pre,
+            candidate.operation.as_ref(),
+            selected_operation,
+        ) {
+            (true, Some(effective), Some(selected))
+                if effective.operation == selected.operation =>
+            {
+                types.conforms(&selected.declaring, &effective.declaring, bounds, storage)?
+            }
+            _ => false,
+        };
+        if selected || invariant || precondition {
+            effective_declarations.push(candidate);
+        }
+    }
     for effective in effective_declarations {
-        let projected = package
-            .project_state_clause(&effective.identity, &effective.name)
-            .ok()?;
+        let Ok(projected) =
+            package.project_state_clause(&effective.identity, &effective.name, bounds, storage)
+        else {
+            return Ok(None);
+        };
         let projection = projected.projection();
         let mut pending = (0..projection.nodes.len()).collect::<Vec<_>>();
         let mut visited_functions = std::collections::BTreeSet::new();
@@ -4830,9 +4964,14 @@ fn package_operation_contract_unbounded_name(
             let Some(kind) = projection.kind(index) else {
                 continue;
             };
+            let value_type = projection.value_type(index);
+            if matches!(kind, filament_checked::NodeKind::Attribute { .. }) && value_type.is_none()
+            {
+                return Ok(None);
+            }
             match kind {
                 filament_checked::NodeKind::Attribute { field, .. }
-                    if projection.value_type(index)? == &filament_exact::ValueType::Integer =>
+                    if value_type == Some(&filament_exact::ValueType::Integer) =>
                 {
                     if let Some(object_type) = types.object_type(field.owner.clone()) {
                         if object_type.attributes().iter().any(|attribute| {
@@ -4850,7 +4989,7 @@ fn package_operation_contract_unbounded_name(
                                     || segment.clone(),
                                     |alias| format!("{alias}::{segment}"),
                                 );
-                            return Some(format!("{type_name}.{}", field.name));
+                            return Ok(Some(format!("{type_name}.{}", field.name)));
                         }
                     }
                 }
@@ -4873,7 +5012,7 @@ fn package_operation_contract_unbounded_name(
             );
         }
     }
-    None
+    Ok(None)
 }
 
 /// The typed refusal of a package whose model-check input meets a form the
@@ -4925,12 +5064,13 @@ struct ComponentPackage<'a> {
 /// a component guarantee over the component's admitted package as the
 /// package route resolves any temporal clause, and keeps the route it runs
 /// on.
-struct PackageCompositions<'r> {
+struct PackageCompositions<'e, 'r> {
+    exec: &'e EvalContext<'e>,
     registry: &'r Registry,
     subject: &'r SubjectSelection,
     dependencies: &'r [fsl_package::DependencyArtifact],
     /// Each component package's identity and the claim reads over it.
-    components: Vec<(&'r str, ClaimReads<'r, 'r>)>,
+    components: Vec<(&'r str, ClaimReads<'e, 'r, 'r>)>,
     /// The route of each premise item that runs.
     routes: BTreeMap<RequestIndex, Route<'r>>,
     /// The model-check input each premise item runs over.
@@ -4939,8 +5079,12 @@ struct PackageCompositions<'r> {
     claims: Vec<OccurrenceKey>,
 }
 
-impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
+impl<'r> super::composition_item::CompositionFront for PackageCompositions<'_, 'r> {
     type Error = PackageRunError;
+
+    fn exec(&self) -> &EvalContext<'_> {
+        self.exec
+    }
 
     fn registry(&self) -> &Registry {
         self.registry
@@ -4988,17 +5132,12 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
             .iter()
             .find(|row| row.name.as_ref() == clause.name)
             .ok_or_else(fault)?;
-        let key = fsl_package::checked_views::temporal_subject(view.package(), &row.declaration)
-            .ok()
-            .and_then(|subject| subject.declaration_key())
-            .ok_or_else(fault)?;
+        let key = clause_declaration_key(view, &row.declaration, reads.exec)?.ok_or_else(fault)?;
         if key != clause.node {
             return Err(fault());
         }
-        let claim = OccurrenceKey::new(
-            key,
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-        );
+        let claim = super::occurrence_key(key, "claim", row.occurrence, reads.exec)
+            .map_err(|stop| PackageRunError::from(super::stopped(reads.exec, stop)))?;
         let selection = super::composition_item::guarantee_selection(clause);
         match reads.clause(index, &clause.name, &claim, &selection)? {
             Resolution::Settled(settled) => Ok(
@@ -5027,6 +5166,30 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
             super::composition_item::subject_documents(reads.binding)
         })
     }
+}
+
+/// The declaration key of the temporal subject declared at `declaration`;
+/// `None` when the package holds no readable subject there. A stop of the
+/// read stops the run.
+fn clause_declaration_key(
+    view: &BarePackage<'_>,
+    declaration: &CheckedNodeId,
+    exec: &EvalContext<'_>,
+) -> Result<Option<filament_exact::NodeKey>, PackageRunError> {
+    let stopped = |stop| PackageRunError::from(super::stopped(exec, stop));
+    let Ok(subject) = fsl_package::checked_views::temporal_subject(
+        view.package(),
+        declaration,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(stopped)?
+    else {
+        return Ok(None);
+    };
+    subject
+        .declaration_key(exec.bounds(), exec.builder())
+        .map_err(stopped)
 }
 
 /// The facts of the composition declared at `node`, read from the admitted
@@ -5075,6 +5238,7 @@ fn default_selections(
     binding: &SubjectBinding<'_>,
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
 
@@ -5165,6 +5329,7 @@ fn default_selections(
             binding,
             subject,
             limits,
+            budget,
             &selected.protocol,
             &mut items,
         )?;
@@ -5187,6 +5352,7 @@ fn append_protocol_defaults(
     binding: &SubjectBinding<'_>,
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
     protocol: &str,
     items: &mut Vec<ItemSelection>,
 ) -> Result<(), PackageRunError> {
@@ -5228,9 +5394,10 @@ fn append_protocol_defaults(
             super::ItemKindSelection::DeadlockFreedom,
         ));
     }
-    let has_race_candidate = || {
+    let mut has_race_candidate = || {
         let input =
-            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization, budget)
+                .ok()?;
         let protocol = protocol_binding(subject, &input).ok()??;
         super::super::protocol_item::package_race_candidate(
             &input.input(),
@@ -5325,18 +5492,21 @@ fn deadlock_selection(identity: String) -> ItemSelection {
 }
 
 /// The anchor of the model `identity`'s derived items: its `model_root` node
-/// with the `generated` occurrence 0.
-fn model_deadlock_claim(identity: &str) -> Result<OccurrenceKey, PackageRunError> {
+/// with the `generated` occurrence 0, retained under `exec`.
+fn model_deadlock_claim(
+    identity: &str,
+    exec: &EvalContext<'_>,
+) -> Result<OccurrenceKey, PackageRunError> {
+    let stopped = |stop| PackageRunError::from(super::stopped(exec, stop));
     let root = fsl_semantics::check::model_root_key(
         &filament_checked::model::domain_package::DomainPackageRef {
             identity: identity.to_owned(),
         },
+        exec.bounds(),
+        exec.builder(),
     )
-    .map_err(|_| AnalyzeDocumentError::Fault)?;
-    Ok(OccurrenceKey::new(
-        root,
-        filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-    ))
+    .map_err(stopped)?;
+    OccurrenceKey::generated(root, exec.bounds(), exec.builder()).map_err(stopped)
 }
 
 /// Whether the package node `node` is a `claim`/`schedulability` node (FR-246).

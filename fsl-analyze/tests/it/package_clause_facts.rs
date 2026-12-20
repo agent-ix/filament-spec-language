@@ -403,8 +403,8 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
     );
 }
 
-fn aggregate_record_pair(name: &str, formula: &str, trace: Value, work: Option<u64>) -> (Run, Run) {
-    aggregate_record_reporting_pair(name, formula, trace, work, ReportingSource::Missing)
+fn aggregate_record_pair(name: &str, formula: &str, trace: Value) -> (Run, Run) {
+    aggregate_record_reporting_pair(name, formula, trace, ReportingSource::Missing)
 }
 
 enum ReportingSource {
@@ -418,12 +418,11 @@ fn aggregate_record_reporting_pair(
     name: &str,
     formula: &str,
     trace: Value,
-    work: Option<u64>,
     reporting: ReportingSource,
 ) -> (Run, Run) {
     let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ {formula} }}\n");
     let clocks = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
-    run_pair_over(name, &unit, clocks, "Count", trace, work, reporting)
+    run_pair_over(name, &unit, clocks, "Count", trace, reporting)
 }
 
 fn run_pair_over(
@@ -432,15 +431,11 @@ fn run_pair_over(
     clocks: Value,
     clause: &str,
     trace: Value,
-    work: Option<u64>,
     reporting: ReportingSource,
 ) -> (Run, Run) {
     let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
     ws.write("program.fsl", unit.as_bytes());
-    let mut request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": clocks, "clause": {"selection": {"temporal": {"name": clause, "trace": trace}}, "observations": {}}});
-    if let Some(work) = work {
-        request["clause"]["accounting"] = json!({"work_units": work});
-    }
+    let request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": clocks, "clause": {"selection": {"temporal": {"name": clause, "trace": trace}}, "observations": {}}});
     let run = |members: Value, file: &str| {
         let path = ws.write(
             file,
@@ -491,7 +486,7 @@ fn run_pair_over(
             ws.write("caller-source.fsl", unit.as_bytes());
             members["sources"] = json!([{"file": "caller-source.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}]);
         }
-        ReportingSource::Missing if trace.get("progressed").is_some() && work.is_none() => {
+        ReportingSource::Missing if trace.get("progressed").is_some() => {
             assert_package_only_progressed(&ws, &source, &trace);
         }
         ReportingSource::Missing => {}
@@ -583,7 +578,8 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         })
         .collect();
     let evaluator_clause = &clause;
-    let mut meter = filament_exact::Meter::new(fsl_replay::AccountingLimits::default().0);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
         observations,
@@ -594,7 +590,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
             execution: ProgressClosure::Open,
             lower_boundary: fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,
         },
-        &mut meter,
+        &mut exec,
     )
     .expect("original temporal profile")
     .expect("original progress");
@@ -612,7 +608,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 classes: &[],
                 silent_from: Some(u64::try_from(window.observed()).expect("observed length")),
             },
-            meter: &mut meter,
+            ctx: &mut exec,
         },
         &fsl_eval::temporal::PackageAggregateFacts {
             facts: clause.aggregates(),
@@ -675,11 +671,10 @@ fn clause_fact_inventory_aggregate_record_trace() {
                 name,
                 &formula,
                 trace,
-                None,
                 ReportingSource::WholeCallerDocument,
             )
         } else {
-            aggregate_record_pair(name, &formula, trace, None)
+            aggregate_record_pair(name, &formula, trace)
         };
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         if name == "missing-valuation" {
@@ -713,7 +708,7 @@ fn progressed_aggregate_evaluates_without_text_and_reports_the_original_missing_
     ] {
         let formula = format!("always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold})");
         let (source, package) =
-            aggregate_record_pair(name, &formula, progressed_samples(&[0, 2, 3]), None);
+            aggregate_record_pair(name, &formula, progressed_samples(&[0, 2, 3]));
         assert_eq!(source.exit, exit, "{}", source.document());
         assert_eq!(package.exit, 20, "{}", package.document());
         assert_eq!(
@@ -725,25 +720,6 @@ fn progressed_aggregate_evaluates_without_text_and_reports_the_original_missing_
             })
         );
     }
-}
-
-#[trace("FR-531-AC-78", "FR-850-AC-2")]
-#[test]
-fn progressed_aggregate_keeps_the_callers_zero_work_allowance() {
-    let (source, package) = aggregate_record_pair(
-        "progressed-zero-work",
-        "always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)",
-        progressed_samples(&[0, 2, 3]),
-        Some(0),
-    );
-    assert_eq!(source.exit, 22, "{}", source.document());
-    assert!(source.document().to_string().contains("work_units"));
-    assert_eq!(package.exit, source.exit, "{}", package.document());
-    assert_eq!(
-        package.document(),
-        source.document(),
-        "original progressed zero-work report"
-    );
 }
 
 #[trace("FR-531-AC-77", "FR-850-AC-2", "FR-194-AC-2")]
@@ -783,7 +759,6 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
             name,
             &format!("always[2,2] ({atom})"),
             finite_samples(&[1, 4, 2]),
-            None,
         );
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
@@ -794,7 +769,7 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
             "always[3,3] (fraction holds(r.level > 0) over past[0,3] {comparison} rational(3,4))"
         );
         let (source, package) =
-            aggregate_record_pair(name, &formula, finite_samples(&[1, 0, 1, 1]), None);
+            aggregate_record_pair(name, &formula, finite_samples(&[1, 0, 1, 1]));
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
         assert_eq!(package.document(), source.document(), "{name}");
@@ -803,7 +778,6 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
         "capture",
         "capture initial: Int[0,9] = r.level; always[2,2] (sum of initial over past[0,2] = 3)",
         finite_samples(&[1, 4, 2]),
-        None,
     );
     assert_eq!(source.exit, 0, "{}", source.document());
     assert_eq!(package.exit, source.exit, "{}", package.document());
@@ -811,29 +785,6 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
         package.document(),
         source.document(),
         "captured aggregate value"
-    );
-}
-
-#[trace("FR-531-AC-77", "FR-850-AC-2")]
-#[test]
-fn finite_aggregate_keeps_the_callers_zero_work_allowance() {
-    let (source, package) = aggregate_record_pair(
-        "zero-work",
-        "always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)",
-        finite_samples(&[0, 2, 3]),
-        Some(0),
-    );
-    assert_eq!(source.exit, 22, "{}", source.document());
-    assert!(
-        source.document().to_string().contains("work_units"),
-        "{}",
-        source.document()
-    );
-    assert_eq!(package.exit, source.exit, "{}", package.document());
-    assert_eq!(
-        package.document(),
-        source.document(),
-        "original zero-work report"
     );
 }
 
@@ -1030,7 +981,6 @@ fn duration_parity(cases: &[(&str, &str, Value, Option<i32>)]) {
             clocks.clone(),
             "P",
             trace,
-            None,
             ReportingSource::WholeCallerDocument,
         );
         if let Some(exit) = exit {
@@ -1084,7 +1034,6 @@ fn a_package_duration_window_outside_the_clock_unit_is_refused() {
         clocks,
         "P",
         duration_trace(300_000, 300_000, &[]),
-        None,
         ReportingSource::ClockUnitRewritten("s"),
     );
     assert_eq!(source.exit, 10, "{}", source.document());

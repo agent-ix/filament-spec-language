@@ -30,7 +30,7 @@ fn r33_a_closure_for_a_violated_monitored_clause_is_rejected_bad_state() {
     ));
     let prefix = later.candidate(&world, &object, &[true, true, false]);
     super::assert_temporal_check(
-        &check(&later.request(&world, UNLIMITED), &prefix),
+        &check(&later.request(&world), &prefix),
         &rejected(
             CertificateRule::BadState,
             later.rejecting(&world, &object, 3),

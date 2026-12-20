@@ -10,6 +10,7 @@
 use super::accounting;
 use crate::analyze::items::NOT_YET;
 use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
@@ -41,6 +42,7 @@ use super::{
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -48,18 +50,15 @@ pub(super) fn run(
     let simulation = request.subject.simulation.clone();
     let source_probabilistic = simulation.input.source_probabilistic;
     let limits = request.limits;
-    let work = filament_exact::WorkScope::new(simulation.limits.meter);
-    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: &meter,
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
-    let checker = check_subject(&simulation, cancel);
+    let checker = check_subject(&simulation, exec);
     let delay_window = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. }
         | filament_checked::model::probabilistic::ProbForm::Probability {
@@ -80,9 +79,9 @@ pub(super) fn run(
         _ => false,
     };
     let admitted = if delay_window {
-        crate::exact_probabilistic::admit_in_scope(simulation, work.clone(), cancel)
+        crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
     } else {
-        ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
+        ModelSystem::new(simulation, exec).map_err(ProductRefusal::Admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
@@ -108,12 +107,12 @@ pub(super) fn run(
                 EngineReport::Exact(Box::new(ExactReport::NoInstance))
             }
             Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::Some) => {
-                super::long_run::run_delay_general_in_scope(
+                super::long_run::run_delay_general(
                     request,
                     cancel,
+                    exec,
                     None,
                     tamper_witness,
-                    work,
                     accounting,
                 )
             }
@@ -145,6 +144,7 @@ pub(super) fn run(
             accounting::timed_model(accounting, &limits),
             accounting::document(accounting, document_limits),
             cancel,
+            exec,
             accounting,
         ) {
             Ok(document) => document,
@@ -155,14 +155,13 @@ pub(super) fn run(
                 return window_failure(error);
             }
         };
-        let checked = checker.check_document_as_with_work_scope(
+        let checked = checker.check_document_as(
             claims,
             &item,
             &generated.bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
             cancel,
-            &work,
         );
         let checked = match checked {
             Err(error @ fsl_replay::ProbabilityDocumentError::Limit { .. }) if delay_window => {
@@ -205,14 +204,13 @@ pub(super) fn run(
                         paths: Vec::new(),
                         subsystem: Some(Box::new(subsystem.clone())),
                     };
-                    match checker.replay_on_each_witness_with_work_scope(
+                    match checker.replay_on_each_witness(
                         claims,
                         &item,
                         &witness,
                         accounting::document(accounting, document_limits),
                         accounting::witness_paths(accounting, limits.max_witness_paths),
                         cancel,
-                        Some(&work),
                     ) {
                         Ok(replayed @ ProbabilityWitnessReplay::Reproduced(_)) => {
                             return finish_replay(
@@ -226,6 +224,7 @@ pub(super) fn run(
                                 &limits,
                                 subject,
                                 cancel,
+                                exec,
                             );
                         }
                         Ok(ProbabilityWitnessReplay::Parity) => {}
@@ -239,13 +238,12 @@ pub(super) fn run(
         }
         return checked_report_in(checked, certificate, None, None, subject, &system, cancel);
     }
-    let outcome = match checker.on_each_outcome_with_work_scope(
+    let outcome = match checker.on_each_outcome(
         claims,
         &item,
         accounting::document(accounting, document_limits),
         accounting::witness_paths(accounting, limits.max_witness_paths),
         cancel,
-        Some(&work),
     ) {
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
@@ -254,14 +252,13 @@ pub(super) fn run(
         OnEachOutcome::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEachOutcome::Holds { document } => {
-            let checked = checker.check_document_as_with_work_scope(
+            let checked = checker.check_document_as(
                 claims,
                 &item,
                 &document,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
             );
             let certificate = match &checked {
                 Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted)) => {
@@ -276,14 +273,13 @@ pub(super) fn run(
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);
             }
-            let replayed = match checker.replay_on_each_witness_with_work_scope(
+            let replayed = match checker.replay_on_each_witness(
                 claims,
                 &item,
                 &witness,
                 accounting::document(accounting, document_limits),
                 accounting::witness_paths(accounting, limits.max_witness_paths),
                 cancel,
-                Some(&work),
             ) {
                 Ok(replayed) => replayed,
                 Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
@@ -302,18 +298,18 @@ pub(super) fn run(
                 &limits,
                 subject,
                 cancel,
+                exec,
             )
         }
         OnEachOutcome::Undefined { evidence } => {
-            let replayed = checker.replay_undefined_with_work_scope(
+            let replayed = checker.replay_undefined(
                 &evidence.path.item,
                 &evidence,
                 accounting::replay(accounting, &limits),
                 cancel,
-                Some(&work),
             );
             finish_undefined(
-                replayed, &system, claim, &evidence, &limits, subject, cancel,
+                replayed, &system, claim, &evidence, &limits, subject, cancel, exec,
             )
         }
     }
@@ -328,6 +324,7 @@ fn finish_undefined(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
@@ -358,6 +355,7 @@ fn finish_undefined(
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            exec,
                         )
                         .ok()
                         .map(|(_, key)| key)
@@ -416,20 +414,16 @@ fn action_groups<'p>(
 
 /// The rank of each reset-process state under the selected choices: the
 /// least number of positive-probability steps to a terminal state. The
-/// fixpoint rescans every state once per round, so each round and each
-/// state scanned is one work unit of the document's accounting (FR-203-AC-29),
-/// and an exhausted ceiling is the typed accounting refusal.
+/// fixpoint rescans every state once per round, polling cancellation at each
+/// round and each state scanned (FR-203-AC-29).
 #[implements("FR-203-AC-29")]
 fn reset_ranks(
     product: &crate::exact_probabilistic::ProbProduct,
     terminal: &[Option<filament_exact::Rational>],
     choices: &[Option<usize>],
-    document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<Option<u64>>, fsl_replay::ProbabilityDocumentError> {
     let ids = product.ids().collect::<Vec<_>>();
-    let mut meter =
-        filament_exact::Meter::new(document_limits.accounting).with_cancel(cancel.clone());
     let mut ranks = vec![None; product.states.len()];
     for (index, value) in terminal.iter().enumerate() {
         if value.is_some() {
@@ -437,13 +431,13 @@ fn reset_ranks(
         }
     }
     loop {
-        super::model_graph::tick(cancel, &mut meter)?;
+        super::model_graph::poll(cancel)?;
         let mut changed = false;
         for index in 0..product.states.len() {
             if ranks[index].is_some() || terminal[index].is_some() {
                 continue;
             }
-            super::model_graph::tick(cancel, &mut meter)?;
+            super::model_graph::poll(cancel)?;
             let selected = choices
                 .get(index)
                 .copied()
@@ -552,7 +546,7 @@ fn reset_certificate(
 
     let ids = product.ids().collect::<Vec<_>>();
     let action_groups = |index: usize| action_groups(&product, &ids, index);
-    let ranks = reset_ranks(&product, &terminal, &choices, document_limits, cancel)?;
+    let ranks = reset_ranks(&product, &terminal, &choices, cancel)?;
     let mut policy_rows = Vec::new();
     let mut rank_rows = Vec::new();
     for state in product.ids() {
@@ -615,6 +609,7 @@ fn on_each_window_document(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<WindowDocument, WindowDocumentFailure> {
     let Some(value_type) = claim.activation().value_type() else {
@@ -649,14 +644,14 @@ fn on_each_window_document(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(WindowDocumentFailure::Product)?;
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
         .map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
         })?;
     let mut roots = Vec::new();
     let mut witness_roots = Vec::new();
     let initials = timed
-        .initial()
+        .initial(exec)
         .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
@@ -671,7 +666,7 @@ fn on_each_window_document(
                 }
             }
             let timed =
-                fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+                fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
                     .map_err(|_| {
                         WindowDocumentFailure::Document(
                             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -717,7 +712,7 @@ fn on_each_window_document(
             let mut post_values = Vec::with_capacity(activations.len());
             for activation in activations {
                 let timed =
-                    fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+                    fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
                         .map_err(|_| {
                         WindowDocumentFailure::Document(
                             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -865,14 +860,12 @@ mod tests {
     use crate::analyze::Refusal;
     use ix_trace_rs::trace;
 
-    /// FR-203-AC-29: the producer's reset-process rank fixpoint spends the
-    /// document's work accounting. Over a chain of six states, each with one
-    /// step to the next and the last terminal, the ranks are 5, 4, 3, 2, 1, 0
-    /// with an ample grant, and a one-unit grant stops the loop with the typed
-    /// accounting refusal (not a hang, a panic or a ranking).
+    /// FR-203-AC-29: the producer's reset-process rank fixpoint. Over a chain
+    /// of six states, each with one step to the next and the last terminal,
+    /// the ranks are 5, 4, 3, 2, 1, 0.
     #[trace("FR-203-AC-29")]
     #[test]
-    fn the_reset_rank_fixpoint_stops_at_its_work_ceiling_with_a_typed_refusal() {
+    fn the_reset_rank_fixpoint_ranks_a_chain_by_its_distance_to_the_terminal() {
         use crate::exact_probabilistic::{
             ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind,
         };
@@ -915,23 +908,13 @@ mod tests {
         let choices = (0..6)
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
-        let limits = |grant| {
-            ProbabilityDocumentLimits::for_exact(
-                &crate::exact_probabilistic::ExactProbLimits::default(),
-                fsl_replay::spine::default_accounting(grant),
-            )
-        };
         let cancel = Cancel::new();
-        let ranks = super::reset_ranks(&product, &terminal, &choices, limits(u64::MAX), &cancel)
-            .expect("an ample grant ranks the chain");
+        let ranks = super::reset_ranks(&product, &terminal, &choices, &cancel)
+            .expect("the chain is ranked");
         assert_eq!(
             ranks,
             vec![Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]
         );
-        assert!(matches!(
-            super::reset_ranks(&product, &terminal, &choices, limits(1), &cancel),
-            Err(fsl_replay::ProbabilityDocumentError::Accounting(_))
-        ));
     }
 
     /// QSL-2850 FR-281 "Engine refusals": the product build reports a first
@@ -940,10 +923,8 @@ mod tests {
     #[trace("TC-763", "FR-281-AC-11")]
     #[test]
     fn an_undefined_read_after_a_clean_build_is_a_fault_not_an_unbuilt_form() {
-        let meter = fsl_replay::AccountingLimits::default().0;
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let undefined = fsl_replay::ProbabilityDocumentError::UndefinedPredicate(
@@ -962,10 +943,8 @@ mod tests {
     #[trace("FR-281-AC-11")]
     #[test]
     fn graph_identity_conflict_keeps_its_invalid_request_reason() {
-        let meter = fsl_replay::AccountingLimits::default().0;
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
         };
         let report = instance_failure(
             fsl_replay::ProbabilityDocumentError::Graph(

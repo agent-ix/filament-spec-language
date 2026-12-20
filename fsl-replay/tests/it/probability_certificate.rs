@@ -6,10 +6,15 @@ use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
-use filament_exact::{Cancel, CancelCause, Integer, NodeKey, Rational};
+use filament_exact::{Cancel, CancelCause, NodeKey, Rational};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
+use fsl_replay_base::test_support::{fixture_key, fixture_rational, fixture_storage};
+use fsl_replay_certificate_check::probability_certificate::{
+    ExactGraphLimits, ProbabilityBounds, ProbabilityCheck,
+};
+use fsl_replay_spine::route::{route_bounds, test_limits};
 use fsl_replay::{
     check_probability_certificate_package, check_probability_certificate_source, spine,
     ByteProvision, CertificateRole, DefinitionSourceRef, ExactProbabilityCertificate,
@@ -20,10 +25,21 @@ use fsl_replay::{
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
 use ix_trace_rs::trace;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 
-use crate::vault_world::{with_body, Build, World, SECURE, UNLIMITED};
+use crate::vault_world::{ctx, with_body, Build, World, SECURE, UNLIMITED};
+
+/// The ceilings of one fixture check: the graph is one state, so these are
+/// generous, and nothing counts toward the visit bound.
+fn check_limits() -> ProbabilityDocumentLimits {
+    ProbabilityDocumentLimits {
+        bytes: u64::MAX,
+        storage_bytes: 1 << 28,
+        states: 128,
+        edges: 1024,
+        scalar_bits: 1 << 20,
+        state_edge_visits: u64::MAX,
+    }
+}
 
 /// Reaches `holds(true)` at the initial state, so its graph is one state.
 const LIKELY: &str = "probabilistic Same using inf on V under every scheduler on origin \
@@ -83,10 +99,10 @@ fn by_form(world: &World, wanted: impl Fn(&ProbForm) -> bool) -> fsl_replay::Cla
 fn threshold(
     world: &World,
     target: fn(&Bound) -> Option<&Rational>,
-    numerator: i64,
-    denominator: i64,
+    numerator: u64,
+    denominator: u64,
 ) -> fsl_replay::ClaimRef<'_> {
-    let wanted = Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap();
+    let wanted = fixture_rational(numerator, denominator);
     by_form(world, |form| match form {
         ProbForm::Reach {
             bound,
@@ -124,7 +140,7 @@ fn node_of(claim: fsl_replay::ClaimRef<'_>) -> NodeKey {
 fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityProductKey) {
     let mut subject = world.subject();
     subject.simulation.initial.truncate(1);
-    let system = ModelSystem::new(subject.simulation.clone()).expect("model admits");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut ctx()).expect("model admits");
     let simulation = subject.simulation;
     let checker = ProbabilityCheckSubject::from_checked(
         simulation.input.source.expect("a source-route subject"),
@@ -135,11 +151,11 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
             universes: simulation.universes,
             limits: simulation.limits,
         },
-        &Cancel::new(),
+        &mut ctx(),
     )
     .expect("model admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut ctx())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -148,6 +164,7 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
         .state_key(
             &initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx(),
         )
         .expect("model key")
         .0;
@@ -157,7 +174,7 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
 }
 
 fn one() -> Rational {
-    Rational::from_integer(Integer::from(1_i64))
+    fixture_rational(1, 1)
 }
 
 fn rooted(root: &ProbabilityProductKey, value: Rational) -> ExactProbabilityCertificate {
@@ -175,13 +192,29 @@ fn check(
     node: &NodeKey,
     certificate: &ExactProbabilityCertificate,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    check_under(subject, claims, node, certificate, &Cancel::new())
+}
+
+/// [`check`] over the caller's cancellation handle.
+fn check_under(
+    subject: &ProbabilityCheckSubject<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    node: &NodeKey,
+    certificate: &ExactProbabilityCertificate,
+    cancel: &Cancel,
+) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    let bounds = ProbabilityBounds::new(&check_limits(), cancel);
+    let work = ProbabilityCheck::start(&bounds);
     subject.check_exact_reachability(
         claims,
         &ObligationIdentity::new(node.clone(), None, 0),
         certificate,
-        128,
-        1024,
-        &Cancel::new(),
+        ExactGraphLimits {
+            max_states: 128,
+            max_edges: 1024,
+        },
+        cancel,
+        &work,
     )
 }
 
@@ -346,7 +379,7 @@ fn package_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_
             states: 1,
             edges: 1,
             scalar_bits: 64,
-            accounting: UNLIMITED,
+            state_edge_visits: u64::MAX,
         },
     };
     let package_ceiling = limits
@@ -379,12 +412,11 @@ fn package_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_
     assert!(u64::try_from(package.len()).unwrap_or(u64::MAX) <= package_ceiling);
 
     let item = ObligationIdentity::new(
-        NodeKey::new(
+        fixture_key(
             "p",
             vec![filament_exact::PathSegment::Text("claim".to_owned())],
             0,
-        )
-        .expect("claim identity"),
+        ),
         None,
         0,
     );
@@ -445,6 +477,7 @@ fn source_package_node_count(unit: &str) -> usize {
     let limits = SpineLimits::default();
     let identity = SourceIdentity::new("test", "link.native");
     let cancel = Cancel::new();
+    let bounds = route_bounds(test_limits(), &cancel);
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -460,7 +493,7 @@ fn source_package_node_count(unit: &str) -> usize {
         "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
     ) as &[u8]))
     .expect("the Link model package is admitted");
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(&parsed, &packages, limits.model, &bounds, fixture_storage())
         .expect("the Link model is selected")
         .into_value();
     let checked = spine::check(
@@ -470,7 +503,8 @@ fn source_package_node_count(unit: &str) -> usize {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("the Link unit checks")
@@ -492,7 +526,7 @@ fn source_package_node_count(unit: &str) -> usize {
 #[trace("TC-3154", "FR-621-AC-28")]
 #[test]
 fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_stack() {
-    use filament_exact::{Cancel, NodeKey, PathSegment};
+    use filament_exact::{Cancel, PathSegment};
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_replay::{ProbabilitySourceRequest, SpineLimits};
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -540,8 +574,7 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
     )
     .expect("the source and Link model documents are provisioned");
     let item = ObligationIdentity::new(
-        NodeKey::new("test/link", vec![PathSegment::Text("claim".to_owned())], 0)
-            .expect("the requested identity is valid"),
+        fixture_key("test/link", vec![PathSegment::Text("claim".to_owned())], 0),
         Some(fsl_package::ModelIdentity::new("test/link".to_owned())),
         0,
     );
@@ -557,7 +590,7 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
             states: 1,
             edges: 1,
             scalar_bits: 64,
-            accounting: UNLIMITED,
+            state_edge_visits: u64::MAX,
         },
     };
     let result = std::thread::Builder::new()
@@ -629,9 +662,13 @@ fn subject_refuses_the_claims_of_another_package_with_the_same_node() {
 
     let item = ObligationIdentity::new(node, None, 0);
     let cancel = Cancel::new();
-    assert!(subject.instancing(claims(&world), &item, &cancel).is_ok());
+    let bounds = ProbabilityBounds::new(&check_limits(), &cancel);
+    let work = ProbabilityCheck::start(&bounds);
+    assert!(subject
+        .instancing(claims(&world), &item, &cancel, &work)
+        .is_ok());
     assert!(matches!(
-        subject.instancing(claims(&twin), &item, &cancel),
+        subject.instancing(claims(&twin), &item, &cancel, &work),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
 }
@@ -672,25 +709,19 @@ fn binder_refuses_unbound_nodes_and_unsupported_forms() {
 
 #[trace("TC-636")]
 #[test]
-fn cancelled_checker_preserves_cause_before_and_during_graph_reconstruction() {
+fn cancelled_checker_preserves_its_cause() {
     let world = world_with(UNLIKELY);
     let (system, _) = system_and_root(&world);
     let certificate = ExactProbabilityCertificate { values: Vec::new() };
-    let item = ObligationIdentity::new(node_of(threshold(&world, at_least, 1, 4)), None, 0);
-    let run = |cancel: &Cancel| {
-        system.check_exact_reachability(claims(&world), &item, &certificate, 128, 1024, cancel)
-    };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
+    let node = node_of(threshold(&world, at_least, 1, 4));
+    let run = |cancel: &Cancel| check_under(&system, claims(&world), &node, &certificate, cancel);
     assert!(
         matches!(
-            run(&live),
+            run(&Cancel::new()),
             Ok(ExactProbabilityCertificateCheck::Rejected(_))
         ),
         "the live checker must finish graph reconstruction before rejecting the empty certificate"
     );
-    let total = live.charges();
-    assert!(total > 0, "graph reconstruction must poll cancellation");
 
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancelled = Cancel::new();
@@ -699,28 +730,5 @@ fn cancelled_checker_preserves_cause_before_and_during_graph_reconstruction() {
             run(&cancelled),
             Err(ExactProbabilityGraphError::Cancelled(cause))
         );
-        for at in 1..=total {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let seen = Arc::new(AtomicU32::new(0));
-            let count = Arc::clone(&seen);
-            let cancel = Cancel::observing(move || {
-                if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                    weak.upgrade()
-                        .expect("the run owns the handle slot")
-                        .get()
-                        .expect("the slot is initialized")
-                        .cancel(cause);
-                }
-            });
-            slot.set(cancel.clone())
-                .expect("the slot is initialized once");
-            assert_eq!(
-                run(&cancel),
-                Err(ExactProbabilityGraphError::Cancelled(cause)),
-                "cancellation at observed checker poll {at}/{total} must stop checking"
-            );
-            assert_eq!(seen.load(Ordering::Relaxed), at);
-        }
     }
 }

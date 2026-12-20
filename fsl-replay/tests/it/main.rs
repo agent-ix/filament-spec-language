@@ -10,16 +10,54 @@ pub(crate) fn replay_with_model_input(
             .expect("fixture model packages admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: u64::MAX,
             output_bytes: u64::MAX,
         },
     );
+    let cancel = fsl_replay::Cancel::new();
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
+        &cancel,
         &mut output_owner,
     ))
+}
+
+/// A copy of `wire`. `ReplayRequestWire` is no longer `Clone`: its declared
+/// domains hold exact numbers, which are copied under bounds and storage.
+pub(crate) fn clone_wire(wire: &fsl_replay::ReplayRequestWire) -> fsl_replay::ReplayRequestWire {
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    fsl_replay::ReplayRequestWire {
+        package: wire.package.clone(),
+        profile_selections: wire.profile_selections.clone(),
+        dependencies: wire.dependencies.clone(),
+        replay_target: wire.replay_target.clone(),
+        source: std::sync::Arc::clone(&wire.source),
+        invocation: wire.invocation.clone(),
+        observation: wire.observation.clone(),
+        source_invocation: wire.source_invocation.clone(),
+        certificate: wire.certificate.clone(),
+        obligation_identity: wire.obligation_identity.clone(),
+        backend: wire.backend.clone(),
+        state_environment: wire.state_environment.clone(),
+        value_limits: wire.value_limits,
+        stage_limits: wire.stage_limits.clone(),
+        supplied_limits: wire.supplied_limits,
+        object_environment: wire.object_environment.clone(),
+        declared_domains: wire
+            .declared_domains
+            .iter()
+            .map(|domain| {
+                domain
+                    .checked_copy(bounds, storage)
+                    .expect("a declared domain copies under the fixture bounds")
+            })
+            .collect(),
+        byte_provision: wire.byte_provision.clone(),
+        documents: wire.documents.clone(),
+    }
 }
 
 #[path = "../../../fsl-analyze/tests/support/world.rs"]

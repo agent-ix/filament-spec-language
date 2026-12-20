@@ -47,18 +47,25 @@ fn admit(
     stages: StageLimits,
     replay: ReplayLimits,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        stages,
-        replay,
-    ))
+    // The execution owner is the one input that is not a `fsl_replay` root
+    // item: it is the package reader's budget, which carries the route's
+    // value bounds and cancellation handle.
+    let native = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            stages,
+            replay,
+        ),
+        &native,
+    )
 }
 
 /// The text of the stage-limit refusal a compile returned.

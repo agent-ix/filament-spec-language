@@ -14,6 +14,7 @@ pub(super) fn refute(
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    exec: &mut EvalContext<'_>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
@@ -26,8 +27,7 @@ pub(super) fn refute(
         return None;
     }
     let (_, _, start) = single_initial(&product.initial)?;
-    let mut cx =
-        proof_document::Cx::new(request.document_limits, request.cancel, Some(request.work));
+    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, &mut *exec);
     if let Err(error) = cx.charge(
         product
             .states
@@ -250,7 +250,7 @@ pub(super) fn refute(
         },
         request.document_limits,
         request.cancel,
-        Some(request.work),
+        None,
     )
     .and_then(|bytes| {
         fsl_replay::subsystem_from_bytes(&bytes, request.document_limits, request.cancel)
@@ -259,7 +259,7 @@ pub(super) fn refute(
         Ok(subsystem) => subsystem,
         Err(error) => return Some(document_failure(error, request.subject)),
     };
-    let initials = match request.system.try_initial() {
+    let initials = match request.system.try_initial(exec) {
         Ok(initials) => initials,
         Err(stop) => {
             return Some(EngineReport::Refused(
@@ -285,13 +285,10 @@ pub(super) fn refute(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    let checked = request.checker.replay_witness_with_work_scope(
-        request.identity,
-        &witness,
-        request.limits,
-        request.cancel,
-        Some(request.work),
-    );
+    let checked =
+        request
+            .checker
+            .replay_witness(request.identity, &witness, request.limits, request.cancel);
     Some(finish_replay(
         checked,
         request.claim,
@@ -303,6 +300,7 @@ pub(super) fn refute(
         request.limits,
         request.subject,
         request.cancel,
+        exec,
     ))
 }
 

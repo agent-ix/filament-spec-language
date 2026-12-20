@@ -20,18 +20,25 @@ const ADD32: &str = include_str!("../fixtures/ieee_float/add32.native");
 const TO_R: &str = include_str!("../fixtures/ieee_float/to_rational.native");
 
 fn compile(text: &str) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "ieee"),
-            package_name: "fixture".to_owned(),
-            path: "ieee.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "ieee"),
+                package_name: "fixture".to_owned(),
+                path: "ieee.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &native(),
+    )
+}
+
+fn native() -> filament_contract_model::NativeJoinBudget {
+    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
 }
 
 fn wire(text: &str) -> Value {
@@ -707,8 +714,8 @@ fn a_supplied_library_never_replaces_an_ieee_intrinsic() {
     .expect("an admissible dependency input");
     for call in ["sqrt(a)", "fma(a, a, a)"] {
         let unit = format!("{HEADER}import \"filament::value::ieee\" as q;\nfunction call using v(a: Float64[nearest-even]): Float64[nearest-even] pure {{ filament::value::ieee::{call} }}");
-        let Err(AdmittedRefusal::Package(refusal)) =
-            compile_admitted(fsl_replay::CompileRequest::new(
+        let Err(AdmittedRefusal::Package(refusal)) = compile_admitted(
+            fsl_replay::CompileRequest::new(
                 fsl_replay::CompileUnit {
                     source: SourceIdentity::new("a", "ieee"),
                     package_name: "fixture".to_owned(),
@@ -719,8 +726,9 @@ fn a_supplied_library_never_replaces_an_ieee_intrinsic() {
                 &dependencies,
                 StageLimits::default(),
                 ReplayLimits::default(),
-            ))
-        else {
+            ),
+            &native(),
+        ) else {
             panic!("{call}: the call must refuse");
         };
         assert_eq!(refusal.code(), Code::InvalidPackage, "{call}: {refusal:?}");
@@ -1023,12 +1031,12 @@ fn bit_level_float_constructors_lower_to_exact_wire_literals() {
 #[test]
 fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source_spine() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{
-        Cancel, IeeeValue, Integer, Meter, Outcome, Rational, Value as KernelValue,
-    };
+    use filament_exact::{Cancel, IeeeValue, Outcome, Value as KernelValue};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
     use fsl_replay::spine::{self, ParseRequest, SpineLimits};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
+    use fsl_replay_spine::route::{route_ctx, test_bounds};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
 
     for (width, left, right) in [
@@ -1043,13 +1051,13 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
             IeeeValue::binary64(0.5_f64.to_bits()),
         ),
     ] {
-        for (operator, expected) in [("+", 2_i64), ("-", 1), ("*", 0), ("/", 3)] {
+        for (operator, expected) in [("+", 2_u64), ("-", 1), ("*", 0), ("/", 3)] {
             // Multiplication has the exact rational result 3/4; the other
             // three results are integers, represented as rationals too.
             let expected = if operator == "*" {
-                Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap()
+                fixture_rational(3, 4)
             } else {
-                Rational::new(Integer::from(expected), Integer::one()).unwrap()
+                fixture_rational(expected, 1)
             };
             let text = format!("{HEADER}function agrees using v(a: {width}[nearest-even], b: {width}[nearest-even], expected: Rational[-100, 100; 1, 16]): Boolean pure {{ convert<Rational[-100, 100; 1, 16]>(a {operator} b) = expected }}");
             let emitted = wire(&text);
@@ -1090,9 +1098,15 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
             )
             .expect("source parses")
             .into_value();
-            let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-                .expect("models select")
-                .into_value();
+            let models = spine::select(
+                &parsed,
+                &Default::default(),
+                limits.model,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("models select")
+            .into_value();
             let checked = spine::check(
                 &parsed,
                 fsl_replay::spine::UnitCheckOptions::new(
@@ -1100,22 +1114,26 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
                     &models,
                     &DependencyInput::default(),
                     limits,
-                    &cancel,
+                    fixture_bounds(),
+                    fixture_storage(),
                 ),
             )
             .expect("source checks without an injected IEEE profile")
             .into_value();
+            let route = test_bounds();
+            let mut ctx = route_ctx(&route, filament_eval::StorageLimits::default());
             let evaluation = checked
                 .package()
                 .call(
-                    &QualifiedName::unqualified("agrees").unwrap(),
+                    &QualifiedName::unqualified("agrees", fixture_bounds(), fixture_storage())
+                        .unwrap(),
                     vec![
                         KernelValue::Float(left),
                         KernelValue::Float(right),
                         KernelValue::Rational(expected),
                     ],
                     &ObjectEnvironment::default(),
-                    &mut Meter::new(spine::default_accounting(1_000_000)),
+                    &mut ctx,
                 )
                 .expect("the admitted float call runs");
             assert!(

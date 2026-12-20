@@ -53,6 +53,7 @@ use super::{
     candidate_list, invalid_kind, resolve_one, unknown_option, ItemSelection, ResolvedClaim,
     ResolvedItem, SubjectSelection,
 };
+use fsl_eval::context::EvalContext;
 use crate::analyze::{
     AnalyzeLimits, ClaimItem, CompositionItem, DispositionDiagnostic, GraphUnavailable, ItemForm,
     ItemOptions, Payload, SubjectBinding,
@@ -375,6 +376,10 @@ pub(super) trait CompositionFront {
     /// Why a premise item could not be resolved over the route's package.
     type Error;
 
+    /// The route's execution context: the bounds and storage owner the
+    /// identities a composition item builds are retained under.
+    fn exec(&self) -> &EvalContext<'_>;
+
     /// The request's registry.
     fn registry(&self) -> &Registry;
 
@@ -455,10 +460,16 @@ pub(super) struct Context<'a> {
     pub registry: &'a Registry,
     pub binding: &'a SubjectBinding<'a>,
     pub limits: &'a AnalyzeLimits,
+    /// The route's execution context the guarantee items resolve under.
+    pub exec: &'a EvalContext<'a>,
 }
 
 impl CompositionFront for Context<'_> {
     type Error = std::convert::Infallible;
+
+    fn exec(&self) -> &EvalContext<'_> {
+        self.exec
+    }
 
     fn registry(&self) -> &Registry {
         self.registry
@@ -515,6 +526,7 @@ impl CompositionFront for Context<'_> {
             &guarantee_selection(clause),
             self.registry,
             self.binding,
+            self.exec,
         );
         let ResolvedItem::Claim(claim) = resolved else {
             return Ok(GuaranteeResolution::Settled(resolved));
@@ -586,13 +598,6 @@ pub(super) fn composition_at<'p>(
         .compositions()
         .iter()
         .find(|composition| composition.node() == node)
-}
-
-fn occurrence(node: &filament_exact::NodeKey) -> OccurrenceKey {
-    OccurrenceKey::new(
-        node.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-    )
 }
 
 pub(super) fn failed(index: RequestIndex, name: &str) -> ResolvedItem {
@@ -882,13 +887,17 @@ fn claim_item<F: CompositionFront>(
     form: CompositionItem,
     unrouted: bool,
 ) -> ResolvedItem {
+    let claim = match super::occurrence_key(node.clone(), "claim", 0, front.exec()) {
+        Ok(claim) => claim,
+        Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+    };
     let candidates = front
         .registry()
         .candidates(Capability::Composition, named.as_ref());
     let components = form.components.clone();
     let item = ClaimItem {
         request_index: index,
-        claim: occurrence(node),
+        claim,
         kind: Capability::Composition,
         extent: ExtentClassification::Unbounded {
             finite_bound_available: false,

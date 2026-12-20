@@ -13,7 +13,8 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Meter, ScalarLimits, Value};
+use filament_exact::Value;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -28,7 +29,6 @@ use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
-use crate::counter::UNLIMITED;
 pub(crate) use crate::letters::{unguarded, unread, Reads};
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
@@ -228,7 +228,7 @@ impl World {
             .write(name, self.extra.domain.package, vec![population])
     }
 
-    pub(crate) fn subject(&self, meter: ScalarLimits) -> ModelSubject<'_> {
+    pub(crate) fn subject(&self) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -250,7 +250,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -259,7 +258,7 @@ impl World {
     }
 
     pub(crate) fn unlimited(&self) -> ModelSubject<'_> {
-        self.subject(UNLIMITED)
+        self.subject()
     }
 
     /// The field `field` of the object `object` at `state`.
@@ -311,9 +310,9 @@ impl<'w> Atoms<'w> {
         let automaton = translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(super::units_default_accounting(u64::MAX)),
+            filament_exact::Cancel::new(),
         )
-        .expect("the clause translates");
+            .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -337,7 +336,7 @@ impl ModelLetters for Atoms<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms

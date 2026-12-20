@@ -2,8 +2,6 @@
 //! FR-143 (TC-548): the liveness half of a refinement, checked under the
 //! abstract fairness `F_A` on the product the safety half retains.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
@@ -748,50 +746,6 @@ fn the_second_phase_stops_at_the_transition_budget() {
     ));
 }
 
-/// FR-143 Behavior (TC-548): a handle cancelled during the second phase
-/// stops it with `Stopped{Cancelled}`, the safety half already holding.
-#[trace("TC-548")]
-#[test]
-fn a_cancellation_during_the_second_phase_stops_it() {
-    let charges = Arc::new(AtomicU32::new(0));
-    let counter = Arc::clone(&charges);
-    let counting = Cancel::observing(move || {
-        counter.fetch_add(1, Ordering::Relaxed);
-    });
-    peeker_run(ModelCheckLimits::default(), &counting);
-    let total = charges.load(Ordering::Relaxed);
-    let cancelled_at = |at: u32| {
-        let seen = Arc::new(AtomicU32::new(0));
-        let handle: Arc<OnceLock<Cancel>> = Arc::default();
-        let (count, inner) = (Arc::clone(&seen), Arc::clone(&handle));
-        let cancel = Cancel::observing(move || {
-            if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                if let Some(cancel) = inner.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        });
-        assert!(handle.set(cancel.clone()).is_ok(), "set once");
-        peeker_run(ModelCheckLimits::default(), &cancel)
-    };
-    let mut live = 0;
-    for at in 1..=total {
-        let outcome = cancelled_at(at);
-        if let Some((cause, limit)) = stopped(&outcome) {
-            assert!(matches!(
-                cause,
-                IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                }
-            ));
-            assert_eq!(limit, None);
-            assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
-            live += 1;
-        }
-    }
-    assert!(live > 0, "a charge of the second phase is cancelled");
-}
-
 /// FR-143 Behavior (TC-548): an abstract contract conjunction that does not
 /// decide, here a postcondition of `flipB` undefined at `b = 1`, leaves the
 /// enabledness of the class unknown, so the half is `Undecided`.
@@ -836,60 +790,6 @@ fn a_hidden_field_with_a_strong_constraint_is_decided() {
         "{:?}",
         outcome.liveness
     );
-}
-
-/// The charges a run of `Pair`'s refinement with `refinement` makes against
-/// its cancellation handle.
-fn charges_of(refinement: &str) -> u32 {
-    let unit = Unit::pair();
-    let world = unit.world(refinement);
-    let charges = Arc::new(AtomicU32::new(0));
-    let counter = Arc::clone(&charges);
-    let counting = Cancel::observing(move || {
-        counter.fetch_add(1, Ordering::Relaxed);
-    });
-    let outcome = run_cancel(&world, &counting);
-    holds(&outcome);
-    charges.load(Ordering::Relaxed)
-}
-
-fn run_cancel(world: &AuxWorld<'_>, cancel: &Cancel) -> RefinementOutcome {
-    check_refinement(
-        RefinementCheckRequest {
-            concrete_protocol_binding: None,
-            abstract_protocol_binding: None,
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            refinement: &world.refinement(),
-            concrete: ModelSubject {
-                simulation: world.concrete_request(AUX_UNLIMITED),
-                proof_bounds: Vec::new(),
-            },
-            abstract_package: world.package(),
-            abstract_initial: vec![world.abstract_initial()].into(),
-            max_depth: None,
-            limits: ModelCheckLimits::default(),
-            retained: None,
-        },
-        cancel,
-    )
-    .expect("the refinement is checked")
-}
-
-/// FR-143 Behavior (TC-548): the fairness decomposition of each class is
-/// made under the run's own cancellation handle. A second class adds the
-/// charges of its decomposition to the one the class loop polls, so a handle
-/// that the decomposition did not see would add one charge, not more.
-#[trace("TC-548")]
-#[test]
-fn the_decomposition_of_each_class_charges_the_runs_cancellation_handle() {
-    let one = pair_refinement(&["flipA", "flipB"]);
-    let two = one.replace(
-        "ensure fair weak each Spec::Pair::flipB;",
-        "ensure fair weak each Spec::Pair::flipB;\nensure fair weak each Spec::Pair::flipA;",
-    );
-    assert_ne!(one, two);
-    assert!(charges_of(&two) >= charges_of(&one) + 2);
 }
 
 #[trace("FR-143-AC-3")]

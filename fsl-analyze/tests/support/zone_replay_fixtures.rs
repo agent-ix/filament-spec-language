@@ -74,7 +74,7 @@ pub(crate) fn settlement_request<'a>(
                 )
             },
             profile_selections: Some(Vec::new()),
-            run_limits: Some(simulation.limits.meter),
+            run_limits: None,
             declared_domains: Some(Vec::new()),
             backend: Some("fsl-en-6".to_owned()),
             trace_position: Some(None),

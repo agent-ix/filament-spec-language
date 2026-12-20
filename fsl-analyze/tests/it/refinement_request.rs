@@ -22,7 +22,7 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use crate::derived_request_support::derived_items;
-use crate::refinement_fixture::{cas_refines_counter, mutated, World, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, mutated, World};
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
 
@@ -49,7 +49,7 @@ fn record(world: &World) -> (&OccurrenceKey, &RequirementRecord) {
 
 fn subject(world: &World) -> ModelSubject<'_> {
     ModelSubject {
-        simulation: world.concrete_request(UNLIMITED),
+        simulation: world.concrete_request(),
         proof_bounds: Vec::new(),
     }
 }
@@ -286,7 +286,9 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
 /// The safety half of `world`'s refinement against `initial`, which must
 /// fail `InitialNotAbstract`, settled through its replay.
 fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
-    let concrete = world.concrete_request(UNLIMITED);
+    let concrete = world.concrete_request();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let outcome = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -302,6 +304,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             retained: None,
         },
         &Cancel::new(),
+        &mut exec,
     )
     .expect("the refinement is checked");
     let SafetyOutcome::Violated { counterexample, .. } = &outcome.safety else {
@@ -312,7 +315,6 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         Some(RefinementFailure::InitialNotAbstract { initial: 0 })
     );
     let replay_request = fsl_replay::RefinementReplayRequest {
-        cancel: &filament_exact::Cancel::new(),
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
@@ -329,7 +331,12 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
-    let record = settle_refinement_safety(outcome.safety, &replay_request, &mut output_admission)
+    let record = settle_refinement_safety(
+        outcome.safety,
+        &replay_request,
+        &mut output_admission,
+        &mut exec,
+    )
         .expect("the fixture native construction succeeds");
     fsl_replay::model_terminal(record, fsl_replay::RequestIndex::new(0), fsl_replay::BackendId::new("en-1"))
         .expect("the actual original model record retains its terminal value")

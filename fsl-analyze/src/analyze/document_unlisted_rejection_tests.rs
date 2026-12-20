@@ -13,7 +13,7 @@ mod unlisted_rejection_route_tests {
         let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );

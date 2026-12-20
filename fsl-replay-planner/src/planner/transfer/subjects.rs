@@ -2,7 +2,9 @@
 //! One semantic subject admission shared by the public entry and producer.
 
 use super::{selected_subject, CheckedPackage, NodeKey, SubjectBinding, TransferSettlementRefusal};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::SubjectRunLimits;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::proof_result::subject_universes::{check_universes, SubjectDocuments};
 use ix_trace_rs::implements;
 
@@ -21,16 +23,19 @@ pub struct AdmittedTransferSubjects<'s, 'd> {
     pub(super) bindings: [&'s SubjectBinding<'d>; 2],
 }
 
-/// Admit initialization shape/model and every explicit universe selector once.
+/// Admit initialization shape/model and every explicit universe selector once,
+/// under the route's evaluation context.
 ///
 /// # Errors
-/// Retains the original semantic admission refusal and selected side/index.
+/// Retains the original semantic admission refusal and selected side/index;
+/// a stop of the route is [`TransferSettlementRefusal::Stopped`].
 #[implements("FR-1030-AC-13", "FSpec-FR-820-AC-3", "FR-480-AC-2")]
 pub fn admit_transfer_subjects<'s, 'd>(
     package: &'s CheckedPackage,
     refinement: &NodeKey,
     bindings: [&'s SubjectBinding<'d>; 2],
     limits: SubjectRunLimits,
+    exec: &mut EvalContext<'_>,
 ) -> Result<AdmittedTransferSubjects<'s, 'd>, TransferSettlementRefusal> {
     let (_, facts) = package
         .checker_record()
@@ -64,11 +69,14 @@ pub fn admit_transfer_subjects<'s, 'd>(
                 universes: binding.universes.clone(),
                 limits,
             };
-            fsl_eval::simulation::model::ModelSystem::over_model(request, model).map_err(
-                |source| TransferSettlementRefusal::Model {
-                    side,
-                    index,
-                    source,
+            fsl_eval::simulation::model::ModelSystem::over_model(request, model, exec).map_err(
+                |source| match source {
+                    AdmissionFailure::Stopped(stop) => TransferSettlementRefusal::Stopped(stop),
+                    source => TransferSettlementRefusal::Model {
+                        side,
+                        index,
+                        source,
+                    },
                 },
             )?;
         }

@@ -9,7 +9,7 @@ use fsl_replay::SmtEncodingLimits;
 use fsl_replay::{encode_smt_query, ModelCheckItem, SmtEncodingRefusal, SmtQueryKind};
 use ix_trace_rs::trace;
 
-use crate::counter::{package_with_clauses, subject, Letters, CONTRACT, UNLIMITED};
+use crate::counter::{package_with_clauses, subject, Letters, CONTRACT};
 
 fn world(
     formula: &'static str,
@@ -48,7 +48,7 @@ fn bytes(
 fn the_facade_encodes_the_engine_s_item_and_refuses_the_ones_it_cannot() {
     let (package, clauses, mut documents) = world("always holds(c.value <= 3)");
     let start = documents.start("s0", &[("c", 0)]);
-    let subject = subject(&package, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = subject(&package, &documents, vec![start], &["c"]);
     let kind = SmtQueryKind::InductionBase { depth: 1 };
     let first = bytes(&subject, &clauses[0], kind).expect("encodes");
     let text = String::from_utf8(first.clone()).expect("UTF-8");

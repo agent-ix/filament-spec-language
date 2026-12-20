@@ -7,6 +7,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
@@ -21,9 +22,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::{
-    document, document_with_ranged_parameter, subject, value, CONTRACT, UNLIMITED,
-};
+use crate::counter::{document, document_with_ranged_parameter, subject, value, CONTRACT};
 use crate::lasso_replay::{clause_identity, found, refusal, subject_of};
 use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
 use crate::model_settle_support::{envelope_at, request};
@@ -112,7 +111,6 @@ fn system(fixture: &Fixture) -> ModelSystem<'_> {
             &fixture.documents,
             fixture.initial.clone(),
             &fixture.keys,
-            UNLIMITED,
         )
         .simulation,
     )
@@ -235,17 +233,17 @@ fn replay_reference_route(
         &fixture.documents,
         fixture.initial.clone(),
         &fixture.keys,
-        UNLIMITED,
     )
     .simulation;
     let checked =
         fsl_replay::checked_subject(&simulation, Vec::new()).expect("the checked source subject");
+    let root = TestRoot::new();
     replay_checked_source_model_trace(
         &checked,
         &envelope_at(payload, node_key, occurrence),
         selected,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut root.exec(),
     )
 }
 
@@ -337,13 +335,13 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     let letters = system
         .clause_letters(&fixture.package.checked().temporal_clauses()[0])
         .expect("the clause's letters");
+    let root = TestRoot::new();
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(
         &system,
         &payload,
         &fixture.clauses[0],
         &letters,
-        UNLIMITED,
-        &filament_exact::Cancel::new(),
+        &mut root.exec(),
     ) else {
         panic!("the native entry refuses the closure lasso");
     };
@@ -585,7 +583,6 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         &partial.documents,
         partial.initial.clone(),
         &partial.keys,
-        UNLIMITED,
     );
     let request = fsl_replay::CertificateRequest {
         subject: fsl_replay::checked_subject(&model.simulation, Vec::new())

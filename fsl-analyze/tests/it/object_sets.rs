@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{Cancel, Meter, ObjectReference, ValueType};
+use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRefusal, ModelCheckRequest, StateGraphItem,
@@ -67,7 +67,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::analyze_cli_support::{analyze, package_selection, request_over, Run, Workspace};
-use crate::counter::{declarations_in, unit_text_with_profiles, UNLIMITED};
+use crate::counter::{declarations_in, unit_text_with_profiles};
 use crate::model_instances::{
     document, ident, universes, world, Held, InstanceExtra, World, PACKAGE,
 };
@@ -967,8 +967,8 @@ fn prove_and_check(
     offered: Option<&ProofCertificate>,
 ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, String) {
     let node = &letters_from.package.checked().temporal_clauses()[0];
-    let system = ModelSystem::new(letters_from.subject().simulation).expect("the letters admit");
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let system = ModelSystem::new(letters_from.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the letters admit");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("an unguarded clause");
     let item = || ModelCheckItem::Clause {
         clause: node.clause(),
         letters: &letters,
@@ -1007,10 +1007,10 @@ fn prove_and_check(
     );
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
-            check_components(&request, proof, &limits, &Cancel::new())
+            check_components(&request, proof, &limits, &mut crate::route::TestRoot::new().exec())
         }
         Some(ProofCertificate::Closure(proof)) => {
-            check_closure(&request, proof, &limits, &Cancel::new())
+            check_closure(&request, proof, &limits, &mut crate::route::TestRoot::new().exec())
         }
         None if liveness => check_components(
             &request,
@@ -1019,13 +1019,13 @@ fn prove_and_check(
                 components: Vec::new(),
             },
             &limits,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ),
         None => check_closure(
             &request,
             &ClosureCertificate { states: Vec::new() },
             &limits,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ),
     };
     (outcome, format!("{checked:?}"))
@@ -1156,7 +1156,7 @@ fn check_state_graph_library(cases: &[Case]) {
                     counts: Vec::new(),
                 },
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             );
             let checked = format!("{checked:?}");
             if !spells(case.expect, &checked) {
@@ -1206,7 +1206,7 @@ fn check_state_graph_library(cases: &[Case]) {
                 },
                 certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             );
             let checked = format!("{checked:?}");
             if checked != "Ok(Accepted)" {
@@ -1238,16 +1238,19 @@ fn check_plan_policies(cases: &[Case]) {
                  temporal C using t0 over (x: M::{over}) clock \"model-steps\" on origin {{ always holds({p}) }}\n"
             ));
             let seen = (|| {
-                let system = ModelSystem::new(library.subject().simulation)
+                let system = ModelSystem::new(library.subject().simulation, &mut crate::route::TestRoot::new().exec())
                     .map_err(|failure| format!("{failure:?}"))?;
                 let node = &library.package.checked().temporal_clauses()[0];
                 let synthesis = &library.package.checker_record().syntheses()[0];
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let mut rules = CheckedPlanReader::new(
                     &library.package,
                     synthesis,
                     &system,
                     vec![node],
-                    UNLIMITED,
+                    &mut exec,
+                    u64::MAX,
                 )
                 .map_err(|error| format!("{error:?}"))?;
                 let mut checker = AcceptCertificate;
@@ -1334,13 +1337,13 @@ impl Library {
     fn encode_hyper(&self, key: &str) -> String {
         // One subject for the one model alias, `M`.
         let subjects = vec![self.subject()];
-        let mut meter = Meter::new(UNLIMITED);
+        let root = crate::route::TestRoot::new();
         let encoded = encode_hyper_query(
             HyperQueryRequest {
                 clause: &self.package.checked().hyper_clauses()[0],
                 subjects: &subjects,
                 instance: &[("x".to_owned(), key.to_owned())],
-                meter: &mut meter,
+                bounds: root.bounds(),
                 encoding: SmtEncodingLimits::default(),
             },
             SmtQueryKind::InductionBase { depth: 1 },
@@ -1400,6 +1403,8 @@ impl Library {
     /// that names the instance `key`.
     fn check_product(&self, key: &str) -> String {
         let subjects = vec![self.subject()];
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let checked = check_product_closure(
             &ProductClosureRequest {
                 subject: fsl_replay::CheckedProductSubject {
@@ -1419,7 +1424,6 @@ impl Library {
                         .clone(),
                     position_limit: u64::MAX,
                 },
-                meter: UNLIMITED,
             },
             &ProductClosureCertificate {
                 form: HyperForm::Universal,
@@ -1429,7 +1433,7 @@ impl Library {
                 components: Some(Vec::new()),
             },
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut exec,
         );
         format!("{checked:?}")
     }
@@ -2054,7 +2058,7 @@ fn plan_policy_monitors_no_excluded_key() {
 
 /// Two populations hold the key `c`, typed `Cat` and `Dog`: the planner's
 /// rules refuse the subject and monitor neither record, and so does the
-/// metered instance listing they search with.
+/// context instance listing they search with.
 #[trace("TC-520", "FR-1012-AC-14", "FR-125-AC-13", "FSpec-FR-361-AC-14")]
 #[test]
 fn plan_policy_refuses_conflicting_identity() {
@@ -2064,18 +2068,27 @@ fn plan_policy_refuses_conflicting_identity() {
          synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
          temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
     );
-    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(library.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &library.package.checked().temporal_clauses()[0];
     let synthesis = &library.package.checker_record().syntheses()[0];
 
-    let rules = CheckedPlanReader::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let rules = CheckedPlanReader::new(
+        &library.package,
+        synthesis,
+        &system,
+        vec![node],
+        &mut exec,
+        u64::MAX,
+    )
         .map(|_| ())
         .map_err(|error| format!("{error:?}"));
     let listed = system
-        .instances_with_meter(&node.clause().over().1, &mut Meter::new(UNLIMITED))
+        .instances_with_context(&node.clause().over().1, &exec)
         .map_err(|error| format!("{error:?}"));
     let rules = rules.expect_err("the plan rules refuse two types under one key");
-    let listed = listed.expect_err("the metered listing refuses two types under one key");
+    let listed = listed.expect_err("the context listing refuses two types under one key");
     for seen in [rules, listed] {
         assert!(
             seen.contains("ConflictingIdentity")
@@ -2099,7 +2112,7 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
          synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
          temporal C using t0 over (x: M::Cat) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
     );
-    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(library.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &library.package.checked().temporal_clauses()[0];
     let synthesis = &library.package.checker_record().syntheses()[0];
     let over = &node.clause().over().1;
@@ -2107,13 +2120,24 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
         panic!("an object type: {over:?}");
     };
 
-    CheckedPlanReader::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    CheckedPlanReader::new(
+        &library.package,
+        synthesis,
+        &system,
+        vec![node],
+        &mut exec,
+        u64::MAX,
+    )
         .map(|_| ())
         .expect("the plan rules admit the subject");
     let listed = system
-        .instances_with_meter(over, &mut Meter::new(UNLIMITED))
-        .expect("the metered listing admits the subject");
-    let instances = system.instances(over).expect("the listing admits");
+        .instances_with_context(over, &exec)
+        .expect("the context listing admits the subject");
+    let instances = system
+        .instances(over, root.bounds(), exec.builder())
+        .expect("the listing admits");
     assert_eq!(listed, instances);
     let [instance] = instances.as_slice() else {
         panic!("one instance: {instances:?}");

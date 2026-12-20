@@ -30,7 +30,7 @@ use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candid
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{CONTRACT, UNLIMITED};
+use crate::counter::CONTRACT;
 use crate::model_world::{self, Clause, Domain, World, INFINITE};
 
 fn world(domain: Domain) -> World {
@@ -260,10 +260,11 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
 
-    let subject = world.subject(&["c"], UNLIMITED);
-    let system = ModelSystem::new(subject.simulation).expect("the model subject admits");
+    let subject = world.subject(&["c"]);
+    let system = ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the model subject admits");
     let (node, path, _) = system
-        .rooted_domains()
+        .rooted_domains(&crate::route::TestRoot::new().exec())
+        .expect("the root domains classify")
         .into_iter()
         .find(|(_, _, value_type)| matches!(value_type, filament_exact::ValueType::Integer))
         .expect("the modified field is an unbounded integer root");
@@ -284,14 +285,14 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     };
     temporal.proof_bounds.push(proof_bound);
 
-    let mut direct_subject = world.subject(&["c"], UNLIMITED);
+    let mut direct_subject = world.subject(&["c"]);
     direct_subject.proof_bounds = temporal.proof_bounds.clone();
-    let direct_system = ModelSystem::new(direct_subject.simulation.clone())
+    let direct_system = ModelSystem::new(direct_subject.simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the bounded model subject admits")
         .with_proof_bounds(&direct_subject.proof_bounds);
     let direct_clause = &world.package.checked().temporal_clauses()[0];
     let direct_letters = direct_system
-        .clause_letters(direct_clause)
+        .clause_letters(direct_clause, &crate::route::TestRoot::new().exec())
         .expect("the bounded subject reads the clause");
     let direct = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
@@ -347,11 +348,11 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             "unbounded-extent"
         ))
     );
-    let unbounded_subject = world.subject(&["c"], UNLIMITED);
-    let unbounded_system = ModelSystem::new(unbounded_subject.simulation.clone())
+    let unbounded_subject = world.subject(&["c"]);
+    let unbounded_system = ModelSystem::new(unbounded_subject.simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the unbounded model subject admits");
     let unbounded_letters = unbounded_system
-        .clause_letters(direct_clause)
+        .clause_letters(direct_clause, &crate::route::TestRoot::new().exec())
         .expect("the unbounded subject reads the clause");
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {

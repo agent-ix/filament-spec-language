@@ -23,7 +23,7 @@ use fsl_route::model_request::ModelRequest;
 use fsl_route::request::ExtentClassification;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, key, subject, UNLIMITED};
+use crate::counter::{document, key, subject};
 use crate::liveness_support::{counter, Fixture};
 
 fn reaches_two() -> Fixture {
@@ -40,7 +40,6 @@ fn over<'a>(fixture: &'a Fixture, keys: &[&str]) -> ModelSubject<'a> {
         &fixture.documents,
         fixture.initial.clone(),
         keys,
-        UNLIMITED,
     )
 }
 

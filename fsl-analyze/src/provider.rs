@@ -15,6 +15,7 @@ use crate::analyze::{
 };
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordCrossCheck;
@@ -192,7 +193,7 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
+                            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
                                 &limits.subject.emit,
                             )
@@ -263,7 +264,7 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
+                            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
                                 &limits.subject.emit,
                             )
@@ -727,6 +728,9 @@ pub enum ScalarQueryInconclusiveCause {
     ReplayFault,
     /// Cancellation stopped preparation or replay.
     Cancelled(filament_exact::CancelCause),
+    /// A value, storage or search bound of the route stopped the native
+    /// replay; the stop is carried as it is.
+    Stopped(fsl_replay_base::outcome::label::Stop),
 }
 
 /// The scalar query's first-party terminal and the optional Z3 observation.
@@ -788,8 +792,9 @@ pub fn settle_scalar_smt_query(
     query: &fsl_replay::ScalarSmtQuery,
     evidence: &dyn ScalarSmtExecutionEvidence,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ScalarQuerySettlement, fsl_foundation::budget::OutputAdmissionFailure> {
+    let cancel = exec.bounds().cancel();
     let primary = evidence.primary();
     let z3 = evidence.z3();
 
@@ -860,16 +865,20 @@ pub fn settle_scalar_smt_query(
                 .len()
                 .saturating_mul(std::mem::size_of::<Value>());
             output_admission.admit_output_materialization(replay_assignment_bytes)?;
-            match selection.target().evaluate(&assignment, cancel) {
+            match selection.target().evaluate(&assignment, exec) {
                 Ok(fsl_replay::value_check::ValueCheckVerdict::Violated(violation)) => {
                     output_admission.admit_output_materialization(replay_assignment_bytes)?;
-                    match selection.target().replay(&assignment, &violation, cancel) {
-                        Ok(Some(_)) => Ok(ScalarQuerySettlement::Refuted {
+                    match selection.target().replay(&assignment, &violation, exec) {
+                        Ok(Ok(Some(_))) => Ok(ScalarQuerySettlement::Refuted {
                             assignment,
                             z3: z3_status,
                         }),
-                        Ok(None) => Ok(ScalarQuerySettlement::Inconclusive {
+                        Ok(Ok(None)) => Ok(ScalarQuerySettlement::Inconclusive {
                             cause: ScalarQueryInconclusiveCause::ReplayParity,
+                            z3: z3_status,
+                        }),
+                        Ok(Err(stop)) => Ok(ScalarQuerySettlement::Inconclusive {
+                            cause: ScalarQueryInconclusiveCause::Stopped(stop),
                             z3: z3_status,
                         }),
                         Err(_) => Ok(ScalarQuerySettlement::Inconclusive {
@@ -878,19 +887,9 @@ pub fn settle_scalar_smt_query(
                         }),
                     }
                 }
-                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(
-                    fsl_foundation::budget::BudgetStop::Cancelled(_),
-                )) => Ok(ScalarQuerySettlement::Inconclusive {
-                    cause: ScalarQueryInconclusiveCause::Cancelled(
-                        cancel
-                            .cause()
-                            .unwrap_or(filament_exact::CancelCause::Requested),
-                    ),
-                    z3: z3_status,
-                }),
-                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(_)) => {
+                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(stop)) => {
                     Ok(ScalarQuerySettlement::Inconclusive {
-                        cause: ScalarQueryInconclusiveCause::ReplayFault,
+                        cause: ScalarQueryInconclusiveCause::Stopped(stop),
                         z3: z3_status,
                     })
                 }
@@ -919,9 +918,9 @@ pub fn settle_scalar_smt_provider_answer(
     query: &fsl_replay::ScalarSmtQuery,
     evidence: &dyn ScalarSmtExecutionEvidence,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
-    let settled = settle_scalar_smt_query(selection, query, evidence, output_admission, cancel)?;
+    let settled = settle_scalar_smt_query(selection, query, evidence, output_admission, exec)?;
     let (verdict, inconclusive, z3_status) = match settled {
         ScalarQuerySettlement::Proved { z3 } => (ProviderVerdict::Proved, None, z3),
         ScalarQuerySettlement::Refuted { assignment, z3 } => (
@@ -1361,9 +1360,9 @@ pub fn encode_scalar_smt_query(
     selection: &ScalarQuerySelection<'_, '_>,
     limits: &fsl_replay::SmtEncodingLimits,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<fsl_replay::ScalarSmtQuery, ScalarQueryEncodingRefusal> {
-    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, cancel)
+    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, exec)
         .map_err(|failure| match failure {
             fsl_replay::ScalarSmtEncodingRefusal::OutputAdmission(failure) => {
                 ScalarQueryEncodingRefusal::OutputAdmission(failure)
@@ -2320,6 +2319,8 @@ pub struct ProviderItemInput<'a> {
     pub read: fsl_package_base::V2ReadLimits,
     /// The claim's target.
     pub selection: Result<ValueTarget<'a>, ValueCheckSelection>,
+    /// The value limits a reported counterexample is replayed under.
+    pub value: filament_exact::ValueLimits,
 }
 
 /// A provider item's members, held by its [`AnalyzeItem`] until
@@ -2337,7 +2338,12 @@ pub(crate) struct ProviderWork<'a> {
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
     Composition(CompositionTarget, Option<PackageCompositionScope<'a>>),
-    Value(Result<Box<ValueTarget<'a>>, ValueCheckSelection>),
+    /// The selected value target and the value limits its counterexample
+    /// replay runs under.
+    Value(
+        Result<Box<ValueTarget<'a>>, ValueCheckSelection>,
+        filament_exact::ValueLimits,
+    ),
     Contract(
         Result<
             Box<crate::contract_check::ContractRequest<'a>>,
@@ -2361,7 +2367,7 @@ impl ProviderSelection<'_> {
     fn is_err(&self) -> bool {
         match self {
             Self::Composition(_, _) => false,
-            Self::Value(selection) => selection.is_err(),
+            Self::Value(selection, _) => selection.is_err(),
             Self::Contract(selection, _) => selection.is_err(),
         }
     }
@@ -2369,9 +2375,9 @@ impl ProviderSelection<'_> {
     fn target(&self) -> Option<ProviderTarget<'_>> {
         match self {
             Self::Composition(target, _) => Some(ProviderTarget::Composition(target)),
-            Self::Value(Ok(target)) => Some(ProviderTarget::Value(target)),
+            Self::Value(Ok(target), _) => Some(ProviderTarget::Value(target)),
             Self::Contract(Ok(request), _) => Some(ProviderTarget::Contract(&request.claim)),
-            Self::Value(Err(_)) | Self::Contract(Err(_), _) => None,
+            Self::Value(Err(_), _) | Self::Contract(Err(_), _) => None,
         }
     }
 }
@@ -2411,7 +2417,7 @@ pub(crate) fn provider_item_over<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Value(input.selection.map(Box::new)),
+            selection: ProviderSelection::Value(input.selection.map(Box::new), input.value),
         },
     )
 }
@@ -2439,7 +2445,7 @@ pub(crate) fn package_provider_item<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Value(Ok(Box::new(input.target))),
+            selection: ProviderSelection::Value(Ok(Box::new(input.target)), input.value),
         },
     )
 }
@@ -2497,6 +2503,8 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) emit: EmitLimits,
     pub(crate) read: fsl_package_base::V2ReadLimits,
     pub(crate) target: ValueTarget<'a>,
+    /// The value limits a reported counterexample is replayed under.
+    pub(crate) value: filament_exact::ValueLimits,
 }
 
 /// An `operation-contract` item at `claim` for an external provider. The
@@ -2987,15 +2995,15 @@ pub(crate) fn finish(
     let mut composition_scope = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
-        ProviderSelection::Value(Ok(target)) => Some(*target),
-        ProviderSelection::Value(Err(ValueCheckSelection::NoForm))
+        ProviderSelection::Value(Ok(target), value) => Some((*target, value)),
+        ProviderSelection::Value(Err(ValueCheckSelection::NoForm), _)
         | ProviderSelection::Contract(
             Err(fsl_replay::contract_check::ContractSelection::NoForm),
             _,
         ) => {
             return Ok(EngineReport::Refused(crate::analyze::invalid_input()));
         }
-        ProviderSelection::Value(Err(ValueCheckSelection::MissingNode))
+        ProviderSelection::Value(Err(ValueCheckSelection::MissingNode), _)
         | ProviderSelection::Contract(
             Err(
                 fsl_replay::contract_check::ContractSelection::MissingNode
@@ -3003,7 +3011,7 @@ pub(crate) fn finish(
             ),
             _,
         ) => return Ok(EngineReport::Refused(crate::analyze::incomplete_input())),
-        ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)))
+        ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)), _)
         | ProviderSelection::Contract(
             Err(fsl_replay::contract_check::ContractSelection::Fault(fault)),
             _,
@@ -3176,8 +3184,15 @@ fn scalar_smt_inconclusive_record(
 ) -> TerminalRecord {
     use fsl_replay::{IncompleteCause, InconclusiveCause, SolverStatus, TerminalRecord};
     match cause {
-        ScalarQueryInconclusiveCause::Cancelled(source) => {
-            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+        ScalarQueryInconclusiveCause::Cancelled(source)
+        | ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Cancelled(
+            source,
+        )) => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+        ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Stopped(
+            record,
+        )) => TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record)),
+        ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Limit(_)) => {
+            TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::MissingTool) => {
             TerminalRecord::unsupported(
@@ -3308,7 +3323,7 @@ fn finish_supported(
     answer: (ProviderVerdict, Option<induction::Evidence>),
     cancel: &Cancel,
     engine: &Engine,
-    target: Option<ValueTarget>,
+    target: Option<(ValueTarget, filament_exact::ValueLimits)>,
     contract: Option<crate::contract_check::ContractRequest<'_>>,
     composition_scope: Option<CompositionScope<'_>>,
     composition: bool,
@@ -3322,7 +3337,12 @@ fn finish_supported(
         .unwrap_or(manifest::DEFAULT_MAX_CASES)
         .get();
     Ok(match target {
-        Some(target) => value::report(&target, verdict, evidence, cancel, budget),
+        Some((target, limits)) => {
+            // The item's own route: its replay runs under the request's cancel
+            // handle and the item's value limits.
+            let root = crate::analyze::RouteRoot::new(limits, cancel);
+            value::report(&target, verdict, evidence, &mut root.exec(), budget)
+        }
         None => match verdict {
             ProviderVerdict::Proved => EngineReport::Provider(Box::new(ProviderReport::Proved)),
             ProviderVerdict::Unknown => EngineReport::Provider(Box::new(ProviderReport::Unknown)),

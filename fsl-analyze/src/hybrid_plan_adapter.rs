@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked hybrid-plan derivation and source-preserving rendering adapters.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{
+    evaluate_rational_arithmetic, Integer, Outcome, Rational, RationalArithmetic, Stop,
+};
+use fsl_eval::context::EvalContext;
 use fsl_model_intake::hybrid::{self as form, ExpressionForm, HybridForm};
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use fsl_semantics::check::{
@@ -95,6 +98,37 @@ pub enum HybridCandidateStop {
     Cancelled(filament_exact::CancelCause),
     /// No finite dwell grid covers the remaining hybrid state space.
     GridExhausted(filament_exact::Rational),
+    /// The exact dwell arithmetic stopped on a route bound; the kernel stop
+    /// is carried unchanged.
+    Stopped(Stop),
+}
+
+impl From<Stop> for HybridCandidateStop {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => Self::Stopped(other),
+        }
+    }
+}
+
+/// One exact rational operation under the route's bounds and builder storage.
+fn exact(operation: RationalArithmetic<'_>, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
+    match evaluate_rational_arithmetic(operation, None, exec.bounds(), exec.builder()) {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
+/// The whole rational `value`.
+fn whole(value: u64, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
+    Rational::from_parts(&Integer::from(value), &Integer::one(), exec.bounds(), exec.builder())
+}
+
+/// `multiplier` steps of the dwell `grid`.
+fn grid_multiple(grid: &Rational, multiplier: u64, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
+    let factor = whole(multiplier, exec)?;
+    exact(RationalArithmetic::Multiply(grid, &factor), exec)
 }
 
 /// Result of enumerating hybrid candidates and asking the caller to settle them.
@@ -187,7 +221,7 @@ struct CandidatePathState {
 }
 
 /// Borrowed model inputs and controls for [`search_candidates`].
-pub struct SearchCandidatesRequest<'a> {
+pub struct SearchCandidatesRequest<'a, 'c> {
     /// Source text whose hybrid model is being searched.
     pub source: &'a str,
     /// The authored hybrid model.
@@ -208,8 +242,9 @@ pub struct SearchCandidatesRequest<'a> {
     pub limits: &'a PlanSearchLimits,
     /// Remaining request deadline in milliseconds, when supplied.
     pub deadline_ms: Option<u64>,
-    /// The caller's cancellation token.
-    pub cancel: &'a filament_exact::Cancel,
+    /// The route's evaluation context: its bounds carry the caller's
+    /// cancellation, and exact dwells are reserved against its builder.
+    pub exec: &'a EvalContext<'c>,
 }
 
 /// Enumerate source-derived paths and dwell assignments, returning the first
@@ -217,7 +252,7 @@ pub struct SearchCandidatesRequest<'a> {
 /// compilation and settlement remain owned by the command edge.
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FR-1011-AC-1")]
 pub fn search_candidates<T, E>(
-    request: SearchCandidatesRequest<'_>,
+    request: SearchCandidatesRequest<'_, '_>,
     mut settle: impl FnMut(
         &str,
         &str,
@@ -235,7 +270,7 @@ pub fn search_candidates<T, E>(
         grid,
         limits,
         deadline_ms,
-        cancel,
+        exec,
     } = request;
     let mut meter = CandidateMeter::new(limits, deadline_ms);
     let Some(initial) = initial_entries(source, model).and_then(|entries| {
@@ -275,7 +310,15 @@ pub fn search_candidates<T, E>(
                     });
                 }
                 let path = &state.path;
-                let dwell_horizon = path_dwell_horizon(source, model, initial, path);
+                let dwell_horizon = match path_dwell_horizon(source, model, initial, path, exec) {
+                    Ok(horizon) => horizon,
+                    Err(stop) => {
+                        return Ok(HybridCandidateSearch::Stopped {
+                            counts: meter.counts,
+                            cause: stop.into(),
+                        })
+                    }
+                };
                 let mut total = 0_u64;
                 loop {
                     if let Err(cause) = meter.check_deadline() {
@@ -284,9 +327,15 @@ pub fn search_candidates<T, E>(
                             cause,
                         });
                     }
-                    let total_dwell = grid.mul(&filament_exact::Rational::from_integer(
-                        filament_exact::Integer::from(total),
-                    ));
+                    let total_dwell = match grid_multiple(grid, total, exec) {
+                        Ok(dwell) => dwell,
+                        Err(stop) => {
+                            return Ok(HybridCandidateSearch::Stopped {
+                                counts: meter.counts,
+                                cause: stop.into(),
+                            })
+                        }
+                    };
                     if dwell_horizon
                         .as_ref()
                         .is_some_and(|maximum| total_dwell > *maximum)
@@ -304,23 +353,16 @@ pub fn search_candidates<T, E>(
                         let Some(dwell_values) = dwell_vectors.next() else {
                             break;
                         };
-                        let schedule = path
-                            .iter()
-                            .zip(&dwell_values)
-                            .map(|(&(source_mode, transition), multiplier)| {
-                                crate::hybrid_plan_rendering::ScheduledTransition::new(
-                                    source_mode,
-                                    transition,
-                                    model.modes[source_mode].transitions[transition]
-                                        .target
-                                        .name
-                                        .clone(),
-                                    grid.mul(&filament_exact::Rational::from_integer(
-                                        filament_exact::Integer::from(*multiplier),
-                                    )),
-                                )
-                            })
-                            .collect::<Vec<_>>();
+                        let (schedule, horizon) =
+                            match scheduled_dwells(model, path, &dwell_values, grid, exec) {
+                                Ok(scheduled) => scheduled,
+                                Err(stop) => {
+                                    return Ok(HybridCandidateSearch::Stopped {
+                                        counts: meter.counts,
+                                        cause: stop.into(),
+                                    })
+                                }
+                            };
                         let Some(candidate) = crate::hybrid_plan_rendering::candidate_source(
                             source,
                             model,
@@ -328,6 +370,7 @@ pub fn search_candidates<T, E>(
                             checked_graph,
                             synthesis.form(),
                             &schedule,
+                            &horizon,
                             synthesis.goal(),
                         ) else {
                             continue;
@@ -367,15 +410,42 @@ pub fn search_candidates<T, E>(
             }
         }
     }
-    if let Some(cause) = cancel.cause() {
+    if let Err(stop) = exec.bounds().poll() {
         return Ok(HybridCandidateSearch::Stopped {
             counts: meter.counts,
-            cause: HybridCandidateStop::Cancelled(cause),
+            cause: stop.into(),
         });
     }
     Ok(HybridCandidateSearch::Exhausted {
         counts: meter.counts,
     })
+}
+
+/// The scheduled transitions of `path` with the dwell `multipliers` of
+/// `grid`, and the exact sum of those dwells.
+fn scheduled_dwells(
+    model: &HybridForm,
+    path: &[(usize, usize)],
+    multipliers: &[u64],
+    grid: &Rational,
+    exec: &EvalContext<'_>,
+) -> Result<(Vec<crate::hybrid_plan_rendering::ScheduledTransition>, Rational), Stop> {
+    let mut schedule = Vec::new();
+    let mut horizon = whole(0, exec)?;
+    for (&(source_mode, transition), &multiplier) in path.iter().zip(multipliers) {
+        let dwell = grid_multiple(grid, multiplier, exec)?;
+        horizon = exact(RationalArithmetic::Add(&horizon, &dwell), exec)?;
+        schedule.push(crate::hybrid_plan_rendering::ScheduledTransition::new(
+            source_mode,
+            transition,
+            model.modes[source_mode].transitions[transition]
+                .target
+                .name
+                .clone(),
+            dwell,
+        ));
+    }
+    Ok((schedule, horizon))
 }
 
 fn expand_candidate_paths(
@@ -666,15 +736,16 @@ pub enum HybridPlanExecutionFailure {
 }
 
 /// Checked package inputs and execution controls for [`execute_hybrid_plan`].
-pub struct ExecuteHybridPlanRequest<'a> {
+pub struct ExecuteHybridPlanRequest<'a, 'c> {
     /// The checked package supplying the synthesis model.
     pub package: &'a fsl_package::CheckedPackage,
     /// The checked synthesis declaration being executed.
     pub checked: &'a CheckedSynthesis,
     /// Registered engines available to execute the plan.
     pub engines: &'a crate::analyze::Engines,
-    /// The caller's cancellation token.
-    pub cancel: &'a filament_exact::Cancel,
+    /// The route's evaluation context; its bounds carry the caller's
+    /// cancellation.
+    pub exec: &'a EvalContext<'c>,
     /// Wire graph supplied for package identities.
     pub wire: &'a fsl_package_base::wire_id::WireGraph,
     /// The selected synthesis declaration's node key.
@@ -688,18 +759,19 @@ pub struct ExecuteHybridPlanRequest<'a> {
 /// Run the checked hybrid-plan adapter and return a typed plan result.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 pub fn execute_hybrid_plan(
-    request: ExecuteHybridPlanRequest<'_>,
+    request: ExecuteHybridPlanRequest<'_, '_>,
 ) -> Result<HybridPlanExecution, HybridPlanExecutionFailure> {
     let ExecuteHybridPlanRequest {
         package,
         checked,
         engines,
-        cancel,
+        exec,
         wire,
         synthesis_node,
         grid,
         deadline_ms,
     } = request;
+    let cancel = exec.bounds().cancel();
     let model_name = checked
         .grammar_name()
         .rsplit("::")
@@ -852,6 +924,18 @@ pub fn execute_hybrid_plan(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
+    let objective = match whole(length, exec) {
+        Ok(objective) => objective,
+        Err(stop) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: Box::new(empty_plan_result(
+                    PlanStatus::Incomplete,
+                    Some(crate::plan_source::kernel_cause(stop, exec)),
+                )),
+                rendered: None,
+            });
+        }
+    };
     let result = PlanResult {
         status: PlanStatus::Feasible,
         plan: Some(crate::plan_search::ReportedPlan {
@@ -859,7 +943,7 @@ pub fn execute_hybrid_plan(
             scenarios: Vec::new(),
             steps: Vec::new(),
         }),
-        objective: Some(Rational::from_integer(Integer::from(length))),
+        objective: Some(objective),
         bound: None,
         certificate: None,
         certified: true,
@@ -942,38 +1026,61 @@ fn path_dwell_horizon(
     model: &HybridForm,
     initial_mode: usize,
     path: &[(usize, usize)],
-) -> Option<Rational> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<Rational>, Stop> {
     let [only_step] = path else {
-        return None;
+        return Ok(None);
     };
     if only_step.0 != initial_mode {
-        return None;
+        return Ok(None);
     }
-    let entries = initial_entries(source, model)?;
+    let Some(entries) = initial_entries(source, model) else {
+        return Ok(None);
+    };
     if entries.len() != 1 || entries[0].0 != initial_mode {
-        return None;
+        return Ok(None);
     }
-    let mode = model.modes.get(initial_mode)?;
+    let Some(mode) = model.modes.get(initial_mode) else {
+        return Ok(None);
+    };
+    let limits = || form::LiteralLimits {
+        bounds: exec.bounds(),
+        storage: exec.builder(),
+    };
     for equation in &mode.equations {
         let variable = equation.variable.name.as_str();
-        let initial = model.initial.as_ref()?.entries.first()?;
-        let start = form::equality_value(&initial.condition, variable)?;
-        let rate = form::exact_literal(&equation.rate)?;
-        let zero = Rational::from_integer(Integer::zero());
-        if rate == zero {
+        let Some(initial) = model.initial.as_ref().and_then(|initial| initial.entries.first())
+        else {
+            return Ok(None);
+        };
+        let Some(start) = form::equality_value(&initial.condition, variable, limits())? else {
+            return Ok(None);
+        };
+        let Some(rate) = form::exact_literal(&equation.rate, limits())? else {
+            return Ok(None);
+        };
+        if rate.is_zero() {
             continue;
         }
-        let bound = form::invariant_bound(&mode.invariant, variable, rate > zero)?;
-        let duration = if rate > zero {
-            bound.sub(&start).div(&rate)?
-        } else {
-            start.sub(&bound).div(&rate.neg())?
+        let increasing = !rate.numerator().is_negative();
+        let Some(bound) =
+            form::invariant_bound(&mode.invariant, variable, increasing, limits())?
+        else {
+            return Ok(None);
         };
-        if duration >= zero {
-            return Some(duration);
+        let duration = if increasing {
+            let gap = exact(RationalArithmetic::Subtract(&bound, &start), exec)?;
+            exact(RationalArithmetic::Divide(&gap, &rate), exec)?
+        } else {
+            let gap = exact(RationalArithmetic::Subtract(&start, &bound), exec)?;
+            let speed = exact(RationalArithmetic::Negate(&rate), exec)?;
+            exact(RationalArithmetic::Divide(&gap, &speed), exec)?
+        };
+        if !duration.numerator().is_negative() {
+            return Ok(Some(duration));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Resolve the checked initial conditions to their source model mode names.

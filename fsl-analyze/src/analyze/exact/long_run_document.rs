@@ -11,20 +11,21 @@
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
+use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,
     LongRunProbabilityComponent, LongRunProbabilityDocument, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
-    ProbabilityProductKey, WeightedLongRunProbabilityDocument,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey,
+    WeightedLongRunProbabilityDocument,
 };
 use ix_trace_rs::implements;
 
 use super::long_run_subject::{long_run_subject, LongRunSubject};
-use super::model_graph::{self, charge, tick, Built, Question, Reading, Scope};
+use super::model_graph::{self, charge, Built, Question, Reading, Scope};
 
 test_support_public!(pub(super),
 /// The unweighted long-run document for `claim` (FR-201's long-run profile)
@@ -33,7 +34,7 @@ test_support_public!(pub(super),
 /// # Errors
 /// `Unsupported` for a weighted claim or a claim outside the long-run
 /// profiles; the subject's or graph's refusal (an undefined or refused
-/// predicate, the exhausted ceiling, the key owner's or accounting refusal);
+/// predicate, the exhausted ceiling, the key owner's or stop refusal);
 /// or the cancellation cause.
 #[implements("FR-201-AC-27", "FR-203-AC-29")]
 #[allow(clippy::too_many_arguments)]
@@ -45,10 +46,10 @@ fn long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
     let (document, weight) = document(
-        system, claim, item, values, components, limits, cancel, work,
+        system, claim, item, values, components, limits, cancel, exec,
     )?;
     if weight.is_some() {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -74,10 +75,10 @@ fn weighted_long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
     let (certificate, weight) = document(
-        system, claim, item, values, components, limits, cancel, work,
+        system, claim, item, values, components, limits, cancel, exec,
     )?;
     let weight = weight.ok_or(ProbabilityDocumentError::Unsupported)?;
     Ok(WeightedLongRunProbabilityDocument {
@@ -108,7 +109,7 @@ fn document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<
     (
         LongRunProbabilityDocument,
@@ -122,9 +123,6 @@ fn document(
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let mut meter = work
-        .map_or_else(|| Meter::new(limits.accounting), WorkScope::meter)
-        .with_cancel(cancel.clone());
     let mut storage = 0_u64;
     let LongRunSubject {
         bindings,
@@ -132,7 +130,7 @@ fn document(
         weight,
         fairness,
         ..
-    } = long_run_subject(system, claim, limits, cancel, &mut meter, &mut storage)?;
+    } = long_run_subject(system, claim, limits, cancel, exec, &mut storage)?;
     let references = bindings
         .iter()
         .map(|binding| binding.reference.clone())
@@ -154,7 +152,7 @@ fn document(
         },
         cancel,
         &mut Scope {
-            meter: &mut meter,
+            exec,
             storage: &mut storage,
         },
     )?;
@@ -180,7 +178,7 @@ fn predicate_states(
     system: &ModelSystem<'_>,
     question: Question<'_>,
     cancel: &Cancel,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
 ) -> Result<Vec<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut reading = Keys {
         system,
@@ -196,7 +194,7 @@ fn predicate_states(
     )?;
     let mut keys = Vec::new();
     for (key, node) in graph.states {
-        tick(cancel, scope.meter)?;
+        model_graph::poll(cancel)?;
         if node.terminal == Some(true) {
             charge(
                 scope.storage,
@@ -250,39 +248,33 @@ struct Keys<'a, 'm> {
 impl Reading for Keys<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         model_graph::poll(self.cancel)?;
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
+        let exec: &EvalContext<'_> = scope.exec;
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, exec)
+            .and_then(|raw| {
+                super::keys::model_state_key_with_budget(binding, &raw, self.identity, exec)
+            })
+            .map(|key| key.as_bytes().to_vec())
+            .map_err(|error| super::candidate::key_refusal(exec, error))?;
+        // The key is retained in the graph: it counts against the
+        // document's working storage.
+        charge(
             scope.storage,
             self.storage_bytes,
-            self.cancel,
-        );
-        let key = (|| {
-            let raw = self.system.state_key_bytes_with_budget(
-                state,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )?;
-            super::keys::model_state_key_with_budget(
-                binding,
-                &raw,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )
-        })();
-        key.map(|key| key.as_bytes().to_vec())
-            .map_err(|error| admission.refusal(error))
+            u64::try_from(key.len()).unwrap_or(u64::MAX),
+        )?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
         charge(
@@ -294,12 +286,12 @@ impl Reading for Keys<'_, '_> {
 
     fn visit(
         &mut self,
-        scope: &mut Scope<'_>,
+        _: &mut Scope<'_, '_>,
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,
         _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
-        tick(self.cancel, scope.meter)
+        model_graph::poll(self.cancel)
     }
 }

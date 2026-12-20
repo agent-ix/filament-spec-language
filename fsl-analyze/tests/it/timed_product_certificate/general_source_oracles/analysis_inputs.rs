@@ -16,8 +16,9 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     assert_general_metadata(&source_proof);
     assert_eq!(source_proof["objective"]["timed"]["scale"], "2");
     let caller_cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_cancel(&caller_cancel);
+    let mut exec = root.exec();
     let original = world.request();
-    assert_eq!(original.limits.meter, timed_world::METER);
     let emission = fsl_package::emit(
         &world.package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
@@ -48,8 +49,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
         &bare,
         original.packages,
         original.limits.normalization,
-        &caller_cancel,
-        Some(&mut native),
+        &mut native,
     )
     .expect("the original package tables prepare once");
     let input = owner.input();
@@ -69,8 +69,8 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let facts = fsl_semantics::check::package_claim(
         {
             let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-                Some(&mut native),
-                &caller_cancel,
+                root.bounds(),
+                exec.builder(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "timed-model-input",
@@ -91,10 +91,6 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let limits = ExactProbLimits::default();
     let mut simulation = world.request();
     simulation.input = input;
-    assert_eq!(
-        simulation.limits.meter, original.limits.meter,
-        "the caller's original scalar allowance is retained"
-    );
     let request = ProductRequest {
         subject: ModelSubject {
             simulation,
@@ -109,7 +105,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the original native engines"),
-        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output,
@@ -123,15 +119,15 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let checker = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,
         world.subject_input(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the independent checker builds from the same admitted package owner");
     let checked = checker.check_document(
         claims,
         &identity,
         &serde_json::to_vec(&proof).expect("the producer's candidate bytes"),
-        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, original.limits.meter),
-        &Cancel::new(),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits),
+        &mut exec,
     );
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),

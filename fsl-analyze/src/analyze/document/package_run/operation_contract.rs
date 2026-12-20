@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 
 pub(crate) use crate::analyze::package_input::{OperationContractFact, PackageSimulationInput};
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole, CheckedTerm};
+use filament_exact::Stop;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelRelationDescriptor, PackageModelInput};
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
 use fsl_replay::contract_check::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
@@ -35,7 +37,9 @@ pub(super) enum PackageOperationContractInput<'a> {
 }
 
 impl<'a> PackageOperationContractInput<'a> {
-    /// Build a relation claim from its package-owned body, operations and bindings.
+    /// Build a relation claim from its package-owned body, operations and
+    /// bindings. The outer error is a stop of the identity reads under
+    /// `exec`; the inner one names the admitted fact that is unavailable.
     #[implements("FR-940-AC-53")]
     pub(super) fn relation(
         package: &BarePackage<'_>,
@@ -44,13 +48,14 @@ impl<'a> PackageOperationContractInput<'a> {
         claim: OccurrenceKey,
         input: &PackageModelInput<'_>,
         position_limit: u64,
-    ) -> Result<Self, OperationContractFact> {
+        exec: &EvalContext<'_>,
+    ) -> Result<Result<Self, OperationContractFact>, Stop> {
         if !std::ptr::eq(input.package(), package) {
-            return Err(OperationContractFact::RelationModelInputOwner);
+            return Ok(Err(OperationContractFact::RelationModelInputOwner));
         }
-        let bindings = package
-            .abstraction_bindings()
-            .map_err(|_| OperationContractFact::AbstractionBindings)?;
+        let Ok(bindings) = package.abstraction_bindings() else {
+            return Ok(Err(OperationContractFact::AbstractionBindings));
+        };
         if form.occurrence() != relation.occurrence()
             || !form
                 .body()
@@ -59,7 +64,7 @@ impl<'a> PackageOperationContractInput<'a> {
                 .map(|execution| execution.variable.as_ref())
                 .eq(relation.executions().iter().map(|(name, _)| name.as_str()))
         {
-            return Err(OperationContractFact::RelationExecutionOrder);
+            return Ok(Err(OperationContractFact::RelationExecutionOrder));
         }
         let body = form.body();
         let mut clauses = BTreeSet::new();
@@ -91,13 +96,17 @@ impl<'a> PackageOperationContractInput<'a> {
                 })
                 .collect();
             if owned.is_empty() {
-                return Err(OperationContractFact::SourceOwnedOperationContractRecord);
+                return Ok(Err(OperationContractFact::SourceOwnedOperationContractRecord));
             }
             for (owner, row) in owned {
-                let Some((record, _)) =
-                    super::super::package_value::operation_contract_record(owner, row)
+                let Some((record, _)) = super::super::package_value::operation_contract_record(
+                    owner,
+                    row,
+                    exec.bounds(),
+                    exec.builder(),
+                )?
                 else {
-                    return Err(OperationContractFact::SourceOwnedOperationContractRecord);
+                    return Ok(Err(OperationContractFact::SourceOwnedOperationContractRecord));
                 };
                 if record.invariant != invariant_clauses.contains(clause)
                     || (!record.invariant
@@ -106,7 +115,7 @@ impl<'a> PackageOperationContractInput<'a> {
                             .as_ref()
                             .is_some_and(|operation| execution_anchors.contains(operation)))
                 {
-                    return Err(OperationContractFact::EffectiveOperationContractOwner);
+                    return Ok(Err(OperationContractFact::EffectiveOperationContractOwner));
                 }
             }
         }
@@ -129,16 +138,19 @@ impl<'a> PackageOperationContractInput<'a> {
             execution.implementation.is_some() && bindings.binds_frame(context, name)
         });
         let extent = if all_executions_bound {
-            relation_operation_contract_extent(&relation, input, position_limit)?
+            match relation_operation_contract_extent(&relation, input, position_limit, exec)? {
+                Ok(extent) => extent,
+                Err(fact) => return Ok(Err(fact)),
+            }
         } else {
             ExtentClassification::Bounded
         };
-        Ok(Self::Relation {
+        Ok(Ok(Self::Relation {
             claim: package_step_relation_claim(claim, all_executions_bound),
             relation: Box::new(relation),
             form: Box::new(form.clone()),
             extent,
-        })
+        }))
     }
 
     #[implements("FR-940-AC-53")]
@@ -209,26 +221,28 @@ impl<'a> PackageOperationContractInput<'a> {
 }
 
 /// Classify the relation code claim's receiver and argument roots from the
-/// admitted operation signatures, in relation execution order.
+/// admitted operation signatures, in relation execution order. A stop of the
+/// classification under `exec` is the outer error.
 #[implements("FR-940-AC-53")]
 fn relation_operation_contract_extent(
     relation: &ModelRelationDescriptor,
     input: &PackageModelInput<'_>,
     position_limit: u64,
-) -> Result<ExtentClassification, OperationContractFact> {
+    exec: &EvalContext<'_>,
+) -> Result<Result<ExtentClassification, OperationContractFact>, Stop> {
     let model_input = input.input();
     let model = input.refinement_model();
     let mut roots = Vec::new();
     for (_, operation_key) in relation.executions() {
-        let selected_type = model
-            .type_identity(&operation_key.declaring)
-            .ok_or(OperationContractFact::RelationOperationDeclaringType)?;
+        let Some(selected_type) = model.type_identity(&operation_key.declaring) else {
+            return Ok(Err(OperationContractFact::RelationOperationDeclaringType));
+        };
         let OperationLookup::Declared { operation, .. } = model_input.operations.resolve(
             model_input.types,
             selected_type,
             operation_key.operation.as_str(),
         ) else {
-            return Err(OperationContractFact::RelationOperationSignature);
+            return Ok(Err(OperationContractFact::RelationOperationSignature));
         };
         roots.extend(
             operation
@@ -238,15 +252,23 @@ fn relation_operation_contract_extent(
         );
     }
     let root_refs: Vec<_> = roots.iter().collect();
-    let domains =
-        fsl_semantics::family::classify_domains(&root_refs, model_input.types, position_limit)
-            .map_err(|_| OperationContractFact::RelationOperationContractExtent)?;
+    let domains = match fsl_semantics::family::classify_domains(
+        &root_refs,
+        model_input.types,
+        position_limit,
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(domains) => domains,
+        Err(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => return Err(stop),
+        Err(_) => return Ok(Err(OperationContractFact::RelationOperationContractExtent)),
+    };
     if domains.is_empty() {
-        Ok(ExtentClassification::Bounded)
+        Ok(Ok(ExtentClassification::Bounded))
     } else {
-        Ok(ExtentClassification::Unbounded {
+        Ok(Ok(ExtentClassification::Unbounded {
             finite_bound_available: domains.values().all(|kind| kind.finite_kind().is_some()),
-        })
+        }))
     }
 }
 

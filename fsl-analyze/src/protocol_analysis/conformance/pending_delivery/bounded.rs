@@ -4,7 +4,8 @@
 //! truncated, and only after the ordered path has been checked.
 
 use super::{PendingFinishError, SpillStorageError};
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::InitialStream as _;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
@@ -164,7 +165,7 @@ impl Bounded {
         &mut self,
         system: &ProtocolSystem<'_, M>,
         handle: usize,
-        cancel: &Cancel,
+        exec: &mut EvalContext<'_>,
         mut prefix: Option<&mut Vec<ModelStep<ProtocolTransition>>>,
     ) -> Result<Option<(usize, ProtocolState<M>)>, PendingFinishError> {
         let journal = self.journal.as_mut().ok_or_else(Journal::invalid)?;
@@ -172,7 +173,7 @@ impl Bounded {
         let mut at = handle as u64;
         let mut record = Record::read(journal, at, end)?;
         while record.depth != 0 {
-            if cancel.poll() && cancel.cause().is_some() {
+            if exec.poll().is_err() {
                 return Ok(None);
             }
             Journal::append(journal, &at.to_le_bytes())?;
@@ -187,11 +188,11 @@ impl Bounded {
         let mut initial = system.initial_iter();
         let mut remaining = root;
         let mut state = loop {
-            if cancel.poll() && cancel.cause().is_some() {
+            if exec.poll().is_err() {
                 return Ok(None);
             }
             let next = initial
-                .next()
+                .next_with(exec)
                 .ok_or_else(Journal::invalid)?
                 .map_err(|error| PendingFinishError::Initial(Box::new(error)))?;
             if remaining == 0 {
@@ -200,12 +201,12 @@ impl Bounded {
             remaining -= 1;
         };
         drop(initial);
-        let (key, _) = system.state_key(&state).map_err(PendingFinishError::Key)?;
+        let (key, _) = system.state_key(&state, exec)?;
         record.check_key(journal, at, &key)?;
         drop(key);
         let mut top = journal.len();
         while top > end {
-            if cancel.poll() && cancel.cause().is_some() {
+            if exec.poll().is_err() {
                 return Ok(None);
             }
             top -= 8;
@@ -218,7 +219,7 @@ impl Bounded {
                 return Err(Journal::invalid().into());
             }
             let (expansion, _) = system
-                .successors_with_transition_keys(&state)
+                .successors_with_transition_keys(&state, exec)
                 .map_err(PendingFinishError::Expansion)?;
             let ((encoded, transition), successor) = expansion
                 .successors
@@ -230,9 +231,7 @@ impl Bounded {
             {
                 return Err(Journal::invalid().into());
             }
-            let (key, post_state) = system
-                .state_key(&successor)
-                .map_err(PendingFinishError::Key)?;
+            let (key, post_state) = system.state_key(&successor, exec)?;
             next.check_key(journal, child, &key)?;
             if let Some(steps) = prefix.as_deref_mut() {
                 steps.push(ModelStep {

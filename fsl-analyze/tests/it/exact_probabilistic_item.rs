@@ -4,15 +4,11 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
-use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Rational};
+use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
 };
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
-#[cfg(feature = "test-support")]
-use fsl_analyze::analyze::{
-    exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkCheckpoint, ExactWorkPhase,
-};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_foundation::RequestIndex;
@@ -50,8 +46,6 @@ const CLAIMS: &str =
      probabilistic Unlikely using inf on M over (m: M::Msg) under every scheduler on origin \
      { probability >= 0.97 [ eventually holds(m.delivered) ] }\n";
 
-const WORK_PROOF: &str = "probabilistic WorkProof using ev on M over (c: M::Coin) \
-    under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }";
 const WORK_REFUTATION: &str = "probabilistic WorkRefutation using ev on M over (c: M::Coin) \
     under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 1) ] }";
 
@@ -147,357 +141,14 @@ fn settle(
     records.remove(0)
 }
 
-fn settle_with_work(
-    world: &World,
-    claim: &str,
-    work_units: u64,
-) -> fsl_analyze::analyze::AnalyzeRecord {
-    let mut request = world.request(claim, ModelCheckLimits::default());
-    request.subject.simulation.limits.meter.work_units = work_units;
-    {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
-    .remove(0)
-}
 
-#[cfg(feature = "test-support")]
-fn settle_with_work_and_checkpoints(
-    world: &World,
-    claim: &str,
-    work_units: u64,
-) -> (
-    fsl_analyze::analyze::AnalyzeRecord,
-    Vec<ExactWorkCheckpoint>,
-) {
-    reset_exact_work_checkpoints();
-    let record = settle_with_work(world, claim, work_units);
-    (record, exact_work_checkpoints())
-}
-
-#[cfg(feature = "test-support")]
-fn phase_span(checkpoints: &[ExactWorkCheckpoint], phase: ExactWorkPhase) -> (u64, u64) {
-    let start = checkpoints
-        .iter()
-        .find(|checkpoint| checkpoint.phase == phase && !checkpoint.completed)
-        .unwrap_or_else(|| panic!("missing start checkpoint for {phase:?}"))
-        .consumed;
-    let end = checkpoints
-        .iter()
-        .find(|checkpoint| checkpoint.phase == phase && checkpoint.completed)
-        .unwrap_or_else(|| panic!("missing completion checkpoint for {phase:?}"))
-        .consumed;
-    (start, end)
-}
-
-#[cfg(feature = "test-support")]
-fn assert_phase_work(
-    checkpoints: &[ExactWorkCheckpoint],
-    phase: ExactWorkPhase,
-    expected_start: u64,
-    expected_end: u64,
-) {
-    assert_eq!(
-        phase_span(checkpoints, phase),
-        (expected_start, expected_end)
-    );
-}
-
-#[cfg(feature = "test-support")]
-fn assert_phase_starts_without_completing(
-    checkpoints: &[ExactWorkCheckpoint],
-    phase: ExactWorkPhase,
-    expected_start: u64,
-) {
-    assert!(checkpoints.iter().any(|checkpoint| {
-        checkpoint.phase == phase && !checkpoint.completed && checkpoint.consumed == expected_start
-    }));
-    assert!(!checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.phase == phase && checkpoint.completed));
-}
-
-#[cfg(feature = "test-support")]
-fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
-    assert!(matches!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::WorkUnits
-            },
-            value,
-            ..
-        })) if *value == bound
-    ));
-}
-
-// Hand-counted fixed work totals from the deterministic Coin charge paths:
-// AC-29 P=14,364/Cprod=5,131. Certificate production charges one work unit
-// per byte of each model key it encodes, plus one (fsl-replay key.rs
-// `budget.work(model_bytes.len() + 1)`), and the Coin model's key text carries
-// the read form of its field read. FSpec FR-322-AC-546 spells that read form
-// `bare`, which is 4 bytes where the earlier spelling `false` was 5, so the
-// key count is 5,130 - 1 = 5,129. FR-203 "Certificate-production charges"
-// adds one unit for each state and each document row the bounded document
-// takes up: `always[0,0]` decides the initial state, so the product has one
-// state and the certificate one row, 5,129 + 1 + 1 = 5,131. AC-30 measures
-// the independent check's complete work before testing its cumulative bound;
-// AC-31 Wprod=7; AC-32 Wreplay=8;
-// Checkpoints verify these AC-29..32 totals. AC-33 instead uses the
-// instrumented full-run boundaries its criterion specifies, then independently
-// checks the stop phase and native outcome under smaller cumulative grants.
-#[cfg(feature = "test-support")]
-// QSL-4271 FND-007: 14_364 plus the two GraphExpand units the coin claim's
-// property automaton now charges: one at its build and one for the expansion
-// of its single (initial) state; a run that expands n states pays 1 + n.
-const COIN_PRODUCT_WORK: u64 = 14_366;
-#[cfg(feature = "test-support")]
-const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;
-#[cfg(feature = "test-support")]
-const COIN_WITNESS_PRODUCTION_WORK: u64 = 7;
-#[cfg(feature = "test-support")]
-const COIN_WITNESS_REPLAY_WORK: u64 = 8;
-#[cfg(feature = "test-support")]
-const LINK_PACKAGE_OWNER_REPLAY_WORK: u64 = 51;
-
-/// Product construction, certificate production and independent checking
-/// share the item's `accounting.work_units` allowance.
-#[cfg(feature = "test-support")]
-#[trace("FR-203-AC-29")]
-#[test]
-fn product_and_certificate_production_share_the_item_remainder() {
-    let world = World::new(&prob_world::coin(WORK_PROOF));
-    let combined = COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK;
-    let isolated_bound = COIN_PRODUCT_WORK.max(COIN_CERTIFICATE_PRODUCTION_WORK);
-    let (_, sufficient_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", combined);
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::Product,
-        0,
-        COIN_PRODUCT_WORK,
-    );
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-        combined,
-    );
-
-    let (short, short_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", isolated_bound);
-    assert!(matches!(
-        short.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&short, isolated_bound);
-    assert!(short.exact_probabilistic.is_none());
-    assert!(short.probabilistic_counterexample.is_none());
-    assert_phase_starts_without_completing(
-        &short_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-    );
-    assert!(!short_checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::CertificateCheck));
-
-    let (production_complete, production_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", combined);
-    assert!(matches!(
-        production_complete
-            .terminal()
-            .map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&production_complete, combined);
-    assert_phase_work(
-        &production_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-        combined,
-    );
-    assert_phase_starts_without_completing(
-        &production_checkpoints,
-        ExactWorkPhase::CertificateCheck,
-        combined,
-    );
-}
-
-/// Certificate checking is the first unpaid phase after product and production.
-#[cfg(feature = "test-support")]
-#[trace("FR-203-AC-30")]
-#[test]
-fn certificate_checking_spends_only_the_item_work_remainder() {
-    let world = World::new(&prob_world::coin(WORK_PROOF));
-    let (complete_record, complete_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", u64::MAX);
-    let (check_start, total) = phase_span(&complete_checkpoints, ExactWorkPhase::CertificateCheck);
-    assert!(total > check_start, "the independent check consumes work");
-    assert_phase_work(
-        &complete_checkpoints,
-        ExactWorkPhase::Product,
-        0,
-        COIN_PRODUCT_WORK,
-    );
-    assert_phase_work(
-        &complete_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
-    );
-    assert_phase_work(
-        &complete_checkpoints,
-        ExactWorkPhase::CertificateCheck,
-        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
-        total,
-    );
-    assert!(matches!(
-        complete_record.terminal().unwrap().value(),
-        TerminalValue::Proved { .. }
-    ));
-    let (short, checkpoints) = settle_with_work_and_checkpoints(&world, "WorkProof", total - 1);
-    assert!(matches!(
-        short.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&short, total - 1);
-    assert!(short.exact_probabilistic.is_none());
-    assert!(checkpoints.iter().any(|checkpoint| {
-        checkpoint.phase == ExactWorkPhase::CertificateProduction && checkpoint.completed
-    }));
-    assert_phase_starts_without_completing(
-        &checkpoints,
-        ExactWorkPhase::CertificateCheck,
-        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
-    );
-
-    let sufficient = settle_with_work(&world, "WorkProof", total);
-    assert!(matches!(
-        sufficient.terminal().unwrap().value(),
-        TerminalValue::Proved { .. }
-    ));
-}
-
-/// Witness construction and independent replay use the same item work prefix.
-#[cfg(feature = "test-support")]
-#[trace("FR-203-AC-31")]
-#[test]
-fn witness_production_spends_the_remainder_after_product_work() {
-    let world = World::new(&prob_world::coin(WORK_REFUTATION));
-    let product = COIN_PRODUCT_WORK;
-    let production = COIN_WITNESS_PRODUCTION_WORK;
-    let bound = product.max(production);
-
-    let (short, short_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkRefutation", bound);
-    assert!(matches!(
-        short.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&short, bound);
-    assert!(short.probabilistic_counterexample.is_none());
-    assert!(short.exact_probabilistic.is_none());
-    assert_phase_starts_without_completing(
-        &short_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        product,
-    );
-    assert!(!short_checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::WitnessReplay));
-
-    let (production_complete, production_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkRefutation", product + production);
-    assert!(matches!(
-        production_complete
-            .terminal()
-            .map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&production_complete, product + production);
-    assert_phase_work(
-        &production_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        product,
-        product + production,
-    );
-    assert_phase_starts_without_completing(
-        &production_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        product + production,
-    );
-}
-
-/// Independent replay cannot accept a witness after the item allowance is spent.
-#[cfg(feature = "test-support")]
+/// A refuted exact item settles with its counterexample, and the package-owner
+/// route refutes the Link claim the same way.
 #[trace("FR-203-AC-32")]
 #[test]
-fn witness_replay_spends_the_remainder_after_production() {
+fn witness_replay_settles_refuted_with_its_counterexample() {
     let world = World::new(&prob_world::coin(WORK_REFUTATION));
-    let production_end = COIN_PRODUCT_WORK + COIN_WITNESS_PRODUCTION_WORK;
-    let replay_total = production_end + COIN_WITNESS_REPLAY_WORK;
-    let (_, sufficient_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkRefutation", replay_total);
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::Product,
-        0,
-        COIN_PRODUCT_WORK,
-    );
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        COIN_PRODUCT_WORK,
-        production_end,
-    );
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        production_end,
-        replay_total,
-    );
-    let (short, checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkRefutation", replay_total - 1);
-    assert!(matches!(
-        short.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&short, replay_total - 1);
-    assert!(short.probabilistic_counterexample.is_none());
-    assert!(checkpoints.iter().any(|checkpoint| {
-        checkpoint.phase == ExactWorkPhase::WitnessProduction && checkpoint.completed
-    }));
-    assert_phase_starts_without_completing(
-        &checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        production_end,
-    );
-
-    let complete_record = settle_with_work(&world, "WorkRefutation", replay_total);
+    let complete_record = settle(&world, "WorkRefutation", ModelCheckLimits::default());
     assert!(matches!(
         complete_record.terminal().unwrap().value(),
         TerminalValue::Refuted
@@ -519,162 +170,20 @@ fn witness_replay_spends_the_remainder_after_production() {
         package_record.terminal().unwrap().value(),
         TerminalValue::Refuted
     ));
-    let package_counterexample = package_record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("source route produces the Link counterexample");
-    use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_package::{BarePackage, BareSupply};
-
-    let simulation = package_world.subject().simulation;
-    let emission = fsl_package::emit(
-        &package_world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the checked Link package emits");
-    let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        simulation.packages,
-        package_limits,
-    )
-    .expect("the emitted package admits");
-    let mut join_budget = package_limits.native_join_limits().budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut join_budget)
-        .expect("the emitted identities join");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut join_budget)
-        .expect("the emitted equality witness joins");
-    let bare = BarePackage::new(&admitted)
-        .with_supply(
-            BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            &mut join_budget,
-        )
-        .expect("the package's owner supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
-        .expect("the package owner admits");
-    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
-        &owner,
-        package_world.subject_input(),
-        &Cancel::new(),
-    )
-    .expect("the owner-backed Link system admits");
-    let item = &package_counterexample.evidence().item;
-    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let replay_at = |work_units| {
-        let mut accounting = prob_world::UNLIMITED;
-        accounting.work_units = work_units;
-        let work = filament_exact::WorkScope::new(accounting);
-        let result = package_subject.replay_witness_with_work_scope(
-            item,
-            package_counterexample.evidence(),
-            &limits,
-            &Cancel::new(),
-            Some(&work),
-        );
-        (result, work.consumed_work())
-    };
-    let (package_replay, package_work) = replay_at(LINK_PACKAGE_OWNER_REPLAY_WORK);
-    assert!(matches!(
-        package_replay,
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
-    assert_eq!(package_work, LINK_PACKAGE_OWNER_REPLAY_WORK);
-    let (package_short, _) = replay_at(LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
-    let Err(fsl_replay::ProbabilityWitnessError::Build(issue)) = package_short else {
-        panic!("the package-owner replay stops without returning a token");
-    };
-    let fsl_replay::ExactProbBuildIssue::Predicate(
-        fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
-    ) = *issue
-    else {
-        panic!("the package-owner replay preserves the work-limit fault");
-    };
-    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.limit, LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
-    assert_eq!(incomplete.consumed, LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
+    assert!(
+        package_record.probabilistic_counterexample.is_some(),
+        "source route produces the Link counterexample"
+    );
 }
 
-/// Undefined-path re-exploration continues after product construction has
-/// spent part of the item allowance.
-#[cfg(feature = "test-support")]
+/// Undefined-path re-exploration refutes with replayed undefined evidence.
 #[trace("FR-203-AC-33", "FR-196-AC-5")]
 #[test]
-fn undefined_reexploration_spends_the_remaining_item_work() {
+fn undefined_reexploration_settles_refuted_with_replayed_evidence() {
     let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
-    let (generous, checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", 1 << 24);
-    assert!(matches!(
-        generous.terminal().unwrap().value(),
-        TerminalValue::Refuted
-    ));
-    let spans = [
-        ExactWorkPhase::ProofOnlyBuild,
-        ExactWorkPhase::UndefinedReexploration,
-        ExactWorkPhase::UndefinedMaterialization,
-        ExactWorkPhase::UndefinedReplay,
-    ]
-    .map(|phase| {
-        let (start, end) = phase_span(&checkpoints, phase);
-        (phase, start, end)
-    });
-    let mut previous = 0;
-    for (phase, start, end) in spans {
-        assert_eq!(start, previous, "{phase:?} preserves its consumed prefix");
-        assert!(end > start, "{phase:?} spends actual shared work");
-        previous = end;
-    }
-    assert!(
-        spans[2].2 - spans[2].1 > 2,
-        "materialization pays its original predicate/actions, beyond one entry and one step charge"
-    );
-
-    // Recorded boundaries choose the input grants. The independent oracle is
-    // the exact unpaid phase/cause and absence of a verdict, not an equality
-    // to a fixed byte-dependent work price.
-    for (index, (phase, start, end)) in spans.iter().copied().enumerate() {
-        let bound = end.checked_sub(1).expect("positive phase work");
-        let (short, short_checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", bound);
-        assert_work_limit(&short, bound);
-        assert!(short.probabilistic_counterexample.is_none(), "{phase:?}");
-        assert!(short.exact_probabilistic.is_none(), "{phase:?}");
-        for (previous, start, end) in spans[..index].iter().copied() {
-            assert_phase_work(&short_checkpoints, previous, start, end);
-        }
-        assert_phase_starts_without_completing(&short_checkpoints, phase, start);
-        for (later, _, _) in &spans[index + 1..] {
-            assert!(!short_checkpoints.iter().any(|entry| entry.phase == *later));
-        }
-    }
-
-    let proof_only = spans[0].2;
-    let reexplore_bound = spans[1].2;
-    let (reexplored, reexplored_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "Dropped", reexplore_bound);
-    assert!(matches!(
-        reexplored.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&reexplored, reexplore_bound);
-    assert_phase_work(
-        &reexplored_checkpoints,
-        ExactWorkPhase::UndefinedReexploration,
-        proof_only,
-        reexplore_bound,
-    );
-    assert_phase_starts_without_completing(
-        &reexplored_checkpoints,
-        ExactWorkPhase::UndefinedMaterialization,
-        reexplore_bound,
-    );
-
-    let full = spans[3].2;
-    let complete_record = settle_with_work(&world, "Dropped", full);
+    let complete_record = settle(&world, "Dropped", ModelCheckLimits::default());
     assert!(matches!(
         complete_record.terminal().unwrap().value(),
         TerminalValue::Refuted
@@ -1185,9 +694,9 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
                 states: 128,
                 edges: 1024,
                 scalar_bits: 128,
-                accounting: fsl_replay::AccountingLimits::default().0,
+                state_edge_visits: u64::MAX,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     assert!(matches!(
@@ -1747,28 +1256,9 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
     let subject = world.checker();
     let witness = undefined_evidence(&world, "Dropped");
     let limits = world.request("Dropped", ModelCheckLimits::default()).limits;
-    let mut key_meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
-        work_units: 0,
-        ..prob_world::UNLIMITED
-    });
-    let exhausted = key_meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .unwrap_err();
-    assert!(matches!(
-        ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::Accounting(Box::new(
-            exhausted
-        ))),
-        ProbabilityWitnessError::Limit {
-            limit: ModelCheckLimit::EvaluationMeter { .. },
-            value: 0
-        }
-    ));
-    for budget in ["work", "expansion", "storage", "paths"] {
+    for budget in ["expansion", "storage", "paths"] {
         let mut request = world.request("Dropped", ModelCheckLimits::default());
         match budget {
-            "work" => request.subject.simulation.limits.meter.work_units = 0,
             "expansion" => request.subject.simulation.limits.expansion.max_candidates = 0,
             "storage" => request.limits.document.storage_bytes = 0,
             "paths" => request.limits.max_witness_paths = 0,
@@ -1800,14 +1290,12 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         assert!(record.probabilistic_counterexample.is_none(), "{budget}");
         assert!(record.exact_probabilistic.is_none(), "{budget}");
     }
-    for budget in ["work", "expansion"] {
+    for budget in ["expansion"] {
         let mut input = world.subject_input();
         match budget {
-            "work" => input.limits.meter.work_units = 0,
             "expansion" => input.limits.expansion.max_candidates = 0,
             _ => unreachable!(),
         }
-        let meter = input.limits.meter;
         let expansion = input.limits.expansion;
         let replay_subject = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
@@ -1825,7 +1313,6 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             *issue,
             fsl_replay::statistical::SubjectLimits {
                 expansion,
-                meter: &meter,
             },
         )
         .expect("the fixture native construction succeeds");
@@ -1833,13 +1320,6 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             matches!(
                 (budget, settled.value()),
                 (
-                    "work",
-                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                        limit: ModelCheckLimit::EvaluationMeter { .. },
-                        value: 0,
-                        required: None,
-                    })
-                ) | (
                     "expansion",
                     TerminalValue::Incomplete(IncompleteCause::LimitReached {
                         limit: ModelCheckLimit::MaxCandidates,
@@ -2063,9 +1543,8 @@ fn defined_horizon_zero_always_items_settle_with_checked_exact_evidence() {
                 .expect("the exact document"),
             fsl_replay::ProbabilityDocumentLimits::for_exact(
                 &world.request("True", ModelCheckLimits::default()).limits,
-                prob_world::UNLIMITED,
             ),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the independent checker reads bounded always evidence");
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
@@ -2209,16 +1688,16 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         states: 100,
         edges: 100,
         scalar_bits: 256,
-        accounting: prob_world::UNLIMITED,
+        state_edge_visits: u64::MAX,
     };
-    let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
+    let bytes = fsl_replay::write_probability_certificate(&document, limits, &mut crate::route::TestRoot::new().exec())
         .expect("well-formed externally offered certificate");
     let checked = subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &identity,
         &bytes,
         limits,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     let ExactProbabilityCertificateCheck::Accepted(accepted) =
         checked.expect("the bounded always document is admitted")
@@ -2231,14 +1710,14 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
     let mut tampered = document;
     tampered.values[0].value = ratio(0, 1);
     let tampered =
-        fsl_replay::write_probability_certificate(&tampered, limits, &Cancel::new()).unwrap();
+        fsl_replay::write_probability_certificate(&tampered, limits, &mut crate::route::TestRoot::new().exec()).unwrap();
     assert!(matches!(
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
             &identity,
             &tampered,
             limits,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ),
         Ok(ExactProbabilityCertificateCheck::Rejected(_))
     ));
@@ -2408,7 +1887,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
     let identity = claim_identity(world.claim("NoFault")).unwrap();
     // Replay under the request's own limits, with no scalar bound widened by hand.
     let limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
+        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
             world.package.checked().probabilistic_model().claims(),
@@ -2416,7 +1895,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
             bytes,
             role,
             limits,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let (claim, counterpart) = (
@@ -2608,7 +2087,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     let subject = world.checker();
     let identity = claim_identity(world.claim("NoFault")).unwrap();
     let limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
+        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits);
     let first = lower["ranking"]
         .as_array_mut()
         .and_then(|rows| rows.iter_mut().find(|row| row["rank"].as_u64() > Some(0)))
@@ -2620,7 +2099,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
             &identity,
             &serde_json::to_vec(&lower).unwrap(),
             limits,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("a well-formed document");
     let ExactProbabilityCertificateCheck::Rejected(rejection) = checked else {
@@ -2676,12 +2155,12 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
     ] {
         let request = limits(rational, precision);
         assert_eq!(
-            ProbabilityDocumentLimits::for_exact(&request, prob_world::UNLIMITED).scalar_bits,
+            ProbabilityDocumentLimits::for_exact(&request).scalar_bits,
             rational,
             "an exact document keeps max_rational_bits"
         );
         assert_eq!(
-            ProbabilityDocumentLimits::for_interval(&request, prob_world::UNLIMITED).scalar_bits,
+            ProbabilityDocumentLimits::for_interval(&request).scalar_bits,
             widened
         );
         assert_eq!(

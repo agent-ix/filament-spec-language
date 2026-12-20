@@ -36,11 +36,10 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::SymmetryRefusal;
-use fsl_replay::{
-    settle_exact_prob_build_issue, ExactProbBuildIssue, IncompleteCause, ModelCheckLimit,
-    StatisticalRequestRefusal, UnavailabilityCause,
-};
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
+use fsl_replay::{
+    IncompleteCause, ModelCheckLimit, StatisticalRequestRefusal, UnavailabilityCause,
+};
 use fsl_route::reductions::SymmetryDeclaration;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -492,181 +491,16 @@ fn sampled_request<'a>(
     }
 }
 
-/// Two real binding tests share one cumulative allowance in ascending logical
-/// order, regardless of the requested worker count.
+/// A sampler's candidate stop and a cancelled request each settle incomplete
+/// with their own cause.
 #[trace("FR-120-AC-35", "FR-191-AC-8", "FR-192-AC-8")]
 #[test]
-fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
-    let claims = "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }\nprobabilistic Two using ev on M over (n: M::Node) under Steady on origin with alpha 0.4, beta 0.4, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
-    let model = prob_world::health(
-        "self.healthy = pre(self.healthy)",
-        "true: 1, false: 1",
-        false,
-        claims,
-    );
-    let one_world = World::new(&model);
-    let two_world = World::with_objects(&model, &["a", "b"]);
-    let run_with = |bound, two, workers| {
-        let world = if two { &two_world } else { &one_world };
-        let mut subject = world.subject();
-        subject.simulation.limits.meter.work_units = bound;
-        check_statistical(
-            StatisticalRequest {
-                workers,
-                subject,
-                claim: world.claim(if two { "Two" } else { "One" }),
-                method: StatisticalMethod::Okamoto,
-                seed: 7,
-                sampler: sampler(),
-                limits: StatisticalLimits {
-                    max_samples: 64,
-                    max_draws: 64,
-                    ..StatisticalLimits::default()
-                },
-                max_witnesses: 0,
-                symmetry: Vec::new(),
-                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            },
-            &Cancel::new(),
-        )
-    };
-    // Find an exact completion boundary through the real engine; no cost
-    // formula or duplicate evaluator is used as a test oracle.
-    let (mut low, mut high) = (0, 1_000_000);
-    assert!(matches!(
-        run_with(high, false, 1),
-        Ok(StatisticalOutcome::Completed(_))
-    ));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if matches!(
-            run_with(middle, false, 1),
-            Ok(StatisticalOutcome::Completed(_))
-        ) {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    let Ok(StatisticalOutcome::Completed(one)) = run_with(low, false, 1) else {
-        panic!("one test fits its boundary")
-    };
-    assert!(one.basis.samples > 0);
-    let two = run_with(low, true, 1);
-    let Ok(StatisticalOutcome::Stopped {
-        stop,
-        partial,
-        provenance,
-    }) = two
-    else {
-        panic!("the later binding test must spend the same allowance: {two:?}")
-    };
-    assert!(
-        matches!(
-            &stop,
-            StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
-                allocation_requested: None,
-                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits
-                )),
-                ..
-            })
-        ),
-        "{stop:?}"
-    );
-    assert_eq!(partial.tests, 2);
-    assert_eq!(partial.samples, one.basis.samples);
-    assert_eq!(provenance.tests.len(), 2);
-    assert_eq!(provenance.tests[0].initial, 0);
-    assert_eq!(provenance.tests[1].initial, 0);
-    assert_ne!(provenance.tests[0].binding, provenance.tests[1].binding);
-    assert_eq!(provenance.tests[0].traces.count, one.basis.draws);
-    assert_eq!(
-        provenance.tests[1].traces.count, 1,
-        "the existing serial sampler reports its attempted unpaid draw"
-    );
-
-    let mut meter = prob_world::UNLIMITED;
-    meter.work_units = low;
+fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
     let limits = SubjectLimits {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        meter: &meter,
     };
-    for workers in [2, 4, 64] {
-        let actual = run_with(low, true, workers);
-        let Ok(StatisticalOutcome::Stopped {
-            stop: actual_stop,
-            partial: actual_partial,
-            provenance: actual_provenance,
-        }) = actual
-        else {
-            panic!("model work preserves the same stop with workers={workers}: {actual:?}")
-        };
-        assert!(matches!(
-            (&actual_stop, &stop),
-            (
-                StatisticalStop::Expansion(actual),
-                StatisticalStop::Expansion(expected)
-            ) if actual == expected
-        ));
-        assert_eq!(actual_partial, partial);
-        assert_eq!(actual_provenance, provenance);
-    }
-    let StatisticalStop::Expansion(expansion) = &stop else {
-        panic!("expected an expansion stop, got {stop:?}");
-    };
-    let expansion = *expansion;
-    let statistical = settle_statistical(
-        StatisticalOutcome::Stopped {
-            stop,
-            partial,
-            provenance,
-        },
-        limits,
-    )
-    .expect("the fixture native construction succeeds");
-    let exact = settle_exact_prob_build_issue(ExactProbBuildIssue::Expansion(expansion), limits)
-        .expect("the fixture native construction succeeds");
-    let (
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: statistical_limit,
-            value: statistical_value,
-            required: statistical_required,
-        }),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: exact_limit,
-            value: exact_value,
-            required: exact_required,
-        }),
-    ) = (statistical.value(), exact.value())
-    else {
-        panic!("the same expansion stop settles native limits on both routes");
-    };
-    assert_eq!(statistical_limit, exact_limit);
-    assert_eq!(statistical_value, exact_value);
-    assert_eq!(statistical_required, exact_required);
-    assert_eq!(statistical.measured(), None);
-    assert!(statistical.diagnostic().is_none());
-    assert_eq!(
-        *statistical_limit,
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        }
-    );
-    assert_eq!(*statistical_value, low);
-    assert!(statistical_required.is_none());
-    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) =
-        statistical.value()
-    else {
-        panic!(
-            "the work-unit stop remains incomplete: {:?}",
-            statistical.value()
-        );
-    };
-    assert_eq!(limit.setting(), "accounting.work_units");
-
     let local_candidate_bound = 17;
     let local_claim = sampled_p95();
     let local_tests = [TestSubject {
@@ -703,7 +537,6 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         expansion: ExpansionLimits {
             max_candidates: local_candidate_bound,
         },
-        meter: &meter,
     };
     let local_record = settle_statistical(local_candidate, local_limits)
         .expect("the fixture native construction succeeds");
@@ -1350,72 +1183,6 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
         assert_statistical_outcome_fields(
             &(run_with(workers)).expect("the worker run succeeds"),
             &baseline,
-            &mut comparison_owner,
-        );
-    }
-}
-
-/// A tight timed work-unit budget has the same first unpaid charge for every
-/// requested worker count, including a request above the host worker ceiling.
-#[trace("FR-191-AC-8", "TC-1417")]
-#[test]
-fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
-    let comparison_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut comparison_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&comparison_limits);
-
-    let world = timed_late_world(
-        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
-        "probability >= 0.5",
-        3,
-    );
-    let claim = crate::claims::claim_ref(world.package.checker_record(), "RareLate");
-    let run_with = |workers| {
-        let mut simulation = world.request();
-        simulation.limits.meter.work_units = 1;
-        check_statistical(
-            StatisticalRequest {
-                workers,
-                subject: ModelSubject {
-                    simulation,
-                    proof_bounds: Vec::new(),
-                },
-                claim,
-                method: StatisticalMethod::Sprt,
-                seed: 7,
-                sampler: sampler(),
-                limits: StatisticalLimits {
-                    max_samples: 8,
-                    max_draws: 8,
-                    ..StatisticalLimits::default()
-                },
-                max_witnesses: 0,
-                symmetry: Vec::new(),
-                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            },
-            &Cancel::new(),
-        )
-    };
-    let one = run_with(1).expect("one-worker timed check returns its bounded outcome");
-    assert!(matches!(
-        &one,
-        StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
-                allocation_requested: None,
-                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits
-                )),
-                ..
-            }),
-            ..
-        }
-    ));
-    for workers in [2, 4, 64, usize::MAX] {
-        assert_statistical_outcome_fields(
-            &(run_with(workers)).expect("the worker run succeeds"),
-            &one,
             &mut comparison_owner,
         );
     }
@@ -2217,12 +1984,12 @@ fn source_p95_item(
         &package,
         &[snapshot.to_string().into_bytes()],
         // The source fixtures check completed provenance under their explicit
-        // confidence settings, with a finite work budget for real sampling.
+        // confidence settings.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
             "seed": seed.to_string(),
-        }}], "limits": {"accounting": {"work_units": 100_000_000}}}),
+        }}]}),
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]
@@ -2301,7 +2068,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Latency");
     let outcome = check_statistical(
         StatisticalRequest {
@@ -2443,7 +2210,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     }));
 
     let system = quantized_world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(quantized_world.package.checker_record(), "RareLate");
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
@@ -2844,7 +2611,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
         .collect();
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -3239,7 +3006,6 @@ fn a_draw_above_the_range_is_unsupported() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: &prob_world::UNLIMITED,
         },
     )
     .expect("the fixture native construction succeeds");
@@ -4375,6 +4141,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
             claim: crate::claims::claim_ref(world.package.checker_record(), name),
             limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         },
+        crate::route::value_limits(),
     );
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -4711,17 +4478,17 @@ fn an_idle_tail_reading_every_completion_agrees_on_is_decided() {
 /// The timed state just after `send` at 2 ms.
 fn state_after_send(world: &crate::timed_world::World) -> fsl_eval::simulation::StateKey {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("the subject is timed");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ratio(2, 1))
+        .delay(&initial, &ratio(2, 1), &mut crate::route::TestRoot::new().exec())
         .expect("the delay reads")
         .expect("the delay is admissible");
-    let (_, after) = timed.steps(&delayed).expect("the steps read").remove(0);
-    timed.state_key(&after).expect("the state encodes")
+    let (_, after) = timed.steps(&delayed, &mut crate::route::TestRoot::new().exec()).expect("the steps read").remove(0);
+    timed.state_key(&after, &crate::route::TestRoot::new().exec()).expect("the state encodes")
 }
 
 /// FR-254-AC-8: two completions of the tail give different readings.
@@ -5150,7 +4917,7 @@ fn first_race(
     q: u32,
 ) -> fsl_eval::simulation::model::TimedRace {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5164,10 +4931,10 @@ fn first_race(
         choice: 0,
     };
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q)
+    fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q, &mut crate::route::TestRoot::new().exec())
         .expect("the race samples")
 }
 
@@ -5348,7 +5115,7 @@ fn a_witness_over_two_point_laws_replays() {
         witness.path_probability
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -5426,7 +5193,7 @@ fn replay_recorded(
     witness: &fsl_replay::statistical::SampledWitness,
 ) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     let workload = world
         .package
@@ -5589,12 +5356,12 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
     let verdict = one_witness(&world, "Early", 64, 7);
     let witness = &verdict.witnesses[0];
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let windows = timed.scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec()).expect("the windows read");
     let law = |identity: &filament_semantic_value::model_transition::ModelTransition| {
         let window = windows
             .iter()
@@ -5726,12 +5493,12 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     );
     // The re-derived draws the replay compares the record with.
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let windows = timed.scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec()).expect("the windows read");
     let [window] = &windows[..] else {
         panic!("one racer: {windows:?}");
     };
@@ -5867,7 +5634,7 @@ fn tie_run(
     trace: u64,
 ) -> fsl_eval::simulation::model::TimedSample {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5875,7 +5642,7 @@ fn tie_run(
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     fsl_eval::simulation::model::sample_timed(
@@ -5891,6 +5658,7 @@ fn tie_run(
         64,
         &ratio(5, 1),
         100,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples")
 }
@@ -5902,7 +5670,7 @@ fn tie_replay(
     end: &SampleEnd,
 ) -> Result<fsl_eval::simulation::TimedReplay, fsl_eval::simulation::SampledReplayRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5910,7 +5678,7 @@ fn tie_replay(
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     fsl_eval::simulation::replay_timed_record(
@@ -5927,7 +5695,7 @@ fn tie_replay(
         fsl_eval::simulation::TimedRecord { steps, end },
         &ratio(5, 1),
         &mut fsl_eval::simulation::model::AtOrigin,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -6071,7 +5839,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         "0.05",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -6079,7 +5847,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let at = fsl_eval::simulation::ChoicePoint {
@@ -6096,6 +5864,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         0,
         &ratio(4, 1),
         100,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples");
     let first = run.steps.first().expect("a step is taken");
@@ -6122,7 +5891,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         },
         &ratio(4, 1),
         &mut fsl_eval::simulation::model::AtOrigin,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -6206,6 +5975,7 @@ mod time_window_exact {
         analyze(fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request(world),
+            crate::route::value_limits(),
         ))
     }
 
@@ -6613,7 +6383,6 @@ mod time_window_exact {
             states: 4096,
             edges: 65_536,
             scalar_bits: 1 << 20,
-            accounting: crate::timed_world::METER,
         };
         let check = |bytes: &[u8]| {
             world.checker().check_document(
@@ -6621,7 +6390,7 @@ mod time_window_exact {
                 &identity,
                 bytes,
                 limits,
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             )
         };
         assert!(
@@ -6740,6 +6509,7 @@ mod time_window_exact {
             analyze(fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
+                crate::route::value_limits(),
             ));
         assert_incomplete_terminal_fields(
             (record.terminal().map(|terminal| terminal.value()))
@@ -6851,6 +6621,7 @@ mod time_window_exact {
             analyze(fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
+                crate::route::value_limits(),
             ));
         assert!(
             matches!(
@@ -6936,7 +6707,7 @@ mod time_window_exact {
                 edges: 65_536,
                 ..crate::long_run_support::limits()
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     }
 
@@ -7008,6 +6779,7 @@ mod time_window_exact {
                         entry.value = ratio(1, 2);
                     }
                 },
+                crate::route::value_limits(),
             ));
         assert!(
             matches!(
@@ -7545,6 +7317,7 @@ mod time_window_exact {
                 fsl_foundation::RequestIndex::new(0),
                 request(world),
                 tamper,
+                crate::route::value_limits(),
             ),
         )
         .0

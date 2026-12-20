@@ -6,6 +6,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
+use crate::route::TestRoot;
 use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
@@ -61,22 +62,24 @@ fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
+    let root = TestRoot::with_cancel(control);
+    let mut exec = root.exec();
     subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         limits,
-        control,
+        &mut exec,
     )
 }
 fn doc(world: &World) -> (Vec<u8>, ProbabilityCertificateDocument) {
     let bytes = produce(world, "Cost");
-    let value = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+    let value = read_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     assert!(value.cyclic_dtmc && value.reward.is_some());
     (bytes, value)
 }
 fn accepted(world: &World, document: &ProbabilityCertificateDocument) -> bool {
-    let bytes = write_probability_certificate(document, limits(), &Cancel::new()).unwrap();
+    let bytes = write_probability_certificate(document, limits(), &mut TestRoot::new().exec()).unwrap();
     matches!(
         check(world, &bytes, &Cancel::new(), limits()).unwrap(),
         ExactProbabilityCertificateCheck::Accepted(_)
@@ -104,7 +107,7 @@ fn geometric_rewards_include_entry_once_and_ignore_post_target_cycles() {
             assert_eq!(document.values[0].value, ratio(value, 1));
             assert_eq!(document.values[1].value, ratio(0, 1));
             assert_eq!(
-                write_probability_certificate(&document, limits(), &Cancel::new()).unwrap(),
+                write_probability_certificate(&document, limits(), &mut TestRoot::new().exec()).unwrap(),
                 bytes
             );
             assert!(accepted(&world, &document));
@@ -119,7 +122,7 @@ fn geometric_rewards_include_entry_once_and_ignore_post_target_cycles() {
             );
             let mut bad = document.clone();
             bad.ranking[0].1 = 0;
-            let bytes = write_probability_certificate(&bad, limits(), &Cancel::new()).unwrap();
+            let bytes = write_probability_certificate(&bad, limits(), &mut TestRoot::new().exec()).unwrap();
             assert!(matches!(
                 check(&world, &bytes, &Cancel::new(), limits()).unwrap(),
                 ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
@@ -146,16 +149,17 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
     assert_eq!(document.values[0].value, ratio(0, 1));
     assert_eq!(document.ranking[0].1, 0);
     let closed = World::new(&model("0", 0, "x.phase = 1", "<= 0", false));
-    let system = ModelSystem::new(closed.subject().simulation).unwrap();
+    let system = ModelSystem::new(closed.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
     let binding = claim_binding(&system, closed.claim("Cost"))
         .unwrap()
         .unwrap();
     let raw = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
@@ -183,7 +187,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
         policy: None,
         ..open
     };
-    let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+    let bytes = write_probability_certificate(&document, limits(), &mut TestRoot::new().exec()).unwrap();
     assert_eq!(
         check(&closed, &bytes, &Cancel::new(), limits()).unwrap(),
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
@@ -202,6 +206,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 closed.request("Cost", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -249,9 +254,17 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         ),
         CheckMode::Kernel,
     );
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     assert!(matches!(
-        admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new()),
+        admit_expected_reward_subject(
+            &system,
+            world.claim("Cost"),
+            limits(),
+            &Cancel::new(),
+            &mut exec
+        ),
         Ok(())
     ));
     let (_, document) = doc(&world);
@@ -270,13 +283,13 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     let item = claim_identity(relevant.claim("Cost")).unwrap();
     let mut document = document;
     document.identity = item.clone();
-    let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+    let bytes = write_probability_certificate(&document, limits(), &mut TestRoot::new().exec()).unwrap();
     let rejection = check(&relevant, &bytes, &Cancel::new(), limits());
     assert!(matches!(
         &rejection,
         Err(ProbabilityDocumentError::UndefinedPredicate(_))
     ));
-    let relevant_system = ModelSystem::new(relevant.subject().simulation).unwrap();
+    let relevant_system = ModelSystem::new(relevant.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
     let admitted = admit_expected_reward_subject(
         &relevant_system,
         relevant.claim("Cost"),
@@ -317,7 +330,7 @@ fn cyclic_reward_units_normalize_to_selected_comparison_unit() {
 }
 #[trace("TC-1403", "FR-201-AC-38")]
 #[test]
-fn actual_cyclic_reward_budget_and_cancellation_causes_remain_typed() {
+fn actual_cyclic_reward_cancellation_causes_remain_typed() {
     let world = World::new(&model("1", 0, "x.phase = 1", "<= 2", true));
     let (bytes, _) = doc(&world);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -325,12 +338,6 @@ fn actual_cyclic_reward_budget_and_cancellation_causes_remain_typed() {
         control.cancel(cause);
         assert_cancelled(check(&world, &bytes, &control, limits()), cause);
     }
-    let mut narrow = limits();
-    narrow.accounting.work_units = 0;
-    assert!(matches!(
-        check(&world, &bytes, &Cancel::new(), narrow),
-        Err(ProbabilityDocumentError::Accounting(_))
-    ));
 }
 
 #[trace("TC-1403", "FR-201-AC-38")]
@@ -360,7 +367,8 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         P::Arithmetic,
     ] {
         let mut probe = PhaseProbe::watching();
-        let baseline = Cancel::new();
+        let baseline_root = TestRoot::new();
+        let baseline = baseline_root.exec();
         assert!(matches!(
             subject
                 .check_cyclic_reward_observing(
@@ -377,13 +385,15 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         assert!(probe.has_reached(phase), "baseline must reach {phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
+            let cancelled_root = TestRoot::with_cancel(&cancel);
+            let cancelled = cancelled_root.exec();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let result = subject.check_cyclic_reward_observing(
                 world.package.checked().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                &cancelled,
                 &mut probe,
             );
             assert!(
@@ -399,7 +409,9 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
 #[test]
 fn fallback_retains_the_same_cumulative_storage_quota() {
     let world = World::new(&model("1", 0, "x.phase = 1", "<= 2", true));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let direct = |bytes| {
         let mut cap = limits();
         cap.storage_bytes = bytes;
@@ -408,6 +420,7 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
             world.claim("Cost"),
             cap,
             &Cancel::new(),
+            &mut exec,
         )
     };
     let (mut low, mut high) = (0, limits().storage_bytes);
@@ -425,7 +438,13 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
     cap.storage_bytes = low;
     assert!(
         matches!(
-            admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new()),
+            admit_expected_reward_subject(
+                &system,
+                world.claim("Cost"),
+                cap,
+                &Cancel::new(),
+                &mut exec
+            ),
             Err(ProbabilityDocumentError::Limit {
                 limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -434,8 +453,14 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
         "failed legacy attempt must consume the same quota as the stopped fallback"
     );
     assert!(
-        admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new())
-            .is_ok()
+        admit_expected_reward_subject(
+            &system,
+            world.claim("Cost"),
+            limits(),
+            &Cancel::new(),
+            &mut exec
+        )
+        .is_ok()
     );
 }
 /// The Kernel world checks only function bodies under `Kernel`: the same
@@ -480,7 +505,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
     let finite_world = World::new(&source);
     let finite_bytes = produce(&finite_world, "Cost");
     let finite_document =
-        read_probability_proof_document(&finite_bytes, limits(), &Cancel::new()).unwrap();
+        read_probability_proof_document(&finite_bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     assert!(finite_document.document().cyclic_dtmc);
     assert!(!finite_document.is_cyclic_mdp());
 
@@ -493,7 +518,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         ],
     );
     let produced = produce(&world, "Cost");
-    let native = read_probability_proof_document(&produced, limits(), &Cancel::new()).unwrap();
+    let native = read_probability_proof_document(&produced, limits(), &mut TestRoot::new().exec()).unwrap();
     assert!(native.is_cyclic_mdp_reward());
     // The original graph is the same single-distribution graph admitted
     // above; the additional initial root makes its trap part of the proof.
@@ -504,7 +529,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
             .with_positive_infinity_values(native.positive_infinity_values().to_vec())
     };
     let document = dtmc(&native);
-    let bytes = write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();
+    let bytes = write_probability_proof_document(&document, limits(), &mut TestRoot::new().exec()).unwrap();
     let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let encode = |wire: &serde_json::Value| fsl_foundation::canonical_json::encode(wire).unwrap();
     assert!(document.document().cyclic_dtmc);
@@ -582,6 +607,8 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
     let item = claim_identity(world.claim("Cost")).unwrap();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
+        let cancelled_root = TestRoot::with_cancel(&cancel);
+        let cancelled = cancelled_root.exec();
         let mut probe = fsl_replay::PhaseProbe::stopping_at(
             fsl_replay::RewardProbabilityPhase::Progress,
             cause,
@@ -592,7 +619,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                &cancelled,
                 &mut probe,
             ),
             cause,
@@ -612,11 +639,11 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         );
     let nondeterministic = World::new(&nondeterministic);
     let produced = produce(&nondeterministic, "Cost");
-    let native = read_probability_proof_document(&produced, limits(), &Cancel::new()).unwrap();
+    let native = read_probability_proof_document(&produced, limits(), &mut TestRoot::new().exec()).unwrap();
     assert!(native.is_cyclic_mdp_reward());
     assert!(native.positive_infinity_values().is_empty());
     let offered =
-        write_probability_proof_document(&dtmc(&native), limits(), &Cancel::new()).unwrap();
+        write_probability_proof_document(&dtmc(&native), limits(), &mut TestRoot::new().exec()).unwrap();
     assert!(matches!(
         check(&nondeterministic, &offered, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::Unsupported)
@@ -633,7 +660,7 @@ fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
         "probabilistic Cost using inf on M over (m:M::Msg) under every scheduler on origin { expected accumulate cost until holds(m.delivered or m.attempts = 2) <= rational(6,5) }",
     ));
     let bytes = produce(&world, "Cost");
-    let document = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+    let document = read_probability_certificate(&bytes, limits(), &mut TestRoot::new().exec()).unwrap();
     assert!(!document.cyclic_dtmc);
     assert!(document.reward.is_some());
     let ExactProbabilityCertificateCheck::Accepted(accepted) =
@@ -658,7 +685,7 @@ fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
             row.value = ratio(11, 10);
         }
     }
-    let forged = write_probability_certificate(&wrong, limits(), &Cancel::new()).unwrap();
+    let forged = write_probability_certificate(&wrong, limits(), &mut TestRoot::new().exec()).unwrap();
     assert_eq!(
         check(&world, &forged, &Cancel::new(), limits()).unwrap(),
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
@@ -673,7 +700,7 @@ fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
         .find(|(key, _)| key == &next)
         .expect("every stopped state has its own height")
         .1 = 0;
-    let forged = write_probability_certificate(&wrong, limits(), &Cancel::new()).unwrap();
+    let forged = write_probability_certificate(&wrong, limits(), &mut TestRoot::new().exec()).unwrap();
     assert_eq!(
         check(&world, &forged, &Cancel::new(), limits()).unwrap(),
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {

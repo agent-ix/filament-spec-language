@@ -57,7 +57,7 @@ fn document_limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 4096,
         edges: 65_536,
         scalar_bits: 1 << 20,
-        accounting: timed_world::METER,
+        accounting: timed_world::VALUE_LIMITS,
     }
 }
 

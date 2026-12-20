@@ -7,6 +7,7 @@
 //! `analyze_items`. No closure, letters or verdict is supplied by the test:
 //! the counterexample replays through the production `replay_model_trace`.
 
+use crate::route::TestRoot;
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -58,7 +59,7 @@ fn clock_preflight_binds_the_complete_selected_declarations_rows() {
             sequence_authority: "events".into(),
         },
     );
-    let native = world.subject(&["c"], crate::counter::UNLIMITED);
+    let native = world.subject(&["c"]);
     let selected = fsl_analyze::analyze::checked_model_subject(&native).unwrap();
     let item = fsl_replay::CheckItem::Clause { claim: &claim };
     let check = |rows: Vec<fsl_package_base::TemporalClockSelection>| {
@@ -66,8 +67,7 @@ fn clock_preflight_binds_the_complete_selected_declarations_rows() {
             &selected,
             item,
             std::slice::from_ref(&row),
-            &fsl_replay::SettlementClockSelection::Configured(rows),
-        )
+            &fsl_replay::SettlementClockSelection::Configured(rows), &TestRoot::new().exec())
     };
     check(vec![row.clone()]).expect("the original configured source reading is admitted");
     assert!(
@@ -103,8 +103,7 @@ fn clock_preflight_binds_the_complete_selected_declarations_rows() {
             &selected,
             item,
             &[],
-            &fsl_replay::SettlementClockSelection::RetainedNative,
-        )
+            &fsl_replay::SettlementClockSelection::RetainedNative, &TestRoot::new().exec())
         .is_err(),
         "a configuration-required declaration cannot select retained native emptiness"
     );
@@ -584,8 +583,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         &packages,
         ModelNormalizationLimits::default(),
         fsl_cst::SyntaxLimits::default(),
-        &Cancel::new(),
-    )
+        TestRoot::new().bounds(), TestRoot::new().exec().builder())
     .expect("the model selection admits")
     .into_value();
     let checked = check_units(
@@ -624,12 +622,12 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         ClauseExplorationLimits::default(),
     )
     .expect("the complete multi-unit subject is accepted");
-    let mut raw_subject = world.subject(&["c"], crate::counter::UNLIMITED);
+    let mut raw_subject = world.subject(&["c"]);
     raw_subject.simulation.input = fsl_eval::simulation::model::ModelCheckInput::source(package);
-    let system = fsl_eval::simulation::model::ModelSystem::new(raw_subject.simulation.clone())
+    let system = fsl_eval::simulation::model::ModelSystem::new(raw_subject.simulation.clone(), &mut TestRoot::new().exec())
         .expect("the multi-unit system admits");
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &TestRoot::new().exec())
         .expect("the multi-unit clause letters");
     let raw = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
@@ -1386,6 +1384,8 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
 
     // The key of the initial state, the loop's entry.
     let binding = world.binding(&["c"]);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = fsl_eval::simulation::model::ModelSystem::new(
         fsl_eval::simulation::model::ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
@@ -1400,18 +1400,14 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: fsl_analyze::analyze::AnalyzeLimits::published(
-                    fsl_analyze::analyze::DeadlineSupply::Unbounded,
-                )
-                .subject
-                .meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },
+        &mut exec,
     )
     .expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let entry = fsl_eval::simulation::StateKey::from_canonical_bytes(
@@ -1419,6 +1415,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
             .state_key(
                 &initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .expect("the state encodes")
             .0,

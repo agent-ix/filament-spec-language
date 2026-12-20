@@ -458,367 +458,6 @@ fn certificate_rejected(
     assert!(record.probabilistic_counterexample.is_none());
 }
 
-/// Subsystem certificate production refuses on the item's shared allowance.
-#[trace("FR-203-AC-29")]
-#[test]
-fn subsystem_certificate_production_uses_the_shared_work_scope() {
-    let world = World::new(&architecture(
-        false,
-        &format!(
-            "{TRAFFIC}{CALLS}{}",
-            claim(
-                "Fails",
-                "Traffic",
-                "expected accumulate calls until holds(s.up) <= 1"
-            ),
-        ),
-    ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim("Fails")).unwrap();
-    let cancel = Cancel::new();
-    let local_accounting = system.meter_limits();
-    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    // A base written by hand from the claim: no target, no reward member
-    // read, the workload objective.
-    let base = fsl_replay::ProbabilityCertificateDocument {
-        cyclic_dtmc: true,
-        identity: item,
-        targets: Vec::new(),
-        event: None,
-        failures: Vec::new(),
-        reward: None,
-        optimization: fsl_replay::ProbabilityObjective::Workload,
-        timed: None,
-        values: Vec::new(),
-        ranking: Vec::new(),
-        policy: None,
-    };
-    // One value row, whose exact value the writer charges to the scope.
-    let binding = claim_binding(&system, world.claim("Fails")).unwrap();
-    let raw = system
-        .state_key(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-        .unwrap()
-        .0;
-    let initial =
-        fsl_replay::model_state_product_key(binding.as_ref().map(|bound| &bound.reference), &raw)
-            .unwrap();
-    let values = [fsl_replay::ExactProbabilityValue {
-        state: initial,
-        value: Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
-    }];
-    // The writer's work on the scope, counted by hand: it encodes the
-    // members and rows without a meter, then reads its own bytes back
-    // strictly, and the only metered step of that read is each value row's
-    // exact rational, `1 / 2` read as `Divide(1/1, 2/1)`. That division
-    // charges four kernel points of one work unit each (operands,
-    // arithmetic, normalize, result-retain), so one row is 1 * 4 = 4 units.
-    const WRITER_WORK: u64 = 4;
-    let write_at = |work_units| {
-        let mut shared_accounting = local_accounting;
-        shared_accounting.work_units = work_units;
-        let work = filament_exact::WorkScope::new(shared_accounting);
-        let result = fsl_replay::subsystem_from_value_bound(
-            &base,
-            fsl_replay::SubsystemBoundKind::Lower,
-            &values,
-            None,
-            fsl_replay::ProbabilityDocumentLimits::for_exact(&exact, local_accounting),
-            &cancel,
-            Some(&work),
-        );
-        (result, work.consumed_work())
-    };
-    for short in [0, WRITER_WORK - 1] {
-        let (result, consumed) = write_at(short);
-        assert!(
-            matches!(
-                &result,
-                Err(fsl_replay::ProbabilityDocumentError::Accounting(incomplete))
-                    if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
-                        && incomplete.limit == short
-            ),
-            "{short}: {result:?}"
-        );
-        assert_eq!(consumed, short);
-    }
-    let (complete, consumed) = write_at(WRITER_WORK);
-    assert!(complete.is_ok(), "{complete:?}");
-    assert_eq!(consumed, WRITER_WORK);
-}
-
-#[cfg(feature = "test-support")]
-#[trace("FR-203-AC-31", "FR-203-AC-32")]
-#[test]
-fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
-    let world = World::new(&architecture(
-        false,
-        &format!(
-            "{TRAFFIC}{CALLS}{}",
-            claim(
-                "Fails",
-                "Traffic",
-                "expected accumulate calls until holds(s.up) <= 1"
-            ),
-        ),
-    ));
-    // Reward-subject admission uses a separate meter under the same ceiling.
-    // Measure the shared phases here and test exact limits on the event fixture.
-    let ample = prob_world::UNLIMITED.work_units;
-    let (source_record, source_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "Fails", ample);
-    assert!(matches!(
-        source_record.terminal().unwrap().value().native_value(),
-        TerminalValue::Refuted
-    ));
-    let (production_start, production_end) =
-        phase_span(&source_checkpoints, ExactWorkPhase::WitnessProduction);
-    assert!(production_start > 0);
-    assert!(production_end > production_start);
-    let (replay_start, replay_end) = phase_span(&source_checkpoints, ExactWorkPhase::WitnessReplay);
-    assert_eq!(replay_start, production_end);
-    assert!(replay_end > replay_start);
-    let source_witness = source_record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the sufficient cumulative allowance accepts the source witness");
-    assert!(source_witness.evidence().subsystem.is_some());
-
-    let package_world = World::new(&architecture(
-        false,
-        &claim(
-            "ComesUp",
-            "every scheduler",
-            "probability >= 0.5 [ eventually holds(s.up) ]",
-        ),
-    ));
-    let (package_source_record, package_source_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", ample);
-    assert!(matches!(
-        package_source_record
-            .terminal()
-            .unwrap()
-            .value()
-            .native_value(),
-        TerminalValue::Refuted
-    ));
-    let (event_start, event_production_end) = phase_span(
-        &package_source_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-    );
-    assert!(event_start > 0);
-    assert!(event_production_end > event_start);
-    let (event_replay_start, event_total) =
-        phase_span(&package_source_checkpoints, ExactWorkPhase::WitnessReplay);
-    assert_eq!(event_replay_start, event_production_end);
-    assert!(event_total > event_replay_start);
-
-    let (source_production_short, source_production_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end - 1);
-    assert_work_limit(&source_production_short, event_production_end - 1);
-    assert!(source_production_short
-        .probabilistic_counterexample
-        .is_none());
-    assert_phase_starts_without_completing(
-        &source_production_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-    );
-    assert!(!source_production_checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::WitnessReplay));
-
-    let (source_production_exact, source_production_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end);
-    assert_work_limit(&source_production_exact, event_production_end);
-    assert!(source_production_exact
-        .probabilistic_counterexample
-        .is_none());
-    assert_phase_work(
-        &source_production_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-        event_production_end,
-    );
-    assert_phase_starts_without_completing(
-        &source_production_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-    );
-
-    let (source_replay_short, source_replay_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total - 1);
-    assert_work_limit(&source_replay_short, event_total - 1);
-    assert!(source_replay_short.probabilistic_counterexample.is_none());
-    assert_phase_work(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-        event_production_end,
-    );
-    assert_phase_starts_without_completing(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-    );
-
-    let (source_replay_exact, source_replay_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total);
-    assert!(matches!(
-        source_replay_exact
-            .terminal()
-            .unwrap()
-            .value()
-            .native_value(),
-        TerminalValue::Refuted
-    ));
-    assert_phase_work(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-        event_production_end,
-    );
-    assert_phase_work(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-        event_total,
-    );
-    let package_witness = source_replay_exact
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the exact cumulative allowance accepts the eventuality witness");
-    assert!(package_witness.evidence().subsystem.is_some());
-
-    use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
-    use fsl_package::{BarePackage, BareSupply};
-
-    let simulation = package_world.subject().simulation;
-    let emission = fsl_package::emit(
-        &package_world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the checked package emits");
-    let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        simulation.packages,
-        package_limits,
-    )
-    .expect("the emitted package admits");
-    let mut join_budget = package_limits.native_join_limits().budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut join_budget)
-        .expect("identity rows join");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut join_budget)
-        .expect("the equality witness joins");
-    let bare = BarePackage::new(&admitted)
-        .with_supply(
-            BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            &mut join_budget,
-        )
-        .expect("the package owner supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
-        .expect("the owner input admits");
-    let package_system = ModelSystem::new(ModelSimulationRequest {
-        input: owner.input(),
-        ..simulation
-    })
-    .expect("the owner-backed system admits");
-    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
-        &owner,
-        package_world.subject_input(),
-        &Cancel::new(),
-    )
-    .expect("the owner-backed subject admits");
-    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let owner_claim = package_world.claim("ComesUp");
-    assert_eq!(
-        claim_identity(owner_claim).unwrap(),
-        package_witness.evidence().item,
-        "the package owner retains the source witness's claim identity"
-    );
-    let owner_item = claim_identity(owner_claim).unwrap();
-    let owner_binding = claim_binding(&package_system, owner_claim)
-        .unwrap()
-        .unwrap();
-    let owner_initial = package_system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")[0]
-        .clone();
-    let owner_raw = package_system
-        .state_key(
-            &owner_initial,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-        .unwrap()
-        .0;
-    let owner_initial_key =
-        fsl_replay::model_state_product_key(Some(&owner_binding.reference), &owner_raw).unwrap();
-    assert_eq!(package_witness.evidence().item, owner_item);
-    assert_eq!(
-        package_witness.evidence().binding.as_ref(),
-        Some(&owner_binding.reference)
-    );
-    assert_eq!(package_witness.evidence().initial_key, owner_initial_key);
-    let replay_at = |work_units| {
-        let mut accounting = prob_world::UNLIMITED;
-        accounting.work_units = work_units;
-        let work = filament_exact::WorkScope::new(accounting);
-        for _ in 0..event_production_end {
-            work.meter()
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::CollectionMemberTest,
-                ))
-                .expect("the measured source product and production prefix is admitted");
-        }
-        let result = package_subject.replay_witness_with_work_scope(
-            &package_witness.evidence().item,
-            package_witness.evidence(),
-            &exact,
-            &Cancel::new(),
-            Some(&work),
-        );
-        (result, work.consumed_work())
-    };
-    let (owner_measured, owner_total) = replay_at(ample);
-    assert!(matches!(
-        owner_measured,
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
-    assert!(owner_total > event_production_end);
-    assert_eq!(
-        owner_total - event_production_end,
-        event_total - event_replay_start,
-        "the source and package owner replay the same witness at the same work cost"
-    );
-
-    let owner_bound = owner_total - 1;
-    let (owner_short, owner_short_work) = replay_at(owner_bound);
-    assert!(matches!(
-        owner_short,
-        Err(fsl_replay::ProbabilityWitnessError::Limit {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value,
-        }) if value == owner_bound
-    ));
-    assert_eq!(owner_short_work, owner_bound);
-
-    let (owner_complete, owner_complete_work) = replay_at(owner_total);
-    assert!(matches!(
-        owner_complete,
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
-    assert_eq!(owner_complete_work, owner_total);
-}
 
 #[trace("TC-3156", "FR-202-AC-31")]
 #[test]
@@ -1592,16 +1231,13 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
         ),
     ));
     let found = evidence(&refuted(&world, "ComesUp"));
-    let replay_under = |meter: filament_exact::ScalarLimits,
-                        limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
+    let replay_under = |limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                         cancel: &Cancel| {
-        let mut input = world.subject_input();
-        input.limits.meter = meter;
-        let subject = world.checker_with(input);
+        let subject = world.checker();
         subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    // A handle that cancels itself at its `at`-th meter charge.
+    // A handle that cancels itself at its `at`-th cancellation poll.
     let cancelling_at = |at: usize| {
         let slot = Arc::new(OnceLock::<Cancel>::new());
         let charges = Arc::new(AtomicUsize::new(0));
@@ -1618,11 +1254,11 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     };
     let (uncancelled, charges) = cancelling_at(usize::MAX);
     assert!(matches!(
-        replay_under(prob_world::UNLIMITED, &defaults, &uncancelled),
+        replay_under(&defaults, &uncancelled),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
     let total = charges.load(Ordering::SeqCst);
-    assert!(total > 1, "the entry charges its own meter");
+    assert!(total > 1, "the entry polls cancellation");
     // Cancellation spread over the replay, through the entry's own checks
     // up to its last charge before the final acceptance poll, keeps its
     // cause. The last charge lies inside the entry, after every check.
@@ -1630,7 +1266,7 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     points.push(total);
     for at in points {
         let (cancel, _) = cancelling_at(at);
-        let replayed = replay_under(prob_world::UNLIMITED, &defaults, &cancel);
+        let replayed = replay_under(&defaults, &cancel);
         assert!(
             matches!(
                 replayed,
@@ -1641,37 +1277,12 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
             "cancel at charge {at} of {total}: {replayed:?}"
         );
     }
-    // Each work budget below the replay's need stops it at that budget.
-    let mut work = 1;
-    loop {
-        let meter = filament_exact::ScalarLimits {
-            work_units: work,
-            ..prob_world::UNLIMITED
-        };
-        match replay_under(meter, &defaults, &Cancel::new()) {
-            Ok(ProbabilityWitnessReplay::Reproduced(_)) => break,
-            replayed => assert!(
-                matches!(
-                    replayed,
-                    Err(ProbabilityWitnessError::Limit {
-                        limit: ModelCheckLimit::EvaluationMeter {
-                            counter: filament_exact::LimitKind::WorkUnits
-                        },
-                        value,
-                    }) if value == work
-                ),
-                "work_units {work}: {replayed:?}"
-            ),
-        }
-        work *= 2;
-    }
-    assert!(work > 1, "the entry spends work units");
     // Each working-storage budget below the replay's need stops it there.
     let mut storage = 1;
     loop {
         let mut limits = defaults;
         limits.document.storage_bytes = storage;
-        match replay_under(prob_world::UNLIMITED, &limits, &Cancel::new()) {
+        match replay_under(&limits, &Cancel::new()) {
             Ok(ProbabilityWitnessReplay::Reproduced(_)) => break,
             replayed => assert!(
                 matches!(
@@ -1689,7 +1300,7 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     assert!(storage > 1, "the entry retains working storage");
     let mut one_state = defaults;
     one_state.model.limits.max_states = 1;
-    let replayed = replay_under(prob_world::UNLIMITED, &one_state, &Cancel::new());
+    let replayed = replay_under(&one_state, &Cancel::new());
     assert!(
         matches!(
             replayed,

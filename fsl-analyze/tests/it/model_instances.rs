@@ -18,7 +18,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::checking::CheckingLimits;
@@ -26,6 +26,7 @@ use fsl_analyze::model_check::{
     check_model, check_single_existential, check_state_graph, ModelCheckRefusal, ModelCheckRequest,
     SingleExistentialRequest, StateGraphItem, StateGraphRequest,
 };
+use crate::route::TestRoot;
 use fsl_eval::hyper::{CheckedHyperLetters, HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -36,6 +37,7 @@ use fsl_eval::simulation::{NotSimulated, RequiresBound};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
+use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
@@ -50,7 +52,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
-use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in, UNLIMITED};
+use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in};
 use crate::shared_world::ModelDocuments;
 
 #[allow(
@@ -250,7 +252,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -392,6 +393,7 @@ impl World {
         let [claim] = package.checked().state_graph_claims() else {
             panic!("one declared claim");
         };
+        let root = TestRoot::new();
         let run = check_state_graph(
             StateGraphRequest {
                 fingerprint: None,
@@ -443,7 +445,7 @@ impl World {
             ),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 }
@@ -463,7 +465,7 @@ impl ModelLetters for Constant {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if self.0 {
             AtomReading::True
@@ -619,28 +621,12 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
     );
 }
 
-/// FR-125-AC-10: the metered policy listing takes the same instances as
-/// `ModelSystem::instances`: population then universe order across `P1` and
-/// `P2`, a key listed by both once at its first occurrence, and no key an
-/// initial record does not admit.
+/// FR-125-AC-10: `ModelSystem::instances` lists population then universe
+/// order across `P1` and `P2`, a key listed by both once at its first
+/// occurrence, and no key an initial record does not admit.
 #[trace("TC-520", "FR-125-AC-10")]
 #[test]
-fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
-    use filament_exact::{Meter, ScalarLimits};
-
-    let unlimited = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
+fn instances_cross_populations_in_order_and_take_a_repeated_key_once() {
     let check = |held: &[Held<'_>], listed: &[(&str, &[&str])], expected: &[ModelInstance]| {
         let world = world(&[P1, P2], held);
         let package = world.formula("Thing", "always holds(true)");
@@ -651,12 +637,6 @@ fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
         };
         let over = &clause.clause().over().1;
         assert_eq!(system.instances(over).expect("instances"), expected);
-        assert_eq!(
-            system
-                .instances_with_meter(over, &mut Meter::new(unlimited))
-                .expect("the metered listing succeeds"),
-            expected
-        );
     };
     check(
         &[
@@ -786,7 +766,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .expect("Thing hyper letters");
     assert_eq!(
         thing_letters
-            .atom(thing_atom, &binding, &[state], &mut Meter::new(UNLIMITED),)
+            .atom(thing_atom, &binding, &[state], &mut TestRoot::new().exec())
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
@@ -804,7 +784,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     let lamp_letters = CheckedHyperLetters::new(&package, &lamp_clause, vec![&system])
         .expect("Lamp hyper letters");
     let absent = lamp_letters
-        .atom(lamp_atom, &binding, &[state], &mut Meter::new(UNLIMITED))
+        .atom(lamp_atom, &binding, &[state], &mut TestRoot::new().exec())
         .expect("an absent key is undefined, not a refusal");
     assert!(
         matches!(
@@ -1378,8 +1358,8 @@ impl World {
             .iter()
             .map(|instance| {
                 letters
-                    .activation(instance, &start, &mut Meter::new(UNLIMITED))
-                    .expect("the meter is not exhausted")
+                    .activation(instance, &start, &mut TestRoot::new().exec())
+                    .expect("the context is not exhausted")
             })
             .collect()
     }
@@ -1411,8 +1391,8 @@ impl World {
                     .iter()
                     .map(|instance| {
                         letters
-                            .atom(atom, instance, &start, &mut Meter::new(UNLIMITED))
-                            .expect("the meter is not exhausted")
+                            .atom(atom, instance, &start, &mut TestRoot::new().exec())
+                            .expect("the context is not exhausted")
                     })
                     .collect()
             })
@@ -1702,21 +1682,18 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 instances
                 .iter()
                 .map(|instance| {
-                    let mut meter = Meter::new(UNLIMITED);
+                    let root = TestRoot::new();
+                    let mut exec = root.exec();
                     let start = &system.initial_states().expect("the fixture native initial domain constructs")[0];
-                    let reading = if guard {
-                        letters.activation(instance, start, &mut meter)
+                    if guard {
+                        letters.activation(instance, start, &mut exec)
                     } else {
-                        letters.atom(atom, instance, start, &mut meter)
+                        letters.atom(atom, instance, start, &mut exec)
                     }
                     .unwrap_or_else(|failure| {
                         let call_failure = bytes_letters.take_call_failure();
                         panic!("{route}: {activation} {formula}, {instance:?}: {failure:?}; call_failure={call_failure:?}")
-                    });
-                    // Literals and immediate absent-key stops can consume no work.
-                    // Every consumed counter must still equal the source's.
-                    let charges = filament_exact::LimitKind::ALL.map(|kind| meter.consumed(kind));
-                    (reading, charges)
+                    })
                 })
                 .collect::<Vec<_>>()
             };
@@ -1728,17 +1705,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
             &bytes_system,
             &package_source_clause,
         );
-        assert_eq!(
-            from_bytes, from_source,
-            "readings and charges: {activation} {formula}"
-        );
-        assert_eq!(
-            from_bytes
-                .iter()
-                .map(|(reading, _)| reading.clone())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(from_bytes, from_source, "readings: {activation} {formula}");
+        assert_eq!(from_bytes, expected);
         let run = |subject, clause, letters| {
             check_model(
                 ModelCheckRequest {
@@ -2137,26 +2105,6 @@ fn letters_refuse_a_non_reference_over() {
         system.clause_letters(node).err(),
         Some(LettersRefusal::OverNotReference)
     );
-    let mut meter = system.evaluation_meter();
-    for _ in 0..2 {
-        assert!(matches!(
-            system.clause_letters_with_meter(node, &mut meter),
-            Err(
-                fsl_eval::simulation::model::LettersPreparationError::Admission(
-                    LettersRefusal::OverNotReference
-                )
-            )
-        ));
-        assert!(matches!(
-            system.prepare_clause_letters_with_meter(node, &mut meter),
-            Err(
-                fsl_eval::simulation::model::LettersPreparationError::Admission(
-                    LettersRefusal::OverNotReference
-                )
-            )
-        ));
-    }
-    assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -2225,7 +2173,7 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
         FormulaNodeId::from_arena_index(not_holds),
         &instance("P1", "l"),
         &start,
-        &mut Meter::new(UNLIMITED),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(read, Err(AtomStop::Fault(_))),
@@ -2258,7 +2206,7 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
         holds_atom(node),
         &instance("PM", "a"),
         &start,
-        &mut Meter::new(UNLIMITED),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2330,9 +2278,9 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
                 holds_atom(node),
                 &instance("P1", key),
                 &start,
-                &mut Meter::new(UNLIMITED),
+                &mut TestRoot::new().exec(),
             )
-            .expect("the meter is not exhausted");
+            .expect("the context is not exhausted");
     }
     assert_eq!(letters.observations(), 1);
 }
@@ -2384,7 +2332,7 @@ fn a_changed_state_is_observed_afresh() {
     let instance = instance("P1", "s");
     let read = |letters: &dyn ModelLetters, state: &ModelSimState| {
         letters
-            .atom(atom, &instance, state, &mut Meter::new(UNLIMITED))
+            .atom(atom, &instance, state, &mut TestRoot::new().exec())
             .expect("a reading")
     };
     let oracle: Vec<_> = states
@@ -2539,6 +2487,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let evaluator_clause = clause;
     let letters = CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system])
         .expect("the letters build");
+    let root = TestRoot::new();
     let run = check_single_existential(
         SingleExistentialRequest {
             fingerprint: None,
@@ -2550,7 +2499,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             limits,
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
         },
         &mut graph_output_owner,
         &Cancel::new(),
@@ -2580,7 +2528,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let method = StateGraphMethod {
         limits,

@@ -11,7 +11,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay::{
-    AnchorKind, DependencyInput, ObservationLimits, ScalarLimits, SelectedAnchor, SelectedObject,
+    AnchorKind, Cancel, DependencyInput, ObservationLimits, SelectedAnchor, SelectedObject,
     SourceIdentity, SpineLimits,
 };
 use fsl_semantics::model::key::PopulationKey;
@@ -23,22 +23,6 @@ use serde_json::{json, Value};
 
 const PACKAGE: &str = "example/config-version";
 const MODEL: &str = include_str!("../../../examples/config-version/model.semantic-ir.json");
-
-fn accounting(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
-}
 
 fn source() -> String {
     format!(
@@ -110,8 +94,9 @@ fn report_bytes() -> Vec<u8> {
         selection: ClauseRunSelection::Clause(selection),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: accounting(1_000_000),
+        accounting: fsl_replay_base::limits::default_value_limits(),
         clocks: Default::default(),
+        cancel: Cancel::new(),
     };
     let report = run_clause(request).expect("the public clause-run route returns a report");
     write_clause_run_result(&report).expect("the report writes as native-run-result/2")

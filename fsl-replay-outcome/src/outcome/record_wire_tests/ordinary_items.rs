@@ -3,7 +3,6 @@
 
 #[path = "../../../../fsl-replay-certificate-check/src/model_check/replay/ordinary_item_fixture.rs"]
 mod fixture;
-use filament_exact::Cancel;
 use fixture::{ordinary, original_budget, LOCUS};
 use ix_trace_rs::trace;
 
@@ -53,11 +52,13 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
         actual["items"][0]["ordinary_detail"],
         candidate["items"][0]["ordinary_detail"]
     );
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     assert!(
         matches!(
             fsl_replay_certificate_check::model_check::replay::native_wire::materialize_recording_read_json(
                 &original_budget(1_000_000, 1_000_000),
-                &Cancel::new(),
+                &ctx,
                 &bytes,
                 1_000_000,
                 &original,

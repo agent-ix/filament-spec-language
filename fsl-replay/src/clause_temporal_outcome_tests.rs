@@ -7,7 +7,6 @@ use filament_semantic_value::catalog::Category;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::TemporalVerdict;
-use fsl_replay_spine::spine::default_accounting;
 use ix_trace_rs::trace;
 fn monitor_json(runs: &[(&str, &ClauseRunReport)]) -> (crate::OutcomeDocument, serde_json::Value) {
     let document = crate::OutcomeDocument::from_clause_runs(None, runs.iter().copied())
@@ -254,13 +253,17 @@ fn violated_undefined_and_insufficient_data_items_carry_their_record_members() {
 #[test]
 fn incomplete_unsupported_and_declined_rows_carry_their_labels_and_causes() {
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
+    // The trace's value 2 needs two integer bits; the run allows one.
+    starved.accounting = filament_exact::ValueLimits {
+        integer_bits: 1,
+        ..crate::limits::default_value_limits()
+    };
     let starved = item_json("Reaches", &report(starved));
     assert_eq!(starved["result"], "incomplete");
     assert_eq!(starved["category"], "incomplete");
     assert_eq!(starved["cause"]["kind"], "limit-reached");
-    assert_eq!(starved["cause"]["limit"], "work_units");
-    assert_eq!(starved["cause"]["setting"], "accounting.work_units");
+    assert_eq!(starved["cause"]["bound"], "1");
+    assert_eq!(starved["cause"]["setting"], "value.integer_bits");
 
     let fair = report(lasso(Unit::Infinite, "Fair", 0, &[0, 1, 2]));
     assert_eq!(fair.disposition.exit_code(), 21);

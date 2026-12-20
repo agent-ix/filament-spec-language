@@ -17,6 +17,7 @@ pub(super) fn document(
     system: &ModelSystem<'_>,
     unit: filament_exact::NodeKey,
     candidate: &mut CandidateBudget<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<ResetLongRunDocument, ProbabilityDocumentError> {
     let mut values = Vec::new();
     let mut predicate_states = Vec::new();
@@ -30,7 +31,7 @@ pub(super) fn document(
             return Err(ProbabilityDocumentError::Malformed);
         }
         for state in product.ids() {
-            tick(candidate)?;
+            candidate.poll(exec)?;
             let ExtRational::Finite(value) = &part.solution.values[state.index()] else {
                 return Err(ProbabilityDocumentError::Malformed);
             };
@@ -38,7 +39,7 @@ pub(super) fn document(
                 state: wire_key(&product.states[state.index()])?.clone(),
                 value: value.clone(),
             };
-            candidate.retain_row(&row)?;
+            candidate.retain_row(exec, &row)?;
             if product.labels[state.index()][0] {
                 predicate_states.push(row.state.clone());
             }
@@ -66,19 +67,14 @@ pub(super) fn document(
                     })
                 })
                 .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
-            sort(
-                &mut bias,
-                |row| &row.state,
-                &mut candidate.meter,
-                candidate.cancel,
-            )?;
+            sort(&mut bias, |row| &row.state, candidate.cancel)?;
             let first = bias
                 .first()
                 .ok_or(ProbabilityDocumentError::Malformed)?
                 .clone();
             for row in &mut bias {
                 row.value = row.value.sub(&first.value);
-                candidate.retain_row(row)?;
+                candidate.retain_row(exec, row)?;
             }
             let scope = ResetLongRunScope::Component(first.state);
             let commits = component.states.iter().all(|state| {
@@ -86,7 +82,7 @@ pub(super) fn document(
             });
             let mut component_policy = Vec::new();
             for state in &component.states {
-                tick(candidate)?;
+                candidate.poll(exec)?;
                 committed[state.index()] = commits;
                 let choice = policy_action(product, *state, selected)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -110,12 +106,7 @@ pub(super) fn document(
                 )?;
                 component_policy.push(row);
             }
-            sort(
-                &mut component_policy,
-                |row| &row.state,
-                &mut candidate.meter,
-                candidate.cancel,
-            )?;
+            sort(&mut component_policy, |row| &row.state, candidate.cancel)?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,
                 value: component.rho.clone(),
@@ -129,7 +120,7 @@ pub(super) fn document(
             .policy
             .as_ref()
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let ranks = ranks(product, selected, &committed, candidate)?;
+        let ranks = ranks(product, selected, &committed, candidate, exec)?;
         for state in product.ids() {
             if committed[state.index()]
                 || product
@@ -139,7 +130,7 @@ pub(super) fn document(
             {
                 continue;
             }
-            tick(candidate)?;
+            candidate.poll(exec)?;
             let choice = policy_action(product, state, selected)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let row = LongRunPolicyRow {
@@ -167,36 +158,11 @@ pub(super) fn document(
             policy.push(row);
         }
     }
-    sort(
-        &mut values,
-        |row| &row.state,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut predicate_states,
-        |row| row,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut ranking,
-        |row| &row.0,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut policy,
-        |row| &row.state,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut components,
-        |row| &row.bias[0].state,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
+    sort(&mut values, |row| &row.state, candidate.cancel)?;
+    sort(&mut predicate_states, |row| row, candidate.cancel)?;
+    sort(&mut ranking, |row| &row.0, candidate.cancel)?;
+    sort(&mut policy, |row| &row.state, candidate.cancel)?;
+    sort(&mut components, |row| &row.bias[0].state, candidate.cancel)?;
     // One deterministic selection per scoped R means the state order also
     // establishes the action-byte tie order required by the wire.
     anchors.sort_by(|left, right| {
@@ -299,15 +265,4 @@ fn anchor(
         });
     }
     Ok(())
-}
-
-/// Shortest positive-support paths under the selected continuation. A lower
-/// rank successor at each remaining state proves almost-sure arrival in a
-/// finite graph, without requiring every random successor to decrease.
-#[implements("FR-921-AC-27")]
-
-fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
-    let mut admission = candidate.admission();
-    filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
-        .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
 }

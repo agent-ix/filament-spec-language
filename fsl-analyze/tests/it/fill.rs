@@ -38,7 +38,6 @@ use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
-use crate::counter::UNLIMITED;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
 pub(crate) const PACKAGE: &str = "test/fill";
@@ -733,7 +732,6 @@ pub(crate) fn model_subject<'a>(
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },

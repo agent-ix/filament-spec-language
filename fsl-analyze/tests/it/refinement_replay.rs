@@ -10,6 +10,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -31,15 +32,13 @@ use ix_trace_rs::trace;
 use crate::refinement_aux::{
     halting_refinement, hidden_register_history, int, pair_refinement, probe_contracts,
     probe_refinement, register_history_ensured, Shape as AuxShape, Unit, World as AuxWorld, NEVER,
-    UNLIMITED as AUX_UNLIMITED,
 };
 use crate::refinement_fixture::{
     cas_refines_counter, divergence_refinement, key, lost_update_refinement, mutated, spec_state,
-    Variant, World, CAS, UNLIMITED,
+    Variant, World, CAS,
 };
 use crate::ring_world::{
     key as ring_key, ring_is_queue, RingWorld, Variant as RingVariant, QUEUE as RING_QUEUE, RING,
-    UNLIMITED as RING_UNLIMITED, ZERO,
 };
 
 /// What a replay or a settlement needs of a world.
@@ -54,20 +53,16 @@ fn cas(world: &World) -> Subject<'_> {
     Subject {
         refinement: world.refinement(),
         package: world.package(),
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: world.concrete_request(),
         abstract_initials: vec![world.abstract_initial()],
     }
 }
 
 fn ring(world: &RingWorld) -> Subject<'_> {
-    ring_with(world, RING_UNLIMITED)
-}
-
-fn ring_with(world: &RingWorld, meter: filament_exact::ScalarLimits) -> Subject<'_> {
     Subject {
         refinement: world.refinement(),
         package: world.package(),
-        concrete: world.concrete_request(meter),
+        concrete: world.concrete_request(),
         abstract_initials: vec![world.abstract_initial()],
     }
 }
@@ -76,7 +71,7 @@ fn aux<'w>(world: &'w AuxWorld<'_>) -> Subject<'w> {
     Subject {
         refinement: world.refinement(),
         package: world.package(),
-        concrete: world.concrete_request(AUX_UNLIMITED),
+        concrete: world.concrete_request(),
         abstract_initials: world.abstract_initials(),
     }
 }
@@ -104,6 +99,7 @@ fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
             retained: None,
         },
         &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked")
 }
@@ -128,12 +124,12 @@ fn replay(
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
-            cancel: &filament_exact::Cancel::new(),
             subject: certified(subject),
             limits: ModelCheckLimits::default(),
             retained: None,
         },
         payload,
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -147,10 +143,10 @@ fn settle(subject: &Subject<'_>, outcome: SafetyOutcome) -> ModelCheckRecord<Con
         &fsl_replay::RefinementReplayRequest {
             subject: certified(subject),
             limits,
-            cancel: &Cancel::new(),
             retained: None,
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -190,11 +186,14 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
         panic!("the failure reproduces");
     };
     assert_eq!(Some(failure), payload.refinement);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &subject.refinement,
         &subject.concrete,
         subject.package,
         subject.abstract_initials.clone(),
+        &mut exec,
     )
     .expect("the subjects open");
     let keys: Vec<Vec<u8>> = mapped
@@ -202,7 +201,7 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
         .map(|state| {
             systems
                 .abstract_system
-                .state_key_of(state)
+                .state_key_of(state, &exec)
                 .expect("a key")
                 .0
         })
@@ -212,7 +211,7 @@ fn the_lost_update_counterexample_replays_with_its_mapped_values() {
         .map(|value| {
             systems
                 .abstract_system
-                .state_key_of(&spec_state(*value))
+                .state_key_of(&spec_state(*value), &exec)
                 .expect("a key")
                 .0
         })
@@ -461,29 +460,19 @@ fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
     ));
 }
 
-/// FR-144-AC-6 (TC-555 step 3): an incomplete mapping row settles
-/// `inconclusive`, `unsettled`, `Inconclusive(MappingUndetermined)`, never
-/// `refuted`; a fault settles `failed`.
+/// FR-144-AC-6 (TC-555 step 3): a fault settles `failed`.
 #[trace("TC-555", "FR-144-AC-6")]
 #[trace("TC-555", "FR-141-AC-8")]
 #[test]
-fn an_incomplete_row_settles_inconclusive_and_a_fault_settles_failed() {
+fn a_fault_settles_failed() {
     let world = RingWorld::new();
-    let starved = ring_with(&world, ZERO);
-    let outcome = check(&starved);
-    let record = settle(&starved, outcome);
-    assert!(matches!(
-        record.value(),
-        TerminalValue::Inconclusive(InconclusiveCause::MappingUndetermined)
-    ));
-    assert_eq!(record.basis(), SettlementBasis::Unsettled);
-    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    let subject = ring(&world);
 
     let faulted = SafetyOutcome::Fault {
         fault: InternalFault::new("refinement-step", "mapping-evaluation"),
         stats: RunStats::default(),
     };
-    let record = settle(&starved, faulted);
+    let record = settle(&subject, faulted);
     assert!(matches!(record.value(), TerminalValue::Failed));
     assert_eq!(record.label(), ResultLabel::Failed);
 }
@@ -498,10 +487,10 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
         &fsl_replay::RefinementReplayRequest {
             subject: certified(subject),
             limits,
-            cancel: &Cancel::new(),
             retained: None,
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -520,8 +509,8 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
     let fairness = counterexample.fairness.clone();
     let claimed = RefinementFailure::StutterChanged { position: 1 };
     counterexample.refinement = Some(claimed.clone());
+    let root = TestRoot::new();
     let request = fsl_replay::RefinementReplayRequest {
-        cancel: &Cancel::new(),
         subject: protocol_request(&world),
         limits: ModelCheckLimits::default(),
         retained: None,
@@ -536,6 +525,7 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
         },
         &request,
         &mut owner,
+        &mut root.exec(),
     )
     .expect("the original settlement is retained");
     assert_eq!(record.record.label(), ResultLabel::Inconclusive);
@@ -702,18 +692,22 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
 fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransition> {
     use fsl_eval::simulation::TransitionSystem;
 
-    let system = world.concrete_system(AUX_UNLIMITED);
+    let system = world.concrete_system();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let one = system
-        .state_key_of(&world.concrete_state(&[("value", int(1))]))
+        .state_key_of(&world.concrete_state(&[("value", int(1))]), &exec)
         .expect("a key")
         .0;
     let mut state = system
-        .initial_states()
+        .initial_states(&exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut prefix = Vec::new();
     for _ in 0..2 {
-        let expansion = system.successors(&state).expect("the state expands");
+        let expansion = system
+            .successors(&state, &mut exec)
+            .expect("the state expands");
         let (transition, next) = expansion
             .successors
             .into_iter()
@@ -722,6 +716,7 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransi
                     .state_key(
                         next,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &exec,
                     )
                     .is_ok_and(|(key, _)| key == one)
             })
@@ -732,6 +727,7 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransi
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("a key")
                 .0
@@ -960,6 +956,7 @@ fn assert_mapped_composite_refinement(
         &subject.concrete,
         subject.package,
         subject.abstract_initials.clone(),
+        &mut exec,
     )
     .expect("the model systems open");
     verify(&systems.concrete, &systems.abstract_system);
@@ -1008,12 +1005,14 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
                 ]
                 .into_boxed_slice(),
             );
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             for (system, package, population, field_key, expected) in [
                 (concrete, RING, "rings", "Ring/pair", concrete_pair),
                 (abstract_, RING_QUEUE, "queues", "Queue/pair", abstract_pair),
             ] {
                 let state = system
-                    .initial_states()
+                    .initial_states(&exec)
                     .expect("the fixture native initial domain constructs")[0]
                     .state();
                 assert!(matches!(
@@ -1021,7 +1020,8 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
                         &state.populations[&ring_key(package, population)]["a"].fields
                             [&ring_key(package, field_key)],
                         &expected,
-                        &mut filament_exact::Meter::new(RING_UNLIMITED),
+                        exec.bounds(),
+                        exec.storage().budget(),
                     ),
                     filament_exact::Outcome::Completed(true)
                 ));
@@ -1067,6 +1067,8 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                     .expect("the Has case is declared"),
                 vec![Value::Reference(abstract_target)],
             );
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             for (system, package, population, field_key, expected) in [
                 (concrete, RING, "rings", "Ring/holder", concrete_holder),
                 (
@@ -1078,7 +1080,7 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                 ),
             ] {
                 let state = system
-                    .initial_states()
+                    .initial_states(&exec)
                     .expect("the fixture native initial domain constructs")[0]
                     .state();
                 assert!(matches!(
@@ -1086,7 +1088,8 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                         &state.populations[&ring_key(package, population)]["a"].fields
                             [&ring_key(package, field_key)],
                         &expected,
-                        &mut filament_exact::Meter::new(RING_UNLIMITED),
+                        exec.bounds(),
+                        exec.storage().budget(),
                     ),
                     filament_exact::Outcome::Completed(true)
                 ));
@@ -1223,14 +1226,16 @@ fn a_single_initial_valuation_names_fire2_as_the_first_violated_constraint() {
 /// The steps of `operations`, each the first successor of the state before
 /// it whose transition is of that operation's text.
 fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep<ConcreteTransition>> {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut state = system
-        .initial_states()
+        .initial_states(&exec)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut steps = Vec::new();
     for operation in operations {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
@@ -1242,6 +1247,7 @@ fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep<Concre
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("a key")
                 .0
@@ -1298,7 +1304,7 @@ fn replay_probe(
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let world = unit.world(&probe_refinement(rows));
     let subject = aux(&world);
-    let system = world.concrete_system(AUX_UNLIMITED);
+    let system = world.concrete_system();
     let steps = walk(&system, &pair_operations(unit, loop_of));
     let constraint = world
         .refinement()
@@ -1379,7 +1385,7 @@ fn an_undeclared_recorded_constraint_does_not_hide_the_actual_violation() {
             .clone(),
     );
     let subject = aux(&world);
-    let system = world.concrete_system(AUX_UNLIMITED);
+    let system = world.concrete_system();
     let replay_cycle = |operation: &str| {
         let steps = walk(&system, &pair_operations(&unit, &[operation, operation]));
         replay(&subject, &handmade(steps, 0, false, claimed.clone()))
@@ -1481,7 +1487,7 @@ fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
         let unit = Unit::halting(limit, "");
         let world = unit.world(&halting_refinement(true));
         let subject = aux(&world);
-        let system = world.concrete_system(AUX_UNLIMITED);
+        let system = world.concrete_system();
         let inc = operation_identity_text(&unit.concrete_key("Counter/inc")).expect("a text");
         let steps = walk(&system, &vec![inc; incs]);
         let constraint = world
@@ -1519,7 +1525,7 @@ fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
 fn a_loop_open_in_the_concrete_model_is_refused() {
     let world = World::new(&cas_refines_counter());
     let subject = cas(&world);
-    let system = world.concrete_system(UNLIMITED);
+    let system = world.concrete_system();
     let begin = operation_identity_text(&key(CAS, "Counter/beginA")).expect("a text");
     let steps = walk(&system, &[begin]);
     let constraint = world
@@ -1608,7 +1614,7 @@ fn strong_abstract_unfairness_replays_and_rejects_a_fair_loop() {
     switched.refinement = Some(claimed.clone());
     assert_lasso_pair(replay(&subject, &switched), claimed, actual);
 
-    let system = world.concrete_system(AUX_UNLIMITED);
+    let system = world.concrete_system();
     let steps = walk(
         &system,
         &pair_operations(&unit, &["flipB", "flipB", "flipA", "flipA"]),
@@ -1748,7 +1754,7 @@ fn an_unsupported_liveness_half_does_not_replace_a_safety_half_that_is_not_prove
 #[test]
 fn a_second_phase_fault_settles_the_item_failed_with_no_half_value() {
     let world = World::new(&cas_refines_counter());
-    let swapped = world.concrete_system(UNLIMITED);
+    let swapped = world.concrete_system();
     let abstract_fairness: Vec<_> = world
         .refinement()
         .facts()

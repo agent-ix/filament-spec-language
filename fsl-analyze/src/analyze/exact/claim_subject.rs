@@ -306,10 +306,8 @@ mod tests {
             ),
         ];
         for (error, form) in errors {
-            let meter = fsl_replay::AccountingLimits::default().0;
             let subject = super::super::SubjectLimits {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-                meter: &meter,
             };
             let report = super::super::graph_failure_at_claim(error, &limits, subject, Some(claim));
             let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
@@ -337,10 +335,8 @@ mod tests {
         let claim = *claim;
         let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
-        let meter = fsl_replay::AccountingLimits::default().0;
         let subject = super::super::SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
         };
         let report = super::super::bounded_monitor_failure(
             fsl_eval::automaton::QualifiedBoundedError::Translation(

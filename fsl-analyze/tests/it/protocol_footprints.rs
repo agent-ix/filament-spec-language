@@ -192,13 +192,19 @@ fn bounded(
     let atoms = translate(
         clause.clause(),
         1 << 20,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        filament_exact::Cancel::new(),
     )
     .expect("the clause translates")
     .atoms()
     .to_vec();
     system
-        .claim_reads(clause, &atoms, &instance(over), state)
+        .claim_reads(
+            clause,
+            &atoms,
+            &instance(over),
+            state,
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("the atoms have footprints")
 }
 
@@ -1326,23 +1332,26 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
         &["c"],
     );
     let subject = unit.subject("P");
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
-    let concrete = ProtocolSystem::new(model, &subject, Sc).expect("the concrete system builds");
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let concrete =
+        ProtocolSystem::new(model, &subject, Sc, &mut exec).expect("the concrete system builds");
     let initial = concrete
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .into_iter()
         .next()
         .expect("one initial state");
     let sent = concrete
-        .successors(&initial)
+        .successors(&initial, &mut exec)
         .expect("send expands")
         .successors
         .into_iter()
         .find(|(transition, _)| transition.kind() == StepKind::Send)
         .expect("the send is enabled")
         .1;
-    let successors = concrete.successors(&sent).expect("the sent state expands");
+    let successors = concrete.successors(&sent, &mut exec).expect("the sent state expands");
     for kind in [StepKind::Duplicate, StepKind::Lose] {
         assert!(
             successors
@@ -1357,7 +1366,8 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
             concrete
                 .reachable(
                     std::num::NonZeroUsize::new(worker_limit).expect("positive"),
-                    16
+                    16,
+                    &|| root.exec(),
                 )
                 .err(),
             Some(ReachRefusal::Limit(Limit::States(16))),
@@ -1369,14 +1379,14 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
         let workers = std::num::NonZeroUsize::new(worker_limit).expect("positive");
         assert_eq!(
             canonical
-                .reachable(workers, 5)
+                .reachable(workers, 5, &|| root.exec())
                 .expect("the finite graph fits exactly")
                 .states
                 .len(),
             5
         );
         assert_eq!(
-            canonical.reachable(workers, 4).err(),
+            canonical.reachable(workers, 4, &|| root.exec()).err(),
             Some(ReachRefusal::Limit(Limit::States(4))),
             "{worker_limit} workers"
         );

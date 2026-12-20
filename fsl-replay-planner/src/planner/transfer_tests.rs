@@ -12,12 +12,7 @@ use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{Certification, CertificationPolicy};
 
 fn node(name: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
-        vec![PathSegment::Text(name.to_owned())],
-        0,
-    )
-    .expect("a valid test node")
+    super::test_values::node_key("fixture", vec![PathSegment::Text(name.to_owned())], 0)
 }
 
 fn request(step_for_step: bool, fragment_operator: Option<&str>) -> TransferSettlement {

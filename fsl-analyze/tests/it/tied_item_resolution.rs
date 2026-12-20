@@ -526,13 +526,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         crate::counter::package(&document, &format!("{}{WRONG}", crate::counter::CONTRACT));
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let start = documents.start("start", &[("a", 0)]);
-    let subject = crate::counter::subject(
-        &package,
-        &documents,
-        vec![start],
-        &["a"],
-        crate::counter::UNLIMITED,
-    );
+    let subject = crate::counter::subject(&package, &documents, vec![start], &["a"]);
     let clause = package
         .checked()
         .state_clauses()

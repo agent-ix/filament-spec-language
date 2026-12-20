@@ -776,6 +776,7 @@ impl SettledRun {
                     smt_cross_check_disagreement: None,
                 },
                 Some(&mut self.output_admission),
+                None,
             )?;
         }
         self.document["items"] = Value::Array(self.items.clone());

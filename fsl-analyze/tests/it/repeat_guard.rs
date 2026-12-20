@@ -4,7 +4,8 @@
 //! checked-package writer refuses explicitly.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -34,7 +35,7 @@ impl ModelLetters for ReadsValue {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if field(state, "cores", &instance.key, "r1") == self.0 {
             AtomReading::True
@@ -177,9 +178,9 @@ fn a_repeat_visible_and_guard_read_the_latest_body_attempt_result() {
         "the repeat owned by role c reads both the visibility and guard binder"
     );
 
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let system =
-        ProtocolSystem::new(model, &subject, Tso::new(4)).expect("the TSO protocol system builds");
+        ProtocolSystem::new(model, &subject, Tso::new(4), &mut crate::route::TestRoot::new().exec()).expect("the TSO protocol system builds");
     let reached = system
         .reachable(
             std::num::NonZeroUsize::new(1).expect("one is nonzero"),

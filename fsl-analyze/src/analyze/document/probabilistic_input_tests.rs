@@ -37,10 +37,15 @@ fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
         probabilistic: Some(serde_json::json!({"evidence": "exact"})),
         ..ItemSelection::default()
     };
-    let claim = OccurrenceKey::new(
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let claim = super::occurrence_key(
         crate::test_ids::node_key("raw-only-probabilistic"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-    );
+        "claim",
+        0,
+        &exec,
+    )
+    .expect("the test claim's identity is retained");
     let refused = match resolve_probabilistic_selection(
         RequestIndex::new(0),
         "P",

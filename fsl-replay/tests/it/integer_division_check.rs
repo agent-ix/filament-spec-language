@@ -8,7 +8,14 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_bounds, test_limits};
 use ix_trace_rs::trace;
+
+/// The evaluator context of a route over `bounds`, with default storage.
+fn uncancelled_ctx(bounds: &filament_exact::Bounds) -> fsl_eval::context::EvalContext<'_> {
+    route_ctx(bounds, filament_eval::StorageLimits::default())
+}
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\nfunction r using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a rem b }\n";
 
@@ -29,9 +36,15 @@ fn check_operation_takes_the_supplied_law() {
     )
     .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap()
+    .into_value();
     let dependencies = DependencyInput::default();
     let law = fsl_replay::admit_integer_division(
         &[fsl_replay::DefinitionRole::IntegerDivisionFloor.reference()],
@@ -47,7 +60,8 @@ fn check_operation_takes_the_supplied_law() {
                 &models,
                 &dependencies,
                 limits,
-                &cancel,
+                fixture_bounds(),
+                fixture_storage(),
             )
         },
     )
@@ -80,7 +94,8 @@ fn check_operation_takes_the_supplied_law() {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .unwrap_err();
@@ -130,7 +145,8 @@ fn multi_unit_checker_takes_one_caller_selection() {
         &Default::default(),
         limits.model,
         limits.source,
-        &cancel,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .unwrap()
     .into_value();
@@ -148,7 +164,8 @@ fn multi_unit_checker_takes_one_caller_selection() {
                 &models,
                 &dependencies,
                 limits,
-                &cancel,
+                fixture_bounds(),
+                fixture_storage(),
             )
         },
     )
@@ -182,7 +199,8 @@ fn multi_unit_checker_takes_one_caller_selection() {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .unwrap_err();
@@ -224,7 +242,7 @@ fn every_fence_takes_the_supplied_law() {
         extensions: None,
         integer_division: Some(&law),
     };
-    let report = spine::check_native_fences(&request, Default::default(), &Cancel::new())
+    let report = spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
         .unwrap()
         .into_value();
     assert_eq!(report.fences.len(), 2);
@@ -250,7 +268,7 @@ fn every_fence_takes_the_supplied_law() {
         "doc#First"
     );
     request.integer_division = None;
-    let report = spine::check_native_fences(&request, Default::default(), &Cancel::new())
+    let report = spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
         .unwrap()
         .into_value();
     assert_eq!(report.fences.len(), 2);
@@ -289,7 +307,7 @@ fn refused_fence_keeps_body_span_and_original_coordinates() {
             integer_division: None,
         },
         Default::default(),
-        &Cancel::new(),
+        &uncancelled_ctx(&test_bounds()),
     )
     .unwrap()
     .into_value();
@@ -358,7 +376,7 @@ fn native_fence_headings_accept_at_most_three_leading_spaces() {
                 integer_division: Some(&law),
             },
             Default::default(),
-            &Cancel::new(),
+            &uncancelled_ctx(&test_bounds()),
         )
         .unwrap()
         .into_value();
@@ -410,12 +428,12 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
         extensions: None,
         integer_division: Some(&law),
     };
-    let first = spine::check_native_fences(&request, Default::default(), &Cancel::new())
+    let first = spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
         .unwrap()
         .into_value();
     assert_eq!(
         first,
-        spine::check_native_fences(&request, Default::default(), &Cancel::new())
+        spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&test_bounds()))
             .unwrap()
             .into_value()
     );
@@ -438,8 +456,9 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
     assert_eq!(first.fences[3].category, Category::Success);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled = route_bounds(test_limits(), &cancel);
     assert!(matches!(
-        spine::check_native_fences(&request, Default::default(), &cancel),
+        spine::check_native_fences(&request, Default::default(), &uncancelled_ctx(&cancelled)),
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
             filament_exact::CancelCause::Requested
         ))

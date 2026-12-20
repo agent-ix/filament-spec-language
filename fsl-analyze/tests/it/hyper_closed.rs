@@ -16,6 +16,7 @@ use fsl_replay::{
     TerminalValue,
 };
 use fsl_route::reductions::Reductions;
+use crate::route::TestRoot;
 use ix_trace_rs::trace;
 
 use crate::hyper_support::refuted;
@@ -51,7 +52,12 @@ fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::Hy
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let record = settle_hyper_check(outcome, &settlement_request, &mut output_owner)
+    let record = settle_hyper_check(
+        outcome,
+        &settlement_request,
+        &mut output_owner,
+        &mut TestRoot::new().exec(),
+    )
         .expect("the outcome settles");
     (record.label(), record)
 }
@@ -89,7 +95,6 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: crate::counter::UNLIMITED,
     };
     for outcome in [
         HyperOutcome::HoldsClosed {
@@ -113,13 +118,17 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
         let cancel = Cancel::new();
         let mut replay_request = world.replay_request(&cancel);
         replay_request.subject = request.subject.clone();
-        replay_request.meter = request.meter;
         let settlement_request = fsl_replay::HyperSettlementRequest {
             replay: replay_request,
             limits: ModelCheckLimits::default(),
             requested: &[],
         };
-        let record = settle_hyper_check(outcome, &settlement_request, &mut output)
+        let record = settle_hyper_check(
+            outcome,
+            &settlement_request,
+            &mut output,
+            &mut TestRoot::new().exec(),
+        )
             .expect("checker-free outcome settles uncertified");
         assert_eq!(record.label(), ResultLabel::Proved);
         assert!(
@@ -471,7 +480,7 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
     }
 }
 
-/// HP-5 over closed executions: a body evaluation whose meter is exhausted
+/// HP-5 over closed executions: a body evaluation whose value bound is exhausted
 /// settles no witness, so the instance has no decision and is never `Trapped`.
 #[trace("TC-2243", "FR-173-AC-6")]
 #[test]
@@ -535,13 +544,19 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the alias is the clause's");
-        alias_system(simulation, provisions[slot].as_ref(), alias).map(|_| ())
+        alias_system(
+            simulation,
+            provisions[slot].as_ref(),
+            alias,
+            &mut TestRoot::new().exec(),
+        )
+        .map(|_| ())
     };
     let refused = |simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
                    alias: Option<&str>| {
         let failure = match alias {
             Some(alias) => alias_of(&simulation, alias),
-            None => ModelSystem::over_model(simulation, &own).map(|_| ()),
+            None => ModelSystem::over_model(simulation, &own, &mut TestRoot::new().exec()).map(|_| ()),
         }
         .expect_err("the universe is refused");
         format!("{failure:?}")
@@ -563,13 +578,17 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the clause's alias");
-        let original = alias_system(&subject.simulation, provisions[slot].as_ref(), alias)
-            .expect("the selected subject admits its full multi-model snapshot");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let original = alias_system(
+            &subject.simulation,
+            provisions[slot].as_ref(),
+            alias,
+            &mut exec,
+        )
+        .expect("the selected subject admits its full multi-model snapshot");
         let worker = original
-            .scoped_probability_worker(
-                filament_exact::WorkScope::new(subject.simulation.limits.meter),
-                &Cancel::new(),
-            )
+            .probability_worker(&mut exec)
             .expect("the scoped worker preserves authenticated other-model snapshot handling");
         assert_eq!(worker.populations().len(), original.populations().len());
         for (actual, expected) in worker.populations().iter().zip(original.populations()) {
@@ -578,13 +597,15 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             assert_eq!(actual.symmetric, expected.symmetric);
         }
         let keys = |system: &ModelSystem<'_>| {
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             system
-                .try_initial()
+                .try_initial(&mut exec)
                 .expect("the fixture native initial domain constructs")
                 .iter()
                 .map(|state| {
                     system
-                        .state_key(state, IdentityLimits::default())
+                        .state_key(state, IdentityLimits::default(), &exec)
                         .expect("canonical initial state")
                         .0
                 })

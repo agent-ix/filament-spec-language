@@ -11,6 +11,7 @@ use std::num::NonZeroU64;
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::RequestIndex;
@@ -296,7 +297,7 @@ pub fn execute_plan(
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
-    let consumers = plan_consumers(plan, inputs, limits)?;
+    let consumers = plan_consumers(plan, inputs, limits, cancel)?;
     if inputs.max_trace_length.is_none() {
         if let Some(step) = consumers.max_trace_length.first().cloned() {
             return Err(StageFailure::Refused(PlanRefusal::MissingMember {
@@ -331,7 +332,7 @@ pub fn execute_plan(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: limits.subject.meter.work_units,
+            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
             output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
         },
     );
@@ -431,7 +432,10 @@ pub fn plan_consumers(
     plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
     limits: &AnalyzeLimits,
+    cancel: &Cancel,
 ) -> Result<PlanConsumers, StageFailure<PlanRefusal>> {
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let input = plan.model_input();
     let mut consumers = PlanConsumers::default();
     let mut admitted_initial = false;
@@ -451,7 +455,7 @@ pub fn plan_consumers(
         }
         let value_bits = match &plan.owner {
             PlanPackage::Source(package) => tester && node.bound.is_some() && !state_subject
-                && value_clause_consumes_bits(package, plan.selected(node).1)?,
+                && value_clause_consumes_bits(package, plan.selected(node).1, &exec)?,
             PlanPackage::Package(_) => tester && !state_subject && plan.consumes_bits(node),
         };
         if value_bits {
@@ -467,16 +471,16 @@ pub fn plan_consumers(
         let bounded_tester = tester && node.bound.is_some();
         let simulation = crate::analyze::request::simulation(&input, binding, limits);
         let system = if bounded_tester {
-            ModelSystem::for_model_based_test_in_model(simulation, &node.domain.package)
+            ModelSystem::for_model_based_test_in_model(simulation, &node.domain.package, &mut exec)
         } else {
-            ModelSystem::over_model(simulation, &node.domain.package)
+            ModelSystem::over_model(simulation, &node.domain.package, &mut exec)
         };
         match system {
             Ok(system) => {
                 admitted_initial |= !binding.initial.is_empty();
                 if bounded_tester {
                     let bound = system
-                        .model_based_test_value_bits()
+                        .model_based_test_value_bits(&exec)
                         .map_err(StageFailure::Fault)?;
                     match bound {
                         ModelBasedTestValueBits::Required => {
@@ -707,7 +711,6 @@ fn model_based_test(
         },
         subject,
         expansion: limits.subject.expansion,
-        accounting: limits.subject.meter,
         normalization: limits.subject.normalization,
         observation: limits.subject.observation,
         emit: limits.subject.emit,
@@ -718,8 +721,14 @@ fn model_based_test(
         },
         position_limit: limits.position_limit,
     };
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let prepared = match &plan.owner {
-        PlanPackage::Package(package) => package.model.prepare_model_based_target(&request),
+        PlanPackage::Package(package) => {
+            package
+                .model
+                .prepare_model_based_target(&request, exec.bounds(), exec.builder())
+        }
         PlanPackage::Source(_) => Ok(()),
     };
     let result = prepared.and_then(|()| {
@@ -729,10 +738,10 @@ fn model_based_test(
                 &request,
                 &node.domain.package,
                 &NativeAdmission,
-                cancel,
+                &mut exec,
             )
         } else {
-            run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel)
+            run_model_based_test(plan.tester(), &request, &NativeAdmission, &mut exec)
         }
     });
     let record = match result {
@@ -1325,6 +1334,7 @@ fn simulate(
 fn value_clause_consumes_bits(
     package: &CheckedPackage,
     clause: &filament_exact::NodeKey,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
     for declaring in std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref)) {
       let graph = declaring.checker_record();
@@ -1348,6 +1358,7 @@ fn value_clause_consumes_bits(
                     .map(|(_, ty)| ty.clone())
                     .collect(),
                 graph.scope().types(),
+                exec,
             );
         }
       }
@@ -1358,9 +1369,15 @@ fn value_clause_consumes_bits(
 fn types_consume_value_bits(
     roots: Vec<filament_exact::ValueType>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
-    fsl_eval::simulation::model::model_based_test_types_need_value_bits(roots, types)
-        .map_err(StageFailure::Fault)
+    fsl_eval::simulation::model::model_based_test_types_need_value_bits(
+        roots,
+        types,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(StageFailure::Fault)
 }
 
 /// The legacy preflight cause; native execution refusals retain their typed source.
@@ -1650,7 +1667,9 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_consumes_no_value_bits() {
         let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-        let consumes = types_consume_value_bits(vec![ValueType::ClockReference], &types);
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let consumes = types_consume_value_bits(vec![ValueType::ClockReference], &types, &exec);
         assert!(matches!(consumes, Ok(false)));
     }
 }

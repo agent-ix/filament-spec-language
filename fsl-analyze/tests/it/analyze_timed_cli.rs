@@ -9,15 +9,17 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Integer, Meter, Rational, Undefined};
+use filament_exact::{Cancel, Integer, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
     check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
+use crate::route::TestRoot;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::model::{ModelSimState, TimedSystem};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_eval::context::EvalContext;
 use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
 use ix_trace_rs::trace;
@@ -1265,15 +1267,18 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
             input: consumer,
             ..request
         },
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the same snapshot and population bind to the package");
-    let timed = TimedSystem::new(&system, &model_name).expect("the carried timed model");
-    let initial = timed.initial().expect("the original initial state");
+    let timed = TimedSystem::new(&system, &model_name, &crate::route::TestRoot::new().exec()).expect("the carried timed model");
+    let initial = timed
+        .initial(&crate::route::TestRoot::new().exec())
+        .expect("the original initial state");
     let [initial] = initial.as_slice() else {
         panic!("one original initial state");
     };
     let sends: Vec<_> = timed
-        .guarded_steps(initial.discrete())
+        .guarded_steps(initial.discrete(), &mut crate::route::TestRoot::new().exec())
         .expect("the admitted guards expand")
         .into_iter()
         .filter(|step| step.operation().contains("ix://test/timed/Call/send"))
@@ -1492,9 +1497,9 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
         &["a", "z"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let inner = system.clause_letters(node).expect("clause letters");
+    let inner = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let letters = DifferentBindingAtoms {
         inner: &inner,
         reads: RefCell::new(BTreeMap::new()),
@@ -1511,7 +1516,8 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+    let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+        .expect("digital route accepts");
     let ModelCheckOutcome::Violated { stats, .. } = outcome.outcome else {
         panic!("the false binding refutes: {outcome:?}");
     };
@@ -1535,7 +1541,7 @@ impl ModelLetters for DifferentBindingAtoms<'_> {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         *self
             .reads
@@ -1553,18 +1559,18 @@ impl ModelLetters for DifferentBindingAtoms<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, exec)
     }
 
     fn captures(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, exec)
     }
 
     fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
@@ -1589,21 +1595,21 @@ impl ModelLetters for UndefinedOnIdleActivation<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, exec)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let reads = self.activation_reads.get();
         self.activation_reads.set(reads.saturating_add(1));
         if reads == 0 {
-            self.inner.activation(instance, state, meter)
+            self.inner.activation(instance, state, exec)
         } else {
             Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
@@ -1615,9 +1621,9 @@ impl ModelLetters for UndefinedOnIdleActivation<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, exec)
     }
 
     fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
@@ -1647,9 +1653,9 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let letters = UndefinedOnIdleActivation {
         inner: &letters,
         activation_reads: Cell::new(0),
@@ -1666,7 +1672,8 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+    let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+        .expect("digital route accepts");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
         panic!("the idle-tail read is a violation: {outcome:?}");
     };
@@ -1729,9 +1736,9 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
     for keys in [["a", "z"], ["z", "a"]] {
         let world = undefined_beside_a_refuted_branch(&keys);
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("timed model");
+        let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("clause letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
         let request = DigitalRequest {
             subject: &timed,
             clause: node.clause(),
@@ -1747,7 +1754,8 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
                 max_automaton_states: u64::MAX,
             },
         };
-        let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+        let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+            .expect("digital route accepts");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
             panic!("{keys:?}: the cycle at phase 2 refutes instance a: {outcome:?}");
         };
@@ -2292,9 +2300,9 @@ fn digital_on(
     world: &crate::timed_world::World,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) -> ModelCheckOutcome {
-    let timed = TimedSystem::new(system, "M").expect("timed model");
+    let timed = TimedSystem::new(system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
@@ -2303,7 +2311,7 @@ fn digital_on(
         letters: &letters,
         limits: UNLIMITED,
     };
-    check_digital(&request, &Cancel::new())
+    check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
         .expect("digital route accepts")
         .outcome
 }
@@ -2312,9 +2320,9 @@ fn digital_on(
 /// (FR-243 rule (f)).
 fn digital_declines_fairness(world: &crate::timed_world::World) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
@@ -2323,7 +2331,8 @@ fn digital_declines_fairness(world: &crate::timed_world::World) {
         letters: &letters,
         limits: UNLIMITED,
     };
-    let found = check_digital(&request, &Cancel::new()).map(|checked| checked.outcome);
+    let found = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+        .map(|checked| checked.outcome);
     assert!(
         matches!(
             found,
@@ -2402,10 +2411,10 @@ fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
             identity: "locked".to_owned(),
         },
     );
-    let system = fsl_eval::simulation::model::ModelSystem::new(request).expect("admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("admits");
     assert_eq!(
         system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .len(),
         2
@@ -2463,10 +2472,10 @@ impl ModelLetters for CountedLetters<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         self.atoms.set(self.atoms.get() + 1);
-        let reading = self.inner.atom(atom, instance, state, meter)?;
+        let reading = self.inner.atom(atom, instance, state, exec)?;
         if matches!(reading, AtomReading::False) && self.undefine_first_false.replace(false) {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
@@ -2479,18 +2488,18 @@ impl ModelLetters for CountedLetters<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, exec)
     }
 
     fn captures(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, exec)
     }
 
     fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
@@ -2512,9 +2521,9 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         &format!("{}{body}", crate::timed_world::DENSE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let inner = system.clause_letters(node).expect("clause letters");
+    let inner = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let letters = CountedLetters::new(&inner, undefine_first_false);
     let request = DigitalRequest {
         subject: &timed,
@@ -2524,7 +2533,8 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         letters: &letters,
         limits: UNLIMITED,
     };
-    let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+    let outcome = check_digital(&request, &Cancel::new(), &mut TestRoot::new().exec())
+        .expect("digital route accepts");
     (outcome.outcome, letters.atoms.get())
 }
 

@@ -2,13 +2,17 @@
 //! Replay-owned cancellation behavior for TC-757.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_exact::{Cancel, CancelCause};
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay::{
-    replay, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
-    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
-    RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
+    replay, CallSiteUnit, CanonicalAssignment, DependencyInput, QualifiedName, ReplayLimits,
+    ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestClocks,
+    RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::spine::call_site::CallSiteInputs;
 use ix_trace_rs::trace;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -20,16 +24,20 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     let source = SourceIdentity::new("agent-ix", "test:replay-cancellation");
-    let name = QualifiedName::new(vec![Identifier::new("p").expect("function name")])
+    let name = QualifiedName::unqualified("p", fixture_bounds(), fixture_storage())
         .expect("qualified function name");
+    let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
     let site = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         source.clone(),
         CallSiteUnit::new("fixture".to_owned(), "unit.native", SOURCE.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &RequestClocks::default(),
+        CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &RequestClocks::default(),
+        },
         &name,
+        &exec,
     )
     .expect("the replay fixture compiles");
     let wire = ReplayRequestWire {
@@ -39,10 +47,10 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
             .expect("the call-site package reads"),
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.site.declaration.clone()),
-        source: ReplaySource::Input(vec![CanonicalAssignment {
+        source: Arc::new(ReplaySource::Input(vec![CanonicalAssignment {
             parameter: site.site.parameters[0].1.clone(),
             value: WitnessValue::Integer(5),
-        }]),
+        }])),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -62,19 +70,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        },
+        value_limits: fsl_replay_spine::route::test_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -92,20 +88,21 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
         cancel.cancel(cause);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: wire.accounting_limits.work_units,
+                work_units: u64::MAX,
                 output_bytes: u64::MAX,
             },
         );
-        let refusal = replay(
-            fsl_replay::ReplayJob::new(
-                fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default()),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                ReplayLimits::default(),
-                &mut output_owner,
-            )
-            .with_cancel(&cancel),
+        let refusal = replay(fsl_replay::ReplayJob::new(
+            fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default()),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            ReplayLimits::default(),
+            &cancel,
+            &mut output_owner,
+        ));
+        assert!(
+            matches!(&refusal, Err(ReplayRefusal::Stopped(stop)) if stop.cause == StopCause::from(cause)),
+            "{refusal:?}"
         );
-        assert!(matches!(refusal, Err(ReplayRefusal::Cancelled(found)) if found == cause));
         assert_eq!(output_owner.work_units(), 0);
     }
 
@@ -124,18 +121,16 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
             output_bytes: u64::MAX,
         },
     );
-    let refusal = replay(
-        fsl_replay::ReplayJob::new(
-            admission,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            ReplayLimits::default(),
-            &mut output_owner,
-        )
-        .with_cancel(&cancel),
-    );
-    assert!(matches!(
-        refusal,
-        Err(ReplayRefusal::Cancelled(CancelCause::Requested))
+    let refusal = replay(fsl_replay::ReplayJob::new(
+        admission,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        ReplayLimits::default(),
+        &cancel,
+        &mut output_owner,
     ));
+    assert!(
+        matches!(&refusal, Err(ReplayRefusal::Stopped(stop)) if stop.cause == StopCause::Cancelled),
+        "{refusal:?}"
+    );
     assert_eq!(output_owner.work_units(), 0);
 }

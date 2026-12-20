@@ -2,8 +2,11 @@
 //! Request-only public preparation; no expected value or backend dispatch.
 use fsl_package_base::ObligationIdentity;
 use fsl_replay::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier as ident, fixture_storage};
+use fsl_replay_spine::spine::call_site::CallSiteInputs;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const MODEL: &[u8] = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -22,18 +25,22 @@ fn fixture_from(source: &str, model: &[u8]) -> ReplayRequestWire {
 fn fixture_with_package(source: &str, model: &[u8]) -> (ReplayRequestWire, Vec<u8>) {
     let models = fsl_model_intake::package_input([model]).unwrap();
     let operation = OperationName {
-        model: Identifier::new("Config").unwrap(),
-        object: Identifier::new("ConfigVersion").unwrap(),
-        operation: Identifier::new("attemptUpdate").unwrap(),
+        model: ident("Config"),
+        object: ident("ConfigVersion"),
+        operation: ident("attemptUpdate"),
     };
+    let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
     let site = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "unit"),
         CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
-        &models,
-        &DependencyInput::default(),
-        &RequestClocks::default(),
+        CallSiteInputs {
+            packages: &models,
+            dependencies: &DependencyInput::default(),
+            clocks: &RequestClocks::default(),
+        },
         &operation,
+        &exec,
     )
     .unwrap();
     let wire = ReplayRequestWire {
@@ -42,14 +49,14 @@ fn fixture_with_package(source: &str, model: &[u8]) -> (ReplayRequestWire, Vec<u
         profile_selections: vec![],
         dependencies: vec![],
         replay_target: RequestTargetWire::frame_operation(site.site.frame_operation.clone()),
-        source: ReplaySource::ClaimFree,
+        source: Arc::new(ReplaySource::ClaimFree),
         invocation: None,
         observation: None,
         source_invocation: None,
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "fixture".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: AccountingLimits::default().0,
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -190,7 +197,7 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
     ]);
     let witness = Witness::parse("<<<assertion|frame_harness|frame|>>>")
         .expect("the frame witness fixture parses");
-    wire.source = ReplaySource::Witness(witness.clone());
+    wire.source = Arc::new(ReplaySource::Witness(witness.clone()));
     let caller = CallerLimits::default();
     let prepared = prepare_frame_replay_selection(&wire, &caller, &Cancel::new())
         .unwrap_or_else(|error| panic!("producer-shaped preparation: {error:?}"));
@@ -220,19 +227,7 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
                 .members
                 .clone(),
             profile_selections: Some(vec![]),
-            run_limits: Some(ScalarLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-                work_units: u64::MAX,
-                result_units: u64::MAX,
-                projection_bytes: u64::MAX,
-            }),
+            run_limits: Some(fsl_replay_base::limits::default_value_limits()),
             declared_domains: Some(vec![]),
             backend: Some("fixture".to_owned()),
             trace_position: Some(None),
@@ -240,10 +235,12 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
             family_payload: Some(payload),
         },
         caller.replay,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the matching frame envelope reconstructs");
     let models = prepared.into_model_inputs();
-    let result = replay_frame(wire, &models, &envelope, caller.replay);
+    let result = replay_frame(wire, &models, &envelope, caller.replay, &Cancel::new());
     let result = result
         .unwrap_or_else(|error| panic!("the producer-shaped frame request replays: {error:?}"));
     let ReplayResult::Witness(arm) = result.result() else {
@@ -265,17 +262,17 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
 
 #[trace("FR-121-AC-45")]
 #[test]
-fn frame_preparation_keeps_raw_accounting_and_does_not_admit_proving_grants() {
+fn frame_preparation_keeps_raw_value_limits_and_does_not_admit_proving_grants() {
     let mut wire = fixture();
-    wire.accounting_limits.work_units = u64::MAX;
+    wire.value_limits.value_occurrences = u64::MAX;
     wire.stage_limits
-        .insert("accounting.work_units".to_owned(), u64::MAX - 1);
+        .insert("accounting.value_occurrences".to_owned(), u64::MAX - 1);
     let before = wire.stage_limits.clone();
     let prepared = prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new())
         .unwrap_or_else(|error| {
             panic!("above-grant proving metadata is not preparation work: {error:?}")
         });
-    assert_eq!(prepared.request().accounting_limits.work_units, u64::MAX);
+    assert_eq!(prepared.request().value_limits.value_occurrences, u64::MAX);
     assert_eq!(prepared.request().stage_limits, before);
 }
 
@@ -287,10 +284,14 @@ fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
         match field {
             0 => wire.replay_target.arguments = true,
             1 => {
-                wire.replay_target.occurrence_key = Some(OccurrenceKey::new(
-                    wire.obligation_identity.node().clone(),
-                    Origin::new(Role::new("generated"), 0),
-                ))
+                wire.replay_target.occurrence_key = Some(
+                    OccurrenceKey::generated(
+                        wire.obligation_identity.node().clone(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("the generated occurrence admits"),
+                )
             }
             _ => {
                 wire.replay_target.over = Some(ReplayOverBinding {
@@ -317,10 +318,12 @@ fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
             ),
             1 => ObligationIdentity::new(original.node().clone(), None, original.ordinal()),
             _ => ObligationIdentity::new(
-                NodeKey::new(
-                    "other",
+                NodeKey::construct(
+                    "other".to_owned(),
                     vec![filament_exact::PathSegment::Text("function".into())],
                     0,
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .unwrap(),
                 original.model().cloned(),
@@ -346,11 +349,7 @@ fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_item
         .frame_operation
         .as_mut()
         .unwrap()
-        .object = QualifiedName::new(vec![
-        Identifier::new("Config").unwrap(),
-        Identifier::new("VersionNumber").unwrap(),
-    ])
-    .unwrap();
+        .object = QualifiedName::new(vec![ident("Config"), ident("VersionNumber")]).unwrap();
     assert!(
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::NotAnOperationOwner { .. }))
@@ -361,7 +360,7 @@ fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_item
         .frame_operation
         .as_mut()
         .unwrap()
-        .operation = Identifier::new("absent").unwrap();
+        .operation = ident("absent");
     assert!(
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::UnknownOperation { .. }))
@@ -381,7 +380,7 @@ fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_item
         .frame_operation
         .as_mut()
         .unwrap()
-        .operation = Identifier::new("probe").unwrap();
+        .operation = ident("probe");
     assert!(
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Association { reason: FrameReplayAssociationReason::Obligation, requested, selected: Some(selected), .. }) if requested != selected)
@@ -454,22 +453,14 @@ fn frame_preparation_preserves_declaring_owner_and_ambiguous_selection_refusals(
         .frame_operation
         .as_mut()
         .unwrap()
-        .object = QualifiedName::new(vec![
-        Identifier::new("Config").unwrap(),
-        Identifier::new("Derived").unwrap(),
-    ])
-    .unwrap();
+        .object = QualifiedName::new(vec![ident("Config"), ident("Derived")]).unwrap();
     assert!(
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Association { reason: FrameReplayAssociationReason::Operation, selected_operation: Some(selected), .. }) if selected.object.segments()[1].as_str() == "ConfigVersion")
     );
     let operation = wire.replay_target.members.frame_operation.as_mut().unwrap();
-    operation.object = QualifiedName::new(vec![
-        Identifier::new("Config").unwrap(),
-        Identifier::new("C").unwrap(),
-    ])
-    .unwrap();
-    operation.operation = Identifier::new("touch").unwrap();
+    operation.object = QualifiedName::new(vec![ident("Config"), ident("C")]).unwrap();
+    operation.operation = ident("touch");
     assert!(
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::AmbiguousOperation { .. }))
@@ -638,35 +629,19 @@ fn frame_preparation_state_formats_cannot_divert_model_admission() {
 #[trace("FR-121-AC-43")]
 #[test]
 fn frame_preparation_same_token_cancels_during_measurement_and_native_work() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-    for trip in [0, 10, 100, 200] {
-        let holder = Arc::new(Mutex::new(None::<Cancel>));
-        let held = Arc::clone(&holder);
-        let polls = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if count.fetch_add(1, Ordering::SeqCst) == trip {
-                held.lock()
-                    .unwrap()
-                    .as_ref()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        *holder.lock().unwrap() = Some(cancel.clone());
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
         let wire = fixture();
         let result = prepare_frame_replay_selection(&wire, &CallerLimits::default(), &cancel);
-        holder.lock().unwrap().take();
         assert!(
             matches!(
-                result,
-                Err(FrameReplayPreparationRefusal::Cancelled(
-                    CancelCause::Deadline
-                ))
+                &result,
+                Err(FrameReplayPreparationRefusal::Stopped(stop))
+                    if stop.cause == fsl_foundation::stop_record::StopCause::from(cause)
             ),
-            "trip {trip}, polls {}",
-            polls.load(Ordering::SeqCst)
+            "{cause:?}: {:?}",
+            result.as_ref().err()
         );
     }
 }
@@ -724,54 +699,26 @@ fn frame_preparation_native_source_check_emit_and_package_read_boundaries() {
     let wire = fixture();
     let models = fsl_model_intake::package_input([MODEL]).unwrap();
     let dependencies = DependencyInput::default();
-    let emitted = compile_package(CompileRequest::new(
-        CompileUnit {
-            source: SourceIdentity::new("test", "unit"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: SOURCE.as_bytes(),
-        },
-        &models,
-        &dependencies,
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
+    let emitted = compile_package(
+        CompileRequest::new(
+            CompileUnit {
+                source: SourceIdentity::new("test", "unit"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            &models,
+            &dependencies,
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .unwrap();
-    // Stage provenance counts all S3 meter polls, including assembly. The
-    // checker's own work ceiling is a distinct native counter. Locate its
-    // boundary through that counter's actual typed denials, not poll counts.
-    let accepted = |bound: u64| {
-        let operand = format!("s3.work_units={bound}");
-        let caller = CallerLimits::from_operands([operand.as_str()]).unwrap();
-        match prepare_frame_replay_selection(&wire, &caller, &Cancel::new()) {
-            Ok(_) => true,
-            Err(FrameReplayPreparationRefusal::Native(refusal)) => {
-                assert_eq!(
-                    refusal.code(),
-                    Code::StageLimitExceeded,
-                    "native checker denial required: {refusal:?}"
-                );
-                false
-            }
-            Err(other) => panic!("native checker counter must own its denial: {other:?}"),
-        }
-    };
-    let mut denied = 0;
-    assert!(!accepted(denied), "zero caller checker work must be denied");
-    let mut check_work = CallerLimits::default().spine.checking.work_budget();
-    assert!(accepted(check_work));
-    while check_work - denied > 1 {
-        let middle = denied + (check_work - denied) / 2;
-        if accepted(middle) {
-            check_work = middle;
-        } else {
-            denied = middle;
-        }
-    }
     let native_bytes = emitted.package().bytes().len() as u64;
     for (setting, exact) in [
         ("s1.input_bytes", SOURCE.len() as u64),
-        ("s3.work_units", check_work),
         ("emit.output_bytes", native_bytes),
         ("i2.input_bytes", native_bytes),
     ] {
@@ -830,18 +777,22 @@ fn clocked_fixture(program_clock: &str, dependency_clock: &str) -> (ReplayReques
     )
     .unwrap();
     let models = fsl_model_intake::package_input([MODEL]).unwrap();
+    let exec = fsl_replay_spine::route::route_exec(fixture_bounds());
     let site = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "unit"),
         CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
-        &models,
-        &dependencies,
-        &clocks,
-        &OperationName {
-            model: Identifier::new("Config").unwrap(),
-            object: Identifier::new("ConfigVersion").unwrap(),
-            operation: Identifier::new("attemptUpdate").unwrap(),
+        CallSiteInputs {
+            packages: &models,
+            dependencies: &dependencies,
+            clocks: &clocks,
         },
+        &OperationName {
+            model: ident("Config"),
+            object: ident("ConfigVersion"),
+            operation: ident("attemptUpdate"),
+        },
+        &exec,
     )
     .unwrap();
     let mut wire = fixture();

@@ -7,7 +7,7 @@ use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Rational, Undefined};
+use filament_exact::{Cancel, Rational, Undefined};
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
@@ -100,7 +100,7 @@ pub(crate) fn time_lock_item_with(
     reductions: &Reductions,
 ) -> Outcome {
     let system: ModelSystem<'_> = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -168,10 +168,10 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // state the subject reaches by taking the same steps after the same
     // delays.
     let system = three.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let [initial] = <[_; 1]>::try_from(
         timed
-            .initial()
+            .initial(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs"),
     )
     .expect("one initial state");
@@ -182,11 +182,12 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
                 &timed,
                 step.delay.as_ref().expect("a timed step carries its delay"),
                 &step.transition,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("the counterexample's step is admitted");
         assert_eq!(
             timed
-                .state_key(behaviour.last().state())
+                .state_key(behaviour.last().state(), &crate::route::TestRoot::new().exec())
                 .expect("a state_key"),
             step.post_state
         );
@@ -1109,9 +1110,9 @@ fn a_tick_source_admits_by_a_tick() {
 fn a_request_obligation_must_be_its_items() {
     let world = rpc(4);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1266,9 +1267,9 @@ impl ModelLetters for ShortOfData<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        Ok(match self.0.atom(atom, instance, state, meter)? {
+        Ok(match self.0.atom(atom, instance, state, exec)? {
             AtomReading::False => AtomReading::Undefined(short_of_data()),
             reading => reading,
         })
@@ -1278,9 +1279,9 @@ impl ModelLetters for ShortOfData<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.0.activation(instance, state, meter)
+        self.0.activation(instance, state, exec)
     }
 
     fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
@@ -1318,7 +1319,8 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
     let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
-    let mut meter = Meter::new(world.system().meter_limits());
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let reference = evaluate_timed_at(
         &clause,
         &trace,
@@ -1327,7 +1329,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
             unrolled: &unrolled,
             p: None,
         },
-        &mut meter,
+        &mut exec,
     )
     .expect("the evaluator reads the trace");
     assert!(
@@ -1347,9 +1349,9 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
 /// The first clause of `world` put to EN-6 over [`ShortOfData`] letters.
 pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1628,7 +1630,7 @@ impl TemporalLetters for Lasso<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let at = usize::try_from(position.index()).expect("a small position");
         Ok(self.reading(atom, at))
@@ -1637,7 +1639,7 @@ impl TemporalLetters for Lasso<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these clauses have no `when` condition");
     }
@@ -1704,13 +1706,14 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
             )
             .expect("the automaton reads the lasso");
             let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
-            let mut meter = Meter::new(world.system().meter_limits());
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
             let reference = evaluate_timed_at(
                 &evaluator_clause,
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,
-                &mut meter,
+                &mut exec,
             )
             .expect("the evaluator reads the lasso");
             match (&verdict, &reference) {
@@ -1921,9 +1924,9 @@ fn a_capture_read_is_refused_by_the_zone_route() {
          { capture l: Boolean = c.late; always holds(c.late = l) }\n",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,

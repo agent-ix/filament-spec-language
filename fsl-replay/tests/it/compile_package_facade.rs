@@ -10,7 +10,16 @@ use fsl_replay::{
     compile_package, Code, DependencyInput, ReplayLimits, ReplayRefusal, SourceIdentity,
     StageLimits, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
+
+/// `compile_package` over a route that is never cancelled.
+fn emit(request: fsl_replay::CompileRequest<'_>) -> Result<fsl_replay::EmittedUnit, ReplayRefusal> {
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    compile_package(request, &exec)
+}
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -49,9 +58,15 @@ fn spine_run(
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map_err(refusal)?
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -59,7 +74,8 @@ fn spine_run(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .map_err(refusal)?
@@ -71,7 +87,7 @@ fn spine_run(
 }
 
 fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::EmittedUnit, ReplayRefusal> {
-    compile_package(fsl_replay::CompileRequest::new(
+    emit(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -135,7 +151,7 @@ fn a_library_with_the_units_owner_refuses() {
         bytes: HEADER.as_bytes().to_vec(),
     };
     let dependencies = DependencyInput::new([library]).unwrap();
-    let refusal = compile_package(fsl_replay::CompileRequest::new(
+    let refusal = emit(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -175,7 +191,7 @@ fn a_raised_replay_input_bound_admits_an_s1_limit_the_default_refuses() {
     let text = format!("{HEADER}{LIST}");
     let above = fsl_replay::DEFAULT_REPLAY_INPUT_BYTES * 2;
     let compile_with = |replay: ReplayLimits| {
-        compile_package(fsl_replay::CompileRequest::new(
+        emit(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: identity(),
                 package_name: "fixture".to_owned(),
@@ -212,7 +228,7 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     );
     let bytes = spine_run(&text, &packages).expect("the spine compiles the unit");
-    let compiled = compile_package(fsl_replay::CompileRequest::new(
+    let compiled = emit(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),

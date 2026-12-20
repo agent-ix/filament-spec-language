@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898: evaluate a checked finite-hyperproperty over its request population.
 
-use filament_exact::{FieldValue, Meter, OptionValue, Value, ValueType};
+use filament_exact::{FieldValue, OptionValue, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::hyper::{
     evaluate_finite_hyper, FiniteHyperOutcome, FinitePopulationError, FiniteQuantifier,
@@ -319,8 +319,9 @@ pub(super) fn item<'a>(
                 }
             };
             let quantifiers = finite_quantifiers(&form);
-            let mut meter = Meter::new(limits.subject.meter);
-            let mut meter_stop = None;
+            let root = limits.route_root(cancel);
+            let mut exec = root.exec();
+            let mut stop_cause = None;
             let evaluated =
                 evaluate_finite_hyper(&population, form.clause.bound(), &quantifiers, |selected| {
                     let max_positions = selected
@@ -346,10 +347,13 @@ pub(super) fn item<'a>(
                                 &expression,
                                 arguments,
                                 &ObjectEnvironment::default(),
-                                &mut meter,
+                                &mut exec,
                             )
                             .ok()
                         else {
+                            if let Err(record) = exec.poll() {
+                                stop_cause = Some(crate::analyze::stop_cause(&record));
+                            }
                             return FiniteTupleOutcome::Incomplete;
                         };
                         match evaluation.outcome {
@@ -362,18 +366,6 @@ pub(super) fn item<'a>(
                                 return FiniteTupleOutcome::False {
                                     position: position as u64,
                                 };
-                            }
-                            filament_eval::FamilyOutcome::Evaluated(
-                                filament_exact::Outcome::Incomplete(incomplete),
-                            ) => {
-                                meter_stop = Some(fsl_replay::IncompleteCause::LimitReached {
-                                    limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                        counter: incomplete.limit_kind,
-                                    },
-                                    value: incomplete.limit,
-                                    required: None,
-                                });
-                                return FiniteTupleOutcome::Incomplete;
                             }
                             _ => return FiniteTupleOutcome::Incomplete,
                         }
@@ -390,7 +382,7 @@ pub(super) fn item<'a>(
                 }
                 FiniteHyperOutcome::Inconclusive => {
                     EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
-                        terminal: match meter_stop {
+                        terminal: match stop_cause {
                             Some(cause) => fsl_replay::TerminalRecord::incomplete(
                                 request_index,
                                 backend,
@@ -415,7 +407,7 @@ pub(super) fn item<'a>(
                         claim: request.claim.clone(),
                         binding: binding.clone(),
                         traces: reference.clone(),
-                        accounting: limits.subject.meter,
+                        accounting: limits.value,
                         cancel,
                     };
                     let reproduced = match fsl_replay::reproduce_finite_hyper_refutation(
@@ -423,18 +415,12 @@ pub(super) fn item<'a>(
                         &false_tuples,
                     ) {
                         Ok(Some(reproduced)) => reproduced,
-                        Err(FiniteHyperReplayFailure::Accounting(incomplete)) => {
+                        Err(FiniteHyperReplayFailure::Stopped(record)) => {
                             return EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
                                 terminal: fsl_replay::TerminalRecord::incomplete(
                                     request_index,
                                     backend,
-                                    fsl_replay::IncompleteCause::LimitReached {
-                                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                            counter: incomplete.limit_kind,
-                                        },
-                                        value: incomplete.limit,
-                                        required: None,
-                                    },
+                                    crate::analyze::stop_cause(&record),
                                 ),
                                 counterexample: None,
                             }));

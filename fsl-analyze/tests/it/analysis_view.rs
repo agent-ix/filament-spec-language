@@ -92,11 +92,11 @@ fn both_views_read_equal_facts_for_the_counter_package() {
 }
 
 /// Requirement rows preserve owner/occurrence identity and guarded scalar
-/// facts; the same package calls charge the same operation ledger.
+/// facts; the same package calls observe the same applications.
 #[trace("FR-940-AC-13", "FR-940-AC-1")]
 #[test]
 fn value_record_views_and_native_charges_equal_the_source() {
-    use filament_exact::{Cancel, Meter, Value};
+    use filament_exact::{Cancel, Value};
     use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
     use fsl_foundation::QualifiedName;
     use fsl_package::BareSupply;
@@ -244,6 +244,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
     else {
         panic!("enum parameter")
     };
+    let root = crate::route::TestRoot::new();
     for (name, arguments) in [
         (
             "Guarded",
@@ -267,18 +268,21 @@ fn value_record_views_and_native_charges_equal_the_source() {
             &name,
             arguments.clone(),
             &objects,
-            &mut Meter::new(fsl_replay::AccountingLimits::default().0),
+            &mut root.exec(),
             options,
         );
         let right = bare.call_observing_applications(
             &name,
             arguments,
             &objects,
-            &mut Meter::new(fsl_replay::AccountingLimits::default().0),
+            &mut root.exec(),
             options,
         );
-        assert_eq!(right.ledger, left.ledger);
-        assert_eq!(right.meter_totals, left.meter_totals);
+        assert_eq!(right.observed, left.observed);
+        assert_eq!(
+            right.unavailable_imported_call,
+            left.unavailable_imported_call
+        );
         assert_eq!(right.function_evaluations, left.function_evaluations);
     }
     assert!(world

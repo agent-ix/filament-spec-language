@@ -24,23 +24,24 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
+use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
+use fsl_eval::context::EvalContext;
+use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
-use fsl_eval::simulation::model::{
-    ModelKeyBudget, ModelKeyError, ModelSystem, ProbabilisticKeyBudgetAdapter,
-};
+use fsl_eval::simulation::model::{ModelSystem, ProbabilisticKeyBudgetAdapter};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,
     MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
-    ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
-    ProbabilityProductKey, ProbabilityRewardObjective,
+    ProbabilityDocumentLimits, ProbabilityObjective, ProbabilityProductKey,
+    ProbabilityRewardObjective,
 };
 use ix_trace_rs::implements;
 
+use super::candidate::NativeProbabilityAdmission;
 use super::model_graph::poll;
 use crate::exact_probabilistic::ProbProduct;
 
@@ -70,7 +71,7 @@ fn measure_objective(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -81,7 +82,7 @@ fn measure_objective(
     let event_position_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::EventPositionFalseExtension);
-    let timed_subject = TimedSystem::for_subject(system, claim.subject());
+    let timed_subject = TimedSystem::for_subject(system, claim.subject(), exec);
     if !(timed_profile && timed_subject.is_ok())
         && !(event_position_profile
             && matches!(timed_subject, Err(TimedSubjectRefusal::NoTimedModel { .. })))
@@ -171,7 +172,7 @@ fn measure_objective(
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
-        super::fairness_records::fair_records(system, claim, limits, cancel, meter, storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, exec, storage)?
     };
     let compared = || match (comparison, threshold.clone()) {
         (Some(op), Some(value)) => Ok((op, value)),
@@ -243,12 +244,12 @@ fn reward_objective(
 test_support_public!(pub(super),
 /// FR-196's complete measure product key of a model state: the canonical
 /// model bytes `raw`, the measure control and amounts, the pending draw and
-/// the reward descriptor, under the identity byte policy and the item's work
-/// and storage.
+/// the reward descriptor, under the identity byte policy and the item's
+/// storage.
 ///
 /// # Errors
 /// Noncanonical model bytes, a control or reward that is not the measure's,
-/// the work or storage refusal, the identity byte ceiling, or the
+/// the storage refusal, the identity byte ceiling, or the
 /// cancellation cause.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -261,27 +262,23 @@ fn measure_product_key(
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
-    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    let mut admission = NativeProbabilityAdmission::new(exec, storage, limits.storage_bytes);
+    let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(exec);
     let result = {
-        let budget = RefCell::new(&mut admission as &mut dyn ModelKeyBudget);
+        let budget = RefCell::new(&mut admission);
         let identity = IdentityLimits::default();
         (|| {
-            budget
-                .borrow_mut()
-                .work(u64::try_from(raw.len()).unwrap_or(u64::MAX))
-                .map_err(|_| ModelKeyError::Denied)?;
             let model = parse(raw, identity, &budget)?;
             if encode(&model, identity, &budget)? != raw {
-                return Err(ModelKeyError::Unsupported("canonical model body"));
+                return Err(ProbabilityDocumentError::Unsupported);
             }
             let pending = pending
                 .map(|bytes| parse(bytes, identity, &budget))
                 .transpose()?;
-            let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&budget);
             let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = MeasureProductKey {
                 binding,
@@ -298,57 +295,63 @@ fn measure_product_key(
                 max_bytes: identity.input_bytes,
             };
             key.validate()
-                .map_err(|defect| ModelKeyError::Unsupported(defect.message()))?;
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
             encode(&key, identity, &budget).map(ProbabilityProductKey::from_canonical_bytes)
         })()
     };
-    result.map_err(|error| admission.refusal(error))
+    // An integer the key writer could not render under the route's bounds
+    // reaches the encoder as a denied reservation; its stop is the refusal.
+    result.map_err(|error| match key_budget_adapter.take_stop() {
+        Some(stop) => super::candidate::stop_error(exec, stop),
+        None => error,
+    })
 }
 );
 
-/// A reservation charged to the shared key budget.
-struct Charged<'a, 'b>(&'a RefCell<&'b mut dyn ModelKeyBudget>);
+/// A reservation charged to the item's shared admission.
+struct Charged<'a, 'b, 'c>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c>>);
 
-impl Reservation for Charged<'_, '_> {
+impl Reservation for Charged<'_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0
-            .borrow_mut()
-            .reserve(bytes)
-            .map_err(|_| ReservationDenied)
+        self.0.borrow_mut().reserve(bytes)
     }
 }
 
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut dyn ModelKeyBudget>,
-) -> Result<filament_canonical::Document, ModelKeyError> {
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-            filament_canonical::ReadError::Allocation { requested } => {
-                ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
+            filament_canonical::ReadError::ReservationDenied { .. } => {
+                budget.borrow_mut().denied()
             }
-            filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
+            filament_canonical::ReadError::Allocation { requested } => {
+                ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
+            }
+            filament_canonical::ReadError::Limit(limit) => ProbabilityDocumentError::KeyEncoding(
                 EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     identity.input_bytes,
                     u128::from(limit.required),
                 )),
             ),
-            other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),
+            other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::NoEncoding(
+                other.to_string(),
+            )),
         })
 }
 
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut dyn ModelKeyBudget>,
-) -> Result<Vec<u8>, ModelKeyError> {
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
-            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
+            filament_canonical::Error::ReservationDenied { .. } => budget.borrow_mut().denied(),
+            other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::of(&other, identity)),
         },
     )
 }
@@ -414,19 +417,10 @@ pub(super) fn measure_document(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: &WorkScope,
+    exec: &EvalContext<'_>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
-    let selected = measure_objective(
-        system,
-        claim,
-        payoff,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
+    let selected = measure_objective(system, claim, payoff, limits, cancel, exec, &mut storage)?;
     Ok(assemble_measure_probability_document(
         item.clone(),
         payoff,
@@ -450,12 +444,11 @@ pub(super) fn vacuous_measure_document(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: &WorkScope,
+    exec: &EvalContext<'_>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
     }
-    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let selected = measure_objective(
         system,
@@ -463,7 +456,7 @@ pub(super) fn vacuous_measure_document(
         MeasurePayoffKind::Satisfied,
         limits,
         cancel,
-        &mut meter,
+        exec,
         &mut storage,
     )?;
     Ok(assemble_measure_probability_document(
@@ -493,7 +486,6 @@ mod tests {
             states: 128,
             edges: 1024,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
         }
     }
 
@@ -510,7 +502,8 @@ mod tests {
         accumulator: &Accumulator,
     ) -> Result<(String, u64), ProbabilityDocumentError> {
         let cancel = Cancel::new();
-        let mut meter = Meter::new(limits().accounting).with_cancel(cancel.clone());
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let mut storage = 0;
         measure_product_key(
             binding,
@@ -521,7 +514,7 @@ mod tests {
             None,
             limits(),
             &cancel,
-            &mut meter,
+            &exec,
             &mut storage,
         )
         .map(|key| (String::from_utf8(key.as_bytes().to_vec()).unwrap(), storage))
@@ -608,7 +601,8 @@ mod tests {
     #[test]
     fn the_measure_key_refuses_a_noncanonical_body_and_a_mismatched_control() {
         let cancel = Cancel::new();
-        let mut meter = Meter::new(limits().accounting).with_cancel(cancel.clone());
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let steps = Accumulator::Steps {
             activated: false,
             amount: Amount::Exact(Rational::from_integer(0_i64.into())),
@@ -626,7 +620,7 @@ mod tests {
             None,
             limits(),
             &cancel,
-            &mut meter,
+            &exec,
             &mut 0,
         )
         .is_err());

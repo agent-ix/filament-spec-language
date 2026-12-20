@@ -79,6 +79,8 @@ pub(super) fn digital_clause_item<'a>(
             en1::BACKEND_ID,
             move |cancel, _engine, _claim, _diagnostic, owner| {
                 let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+                let root = limits.route_root(cancel);
+                let mut exec = root.exec();
                 let report = (|| {
                     if form.abstract_subject.is_some()
                         || form.stutter_closure.is_some()
@@ -87,24 +89,31 @@ pub(super) fn digital_clause_item<'a>(
                         return Ok(EngineReport::Refused(Refusal::Unsupported(NOT_YET)));
                     }
                     let simulation = || certificate_simulation(&input, &binding, limits, &form);
-                    let system = match ModelSystem::new(simulation()) {
+                    let system = match ModelSystem::new(simulation(), &mut exec) {
                         Ok(system) => system,
                         Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                     };
                     let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                    let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
-                        Ok(timed) => timed,
-                        Err(refusal) => {
-                            return Ok(EngineReport::Refused(subject_refusal(&refusal)))
-                        }
-                    };
+                    let timed =
+                        match TimedSystem::with_max_clocks(&system, &model, max_clocks, &exec) {
+                            Ok(timed) => timed,
+                            Err(refusal) => {
+                                return Ok(EngineReport::Refused(subject_refusal(&refusal)))
+                            }
+                        };
                     let Some(model_facts) =
                         package.checker_record().timed_model_facts_of(timed.model())
                     else {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                     };
-                    let Ok(letters) = system.clause_letters(node) else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    let letters = match system.clause_letters(node, &exec) {
+                        Ok(letters) => letters,
+                        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ))
+                        }
+                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let Ok(name) = clause_name(node) else {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
@@ -200,17 +209,26 @@ pub(super) fn digital_clause_item<'a>(
                             ))
                         }
                     };
-                    let over = record
+                    let over = match record
                         .counterexample()
                         .and_then(|found| found.over_binding.as_ref())
-                        .and_then(|instance| letters.instance_reference(instance));
+                        .map(|instance| letters.instance_reference(instance, &exec))
+                        .transpose()
+                    {
+                        Ok(over) => over.flatten(),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ))
+                        }
+                    };
                     Ok(super::reference_output::clause(
                         &system,
                         Box::new(record),
                         over,
                         outcome.non_zeno,
                         Some(&output_claim),
-                        cancel,
+                        &exec,
                     ))
                 })();
                 report.map(|report| report.with_accounting(accounting))

@@ -2,7 +2,7 @@
 //! The capacity of the pointer buffers a recording result reserves before its
 //! assessment runs (FR-895-AC-56, FR-895-AC-58).
 
-use filament_exact::Cancel;
+use filament_exact::Bounds;
 use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem};
 use ix_trace_rs::implements;
 
@@ -91,24 +91,17 @@ pub(super) fn capacity_for(shape: TokenShape) -> Option<usize> {
     by_depth.min(by_keys).checked_add(FIXED_POINTER)
 }
 
-/// The pointer capacity for `recording`, its scan charged against the original
-/// native operation before it runs.
+/// The pointer capacity for `recording`, its scan admitted by the original
+/// native operation and the route before it runs.
 #[implements("FR-895-AC-56", "FR-895-AC-58")]
 pub(super) fn recording_pointer_capacity<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &Cancel,
+    bounds: &Bounds,
     locus: filament_contract_model::NativeJoinLocus,
     recording: &[u8],
 ) -> Result<Option<usize>, fsl_replay::NativeProtocolPrefixRefusal> {
-    fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        filament_contract_model::NativeJoinChargeKind::Work,
-        recording.len() as u128 + 1,
-        locus,
-    )?;
+    fsl_replay::protocol_analysis::admit_native_protocol_work(system, original, bounds, locus)?;
     Ok(capacity_for(token_shape(recording)))
 }
 

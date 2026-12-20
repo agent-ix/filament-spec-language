@@ -12,11 +12,12 @@ use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading, Unsteppable};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityKeyAdmission,
+    ProbabilityDocumentLimit,
 };
 use ix_trace_rs::implements;
 
@@ -54,9 +55,9 @@ impl From<ProbabilityDocumentError> for Built {
     }
 }
 
-/// The meter and working storage one admission spends.
-pub(super) struct Scope<'a> {
-    pub(super) meter: &'a mut filament_exact::Meter,
+/// The execution context and working storage one admission spends.
+pub(super) struct Scope<'a, 'e> {
+    pub(super) exec: &'a mut EvalContext<'e>,
     pub(super) storage: &'a mut u64,
 }
 
@@ -65,21 +66,21 @@ pub(super) trait Reading {
     /// The label of `state`.
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError>;
     /// Admit `bytes` of retained graph storage.
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError>;
     /// Visit an expanded state, with its target reading when the reading
     /// visits after it.
     fn visit(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         key: &[u8],
         state: &ModelSimState,
         terminal: Option<bool>,
@@ -108,20 +109,31 @@ pub(super) struct Question<'a> {
     pub(super) expand: Option<&'a BTreeSet<Vec<u8>>>,
 }
 
-/// One visited graph member, charged to the item's work.
-pub(super) fn tick(
+/// The document refusal for a kernel `stop`: the caller's cancellation cause
+/// where it tripped, else the stop's record. A semantic stop is a malformed
+/// operation, and a physical stop its encoding refusal; none is a verdict.
+pub(super) fn kernel_stop(
+    exec: &EvalContext<'_>,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-) -> Result<(), ProbabilityDocumentError> {
-    poll(cancel)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .map_err(|incomplete| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-        })
+    stop: filament_exact::Stop,
+) -> ProbabilityDocumentError {
+    if let Some(cause) = cancel.tripped() {
+        return ProbabilityDocumentError::Cancelled(cause);
+    }
+    match exec.route().stop_record(stop) {
+        Ok(record) => ProbabilityDocumentError::Stopped(record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => match stop {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes,
+            }) => ProbabilityDocumentError::KeyEncoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                },
+            ),
+            filament_exact::Stop::Physical(_) => ProbabilityDocumentError::KeySizeOverflow,
+            _ => ProbabilityDocumentError::Malformed,
+        },
+    }
 }
 
 /// Charge `bytes` of working storage against `bound`.
@@ -149,18 +161,15 @@ pub(super) fn distributions(
     state: &ModelSimState,
     workload: Option<&Workload>,
     identity: IdentityLimits,
-    scope: &mut Scope<'_>,
-    storage_bytes: u64,
+    scope: &mut Scope<'_, '_>,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<(Rational, ModelSimState)>>, ProbabilityDocumentError> {
-    let mut admission =
-        ProbabilityKeyAdmission::new(scope.meter, scope.storage, storage_bytes, cancel);
     if let Some(workload) = workload {
         let workload = super::claim_subject::evaluator_workload(system, workload)
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let steps = system
-            .weighted_steps_with_budget(state, workload, identity, &mut admission, cancel)
-            .map_err(|error| admission.expansion_refusal(error))?
+            .weighted_steps_with_budget(state, workload, identity, scope.exec)
+            .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
             .map_err(|stop| unsteppable(system, stop, cancel))?;
         if steps.iter().any(|step| {
             matches!(
@@ -180,8 +189,8 @@ pub(super) fn distributions(
             .collect()]);
     }
     let actions = system
-        .actions_with_budget(state, identity, &mut admission, cancel)
-        .map_err(|error| admission.expansion_refusal(error))?
+        .actions_with_budget(state, identity, scope.exec)
+        .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
         .map_err(|_| {
             ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::UndecidedSuccessor))
         })?;
@@ -245,11 +254,11 @@ pub(super) fn build(
     system: &ModelSystem<'_>,
     question: Question<'_>,
     reading: &mut dyn Reading,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
     cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll(cancel)?;
-    let initials = system.try_initial().map_err(|stop| {
+    let initials = system.try_initial(scope.exec).map_err(|stop| {
         Built::Refused(ProbabilityDocumentError::Build(Box::new(
             ExactProbBuildIssue::Expansion(stop),
         )))
@@ -298,7 +307,7 @@ pub(super) fn build(
         let terminal = match question.target {
             Some(target) => {
                 let readings = system
-                    .state_predicates_with_cancel(&state, &[(target, binding)], cancel)
+                    .state_predicates(&state, &[(target, binding)], scope.exec)
                     .map_err(|stop| match poll(cancel) {
                         Err(error) => error,
                         Ok(()) => ProbabilityDocumentError::Build(Box::new(
@@ -343,7 +352,6 @@ pub(super) fn build(
             question.workload,
             question.identity,
             scope,
-            question.storage_bytes,
             cancel,
         )?;
         if rows.is_empty() {

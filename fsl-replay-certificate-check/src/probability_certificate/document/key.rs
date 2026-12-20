@@ -1381,19 +1381,15 @@ mod tests {
         bound: u64,
         cancel: &Cancel,
         operation: impl FnOnce(
-            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+            &fsl_eval::context::EvalContext<'_>,
         ) -> Result<T, fsl_eval::simulation::model::ModelKeyError>,
-    ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let limits = super::super::tests::limits();
+    ) -> Result<T, ProbabilityDocumentError> {
+        let mut limits = super::super::tests::limits();
+        limits.storage_bytes = bound;
         let bounds = ProbabilityBounds::new(&limits, cancel);
         let meter = ProbabilityCheck::start(&bounds);
-        let mut used = 0;
-        let result = {
-            let mut admission =
-                crate::ProbabilityKeyAdmission::new(&meter, &mut used, bound, cancel);
-            operation(&mut admission).map_err(|error| admission.refusal(error))
-        };
-        (result, used)
+        let result = operation(&meter.ctx());
+        result.map_err(|error| meter.key_refusal(error))
     }
 
     #[trace("FR-196-AC-25", "FR-196-AC-28")]
@@ -1403,8 +1399,8 @@ mod tests {
         let cancel = Cancel::new();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
-        let (rooted, _) = pending_funded(u64::MAX, &cancel, |budget| {
-            reset_product_key_with_budget(&key, 1, 2, identity, budget, &cancel)
+        let rooted = pending_funded(u64::MAX, &cancel, |ctx| {
+            reset_product_key_with_budget(&key, 1, 2, identity, ctx)
         });
         let rooted = rooted.unwrap();
         let before: Value = serde_json::from_slice(rooted.as_bytes()).unwrap();
@@ -1414,8 +1410,8 @@ mod tests {
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"y","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#.as_slice(),
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[true]]"#.as_slice(),
         ] {
-            let (attached, _) = pending_funded(u64::MAX, &cancel, |budget| {
-                pending_product_key_with_budget(&rooted, pending, identity, budget, &cancel)
+            let attached = pending_funded(u64::MAX, &cancel, |ctx| {
+                pending_product_key_with_budget(&rooted, pending, identity, ctx)
             });
             let attached = attached.unwrap();
             let after: Value = serde_json::from_slice(attached.as_bytes()).unwrap();
@@ -1438,10 +1434,9 @@ mod tests {
             br#"["tied",[]]"#.as_slice(),
             br#"["drawn",[],[]]"#.as_slice(),
         ] {
-            assert!(pending_funded(u64::MAX, &cancel, |budget| {
-                pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
+            assert!(pending_funded(u64::MAX, &cancel, |ctx| {
+                pending_product_key_with_budget(&key, pending, identity, ctx)
             })
-            .0
             .is_err());
         }
     }
@@ -1454,39 +1449,43 @@ mod tests {
         let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let pending =
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[]],[]]"#;
-        let (first, required) = pending_funded(u64::MAX, &cancel, |budget| {
-            pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
-        });
-        assert!(first.is_ok() && required > 0);
-        let limits = super::super::tests::limits();
-        let bounds = ProbabilityBounds::new(&limits, &cancel);
-        let meter = ProbabilityCheck::start(&bounds);
-        let mut used = 0;
-        {
-            let mut admission =
-                crate::ProbabilityKeyAdmission::new(&meter, &mut used, required, &cancel);
-            pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel)
-                .unwrap();
-            assert!(matches!(
-                pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel),
-                Err(fsl_eval::simulation::model::ModelKeyError::Denied)
-            ));
+        let run = |bound: u64, cancel: &Cancel| {
+            pending_funded(bound, cancel, |ctx| {
+                pending_product_key_with_budget(&key, pending, identity, ctx)
+            })
+        };
+        assert!(run(u64::MAX, &cancel).is_ok());
+        // The smallest live-storage bound that admits the key: one byte less stops.
+        let (mut low, mut high) = (0_u64, 1_u64 << 20);
+        assert!(run(high, &cancel).is_ok());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if run(mid, &cancel).is_ok() {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
         }
-        assert_eq!(
-            used, required,
-            "the failed second call cannot reset or refund the first call"
-        );
+        assert!(low > 0);
+        match run(low - 1, &cancel) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::StorageLimit
+                );
+            }
+            other => panic!("expected a storage stop, got {other:?}"),
+        }
         let cancelled = Cancel::new();
         cancelled.cancel(filament_exact::CancelCause::Deadline);
-        let (result, spent) = pending_funded(u64::MAX, &cancelled, |budget| {
-            pending_product_key_with_budget(&key, pending, identity, budget, &cancelled)
-        });
-        assert!(matches!(
-            result,
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
-        ));
-        assert_eq!(spent, 0);
+        match run(u64::MAX, &cancelled) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::Deadline
+                );
+            }
+            other => panic!("expected a deadline stop, got {other:?}"),
+        }
     }
 }

@@ -123,7 +123,6 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         max_value_bits: None,
         subject: None,
         expansion: limits.subject.expansion,
-        accounting: limits.subject.meter,
         normalization: limits.subject.normalization,
         observation: limits.subject.observation,
         emit: limits.subject.emit,

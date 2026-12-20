@@ -39,19 +39,12 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
-/// The output owner under the published limits, for a request whose engine meter
-/// bounds the search only.
-fn published_output_admission() -> fsl_foundation::budget::OutputAdmission {
-    crate::analyze_cli_support::output_admission_for_limits(&AnalyzeLimits::published(
-        DeadlineSupply::Unbounded,
-    ))
-}
-
+/// The output owner of a request, at the default work units.
 fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: request.subject.model.simulation.limits.meter.work_units,
+        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
         output_bytes: request.subject.model.simulation.limits.emit.output_bytes,
     })
 }
@@ -266,10 +259,7 @@ impl Fixture {
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
         self.decide_needing(
             request,
-            AnalyzeLimits::published(DeadlineSupply::Unbounded)
-                .subject
-                .meter
-                .work_units,
+            fsl_replay::spine::DEFAULT_WORK_UNITS,
         )
     }
 
@@ -293,10 +283,12 @@ impl Fixture {
         work_units: u64,
         output_bytes: u64,
     ) -> RealizabilityOutcome {
-        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.subject.meter.work_units = work_units;
-        limits.subject.emit.output_bytes = output_bytes;
-        let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes,
+            },
+        );
         realize(
             &self.admitted,
             request,
@@ -838,34 +830,6 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
         })
     ));
 
-    let meter_fixture = Fixture::with_join_predicate(
-        "exactly-once-premise",
-        "function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }",
-        "sequence Main { parallel Both memory sc { branch left sequence Left { event L by Buyer as (l: Ack) { true }; } branch right sequence Right { event R by Seller as (r: Ack) { true }; } } join predicate(both) [left, right] outstanding cancel; }",
-    );
-    let mut meter_baseline_request = meter_fixture.request(64);
-    meter_baseline_request.strategy_profile = Some("bounded".to_owned());
-    let meter_baseline = meter_fixture.decide(meter_baseline_request);
-    let mut meter = meter_fixture.request(64);
-    meter.strategy_profile = Some("bounded".to_owned());
-    meter.subject.model.simulation.limits.meter = filament_exact::ScalarLimits {
-        work_units: 0,
-        ..crate::counter::UNLIMITED
-    };
-    let stopped_meter = meter_fixture.decide(meter);
-    assert_eq!(stopped_meter.0, meter_baseline.0);
-    assert!(
-        matches!(
-            stopped_meter.1,
-            AnalysisOutcome::Failed(RunLimit {
-                limit: ModelCheckLimit::EvaluationMeter { .. },
-                ..
-            })
-        ),
-        "evaluation-meter outcome: {:?}",
-        stopped_meter.1
-    );
-
     let mut changed_root = fixture.request(64);
     changed_root
         .assessed_root
@@ -1222,58 +1186,6 @@ fn a_role_that_can_wait_is_not_refuted() {
     );
 }
 
-/// PA-20: a play the engine never decides at, a state with an undecided
-/// evaluation, is no history end; a forged pair ending there is refused.
-#[trace("TC-1413", "FR-573-AC-3")]
-#[test]
-fn a_history_ending_at_a_finding_is_refused() {
-    let costly = Fixture::new(
-        "exactly-once-premise",
-        &format!(
-            "sequence Main {{ send Placed via Order as (placed: Ack) {{ {} > 0 }};\n\
-             receive Got via Order of Placed as (got: Ack) {{ true }}; }}",
-            vec!["1"; 200].join(" + ")
-        ),
-    );
-    let tight = || {
-        let mut request = costly.request(64);
-        request.subject.model.simulation.limits.meter = filament_exact::ScalarLimits {
-            work_units: 100,
-            ..crate::counter::UNLIMITED
-        };
-        request
-    };
-    let key = costly.decide(tight()).0;
-    let finish = costly.named("Done");
-    let at_finding = Play {
-        initial: 0,
-        steps: Vec::new(),
-    };
-    let claim = RealizabilityCounterexample::IndistinguishableHistories {
-        key,
-        role: costly.named("Buyer"),
-        history_a: at_finding.clone(),
-        history_b: at_finding,
-        action_a: StrategyAction::Send {
-            node: costly.named("Placed"),
-        },
-        action_b: StrategyAction::End,
-        separating_witness: AssessedRoot::new(Some(assessed_root()))
-            .unwrap()
-            .record(&finish, 0)
-            .unwrap(),
-        obligation: finish,
-    };
-    let request = tight();
-    let mut output_admission = published_output_admission();
-    assert_eq!(
-        replay_counterexample(&costly.admitted, request, &claim, &mut output_admission)
-            .expect("admitted")
-            .expect("an arena"),
-        Err(RealizabilityDisagreement::FindingOnPlay)
-    );
-}
-
 /// PA-18 (i): a claimed pair of indistinguishable histories whose two
 /// actions are both enabled at both ends is refused. Here both histories
 /// are the play to the state where the `Buyer` may take either of two
@@ -1383,11 +1295,11 @@ fn to_two_sends(fixture: &Fixture) -> (Play, fsl_replay::protocol_analysis::Play
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
     use fsl_eval::simulation::TransitionSystem;
     let subject = fixture.subject();
-    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
+    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the model admits");
-    let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol admits");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut crate::route::TestRoot::new().exec()).expect("the protocol admits");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut steps = Vec::new();
@@ -1687,10 +1599,15 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     ));
     // One original owner covers all 13 actual searches and their retained
     // request/publication data; this positive fixture does not assert a minimum.
-    let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    output_limits.subject.meter.work_units = 10_000_000;
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut engine_output_admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: AnalyzeLimits::published(DeadlineSupply::Unbounded)
+                .subject
+                .emit
+                .output_bytes,
+        },
+    );
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         items,
@@ -2679,7 +2596,7 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut request = fixture.request(64);
     request.strategy_profile = Some("unsupported-profile".to_owned());
-    let (cancel, polls) = crate::protocol_projection::cancel_after_polls(usize::MAX);
+    let cancel = filament_exact::Cancel::new();
     cancel.cancel(CancelCause::Requested);
 
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -2699,52 +2616,6 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
     )
     .expect("the declared request owner admits this fixture");
 
-    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 0);
-    assert!(records[0].protocol_analysis.is_none());
-    assert!(matches!(
-        records[0]
-            .terminal()
-            .expect("a terminal cancellation")
-            .value()
-            .incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
-    ));
-}
-
-#[trace("FR-276-AC-7")]
-#[test]
-fn realizability_stops_at_the_cancelled_work_poll() {
-    use filament_exact::CancelCause;
-    use fsl_analyze::protocol_analysis::realizability_item;
-    use fsl_foundation::RequestIndex;
-    use fsl_replay::IncompleteCause;
-
-    let fixture = worked("exactly-once-premise", PICK, CANCELLED);
-    let native_read = fixture.native_read();
-    let request = fixture.request(64);
-    let (cancel, polls) = crate::protocol_projection::cancel_after_polls(3);
-
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let records = analyze_items(
-        &Engines::fsl().expect("the protocol engine registers"),
-        vec![realizability_item(
-            RequestIndex::new(0),
-            native_read.admitted(),
-            fixture.bind_native(&native_read, request),
-        )],
-        &cancel,
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
-
-    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 3);
-    assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(records[0].protocol_analysis.is_none());
     assert!(matches!(
         records[0]

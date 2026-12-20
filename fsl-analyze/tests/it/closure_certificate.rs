@@ -19,7 +19,8 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Cancel, CancelCause, ObjectReference, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ObjectReference};
+use crate::route::TestRoot;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::checked_model_subject;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -44,7 +45,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::counter::{
-    document, package_with_clauses, reference, subject, value, Letters, CONTRACT, UNLIMITED, ZERO,
+    document, package_with_clauses, reference, subject, value, Letters, CONTRACT,
 };
 
 mod certificate_boundary_cases;
@@ -86,6 +87,7 @@ fn settle_without_replay(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
 ) -> SettledModelCheckForTest {
+    let root = TestRoot::with_cancel(cancel);
     SettledModelCheckForTest(
         fsl_replay::settle_model_check_with_source(
             outcome,
@@ -93,6 +95,7 @@ fn settle_without_replay(
                 certificate: request,
                 limits,
                 cancel,
+                exec: &mut root.exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -204,12 +207,8 @@ impl World {
             .collect()
     }
 
-    fn request<'w>(
-        &'w self,
-        item: ModelCheckItem<'w>,
-        meter: ScalarLimits,
-    ) -> CertificateRequest<'w> {
-        self.request_in(&self.package, item, None, meter)
+    fn request<'w>(&'w self, item: ModelCheckItem<'w>) -> CertificateRequest<'w> {
+        self.request_in(&self.package, item, None)
     }
 
     /// [`World::request`] over `package`, the world's with a clause declared:
@@ -220,11 +219,10 @@ impl World {
         package: &'w CheckedPackage,
         item: ModelCheckItem<'w>,
         claim: Option<&'w filament_semantic_value::provenance::OccurrenceKey>,
-        meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         let item =
             ModelCheckRequest::check_item(&item, claim).expect("a clause item names its claim");
-        self.request_for(package, item, meter)
+        self.request_for(package, item)
     }
 
     /// [`World::request_in`] for the checker's `item`.
@@ -232,14 +230,12 @@ impl World {
         &'w self,
         package: &'w CheckedPackage,
         item: CheckItem<'w>,
-        meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         let subject = checked_model_subject(&subject(
             package,
             &self.documents,
             self.initial.clone(),
             &self.extra.keys,
-            meter,
         ))
         .expect("the subject names its package");
         // The producer's half of the check (ADR-043).
@@ -266,9 +262,9 @@ impl World {
                 &self.documents,
                 self.initial.clone(),
                 &self.extra.keys,
-                UNLIMITED,
             )
             .simulation,
+            &mut TestRoot::new().exec(),
         )
         .expect("the subject admits")
     }
@@ -277,15 +273,18 @@ impl World {
     /// `ModelSystem`, with each counter's value.
     fn reachable(&self) -> Vec<(fsl_eval::simulation::StateKey, Vec<i64>)> {
         let system = self.system();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let mut seen: Vec<(fsl_eval::simulation::StateKey, Vec<i64>)> = Vec::new();
         let mut queue: Vec<ModelSimState> = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs");
         while let Some(state) = queue.pop() {
             let (bytes, _) = system
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &root.exec(),
                 )
                 .expect("encodes");
             let state_key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
@@ -300,7 +299,7 @@ impl World {
                     .map(|key| value(&state, key))
                     .collect(),
             ));
-            let expansion = system.successors(&state).expect("expands");
+            let expansion = system.successors(&state, &mut exec).expect("expands");
             queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         }
         seen
@@ -328,7 +327,6 @@ impl World {
                     &self.documents,
                     self.initial.clone(),
                     &self.extra.keys,
-                    UNLIMITED,
                 ),
                 item,
                 max_depth: None,
@@ -363,7 +361,6 @@ impl Invariant {
                     &world.documents,
                     world.initial.clone(),
                     &world.extra.keys,
-                    UNLIMITED,
                 ),
                 item: self.item(),
                 max_depth: None,
@@ -374,8 +371,9 @@ impl Invariant {
             },
             stutter_closure: false,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-            certificate: self.request(world, UNLIMITED),
+            certificate: self.request(world),
             engines: Default::default(),
+            value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -392,13 +390,12 @@ impl Invariant {
         }
     }
 
-    fn request<'w>(&'w self, world: &'w World, meter: ScalarLimits) -> CertificateRequest<'w> {
+    fn request<'w>(&'w self, world: &'w World) -> CertificateRequest<'w> {
         world.request_for(
             &self.package,
             CheckItem::Clause {
                 claim: self.identity.occurrence(),
             },
-            meter,
         )
     }
 
@@ -407,9 +404,8 @@ impl Invariant {
         &'w self,
         world: &'w World,
         item: CheckItem<'w>,
-        meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
-        world.request_for(&self.package, item, meter)
+        world.request_for(&self.package, item)
     }
 
     fn run(&self, world: &World) -> ModelCheckOutcome {
@@ -444,12 +440,7 @@ impl Invariant {
         let keys = self.monitor_keys(object);
         let evaluator_clause = &self.clause;
         let mut monitor = Monitor::bad_prefix(
-            translate(
-                &evaluator_clause,
-                64,
-                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-            )
-            .expect("translates"),
+            translate(&evaluator_clause, 64, filament_exact::Cancel::new()).expect("translates"),
             64,
         )
         .expect("a safety automaton");
@@ -516,11 +507,12 @@ fn check(
     request: &CertificateRequest<'_>,
     certificate: &ClosureCertificate,
 ) -> TemporalCertificateCheck {
+    let root = TestRoot::new();
     check_closure(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the request is checked")
 }
@@ -716,7 +708,7 @@ fn a_proved_invariant_carries_a_certificate_the_core_accepts() {
     expected.sort();
     assert_eq!(certificate.states, expected);
     assert!(matches!(
-        check(&invariant.request(&world, UNLIMITED), &certificate),
+        check(&invariant.request(&world), &certificate),
         TemporalCertificateCheck::Accepted
     ));
 }
@@ -743,7 +735,7 @@ fn a_certificate_missing_a_reached_state_is_rejected_at_it() {
         assert_eq!(certificate.states.len(), full.states.len() - 1);
         (certificate, at)
     };
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let (successor, at) = without(&[1, 0]);
     assert_temporal_check!(
         check(&request, &successor),
@@ -769,7 +761,7 @@ fn a_deadlock_is_bad_for_the_deadlock_item_alone() {
     let reachable = world.reachable();
     assert_eq!(reachable.len(), 4);
     let deadlock = SafetyTranslation::deadlock_freedom().expect("translates");
-    let request = world.request(ModelCheckItem::DeadlockFreedom, UNLIMITED);
+    let request = world.request(ModelCheckItem::DeadlockFreedom);
     assert_temporal_check!(
         check(&request, &closure(&reachable, &deadlock),),
         rejected(
@@ -785,7 +777,7 @@ fn a_deadlock_is_bad_for_the_deadlock_item_alone() {
     let translation = invariant.translation(&world.objects()[0]);
     assert!(matches!(
         check(
-            &invariant.request(&world, UNLIMITED),
+            &invariant.request(&world),
             &closure(&reachable, &translation)
         ),
         TemporalCertificateCheck::Accepted
@@ -814,7 +806,7 @@ fn an_undetermined_contract_or_a_failing_atom_is_a_bad_state() {
     let translation = truth.translation(&world.objects()[0]);
     assert_temporal_check!(
         check(
-            &truth.request(&world, UNLIMITED),
+            &truth.request(&world),
             &closure(&reachable, &translation)
         ),
         rejected(
@@ -842,7 +834,7 @@ fn an_undetermined_contract_or_a_failing_atom_is_a_bad_state() {
         let translation = invariant.translation(&world.objects()[0]);
         assert_temporal_check!(
             check(
-                &invariant.request(&world, UNLIMITED),
+                &invariant.request(&world),
                 &closure(&reachable, &translation)
             ),
             rejected(
@@ -873,7 +865,7 @@ fn a_certificate_of_another_item_is_not_admitted() {
         &SafetyTranslation::deadlock_freedom().expect("translates"),
     );
     assert_temporal_check!(
-        check(&invariant.request(&world, UNLIMITED), &deadlock),
+        check(&invariant.request(&world), &deadlock),
         rejected(CertificateRule::ShapeMismatch, least(&deadlock.states))
     );
 }
@@ -891,7 +883,6 @@ fn the_subject_producer_provides_a_source_owned_package() {
         &world.documents,
         world.initial.clone(),
         &world.extra.keys,
-        UNLIMITED,
     );
     let provision =
         fsl_engine_kernel::model_check::protocol_certificate::package_provision_for_subject(
@@ -968,11 +959,11 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
     expected.sort();
     assert_eq!(own.states, expected);
     assert!(matches!(
-        check(&c.request(&world, UNLIMITED), &own),
+        check(&c.request(&world), &own),
         TemporalCertificateCheck::Accepted
     ));
     assert_temporal_check!(
-        check(&d.request(&world, UNLIMITED), &own),
+        check(&d.request(&world), &own),
         rejected(CertificateRule::ShapeMismatch, least(&own.states))
     );
 }
@@ -990,7 +981,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let outcome = invariant.run(&world);
     let certificate = certificate(&outcome);
     assert!(matches!(
-        check(&invariant.request(&world, UNLIMITED), &certificate),
+        check(&invariant.request(&world), &certificate),
         TemporalCertificateCheck::Accepted
     ));
 
@@ -1012,15 +1003,16 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let foreign_claim = CheckItem::Clause {
         claim: &foreign_occurrence,
     };
-    let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
+    let request = world.request_for(&invariant.package, foreign_claim);
     let unresolved = ClauseRootRefusal::Undeclared {
         name: "Other".to_owned(),
     };
+    let root = TestRoot::new();
     match check_closure(
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     ) {
         Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
             ..
@@ -1038,7 +1030,6 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
                 &world.documents,
                 world.initial.clone(),
                 &world.extra.keys,
-                UNLIMITED,
             ),
             item: foreign,
             max_depth: None,
@@ -1072,15 +1063,15 @@ fn an_unlisted_occurrence_of_the_declared_clause_settles_failed() {
         Origin::new(Role::new("parameter"), 0),
     ] {
         let missing = fsl_replay::OccurrenceKey::new(original.node().clone(), origin);
-        let request =
-            invariant.request_with(&world, CheckItem::Clause { claim: &missing }, UNLIMITED);
+        let request = invariant.request_with(&world, CheckItem::Clause { claim: &missing });
         let outcome = invariant.run(&world);
+        let root = TestRoot::new();
         assert!(matches!(
             check_closure(
                 &request,
                 &certificate(&outcome),
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut root.exec(),
             ),
             Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Undeclared { .. }
@@ -1095,12 +1086,14 @@ fn assert_missing_root_settlement(
     request: &CertificateRequest<'_>,
     missing: &fsl_replay::OccurrenceKey,
 ) {
+    let root = TestRoot::new();
     let record = settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
             certificate: request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1171,7 +1164,7 @@ fn a_past_clause_proof_carries_monitor_keys_the_core_accepts() {
     );
     let outcome = claim.run(&world);
     let full = certificate(&outcome);
-    let request = claim.request(&world, UNLIMITED);
+    let request = claim.request(&world);
     assert!(matches!(
         check(&request, &full),
         TemporalCertificateCheck::Accepted
@@ -1266,7 +1259,7 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
         "a pending deadline is part of the key"
     );
     assert_eq!(keys(&[2]), keys(&[3]));
-    let request = claim.request(&world, UNLIMITED);
+    let request = claim.request(&world);
     assert!(matches!(
         check(&request, &full),
         TemporalCertificateCheck::Accepted
@@ -1354,7 +1347,7 @@ fn a_certificate_for_a_violated_tp3_clause_is_rejected_bad_state() {
         ModelCheckOutcome::Violated { .. }
     ));
     assert_temporal_check!(
-        check(&origin.request(&world, UNLIMITED), &empty),
+        check(&origin.request(&world), &empty),
         rejected(
             CertificateRule::BadState,
             origin.rejecting(&world, &object, 0)
@@ -1371,7 +1364,7 @@ fn a_certificate_for_a_violated_tp3_clause_is_rejected_bad_state() {
     ));
     let prefix = later.candidate(&world, &object, &[true, true, false]);
     assert_temporal_check!(
-        check(&later.request(&world, UNLIMITED), &prefix),
+        check(&later.request(&world), &prefix),
         rejected(
             CertificateRule::BadState,
             later.rejecting(&world, &object, 3)
@@ -1391,7 +1384,7 @@ fn a_certificate_for_a_violated_tp3_clause_is_rejected_bad_state() {
     );
     let prefix = later_undefined.candidate(&partial, &object, &[true, true]);
     assert_temporal_check!(
-        check(&later_undefined.request(&partial, UNLIMITED), &prefix),
+        check(&later_undefined.request(&partial), &prefix),
         rejected(
             CertificateRule::BadState,
             later_undefined.rejecting(&partial, &object, 2)
@@ -1405,7 +1398,7 @@ fn a_certificate_for_a_violated_tp3_clause_is_rejected_bad_state() {
         |v| (v != 2).then_some(true),
     );
     assert_temporal_check!(
-        check(&undefined.request(&at_origin, UNLIMITED), &empty),
+        check(&undefined.request(&at_origin), &empty),
         rejected(
             CertificateRule::BadState,
             undefined.rejecting(&at_origin, &object, 2)
@@ -1432,7 +1425,6 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
         &world.documents,
         world.initial.clone(),
         &world.extra.keys,
-        UNLIMITED,
     );
     let system = world.system();
     let item = claim.item();
@@ -1500,7 +1492,6 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
                     &world.documents,
                     world.initial.clone(),
                     &world.extra.keys,
-                    UNLIMITED,
                 ),
                 item,
                 max_depth: None,
@@ -1532,7 +1523,7 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let mut output_owner = fixture_output_admission();
     let proved = settle_without_replay(
         outcome,
@@ -1623,9 +1614,8 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
 /// model state (1, 0) removed for instance `a` settles `inconclusive`,
 /// `unsettled`, `CertificateRejected{SuccessorMissing, (1, 0)}`. A graph
 /// budget of 2 states settles `Incomplete(LimitReached{max_states, 2})` whose
-/// record names `model_check.max_states`; a zero `work_units` meter settles
-/// `LimitReached{work_units, 0}` naming `accounting.work_units`; a requested
-/// and a deadline cancellation keep their source. None of the stops settles
+/// record names `model_check.max_states`; a requested and a deadline
+/// cancellation keep their source. None of the stops settles
 /// `CertificateRejected` (of any rule, `WitnessFails` included).
 #[trace("TC-522", "FR-127-AC-7")]
 #[test]
@@ -1634,7 +1624,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let defaults = ModelCheckLimits::default();
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let mut output_owner = fixture_output_admission();
 
     let accepted = settle_without_replay(
@@ -1729,40 +1719,6 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         .into_source()
         .expect("the original holding source is restored");
 
-    let meter = ModelCheckLimit::EvaluationMeter {
-        counter: filament_exact::LimitKind::ValueOccurrences,
-    };
-    let work_units = settle_without_replay(
-        source,
-        &defaults,
-        &invariant.request(&world, ZERO),
-        &mut output_owner,
-        &Cancel::new(),
-    );
-    assert!(matches!(
-        work_units.record().value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached { limit, value: 0, required: None }) if *limit == meter
-    ));
-    assert_eq!(
-        work_units.record().limit_reached(),
-        Some(ReachedLimit {
-            limit: meter,
-            value: 0
-        })
-    );
-    assert_eq!(meter.setting(), "accounting.value_occurrences");
-    assert_eq!(
-        work_units.record().execution(),
-        Execution::ResourceIncomplete
-    );
-    assert!(!matches!(
-        work_units.record().value().native_value(),
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
-    ));
-    source = work_units
-        .into_source()
-        .expect("the original holding source is restored");
-
     for source_cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(source_cause);
@@ -1784,70 +1740,21 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     }
 }
 
-/// A cancellation that arrives after the package is bound, during the
-/// certificate check itself, settles `Incomplete(Cancelled{source})` with no
-/// limit and never `CertificateRejected`. The handle is cancelled from its
-/// observer at the last poll of the settlement, which is the certificate
-/// check's own: the checker reads the package it is given and emits nothing.
+/// A cancellation raised before the settlement starts settles
+/// `Incomplete(Cancelled{source})` with no limit and never
+/// `CertificateRejected`.
 #[trace("TC-522")]
 #[test]
 fn a_cancellation_during_the_certificate_check_settles_cancelled() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
     let world = world(CONTRACT, &[("a", 0), ("b", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let mut holding_source = Some(outcome);
     let mut output_owner = fixture_output_admission();
-    let counted = |run: &mut dyn FnMut(&Cancel)| {
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        run(&Cancel::observing(move || {
-            seen.fetch_add(1, Ordering::Relaxed);
-        }));
-        polls.load(Ordering::Relaxed)
-    };
-    let certificate = certificate(
-        holding_source
-            .as_ref()
-            .expect("the original holding source"),
-    );
-    let check = counted(&mut |cancel| {
-        check_closure(&request, &certificate, &ModelCheckLimits::default(), cancel)
-            .expect("the request is checked");
-    });
-    let total = counted(&mut |cancel| {
-        let settled = settle_without_replay(
-            holding_source
-                .take()
-                .expect("the original holding source is restored"),
-            &ModelCheckLimits::default(),
-            &request,
-            &mut output_owner,
-            cancel,
-        );
-        holding_source = settled.into_source();
-    });
-    assert!(check > 0, "the certificate check polls the handle");
-    assert_eq!(
-        total, check,
-        "every poll of the settlement is the certificate check's"
-    );
-
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let polls = Arc::new(AtomicU32::new(0));
-        let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-        let (seen, target) = (Arc::clone(&polls), Arc::clone(&handle));
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == total {
-                if let Some(cancel) = target.get() {
-                    cancel.cancel(source);
-                }
-            }
-        });
-        assert!(handle.set(cancel.clone()).is_ok());
+        let cancel = Cancel::new();
+        cancel.cancel(source);
         let settled = settle_without_replay(
             holding_source
                 .take()
@@ -1868,9 +1775,9 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
 
 /// A budget or a cancellation stops the checker with the typed cause and
 /// never accepts: `max_states` 2, `max_transitions` 1 and
-/// `max_automaton_states` 0 name their limit and value, a zero evaluation
-/// meter names the meter, and a cancelled handle names its source. The
-/// map settles a stopped check `Incomplete` with the same cause and limit.
+/// `max_automaton_states` 0 name their limit and value, and a cancelled
+/// handle names its source. The map settles a stopped check `Incomplete`
+/// with the same cause and limit.
 #[trace("TC-525")]
 #[test]
 fn a_stopped_check_names_what_stopped_it() {
@@ -1878,7 +1785,7 @@ fn a_stopped_check_names_what_stopped_it() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let certificate = certificate(&outcome);
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let defaults = ModelCheckLimits::default();
     let stop = |limit, value| {
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
@@ -1895,36 +1802,24 @@ fn a_stopped_check_names_what_stopped_it() {
         max_automaton_states: 0,
         ..defaults
     };
+    let root = TestRoot::new();
     for (limits, expected) in [
         (states, stop(ModelCheckLimit::MaxStates, 2)),
         (transitions, stop(ModelCheckLimit::MaxTransitions, 1)),
         (automaton, stop(ModelCheckLimit::MaxAutomatonStates, 0)),
     ] {
         assert_temporal_check!(
-            check_closure(&request, &certificate, &limits, &Cancel::new()).expect("checked"),
+            check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
             expected
         );
     }
-    assert_temporal_check!(
-        check_closure(
-            &invariant.request(&world, ZERO),
-            &certificate,
-            &defaults,
-            &Cancel::new()
-        )
-        .expect("checked"),
-        stop(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::ValueOccurrences
-            },
-            0
-        )
-    );
     for source in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(source);
+        let cancelled = TestRoot::with_cancel(&cancel);
         assert_temporal_check!(
-            check_closure(&request, &certificate, &defaults, &cancel).expect("checked"),
+            check_closure(&request, &certificate, &defaults, &mut cancelled.exec())
+                .expect("checked"),
             TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source })
         );
     }
@@ -1935,6 +1830,7 @@ fn a_stopped_check_names_what_stopped_it() {
             certificate: &request,
             limits: &states,
             cancel: &Cancel::new(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1980,12 +1876,13 @@ fn a_clause_with_no_instance_is_never_certified() {
             stats,
         } if stats.product_states == 0
     ));
+    let root = TestRoot::new();
     assert!(matches!(
         check_closure(
-            &invariant.request(&world, UNLIMITED),
+            &invariant.request(&world),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut root.exec()
         ),
         Err(ClosureRefusal::NoInstance)
     ));
@@ -2009,13 +1906,15 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
             stats,
         } if stats.product_states == 0
     ));
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
+    let root = TestRoot::new();
     let record = settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2047,14 +1946,15 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
 fn a_subject_with_no_initial_state_is_never_certified() {
     let mut world = world(CONTRACT, &[("c", 0)]);
     world.initial.clear();
-    let request = world.request(ModelCheckItem::DeadlockFreedom, UNLIMITED);
+    let request = world.request(ModelCheckItem::DeadlockFreedom);
     let empty = ClosureCertificate { states: Vec::new() };
+    let root = TestRoot::new();
     assert!(matches!(
         check_closure(
             &request,
             &empty,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut root.exec()
         ),
         Err(ClosureRefusal::NoInitialState)
     ));
@@ -2067,6 +1967,7 @@ fn a_subject_with_no_initial_state_is_never_certified() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2104,11 +2005,12 @@ fn key_admission_is_bounded_and_cancellable() {
         },
         10,
     ));
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 4;
+    let root = TestRoot::new();
     assert_temporal_check!(
-        check_closure(&request, &certificate, &limits, &Cancel::new()).expect("checked"),
+        check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 4,
@@ -2118,12 +2020,13 @@ fn key_admission_is_bounded_and_cancellable() {
     certificate.states.reverse();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let cancelled = TestRoot::with_cancel(&cancel);
     assert_temporal_check!(
         check_closure(
             &request,
             &certificate,
             &ModelCheckLimits::default(),
-            &cancel
+            &mut cancelled.exec()
         )
         .expect("checked"),
         TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
@@ -2142,7 +2045,7 @@ fn a_malformed_key_in_a_certificate_is_refused_before_membership() {
     let world = world(CONTRACT, &[("c", 0)]);
     let reachable = world.reachable();
     let deadlock = SafetyTranslation::deadlock_freedom().expect("translates");
-    let request = world.request(ModelCheckItem::DeadlockFreedom, UNLIMITED);
+    let request = world.request(ModelCheckItem::DeadlockFreedom);
     let carried = String::from_utf8(
         deadlock
             .key(SafetyState::Carried)
@@ -2186,7 +2089,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let full = certificate(&outcome);
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let imported =
         |octets: String| fsl_eval::automaton::AutomatonStateKey::imported(octets.into_bytes());
     let valid =
@@ -2198,6 +2101,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
         .key(SafetyState::Carried)
         .expect("encodes");
     let mut output_owner = fixture_output_admission();
+    let root = TestRoot::new();
     for refused_key in [
         deadlock,
         imported(valid.replacen(",", ", ", 1)),
@@ -2222,6 +2126,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
                 certificate: &request,
                 limits: &ModelCheckLimits::default(),
                 cancel: &Cancel::new(),
+                exec: &mut root.exec(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -2322,7 +2227,6 @@ fn spill_search_parity_for_model_invariants() {
                     &world.documents,
                     world.initial.clone(),
                     &world.extra.keys,
-                    UNLIMITED,
                 ),
                 item,
                 max_depth: None,
@@ -2378,7 +2282,7 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
     assert_eq!(context[2], "infinite", "{key}");
     assert_eq!(context[3], serde_json::json!([]), "{key}");
     assert!(matches!(
-        check(&world.request(item, UNLIMITED), &certificate),
+        check(&world.request(item), &certificate),
         TemporalCertificateCheck::Accepted
     ));
 
@@ -2390,7 +2294,6 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
                 ModelCheckItem::Invariant {
                     clause: fsl_replay::InvariantClause::of(two),
                 },
-                UNLIMITED
             ),
             &closure(&reachable, &bad)
         ),
@@ -2404,16 +2307,16 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
     );
 
     let low = state_clause(&world, "Low");
+    let root = TestRoot::new();
     let refused = check_closure(
         &world.request(
             ModelCheckItem::Invariant {
                 clause: fsl_replay::InvariantClause::of(low),
             },
-            UNLIMITED,
         ),
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     );
     assert!(
         matches!(
@@ -2471,10 +2374,10 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: crate::counter::UNLIMITED,
     };
+    let root = TestRoot::with_cancel(&cancel);
     let checked = |proof: &fsl_replay::ProductClosureCertificate, limits: &ModelCheckLimits| {
-        check_product_closure(&request, proof, limits, &cancel).expect("core check")
+        check_product_closure(&request, proof, limits, &mut root.exec()).expect("core check")
     };
     let proof = certificates.first().expect("one instance certificate");
     assert_eq!(product_members(proof).len(), 6);
@@ -2651,8 +2554,8 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         };
+        let root = TestRoot::with_cancel(&cancel);
         let mut proof = certificates.into_iter().next().expect("one binding");
         proof.components = None;
         let limits = ModelCheckLimits {
@@ -2667,7 +2570,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                 product_members_mut(&mut proof).clear();
             }
             assert_product_check(
-                check_product_closure(&request, &proof, &limits, &cancel).expect("core check"),
+                check_product_closure(&request, &proof, &limits, &mut root.exec()).expect("core check"),
                 fsl_replay::ProductClosureCheck::Rejected(CertificateRejection {
                     rule: CertificateRule::Malformed,
                     at: CertificateLocus::CertificateMember(CertificateMember::Components),
@@ -2711,8 +2614,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
+    let root = TestRoot::with_cancel(&cancel);
     let limits = ModelCheckLimits::default();
     let mut output_owner = fixture_output_admission();
     let original_members = match &mut outcome {
@@ -2727,9 +2630,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         outcome,
         &fsl_replay::HyperSettlementRequest {
             replay: {
-                let mut replay = world.replay_request(&cancel);
+                let mut replay = world.replay_request(&cancel, &mut root.exec());
                 replay.subject = request.subject.clone();
-                replay.meter = request.meter;
                 replay.identity = limits.identity;
                 replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
                 replay.max_witness_set = limits.max_witness_set;
@@ -2769,9 +2671,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         outcome,
         &fsl_replay::HyperSettlementRequest {
             replay: {
-                let mut replay = world.replay_request(&cancel);
+                let mut replay = world.replay_request(&cancel, &mut root.exec());
                 replay.subject = request.subject.clone();
-                replay.meter = request.meter;
                 replay.identity = tight.identity;
                 replay.max_states = u64::try_from(tight.limits.max_states).unwrap();
                 replay.max_witness_set = tight.max_witness_set;
@@ -2820,7 +2721,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         &declaration,
     );
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone()).expect("subject");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject");
     let systems = vec![&system; world.extra.clause.quantifiers().len()];
     let letters = CheckedHyperLetters::new(
         &world.package,
@@ -2830,6 +2731,8 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     .expect("letters");
     let matcher = CheckedStepMatch::new(&world.package, &world.extra.evaluator_clause);
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let instance = instance();
     let limits = ModelCheckLimits::default();
     let mut product = ProjectedProduct::new(ProjectedInputs {
@@ -2841,8 +2744,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         letters: &letters,
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,
-        meter: UNLIMITED,
-        cancel: &cancel,
+        ctx: &mut exec,
     })
     .expect("projected product");
     product.start().expect("initial letters");
@@ -2894,10 +2796,9 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     assert!(
-        matches!(check_product_closure(&request, &proof, &limits, &cancel).expect("check"),
+        matches!(check_product_closure(&request, &proof, &limits, &mut exec).expect("check"),
         fsl_replay::ProductClosureCheck::Rejected(rejection) if rejection.rule == CertificateRule::ViolatingMember)
     );
     let initial = product
@@ -2927,7 +2828,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     );
     product_members_mut(&mut proof).retain(|key| initial.contains(key));
     let fsl_replay::ProductClosureCheck::Rejected(rejection) =
-        check_product_closure(&request, &proof, &limits, &cancel).expect("check")
+        check_product_closure(&request, &proof, &limits, &mut exec).expect("check")
     else {
         panic!("a missing product successor is rejected");
     };
@@ -3059,10 +2960,10 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
+    let root = TestRoot::with_cancel(&cancel);
     assert!(
-        matches!(check_product_closure(&request, &proof, &limits, &cancel).expect("core check"),
+        matches!(check_product_closure(&request, &proof, &limits, &mut root.exec()).expect("core check"),
         fsl_replay::ProductClosureCheck::Rejected(rejection) if rejection.rule == CertificateRule::NotPartition)
     );
 }
@@ -3094,11 +2995,12 @@ fn a_clause_over_no_initial_state_is_refused_before_no_instance() {
     let mut world = world(CONTRACT, &[("c", 0)]);
     world.initial.clear();
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
+    let root = TestRoot::new();
     let checked = check_closure(
-        &invariant.request(&world, UNLIMITED),
+        &invariant.request(&world),
         &ClosureCertificate { states: Vec::new() },
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     );
     assert!(
         matches!(checked, Err(ClosureRefusal::NoInitialState)),

@@ -4,12 +4,13 @@
 
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_engine_arms::value_check::ValueTargetService;
+use fsl_engine_arms::value_check::{Replay, ValueTargetService};
+use fsl_eval::context::EvalContext;
 use fsl_replay::value_check::{
     ClaimForm, ParameterDomain, ReproducedViolation, TargetParameter, ValueCheckVerdict,
     ValueTarget, Violation,
 };
-use fsl_replay::{Cancel, Value};
+use fsl_replay::Value;
 use ix_trace_rs::implements;
 
 pub use fsl_engine_arms::value_check::{check_value, manifest, ValueRefusal, ValueRequest};
@@ -68,11 +69,11 @@ impl ValueTargetService for NativeValueTarget<'_> {
     fn evaluate_with_case_budget(
         &self,
         assignment: &[Value],
-        cancel: &Cancel,
+        exec: &mut EvalContext<'_>,
         function_case_limit: u64,
     ) -> Result<(ValueCheckVerdict, u64), InternalFault> {
         self.native
-            .evaluate_with_case_budget(assignment, cancel, function_case_limit)
+            .evaluate_with_case_budget(assignment, exec, function_case_limit)
     }
 
     #[implements("FSpec-FR-483-AC-3")]
@@ -80,11 +81,11 @@ impl ValueTargetService for NativeValueTarget<'_> {
         &self,
         assignment: &[Value],
         expected: &Violation,
-        cancel: &Cancel,
+        exec: &mut EvalContext<'_>,
         function_case_limit: u64,
-    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault> {
+    ) -> Result<Replay<ReproducedViolation>, InternalFault> {
         self.native
-            .replay_with_case_budget(assignment, expected, cancel, function_case_limit)
+            .replay_with_case_budget(assignment, expected, exec, function_case_limit)
     }
 }
 
@@ -112,11 +113,11 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
     fn evaluate_with_case_budget(
         &self,
         assignment: &[Value],
-        cancel: &Cancel,
+        exec: &mut EvalContext<'_>,
         function_case_limit: u64,
     ) -> Result<(ValueCheckVerdict, u64), InternalFault> {
         self.0
-            .evaluate_with_case_budget(assignment, cancel, function_case_limit)
+            .evaluate_with_case_budget(assignment, exec, function_case_limit)
     }
 
     #[implements("FSpec-FR-483-AC-3")]
@@ -124,11 +125,11 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
         &self,
         assignment: &[Value],
         expected: &Violation,
-        cancel: &Cancel,
+        exec: &mut EvalContext<'_>,
         function_case_limit: u64,
-    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault> {
+    ) -> Result<Replay<ReproducedViolation>, InternalFault> {
         self.0
-            .replay_with_case_budget(assignment, expected, cancel, function_case_limit)
+            .replay_with_case_budget(assignment, expected, exec, function_case_limit)
     }
 }
 
@@ -141,13 +142,13 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
 pub fn confirm_reported(
     target: &ValueTarget<'_>,
     reported: &[Value],
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     budget: u64,
 ) -> Result<(ValueOutcome, u64), ValueRefusal> {
     fsl_engine_arms::value_check::confirm_reported(
         &NativeValueTargetRef(target),
         reported,
-        cancel,
+        exec,
         budget,
     )
 }
@@ -161,7 +162,7 @@ pub fn confirm_reported(
 pub fn check_value_target(
     target: &ValueTarget<'_>,
     budget: std::num::NonZeroU64,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome, ValueRefusal> {
-    fsl_engine_arms::value_check::check_value_target(&NativeValueTargetRef(target), budget, cancel)
+    fsl_engine_arms::value_check::check_value_target(&NativeValueTargetRef(target), budget, exec)
 }

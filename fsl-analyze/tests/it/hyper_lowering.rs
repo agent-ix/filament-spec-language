@@ -6,8 +6,9 @@
 use filament_checked::model::hyper::StepRead as EvaluatorStepRead;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{LimitKind, Meter, Refusal, Undefined};
+use filament_exact::{Refusal, Undefined};
 use filament_semantic_value::model_transition::ModelTransition;
+use crate::route::TestRoot;
 use fsl_eval::hyper::{
     CheckedHyperLetters, CheckedStepMatch, HyperLetters, HyperSlot, MatchReading, StepLabel,
     StepMatch,
@@ -17,11 +18,11 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_eval::context::EvalContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::operation::operation_text;
 use ix_trace_rs::trace;
 
-use crate::counter::{UNLIMITED, ZERO};
 use crate::hyper_witness::KERNEL_MOD_FUNCTION;
 use crate::hyper_world::{
     assert_hyper_division_refused, input_of, instance, non_interference, Vault, World, EQUAL_INPUTS,
@@ -44,7 +45,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
 }
 
 fn system(world: &World) -> ModelSystem<'_> {
-    ModelSystem::new(world.subject().simulation).expect("the subject admits")
+    ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits")
 }
 
 /// The atom `atom` over the component states `states`, one per trace.
@@ -52,14 +53,14 @@ fn read(
     world: &World,
     atom: FormulaNodeId,
     states: &[&ModelSimState],
-    meter: &mut Meter,
+    exec: &mut EvalContext<'_>,
 ) -> Result<AtomReading, AtomStop> {
     let system = system(world);
     let evaluator_clause = &world.extra.evaluator_clause;
     let systems = vec![&system; evaluator_clause.quantifiers().len()];
     CheckedHyperLetters::new(&world.package, evaluator_clause, systems)
         .expect("the letters admit")
-        .atom(atom, &instance(), states, meter)
+        .atom(atom, &instance(), states, exec)
 }
 
 /// FR-487-AC-3: an atom is evaluated over the slots of its traces' components.
@@ -74,56 +75,41 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
     );
     let system = system(&world);
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let [low_zero, low_one] = &initial[..] else {
         panic!("two initial states");
     };
     let at = atom(&world, 0);
-    let mut meter = Meter::new(UNLIMITED);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     assert_eq!(
-        read(&world, at, &[low_zero, low_zero], &mut meter).expect("reads"),
+        read(&world, at, &[low_zero, low_zero], &mut exec).expect("reads"),
         AtomReading::True
     );
     assert_eq!(
-        read(&world, at, &[low_zero, low_one], &mut meter).expect("reads"),
+        read(&world, at, &[low_zero, low_one], &mut exec).expect("reads"),
         AtomReading::False
     );
-    // Two equal calls give equal readings and equal charges.
-    let (mut first, mut second) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
+    // Two equal calls give equal readings.
     assert_eq!(
-        read(&world, at, &[low_zero, low_one], &mut first).expect("reads"),
-        read(&world, at, &[low_zero, low_one], &mut second).expect("reads")
+        read(&world, at, &[low_zero, low_one], &mut exec).expect("reads"),
+        read(&world, at, &[low_zero, low_one], &mut exec).expect("reads")
     );
-    for kind in LimitKind::ALL {
-        assert_eq!(first.consumed(kind), second.consumed(kind), "{kind:?}");
-    }
-    // A meter with a zero budget cannot read the atom: it is denied at the
-    // first charge, with nothing consumed.
-    let mut empty = Meter::new(ZERO);
-    let Err(AtomStop::Incomplete(incomplete)) = read(&world, at, &[low_zero, low_one], &mut empty)
-    else {
-        panic!("a zero budget is exhausted");
-    };
-    assert_eq!((incomplete.limit, incomplete.consumed), (0, 0));
-    // A slot vector of the wrong length is a fault and charges nothing, with
-    // one observed component for each trace so that only the slots are wrong.
+    // A slot vector of the wrong length is a fault, with one observed
+    // component for each trace so that only the slots are wrong.
     let environments = [ObjectEnvironment::default(), ObjectEnvironment::default()];
-    let mut untouched = Meter::new(UNLIMITED);
     let fault = world.package.evaluate_hyper_holds(
         &world.extra.clause,
         at,
         vec![HyperSlot::Bound(filament_exact::Value::Boolean(true))],
         &[&environments[0], &environments[1]],
-        &mut untouched,
+        &mut exec,
     );
     assert!(
         matches!(&fault, Err(failure) if format!("{failure:?}").contains("hyper-atom-binds-one-value-per-slot")),
         "{fault:?}"
     );
-    for kind in LimitKind::ALL {
-        assert_eq!(untouched.consumed(kind), 0, "{kind:?}");
-    }
 }
 
 /// FR-487-AC-12: an exact square root that is not representable refuses at
@@ -140,13 +126,13 @@ fn an_exact_sqrt_refusal_reaches_the_hyper_atom_boundary() {
     let world = World::new(Vault::Secure, false, &[(0, 0)], declaration);
     let system = system(&world);
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let [state] = &initial[..] else {
         panic!("one initial state");
     };
-    let mut meter = Meter::new(UNLIMITED);
-    let outcome = read(&world, atom(&world, 1), &[state, state], &mut meter);
+    let root = TestRoot::new();
+    let outcome = read(&world, atom(&world, 1), &[state, state], &mut root.exec());
     assert!(
         matches!(
             &outcome,
@@ -175,14 +161,14 @@ fn an_atom_dividing_by_zero_in_one_component_is_undefined() {
     );
     let system = system(&world);
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let [high, low] = &initial[..] else {
         panic!("two initial states");
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let root = TestRoot::new();
     assert_eq!(
-        read(&world, atom(&world, 0), &[high, low], &mut meter).expect("reads"),
+        read(&world, atom(&world, 0), &[high, low], &mut root.exec()).expect("reads"),
         AtomReading::Undefined(UndefinedCause::Kernel(Undefined::DivisionByZero))
     );
 }
@@ -218,11 +204,11 @@ fn a_later_unproved_divisor_gets_its_own_source_span() {
 fn steps(world: &World) -> (ModelTransition, ModelTransition) {
     let system = system(world);
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut found = [None, None];
-    for (transition, _) in system.successors(&state).expect("expands").successors {
+    for (transition, _) in system.successors(&state, &mut TestRoot::new().exec()).expect("expands").successors {
         match input_of(&StepLabel::Operation(&transition)) {
             Some(0) => found[0] = Some(transition),
             Some(1) => found[1] = Some(transition),
@@ -238,9 +224,9 @@ fn steps(world: &World) -> (ModelTransition, ModelTransition) {
 fn universal(
     world: &World,
     labels: &[StepLabel<'_>],
-    meter: &mut Meter,
+    exec: &mut EvalContext<'_>,
 ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-    CheckedStepMatch::new(&world.package, &world.extra.clause).universal(&instance(), labels, meter)
+    CheckedStepMatch::new(&world.package, &world.extra.clause).universal(&instance(), labels, exec)
 }
 
 /// FR-487-AC-4: the `match` conjuncts read the labels of a joint step in
@@ -255,61 +241,33 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
         &non_interference(EQUAL_INPUTS),
     );
     let (zero, one) = steps(&world);
-    let mut meter = Meter::new(UNLIMITED);
-    let both = |a: StepLabel<'_>, b: StepLabel<'_>, meter: &mut Meter| {
-        universal(&world, &[a, b], meter).expect("complete")
-    };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let both =
+        |a: StepLabel<'_>, b: StepLabel<'_>| universal(&world, &[a, b], &mut exec).expect("complete");
     assert!(matches!(
-        both(
-            StepLabel::Operation(&zero),
-            StepLabel::Operation(&zero),
-            &mut meter
-        ),
+        both(StepLabel::Operation(&zero), StepLabel::Operation(&zero)),
         MatchReading::Holds
     ));
     assert!(matches!(
-        both(StepLabel::Stutter, StepLabel::Stutter, &mut meter),
+        both(StepLabel::Stutter, StepLabel::Stutter),
         MatchReading::Holds
     ));
-    let work = |a: StepLabel<'_>, b: StepLabel<'_>| {
-        let mut meter = Meter::new(UNLIMITED);
-        let reading = both(a, b, &mut meter);
-        (reading, meter.consumed(LimitKind::WorkUnits))
-    };
-    let (differing_inputs, both_conjuncts) =
-        work(StepLabel::Operation(&zero), StepLabel::Operation(&one));
-    assert!(matches!(differing_inputs, MatchReading::Fails));
-    let (differing_labels, first_conjunct) = work(StepLabel::Operation(&zero), StepLabel::Stutter);
-    assert!(matches!(differing_labels, MatchReading::Fails));
-    // Over `(step(0), stutter)` the first conjunct is false, so the second is
-    // neither evaluated nor charged: the work is that of a clause holding the
-    // first conjunct alone, and less than both conjuncts' work.
-    let alone = World::new(
-        Vault::Secure,
-        false,
-        &[(0, 0)],
-        &non_interference("match { a.step.op = b.step.op }"),
-    );
-    let mut single = Meter::new(UNLIMITED);
     assert!(matches!(
-        universal(
-            &alone,
-            &[StepLabel::Operation(&zero), StepLabel::Stutter],
-            &mut single
-        )
-        .expect("complete"),
+        both(StepLabel::Operation(&zero), StepLabel::Operation(&one)),
         MatchReading::Fails
     ));
-    assert_eq!(first_conjunct, single.consumed(LimitKind::WorkUnits));
-    assert!(first_conjunct < both_conjuncts);
+    assert!(matches!(
+        both(StepLabel::Operation(&zero), StepLabel::Stutter),
+        MatchReading::Fails
+    ));
 }
 
-/// FR-487 "Evaluating a match conjunct": a conjunct without a value, or whose
-/// meter runs out, ends the reading at that conjunct; one that follows a false
-/// conjunct is not charged.
+/// FR-487 "Evaluating a match conjunct": a conjunct without a value ends the
+/// reading at that conjunct.
 #[trace("TC-1264")]
 #[test]
-fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
+fn a_conjunct_without_a_value_ends_the_reading_there() {
     let divided = "match { a.step.op = b.step.op and \
          a.step.Vault::step.i = b.step.Vault::step.i and \
          (if present(a.step.Vault::step.i) then q(value(a.step.Vault::step.i)) else 0) = 0 }";
@@ -321,12 +279,12 @@ fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
         KERNEL_MOD_FUNCTION,
     );
     let (zero, one) = steps(&world);
-    let mut meter = Meter::new(UNLIMITED);
+    let root = TestRoot::new();
     assert!(matches!(
         universal(
             &world,
             &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
-            &mut meter
+            &mut root.exec()
         )
         .expect("complete"),
         MatchReading::Undefined {
@@ -334,47 +292,13 @@ fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
             cause: UndefinedCause::Kernel(Undefined::DivisionByZero)
         }
     ));
-    // Over `(step(0), step(1))` the second conjunct fails first, and the
-    // third charges nothing: the work equals that of the clause without it.
-    let plain = World::new(
-        Vault::Secure,
-        false,
-        &[(0, 0)],
-        &non_interference(EQUAL_INPUTS),
-    );
+    // Over `(step(0), step(1))` the second conjunct fails first, so the
+    // third is never read.
     let labels = [StepLabel::Operation(&zero), StepLabel::Operation(&one)];
-    let (mut with, mut without) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
     assert!(matches!(
-        universal(&world, &labels, &mut with).expect("complete"),
+        universal(&world, &labels, &mut root.exec()).expect("complete"),
         MatchReading::Fails
     ));
-    assert!(matches!(
-        universal(&plain, &labels, &mut without).expect("complete"),
-        MatchReading::Fails
-    ));
-    assert_eq!(
-        with.consumed(LimitKind::WorkUnits),
-        without.consumed(LimitKind::WorkUnits)
-    );
-    // A budget that covers the first two conjuncts and no more exhausts at
-    // the third.
-    let mut measured = Meter::new(UNLIMITED);
-    universal(
-        &plain,
-        &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
-        &mut measured,
-    )
-    .expect("complete");
-    let mut limits = UNLIMITED;
-    limits.work_units = measured.consumed(LimitKind::WorkUnits);
-    let mut tight = Meter::new(limits);
-    let stop = universal(
-        &world,
-        &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
-        &mut tight,
-    )
-    .expect_err("the third conjunct exhausts the meter");
-    assert_eq!(stop.conjunct, 2);
 }
 
 /// a possibly-zero divisor in a declared match conjunct is refused by
@@ -406,23 +330,19 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
         panic!("one conjunct");
     };
     assert_eq!(conjunct.slots().len(), 1);
-    let mut meter = Meter::new(UNLIMITED);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     assert!(matches!(
         universal(
             &world,
             &[StepLabel::Operation(&one), StepLabel::Operation(&one)],
-            &mut meter
+            &mut exec
         )
         .expect("complete"),
         MatchReading::Holds
     ));
     assert!(matches!(
-        universal(
-            &world,
-            &[StepLabel::Stutter, StepLabel::Stutter],
-            &mut meter
-        )
-        .expect("complete"),
+        universal(&world, &[StepLabel::Stutter, StepLabel::Stutter], &mut exec).expect("complete"),
         MatchReading::Fails
     ));
 }
@@ -432,11 +352,11 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
 fn reset_step(world: &World) -> ModelTransition {
     let system = system(world);
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     system
-        .successors(&state)
+        .successors(&state, &mut TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -465,7 +385,7 @@ fn a_label_constant_equals_the_operation_text_of_its_steps() {
     let (zero, _) = steps(&equal);
     let reset = reset_step(&equal);
     let reading = |world: &World, a: StepLabel<'_>, b: StepLabel<'_>| {
-        universal(world, &[a, b], &mut Meter::new(UNLIMITED)).expect("complete")
+        universal(world, &[a, b], &mut TestRoot::new().exec()).expect("complete")
     };
     for (a, expected_equal) in [
         (StepLabel::Operation(&zero), true),
@@ -499,10 +419,10 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
     );
     let system = system(&world);
     let state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
-    let successors = system.successors(&state).expect("expands").successors;
+    let successors = system.successors(&state, &mut TestRoot::new().exec()).expect("expands").successors;
     assert!(!successors.is_empty());
     let Some(EvaluatorStepRead::Argument(read)) =
         world.extra.clause.mu_universal()[1].slots().first()

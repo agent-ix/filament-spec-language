@@ -22,8 +22,8 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_world::Vault;
+use crate::route::TestRoot;
 
 fn replay_request<'p, 'r>(
     package: &'p fsl_package::CheckedPackage,
@@ -46,7 +46,7 @@ fn replay_request<'p, 'r>(
             position_limit: u64::MAX,
         },
         instance: Vec::new(),
-        meter: UNLIMITED,
+        meter: crate::counter::UNLIMITED,
         max_witness_set: fsl_replay::DEFAULT_MAX_WITNESS_SET,
         identity: Default::default(),
         max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
@@ -62,6 +62,7 @@ fn replay_request<'p, 'r>(
 fn a_holding_relation_is_checked_over_reachable_transition_tuples() {
     let (package, relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&document);
+    let root = TestRoot::new();
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
             fingerprint: None,
@@ -71,7 +72,6 @@ fn a_holding_relation_is_checked_over_reachable_transition_tuples() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &Cancel::new(),
     )
@@ -94,6 +94,7 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
         max_relation_tuples: 10,
         ..ModelCheckLimits::default()
     };
+    let root = TestRoot::new();
     let stopped = check_model_relation(
         ModelRelationCheckRequest {
             fingerprint: None,
@@ -103,7 +104,6 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits,
             max_depth: None,
-            meter: UNLIMITED,
         },
         &Cancel::new(),
     )
@@ -126,7 +126,6 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: Some(1),
-            meter: UNLIMITED,
         },
         &Cancel::new(),
     )
@@ -150,6 +149,7 @@ fn state_budget_exhaustion_does_not_settle_holds() {
         limits: ExplorationLimits::default().with_max_states(1),
         ..ModelCheckLimits::default()
     };
+    let root = TestRoot::new();
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
             fingerprint: None,
@@ -159,7 +159,6 @@ fn state_budget_exhaustion_does_not_settle_holds() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits,
             max_depth: None,
-            meter: UNLIMITED,
         },
         &Cancel::new(),
     )
@@ -176,7 +175,9 @@ fn state_budget_exhaustion_does_not_settle_holds() {
 #[test]
 fn a_violated_relation_returns_a_replayable_step_tuple() {
     let cancel = Cancel::new();
-    let nondeterministic = "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let nondeterministic ="post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let (package, relation, document) =
         package_and_relation(Vault::Custom(nondeterministic), DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&document);
@@ -189,7 +190,6 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &cancel,
     )
@@ -204,8 +204,7 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
     let replay = replay_model_relation_tuple(
         &replay_request(&package, &subject_values, &cancel),
-        &counterexample,
-    )
+        &counterexample, &mut exec)
     .expect("the step tuple replays");
     assert!(matches!(
         replay.observation(),
@@ -221,6 +220,8 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
 #[test]
 fn relation_tuple_witness_preserves_coalesced_operation_results() {
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let relation_text = "relation EqualResult using v over \
         (x: V::Vault::step, y: V::Vault::step) { x.result = y.result }";
     let (package, relation, document) = package_and_relation_with_document(
@@ -238,7 +239,6 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &cancel,
     )
@@ -263,8 +263,7 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
     let replay = replay_model_relation_tuple(
         &replay_request(&package, &subject_values, &cancel),
-        &counterexample,
-    )
+        &counterexample, &mut exec)
     .expect("the result-specific transition tuple replays");
     assert!(matches!(
         replay.observation(),
@@ -281,6 +280,8 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
 #[test]
 fn an_undefined_relation_tuple_is_replayed_as_undefined() {
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let relation =
         "relation Div using v over (x: V::Vault::step, y: V::Vault::step) { 1 mod x.i >= y.i }";
     let (package, relation, document) = package_and_relation(Vault::Secure, relation);
@@ -294,7 +295,6 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &cancel,
     )
@@ -315,8 +315,7 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
     let replay = replay_model_relation_tuple(
         &replay_request(&package, &subject_values, &cancel),
-        &counterexample,
-    )
+        &counterexample, &mut exec)
     .expect("the undefined tuple replays");
     assert!(matches!(
         replay.observation(),
@@ -334,6 +333,7 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
 fn source_relation_route_preserves_spill_and_fingerprint_settlement() {
     let (package, relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&document);
+    let root = TestRoot::new();
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         check_model_relation(
             ModelRelationCheckRequest {
@@ -344,7 +344,6 @@ fn source_relation_route_preserves_spill_and_fingerprint_settlement() {
                 subjects: subjects(&package, &packages, &snapshots, &initial),
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -425,6 +424,7 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
             package_and_relation(Vault::Custom(text), relation_text);
         let (packages, snapshots, initial) = initial_world(&document);
         let selected_subjects = subjects(&package, &packages, &snapshots, &initial);
+        let root = TestRoot::new();
         let outcome = check_model_relation(
             ModelRelationCheckRequest {
                 fingerprint: Some(selected),
@@ -434,7 +434,6 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
                 subjects: selected_subjects,
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -454,10 +453,10 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
                 .all(|key| !key.as_bytes().is_empty()));
         }
         let replay_subjects = subjects(&package, &packages, &snapshots, &initial);
+        let mut exec = root.exec();
         let replay = replay_model_relation_tuple(
             &replay_request(&package, &replay_subjects, &Cancel::new()),
-            &counterexample,
-        )
+            &counterexample, &mut exec)
         .expect("counterexample replays against exact model keys");
         match (undefined, replay.into_observation()) {
             (
@@ -488,6 +487,7 @@ fn admitted_relation_route_preserves_spill_fingerprint_and_storage_refusal() {
     let (packages, snapshots, initial) = initial_world(&document);
     let descriptor = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
         .expect("checked relation has an admitted descriptor");
+    let root = TestRoot::new();
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         let selected_subjects = subjects(&package, &packages, &snapshots, &initial);
         check_model_relation_input(
@@ -499,7 +499,6 @@ fn admitted_relation_route_preserves_spill_fingerprint_and_storage_refusal() {
                 subjects: selected_subjects,
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -535,7 +534,6 @@ fn admitted_relation_route_preserves_spill_fingerprint_and_storage_refusal() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &Cancel::new(),
     )
@@ -580,6 +578,7 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
         let descriptor = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
             .expect("checked relation has an admitted descriptor");
         let (packages, snapshots, initial) = initial_world(&document);
+        let root = TestRoot::new();
         let outcome = check_model_relation_input(
             ModelRelationInput {
                 fingerprint: Some(selected),
@@ -589,7 +588,6 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
                 subjects: subjects(&package, &packages, &snapshots, &initial),
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
             },
             &Cancel::new(),
         )
@@ -608,10 +606,10 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
                 .all(|key| !key.as_bytes().is_empty()));
         }
         let selected_subjects = subjects(&package, &packages, &snapshots, &initial);
+        let mut exec = root.exec();
         let replay = replay_model_relation_tuple(
             &replay_request(&package, &selected_subjects, &Cancel::new()),
-            &counterexample,
-        )
+            &counterexample, &mut exec)
         .expect("admitted-route counterexample replays with exact keys");
         match (&counterexample.kind, replay.into_observation()) {
             (
@@ -639,6 +637,8 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
 #[test]
 fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let relation = "relation Mod using v over (x: V::Vault::step, y: V::Vault::step) { 3 mod (2 - 2 * x.i) > y.i }";
     let (package, relation, document) = package_and_relation(Vault::Secure, relation);
     let (packages, snapshots, initial) = initial_world(&document);
@@ -651,7 +651,6 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &cancel,
     )
@@ -665,8 +664,7 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
     let replay = replay_model_relation_tuple(
         &replay_request(&package, &subject_values, &cancel),
-        &counterexample,
-    )
+        &counterexample, &mut exec)
     .expect("the false tuple replays");
     assert!(matches!(
         replay.observation(),

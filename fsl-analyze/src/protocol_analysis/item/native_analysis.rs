@@ -3,8 +3,9 @@
 
 use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
 use fsl_engine_protocol::protocol_analysis::{RunBudget, RunLimit};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
@@ -82,15 +83,10 @@ fn accounting(
         });
     }
     if let Some(reached) = reached {
-        if !matches!(
-            reached.limit,
-            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
-        ) {
-            crate::analyze::accounting::update(&mut accounting, |record| {
-                record.set_limit(reached.limit.as_str(), reached.value)?;
-                record.mark_reached(reached.limit.as_str())
-            });
-        }
+        crate::analyze::accounting::update(&mut accounting, |record| {
+            record.set_limit(reached.limit.as_str(), reached.value)?;
+            record.mark_reached(reached.limit.as_str())
+        });
     }
     accounting
 }
@@ -167,15 +163,17 @@ fn realizability<'p>(
     engine: &Engine,
     package: &'p CheckedPackageV2,
     request: &RealizabilityRequest<'p>,
-    cancel: &Cancel,
+    (value, cancel): (ValueLimits, &Cancel),
     output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    let root = crate::analyze::RouteRoot::new(value, cancel);
+    let mut exec = root.exec();
     let (completed, budget) = fsl_engine_protocol::protocol_analysis::realize::realize_native(
         package,
         request,
-        cancel,
         &AnalyzerRoutePreparation,
         output,
+        &mut exec,
     );
     let (result, controls) =
         settle_protocol_realizability(index, engine.id().clone(), completed, budget, output);
@@ -204,12 +202,24 @@ fn realizability<'p>(
         )) => invalid(refusal.cause()),
         Err((
             _observations,
+            RealizabilityRefusal::Stopped(stop)
+            | RealizabilityRefusal::Protocol(ProtocolRefusal::InitialStop(stop)),
+        )) => EngineReport::Refused(crate::analyze::items::native_construction(stop)),
+        Err((_observations, RealizabilityRefusal::Admission(failure)))
+            if matches!(*failure, AdmissionFailure::Stopped(_)) =>
+        {
+            let AdmissionFailure::Stopped(stop) = *failure else {
+                return Ok(invariant_report());
+            };
+            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+        }
+        Err((
+            _observations,
             RealizabilityRefusal::View(_)
             | RealizabilityRefusal::Premises(_)
             | RealizabilityRefusal::Admission(_)
             | RealizabilityRefusal::Protocol(_)
-            | RealizabilityRefusal::UnnamedNode(_)
-            | RealizabilityRefusal::Stopped(_),
+            | RealizabilityRefusal::UnnamedNode(_),
         )) => invariant_report(),
     };
     Ok(report.with_accounting(accounting(index, controls)))
@@ -253,11 +263,13 @@ pub(crate) fn projection_item_owned<'a>(
 }
 
 /// Analyze one native strategy search, retaining its original request and output owner.
+/// The search runs under the request's `value` limits and the item's cancel handle.
 #[implements("FR-276-AC-7")]
 pub fn realizability_item<'a>(
     index: RequestIndex,
     package: &'a CheckedPackageV2,
     request: RealizabilityRequest<'a>,
+    value: ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -266,7 +278,7 @@ pub fn realizability_item<'a>(
         Mode::Unbounded,
         BACKEND_ID,
         move |cancel, engine, _claim, _diagnostic, output| {
-            realizability(index, engine, package, &request, cancel, output)
+            realizability(index, engine, package, &request, (value, cancel), output)
         },
     )
 }
@@ -276,6 +288,7 @@ pub(crate) fn realizability_item_owned<'a>(
     index: RequestIndex,
     package: Box<CheckedPackageV2>,
     request: RealizabilityRequest<'a>,
+    value: ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -284,7 +297,7 @@ pub(crate) fn realizability_item_owned<'a>(
         Mode::Unbounded,
         BACKEND_ID,
         move |cancel, engine, _claim, _diagnostic, output| {
-            realizability(index, engine, &package, &request, cancel, output)
+            realizability(index, engine, &package, &request, (value, cancel), output)
         },
     )
 }
@@ -316,20 +329,6 @@ mod tests {
             assert_eq!(held.configured_limit(limit.as_str()), Some(value));
             assert_eq!(held.reached().unwrap(), [limit.as_str()]);
         }
-        let meter = RunLimit {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 31,
-        };
-        let held = accounting(RequestIndex::new(3), (Some(budget), Some(meter))).unwrap();
-        assert_eq!(held.configured_limit("max_states"), Some(17));
-        assert_eq!(held.configured_limit("max_transitions"), Some(23));
-        assert!(
-            held.reached().is_none(),
-            "evaluation meter remains in its own accounting domain"
-        );
-
         let earlier = accounting(
             RequestIndex::new(3),
             (

@@ -7,23 +7,21 @@
 //! The `Reads` fixture is the ring buffer with an abstract `enq(x, y)`, the
 //! row `put -> enq(R, A1, A2)`, and for each of `R`, `A1`, `A2`, the
 //! post-history update `H` (a history field of `Slot`) and the post-state row
-//! `P` an expression that is cheap, over the meter budget `B`, undefined, or,
-//! for `H`, out of its declared type.
+//! `P` an expression that is cheap, undefined, or, for `H`, out of its
+//! declared type.
 
-use filament_exact::ScalarLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
 use fsl_replay::refinement::{check_step, initial_history, open_systems};
 use fsl_replay::{
-    ConcreteStep, HistoryValues, MappingRowRef, RefinementPosition, RefinementSystems,
-    StepArgument, StepVerdict, Undetermined,
+    ConcreteStep, MappingRowRef, RefinementPosition, RefinementSystems, StepArgument, StepVerdict,
+    Undetermined,
 };
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{
     custom_state, key, ring_is_queue, ring_state, RingSpec, RingWorld, Variant, QUEUE, RING,
-    UNLIMITED,
 };
 
 const ITEMS: &str = "items = seq(i in 0 .. self.size - 1: only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: s.value));";
@@ -33,56 +31,6 @@ const CHEAP_RECEIVER: &str = "self.ring";
 const CHEAP_ARGUMENT: &str = "x";
 const UNDEFINED_RECEIVER: &str = "only(s in R::slots where s.ring = self.ring: s.ring)";
 const UNDEFINED_ARGUMENT: &str = "only(s in R::slots where s.ring = self.ring: s.value)";
-
-/// A condition that costs far more than any other expression of the fixture.
-fn heavy() -> String {
-    format!("s.index {} = self.index + 0", " + 0".repeat(400))
-}
-
-fn over_budget_receiver() -> String {
-    format!("only(s in R::slots where {}: s.ring)", heavy())
-}
-
-fn over_budget_argument() -> String {
-    format!("only(s in R::slots where {}: s.value)", heavy())
-}
-
-/// The per-evaluation budget `B` under which the cheap rows fit: that of the
-/// light ring model.
-fn budget() -> u64 {
-    let light = RingWorld::new();
-    let (mut low, mut high) = (1, 1 << 20);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let work = ScalarLimits {
-            work_units: middle,
-            ..UNLIMITED
-        };
-        let systems = open_systems(
-            &light.refinement(),
-            &light.concrete_request(work),
-            light.package(),
-            vec![light.abstract_initial()],
-        )
-        .expect("the subjects open");
-        let state = ring_state(&systems.concrete, 2 % 2, 2, [0, 1]);
-        if systems.concrete.expand_state(&state).is_ok()
-            && fsl_replay::refinement::map_state(
-                &light.refinement(),
-                &systems.concrete,
-                &systems.abstract_system,
-                &state,
-                &HistoryValues::default(),
-            )
-            .is_ok()
-        {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    low
-}
 
 fn reads(variant: Variant, receiver: &str, first: &str, second: &str, items: &str) -> RingWorld {
     let refinement = ring_is_queue(items).replace(
@@ -124,22 +72,16 @@ fn step_between(
         .expect("put takes the state to the other")
 }
 
-/// `check_step` on the step from `pre` to `post`, in a world metered at `B`
-/// (or at `swapped` systems).
+/// `check_step` on the step from `pre` to `post` (or at `swapped` systems).
 fn verdict(
     world: &RingWorld,
-    work: u64,
     pre: impl Fn(&fsl_eval::simulation::model::ModelSystem<'_>) -> ModelState,
     post: impl Fn(&fsl_eval::simulation::model::ModelSystem<'_>) -> ModelState,
     swap: bool,
 ) -> StepVerdict {
-    let meter = ScalarLimits {
-        work_units: work,
-        ..UNLIMITED
-    };
     let systems = open_systems(
         &world.refinement(),
-        &world.concrete_request(meter),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
     )
@@ -211,36 +153,11 @@ fn items_row() -> MappingRowRef {
     }
 }
 
-/// TC-555 step 6: an over-budget receiver and an undefined `A1` give
-/// `Undefined` at `A1`; an over-budget `A1` and an undefined post-state row
-/// `P` give `Undefined` at `P`; two undefined arguments give `Undefined` at
-/// `A1`; a swapped system with `A1` undefined gives a fault.
+/// TC-555 step 6: two undefined arguments give `Undefined` at `A1`; a swapped
+/// system with `A1` undefined gives a fault.
 #[trace("TC-555", "FR-141-AC-10")]
 #[test]
-fn an_undefined_row_outranks_an_over_budget_one_read_before_it() {
-    let b = budget();
-    let world = reads(
-        Variant::default(),
-        &over_budget_receiver(),
-        UNDEFINED_ARGUMENT,
-        CHEAP_ARGUMENT,
-        ITEMS,
-    );
-    let found = verdict(&world, b, empty, one, false);
-    assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
-    assert_eq!(locus_row(&found), parameter(0));
-
-    let world = reads(
-        Variant::default(),
-        CHEAP_RECEIVER,
-        &over_budget_argument(),
-        CHEAP_ARGUMENT,
-        ITEMS_UNDEFINED,
-    );
-    let found = verdict(&world, b, empty, one, false);
-    assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
-    assert_eq!(locus_row(&found), items_row());
-
+fn two_undefined_arguments_report_the_first_and_a_swapped_system_faults() {
     let world = reads(
         Variant::default(),
         CHEAP_RECEIVER,
@@ -248,32 +165,19 @@ fn an_undefined_row_outranks_an_over_budget_one_read_before_it() {
         UNDEFINED_ARGUMENT,
         ITEMS,
     );
-    let found = verdict(&world, b, empty, one, false);
+    let found = verdict(&world, empty, one, false);
     assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
     assert_eq!(locus_row(&found), parameter(0));
 
-    let found = verdict(&world, b, empty, one, true);
+    let found = verdict(&world, empty, one, true);
     assert!(matches!(found, StepVerdict::Fault(_)), "{found:?}");
 }
 
-/// TC-555 step 6: an over-budget argument with nothing undefined is
-/// `Undetermined` at that argument, and a post-state row of an unmapped type
-/// with nothing undefined is `Undetermined` at that row.
+/// TC-555 step 6: a post-state row of an unmapped type with nothing undefined
+/// is `Undetermined` at that row.
 #[trace("TC-555", "FR-141-AC-10")]
 #[test]
-fn an_over_budget_or_unmapped_row_with_nothing_undefined_is_undetermined() {
-    let b = budget();
-    let world = reads(
-        Variant::default(),
-        CHEAP_RECEIVER,
-        &over_budget_argument(),
-        CHEAP_ARGUMENT,
-        ITEMS,
-    );
-    let found = verdict(&world, b, empty, one, false);
-    assert!(matches!(found, StepVerdict::Undetermined(_)), "{found:?}");
-    assert_eq!(locus_row(&found), parameter(0));
-
+fn an_unmapped_row_with_nothing_undefined_is_undetermined() {
     let world = reads(
         Variant {
             next: true,
@@ -303,7 +207,6 @@ fn an_over_budget_or_unmapped_row_with_nothing_undefined_is_undetermined() {
     let slots = |value: i64| [("a0", "a", 0, value), ("a1", "a", 1, 0)];
     let found = verdict(
         &world,
-        b,
         |system| custom_state(system, &[ring(0), sub_of(&sub)], &slots(0)),
         |system| custom_state(system, &[ring(1), sub_of(&sub)], &slots(1)),
         false,
@@ -370,34 +273,6 @@ fn history_row() -> MappingRowRef {
     }
 }
 
-/// `items` for a post-state row `P` over the meter budget, which costs far
-/// more than the rest of the fixture wherever the ring holds an item.
-fn items_over_budget() -> String {
-    format!(
-        "items = seq(i in 0 .. self.size - 1: only(s in R::slots where s.ring = self and s.index{} = (self.head + i) mod 2: s.value));",
-        " + 0".repeat(400)
-    )
-}
-
-/// FR-141-AC-10 (TC-555 step 6): an out-of-type post-history update `H` and
-/// an over-budget post-state row `P` with nothing undefined is
-/// `Undetermined` naming `H`; an out-of-type `H` and an over-budget `A1` is
-/// `Undetermined` naming `A1`, which is read first.
-#[trace("TC-555", "FR-141-AC-10")]
-#[test]
-fn an_out_of_type_update_is_undetermined_at_the_first_undetermined_read() {
-    let b = budget();
-    let world = reads_history(OUT_OF_TYPE, CHEAP_ARGUMENT, &items_over_budget());
-    let found = verdict(&world, b, empty, one, false);
-    assert!(matches!(found, StepVerdict::Undetermined(_)), "{found:?}");
-    assert_eq!(locus_row(&found), history_row());
-
-    let world = reads_history(OUT_OF_TYPE, &over_budget_argument(), ITEMS);
-    let found = verdict(&world, b, empty, one, false);
-    assert!(matches!(found, StepVerdict::Undetermined(_)), "{found:?}");
-    assert_eq!(locus_row(&found), parameter(0));
-}
-
 /// FR-141-AC-10 (TC-555 step 6): an undefined `H` with an undefined `P` is
 /// `Undefined` at `H`, which is read first; an out-of-type `H` with an
 /// undefined `P` is `Undefined` at `P`, since an undefined read outranks an
@@ -405,14 +280,13 @@ fn an_out_of_type_update_is_undetermined_at_the_first_undetermined_read() {
 #[trace("TC-555", "FR-141-AC-10")]
 #[test]
 fn an_undefined_update_is_read_before_the_post_state_rows() {
-    let b = budget();
     let world = reads_history(UNDEFINED_UPDATE, CHEAP_ARGUMENT, ITEMS_UNDEFINED);
-    let found = verdict(&world, b, empty, one, false);
+    let found = verdict(&world, empty, one, false);
     assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
     assert_eq!(locus_row(&found), history_row());
 
     let world = reads_history(OUT_OF_TYPE, CHEAP_ARGUMENT, ITEMS_UNDEFINED);
-    let found = verdict(&world, b, empty, one, false);
+    let found = verdict(&world, empty, one, false);
     assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
     assert_eq!(locus_row(&found), items_row());
 }
@@ -423,7 +297,6 @@ fn an_undefined_update_is_read_before_the_post_state_rows() {
 #[trace("TC-555", "FR-141-AC-10")]
 #[test]
 fn the_first_undefined_read_is_reported() {
-    let b = budget();
     let world = reads(
         Variant::default(),
         UNDEFINED_RECEIVER,
@@ -431,7 +304,7 @@ fn the_first_undefined_read_is_reported() {
         CHEAP_ARGUMENT,
         ITEMS,
     );
-    let found = verdict(&world, b, empty, one, false);
+    let found = verdict(&world, empty, one, false);
     assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
     assert_eq!(
         locus_row(&found),
@@ -448,23 +321,9 @@ fn the_first_undefined_read_is_reported() {
         CHEAP_ARGUMENT,
         ITEMS_UNDEFINED,
     );
-    let found = verdict(&world, b, empty, one, false);
+    let found = verdict(&world, empty, one, false);
     assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
     assert_eq!(locus_row(&found), parameter(0));
-}
-
-/// FR-141-AC-10 (TC-555 step 6): an over-budget `H` is not evaluated into the
-/// rows, but a post-state row that does not read it and is undefined is
-/// `Undefined` at that row: an undefined read anywhere wins over the update's
-/// `Undetermined`.
-#[trace("TC-555", "FR-141-AC-10")]
-#[test]
-fn an_undefined_row_wins_over_an_over_budget_update() {
-    let b = budget();
-    let world = reads_history(&over_budget_argument(), CHEAP_ARGUMENT, ITEMS_UNDEFINED);
-    let found = verdict(&world, b, empty, one, false);
-    assert!(matches!(found, StepVerdict::Undefined(_)), "{found:?}");
-    assert_eq!(locus_row(&found), items_row());
 }
 
 /// FR-138 / FR-141 (TC-555 step 6): a row of the ring that reaches `h` of
@@ -475,10 +334,9 @@ fn an_undefined_row_wins_over_an_over_budget_update() {
 #[trace("TC-555", "FR-141-AC-10")]
 #[test]
 fn a_row_reaching_a_failed_field_through_a_population_is_undetermined() {
-    let b = budget();
     let items = "items = seq(i in 0 .. self.size - 1: only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: if 1 mod (0 - s.h) = 0 then s.value else s.value));";
     let world = reads_history(OUT_OF_TYPE, CHEAP_ARGUMENT, items);
-    let found = verdict(&world, b, empty, one, false);
+    let found = verdict(&world, empty, one, false);
     assert!(matches!(found, StepVerdict::Undetermined(_)), "{found:?}");
     assert_eq!(locus_row(&found), history_row());
 }

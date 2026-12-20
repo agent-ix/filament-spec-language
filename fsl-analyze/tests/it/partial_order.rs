@@ -18,7 +18,10 @@ use filament_exact::{
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, ProductStateId};
+use crate::route::TestRoot;
+use fsl_analyze::model_check::{
+    retain_reduced, Ample, Atoms, Choice, Por, ProductStateId, Reduction,
+};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
@@ -125,7 +128,7 @@ fn operation_of(transition: &ModelTransition) -> String {
 /// The enabled transition of `state` that applies `operation`.
 fn named(system: &ModelSystem<'_>, state: &ModelSimState, operation: &str) -> ModelTransition {
     system
-        .successors(state)
+        .successors(state, &mut TestRoot::new().exec())
         .expect("the state expands")
         .successors
         .into_iter()
@@ -142,14 +145,19 @@ fn ample_sets<'a, S: Clone>(
     summarise: impl Fn(&ModelSimState) -> S,
     label: impl Fn(&ModelSimState, &ModelSimState, &ModelTransition) -> String,
 ) -> (Vec<(S, Vec<String>)>, usize) {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let exploration = retain_reduced(
         system,
-        &SymmetryGroup::default(),
-        Some(&ModelAmple(por)),
+        Reduction {
+            group: &SymmetryGroup::default(),
+            ample: Some(&ModelAmple(por)),
+        },
         ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
+        &mut exec,
     )
     .expect("the states encode");
     let graph = exploration.graph;
@@ -159,7 +167,7 @@ fn ample_sets<'a, S: Clone>(
         .enumerate()
         .map(|(index, _state)| {
             let source_state = graph
-                .state_at(system, ProductStateId::from_index(index))
+                .state_at(system, ProductStateId::from_index(index), &exec)
                 .expect("retained metadata restores the source state");
             let operations = graph
                 .edges()
@@ -167,7 +175,7 @@ fn ample_sets<'a, S: Clone>(
                 .filter(|edge| edge.source.index() == index)
                 .map(|edge| {
                     let target = graph
-                        .state_at(system, edge.target)
+                        .state_at(system, edge.target, &exec)
                         .expect("retained metadata restores the target state");
                     label(
                         &source_state,
@@ -262,12 +270,12 @@ fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
         .into()
     );
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let visible = |key: &str| {
         let transition = system
-            .successors(&initial)
+            .successors(&initial, &mut TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -536,7 +544,7 @@ fn fairness_visibility_keeps_the_fair_violation() {
 /// `enabled`, by operation, when every successor is undiscovered.
 fn ample_at(por: &Por<'_, '_>, system: &ModelSystem<'_>, state: &ModelSimState) -> Vec<String> {
     let mut enabled: Vec<ModelTransition> = system
-        .successors(state)
+        .successors(state, &mut TestRoot::new().exec())
         .expect("the state expands")
         .successors
         .into_iter()
@@ -593,7 +601,7 @@ fn the_candidate_reaches_through_a_disabled_member_and_the_choice_is_determinist
     let enabled: Vec<ModelTransition> = {
         let mut enabled: Vec<_> = holder
             .system
-            .successors(&start)
+            .successors(&start, &mut TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -648,7 +656,7 @@ fn the_candidate_holds_the_writers_of_a_disabled_members_enabling_footprint() {
     let start = fixture.start();
     let mut enabled: Vec<ModelTransition> = holder
         .system
-        .successors(&start)
+        .successors(&start, &mut TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -686,7 +694,7 @@ fn the_candidate_holds_transitions_over_objects_no_state_holds_yet() {
     let start = fixture.start();
     let por = Por::new(&system, None, &[], &[], None).expect("the footprints derive");
     let mut enabled: Vec<ModelTransition> = system
-        .successors(&start)
+        .successors(&start, &mut TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -1216,6 +1224,7 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
             )
             .expect("the certificate request names the subject's package and clause"),
             cancel: &Cancel::new(),
+            exec: &mut TestRoot::new().exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1392,11 +1401,11 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
         .into()
     );
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let bumps: Vec<ModelTransition> = system
-        .successors(&initial)
+        .successors(&initial, &mut TestRoot::new().exec())
         .expect("expands")
         .successors
         .into_iter()
@@ -1603,7 +1612,7 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
     );
     let instances = counter_instance("a");
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let visible = |guarded: bool, key: &str| {
@@ -1620,7 +1629,7 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
         )
         .expect("the footprints derive");
         let transition = system
-            .successors(&initial)
+            .successors(&initial, &mut TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()

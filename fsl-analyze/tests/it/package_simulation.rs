@@ -21,6 +21,8 @@ fn assert_traces_equal_with_owner(
     >],
     owner: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     assert_eq!(actual.len(), expected.len());
     for (actual, expected) in actual.iter().zip(expected) {
         assert_eq!(actual.initial, expected.initial);
@@ -31,7 +33,7 @@ fn assert_traces_equal_with_owner(
             assert_eq!(actual.state, expected.state);
             assert_eq!(actual.depth, expected.depth);
             assert!(owner
-                .findings_equal(&actual.findings, &expected.findings)
+                .findings_equal(&actual.findings, &expected.findings, root.bounds(), exec.builder())
                 .expect("the request-owned output allowance admits full finding comparison"));
         }
     }
@@ -48,6 +50,8 @@ fn assert_enumerations_equal_with_owner(
     >,
     owner: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     assert_eq!(actual.end, expected.end);
     assert_eq!(actual.frontier, expected.frontier);
     assert_eq!(actual.coverage, expected.coverage);
@@ -59,7 +63,7 @@ fn assert_enumerations_equal_with_owner(
         assert_eq!(actual.depth, expected.depth);
         assert_eq!(actual.has_child, expected.has_child);
         assert!(owner
-            .findings_equal(&actual.findings, &expected.findings)
+            .findings_equal(&actual.findings, &expected.findings, root.bounds(), exec.builder())
             .expect("the request-owned output allowance admits full finding comparison"));
     }
 }
@@ -156,7 +160,7 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
                 .identity()
                 .label(SourceLabel::Identity),
         );
-        assert_exploration_charge_parity(&ws, &input, &bytes);
+        assert_exploration_parity(&ws, &input, &bytes);
         drop(input);
         std::fs::remove_file(ws.path("program.fsl")).expect("delete source program");
         std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -179,15 +183,14 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
     }
 }
 
-/// Compare every admitted charge at the actual exploration/sampling seam.
-/// Model admission and document emission own separate meters; their finite
-/// result-budget behavior is exercised by the whole command cases above.
-fn assert_exploration_charge_parity(
+/// Compare the results of the actual exploration/sampling seam on both routes.
+/// Document emission is exercised by the whole command cases above.
+fn assert_exploration_parity(
     ws: &Workspace,
     input: &fsl_command::command::AnalyzeInput,
     bytes: &[u8],
 ) {
-    use filament_exact::Meter;
+    use crate::route::TestRoot;
     use fsl_eval::simulation::model::{
         enumerate_model, sample_model_runs, ExpansionLimits, ModelCheckInput,
         ModelSimulationRequest, ModelSystem, PackageModelInput, SampledRuns,
@@ -225,6 +228,7 @@ fn assert_exploration_charge_parity(
         &bare,
         compiled.packages(),
         input.limits.subject.normalization,
+        &mut budget,
     )
     .expect("package model input");
     let binding = input.subject.binding(compiled.packages(), &input.documents);
@@ -240,16 +244,22 @@ fn assert_exploration_charge_parity(
             expansion: ExpansionLimits {
                 max_candidates: u64::MAX,
             },
-            meter: input.limits.subject.meter,
             emit: input.limits.subject.emit,
         },
     };
-    let source = ModelSystem::new(request(ModelCheckInput::source(compiled.checked())))
-        .expect("source system");
-    let package = ModelSystem::new(request(package_input.input().clone())).expect("package system");
+    let source = ModelSystem::new(
+        request(ModelCheckInput::source(compiled.checked())),
+        &mut TestRoot::new().exec(),
+    )
+    .expect("source system");
+    let package = ModelSystem::new(
+        request(package_input.input().clone()),
+        &mut TestRoot::new().exec(),
+    )
+    .expect("package system");
     for sample in [false, true] {
-        let mut source_meter = Meter::new(input.limits.subject.meter);
-        let mut package_meter = Meter::new(input.limits.subject.meter);
+        let source_root = TestRoot::new();
+        let package_root = TestRoot::new();
         if sample {
             let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "filament",
@@ -266,8 +276,8 @@ fn assert_exploration_charge_parity(
                 BOUND_POSITIONS,
                 &sampler,
                 runs,
-                &mut source_meter,
                 || false,
+                &mut source_root.exec(),
             )
             .expect("source sampling");
             let actual = sample_model_runs(
@@ -275,8 +285,8 @@ fn assert_exploration_charge_parity(
                 BOUND_POSITIONS,
                 &sampler,
                 runs,
-                &mut package_meter,
                 || false,
+                &mut package_root.exec(),
             )
             .expect("package sampling");
             assert_traces_equal_with_owner(&actual.traces, &expected.traces, &source);
@@ -288,28 +298,24 @@ fn assert_exploration_charge_parity(
                 max_steps: 8,
                 max_state_key_bytes: 1 << 20,
             };
-            let expected =
-                enumerate_model(&source, BOUND_POSITIONS, bounds, &mut source_meter, || {
-                    false
-                })
-                .expect("source enumeration");
+            let expected = enumerate_model(
+                &source,
+                BOUND_POSITIONS,
+                bounds,
+                || false,
+                &mut source_root.exec(),
+            )
+            .expect("source enumeration");
             let actual = enumerate_model(
                 &package,
                 BOUND_POSITIONS,
                 bounds,
-                &mut package_meter,
                 || false,
+                &mut package_root.exec(),
             )
             .expect("package enumeration");
             assert_enumerations_equal_with_owner(&actual, &expected, &source);
         }
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!package_meter.charge_log_truncated());
-        assert!(!source_meter.admitted_charges().is_empty());
-        assert_eq!(
-            package_meter.admitted_charges(),
-            source_meter.admitted_charges()
-        );
     }
 }
 

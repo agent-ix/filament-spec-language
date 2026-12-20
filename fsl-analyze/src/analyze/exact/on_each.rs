@@ -21,8 +21,13 @@ use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
+use filament_exact::{Cancel, ObjectReference, Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::model_subject::ModelInstance;
@@ -31,6 +36,7 @@ use fsl_eval::simulation::model::{
     WeightedStep,
 };
 use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue,
@@ -39,11 +45,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
-use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -161,6 +162,7 @@ struct Subject<'a> {
 fn admit<'a>(
     system: &ModelSystem<'a>,
     claim: fsl_replay::ClaimRef<'a>,
+    exec: &EvalContext<'_>,
 ) -> Result<Subject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let claim_ref = claim;
@@ -176,7 +178,7 @@ fn admit<'a>(
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, claim.subject()),
+            TimedSystem::for_subject(system, claim.subject(), exec),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -206,19 +208,17 @@ impl Instances {
     fn of(
         system: &ModelSystem<'_>,
         claim: fsl_replay::ClaimRef<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
         let Some(value_type) = claim.activation().value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
         let overs = match &claim.over() {
             None => vec![None],
-            Some(over) => references(system, over.1)?
-                .into_iter()
-                .map(Some)
-                .collect(),
+            Some(over) => references(system, over.1)?.into_iter().map(Some).collect(),
         };
         Ok(Self {
-            initials: system.try_initial()?,
+            initials: system.try_initial(exec)?,
             overs,
             each: references(system, value_type)?,
         })
@@ -257,15 +257,16 @@ fn holds<P: StatePredicate>(
     over: Option<&ObjectReference>,
     instance: &ObjectReference,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let readings = system.state_predicates_bound_with_cancel(
+    let readings = system.state_predicates_bound(
         state,
         &[(
             predicate,
             over,
             vec![filament_exact::Value::Reference(instance.clone())],
         )],
-        cancel,
+        exec,
     );
     poll(cancel)?;
     let reading = readings
@@ -291,10 +292,11 @@ fn moves(
     state: &ModelSimState,
     workload: &Workload,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<WeightedStep>, ProbabilityDocumentError> {
     let workload = super::claim_subject::evaluator_workload(system, workload)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
-    let stepped = system.weighted_steps_with_cancel(state, workload, cancel);
+    let stepped = system.weighted_steps(state, workload, exec);
     poll(cancel)?;
     let steps = stepped
         .map_err(|stop| build_issue(ExactProbBuildIssue::Expansion(stop)))?
@@ -331,26 +333,28 @@ fn walk(
     limits: ProbabilityDocumentLimits,
     spent: &mut Spent,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Walk, ProbabilityDocumentError> {
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.bytes,
         storage_bytes: limits.storage_bytes,
     };
-    let key = |state: &ModelSimState, active: bool| {
+    let key = |state: &ModelSimState, active: bool, exec: &EvalContext<'_>| {
         let (model, _) = system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                exec,
             )
-            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            .map_err(|error| super::state_key_failure(exec, error))?;
         super::keys::on_each_state_key(over, instance, active, &model, io, cancel)
     };
-    let activates = |state: &ModelSimState| match &subject.guard {
-        Some(guard) => holds(system, state, *guard, over, instance, cancel),
+    let activates = |state: &ModelSimState, exec: &mut EvalContext<'_>| match &subject.guard {
+        Some(guard) => holds(system, state, *guard, over, instance, cancel, exec),
         None => Ok(true),
     };
-    let first = activates(start)?;
-    let root = key(start, first)?;
+    let first = activates(start, exec)?;
+    let root = key(start, first, exec)?;
     spent.state(&root, limits)?;
     let mut states = BTreeMap::new();
     let mut models = BTreeMap::from([(root.clone(), start.clone())]);
@@ -358,7 +362,7 @@ fn walk(
     let mut pending = VecDeque::from([(root.clone(), start.clone(), first)]);
     while let Some((at, state, active)) = pending.pop_front() {
         poll(cancel)?;
-        if active && holds(system, &state, subject.target, over, instance, cancel)? {
+        if active && holds(system, &state, subject.target, over, instance, cancel, exec)? {
             states.insert(
                 at,
                 WalkState {
@@ -369,7 +373,7 @@ fn walk(
             );
             continue;
         }
-        let steps = moves(system, &state, subject.workload, cancel)?;
+        let steps = moves(system, &state, subject.workload, cancel, exec)?;
         if steps.is_empty() {
             states.insert(
                 at,
@@ -384,8 +388,8 @@ fn walk(
         let mut edges = Vec::with_capacity(steps.len());
         for step in steps {
             poll(cancel)?;
-            let next_active = active || activates(&step.post)?;
-            let to = key(&step.post, next_active)?;
+            let next_active = active || activates(&step.post, exec)?;
+            let to = key(&step.post, next_active, exec)?;
             spent.edge(limits)?;
             let (TransitionId::Operation(transition), Some(action)) =
                 (step.transition, step.identity)
@@ -428,6 +432,7 @@ fn roots(
     instances: &Instances,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<Root>, ProbabilityDocumentError> {
     let mut spent = Spent::default();
     let mut found = Vec::new();
@@ -445,6 +450,7 @@ fn roots(
                     limits,
                     &mut spent,
                     cancel,
+                    exec,
                 )?;
                 found.push(Root {
                     over: over.clone(),
@@ -458,31 +464,33 @@ fn roots(
     Ok(found)
 }
 
-/// Exact arithmetic charged to the item's work and held to the scalar
-/// ceiling.
-struct Arith<'a> {
-    meter: &'a mut Meter,
+/// Exact arithmetic run under the item's execution bounds and held to the
+/// scalar ceiling.
+struct Arith<'a, 'e> {
+    exec: &'a EvalContext<'e>,
     cancel: &'a Cancel,
     limits: ProbabilityDocumentLimits,
 }
 
-impl Arith<'_> {
+impl Arith<'_, '_> {
     fn apply(
         &mut self,
         operation: RationalArithmetic<'_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let value = match filament_exact::evaluate_rational_arithmetic(operation, None, self.meter)
-        {
+        let value = match filament_exact::evaluate_rational_arithmetic(
+            operation,
+            None,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ) {
             filament_exact::Outcome::Completed(value) => value,
-            filament_exact::Outcome::Incomplete(incomplete) => {
-                return Err(match self.cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-                });
-            }
-            filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                return Err(ProbabilityDocumentError::Malformed);
+            filament_exact::Outcome::Stopped(stop) => {
+                return Err(super::model_graph::kernel_stop(
+                    self.exec,
+                    self.cancel,
+                    stop,
+                ));
             }
         };
         let bits = value
@@ -667,7 +675,7 @@ pub fn on_each_outcome(
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
     cancel: &Cancel,
-    work: &WorkScope,
+    exec: &mut EvalContext<'_>,
 ) -> Result<OnEach, ProbabilityDocumentError> {
     poll(cancel)?;
     // No initial state, then no instance, settle before the profile is
@@ -677,12 +685,11 @@ pub fn on_each_outcome(
         OnEachInstances::NoInstance => return Ok(OnEach::NoInstance),
         OnEachInstances::Some => {}
     }
-    let instances = Instances::of(system, claim)?;
-    let subject = admit(system, claim)?;
-    let found = roots(system, &subject, &instances, limits, cancel)?;
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let instances = Instances::of(system, claim, exec)?;
+    let subject = admit(system, claim, exec)?;
+    let found = roots(system, &subject, &instances, limits, cancel, exec)?;
     let mut arith = Arith {
-        meter: &mut meter,
+        exec: &*exec,
         cancel,
         limits,
     };

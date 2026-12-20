@@ -16,13 +16,13 @@ mod catalogue_verdicts {
 
     use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+    use crate::route::TestRoot;
     use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
-    use crate::counter::UNLIMITED;
     use crate::state_space_catalogue::{Case, Family};
 
     fn reachable(case: &Case) -> BTreeSet<Vec<i64>> {
@@ -46,7 +46,7 @@ mod catalogue_verdicts {
         };
         check_model(
             ModelCheckRequest {
-                subject: world.subject(&["x"], UNLIMITED),
+                subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &[],
                 fingerprint: None,
@@ -75,10 +75,12 @@ mod catalogue_verdicts {
         world: &crate::graph_world::World,
         counterexample: &fsl_replay::TemporalCounterexample,
     ) -> Vec<Vec<i64>> {
-        let system = ModelSystem::new(world.subject(&["x"], UNLIMITED).simulation)
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut exec)
             .expect("the subject admits");
         let mut current = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let project = |state: &ModelSimState| {
@@ -90,7 +92,7 @@ mod catalogue_verdicts {
         };
         let mut reference = vec![project(&current)];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current).expect("the state expands");
+            let expansion = system.successors(&current, &mut exec).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -100,6 +102,7 @@ mod catalogue_verdicts {
                             .state_key(
                                 next,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &exec,
                             )
                             .expect("state key encodes")
                             .0
@@ -180,7 +183,7 @@ mod catalogue_verdicts {
                 .expect("the invariant is checked");
             let actual = check_model(
                 ModelCheckRequest {
-                    subject: world.subject(&["x"], UNLIMITED),
+                    subject: world.subject(&["x"]),
                     workers: 1,
                     temporal_clock_selections: &[],
                     fingerprint: None,
@@ -289,7 +292,7 @@ mod catalogue_verdicts {
             .expect("the invariant checks");
         let finite = check_model(
             ModelCheckRequest {
-                subject: world.subject(&["x"], UNLIMITED),
+                subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &[],
                 fingerprint: None,
@@ -401,7 +404,7 @@ mod catalogue_verdicts {
         };
         let lasso = check_model(
             ModelCheckRequest {
-                subject: world.subject(&["x"], UNLIMITED),
+                subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -480,7 +483,7 @@ mod catalogue_verdicts {
             _atom: filament_checked::model::temporal::FormulaNodeId,
             instance: &fsl_eval::model_subject::ModelInstance,
             state: &ModelSimState,
-            _meter: &mut filament_exact::Meter,
+            _exec: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
             Ok(
                 if self.target == Some(self.world.value(state, &instance.key, "f0")) {
@@ -611,10 +614,10 @@ mod catalogue_verdicts {
     #[trace("FR-126-AC-3")]
     #[test]
     fn liveness_verdicts_equal_the_lasso_enumerator() {
-        use filament_exact::Meter;
         use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
         use fsl_eval::simulation::model::ModelSimState;
         use fsl_eval::temporal::AtomReading;
+        use fsl_eval::context::EvalContext;
         use fsl_replay::ModelCheckItem;
 
         struct RingLetters<'a> {
@@ -636,7 +639,7 @@ mod catalogue_verdicts {
                 _atom: filament_checked::model::temporal::FormulaNodeId,
                 instance: &ModelInstance,
                 state: &ModelSimState,
-                _meter: &mut Meter,
+                _exec: &mut EvalContext<'_>,
             ) -> Result<AtomReading, AtomStop> {
                 Ok(
                     if self.target == Some(self.world.value(state, &instance.key, "f0")) {
@@ -725,7 +728,7 @@ mod catalogue_verdicts {
             };
             let actual = check_model(
                 ModelCheckRequest {
-                    subject: world.subject(&["x"], UNLIMITED),
+                    subject: world.subject(&["x"]),
                     workers: 1,
                     temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                         &world.package,

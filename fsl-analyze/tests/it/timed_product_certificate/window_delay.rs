@@ -5,39 +5,7 @@ use super::*;
 
 pub(super) fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumentLimits {
     let original = request(world, claim);
-    fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &original.limits,
-        original.subject.simulation.limits.meter,
-    )
-}
-
-/// The check with its own work scope: the result and the work it consumed.
-pub(super) fn check_measured(
-    world: &World,
-    claim: &str,
-    document: &Value,
-    limits: fsl_replay::ProbabilityDocumentLimits,
-) -> (
-    Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
-    u64,
-) {
-    let claims = world.package.checked().probabilistic_model().claims();
-    let identity = claim_identity(crate::claims::claim_ref(
-        world.package.checker_record(),
-        claim,
-    ))
-    .expect("original identity");
-    let scope = filament_exact::WorkScope::new(limits.accounting);
-    let result = world.checker().check_document_as_with_work_scope(
-        claims,
-        &identity,
-        &serde_json::to_vec(document).expect("certificate JSON"),
-        fsl_replay::CertificateRole::Claim,
-        limits,
-        &Cancel::new(),
-        &scope,
-    );
-    (result, scope.consumed_work())
+    fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits)
 }
 
 fn check_with_limits(
@@ -54,7 +22,7 @@ fn check_with_limits(
     .expect("original identity");
     world.checker().check_document(
         claims,
-        &identity,
+        &mut crate::route::TestRoot::new().exec(),
         &serde_json::to_vec(document).expect("certificate JSON"),
         limits,
         &Cancel::new(),
@@ -220,7 +188,7 @@ fn later_source() -> World {
 
 #[trace("FR-204-AC-59")]
 #[test]
-fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
+fn delay_window_on_each_preserves_original_storage_and_cancel() {
     let world = later_source();
     let engines = Engines::fsl().expect("engines");
     let run = |request, cancel: &Cancel| {
@@ -235,6 +203,7 @@ fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                crate::route::value_limits(),
             )],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -243,21 +212,6 @@ fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
         .expect("the explicit analysis request admits its output")
         .remove(0)
     };
-    for bound in [0_u64, 1_u64] {
-        let mut limited = request(&world, "Claim");
-        limited.subject.simulation.limits.meter.work_units = bound;
-        let record = run(limited, &Cancel::new());
-        assert!(
-            matches!(record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits }, value, ..
-            })) if *value == bound),
-            "original on-each work {bound}: {record:#?}"
-        );
-        assert!(
-            record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none()
-        );
-    }
     let mut limited = request(&world, "Claim");
     limited.limits.document.storage_bytes = 1;
     let record = run(limited, &Cancel::new());
@@ -299,6 +253,7 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -327,6 +282,7 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -357,27 +313,6 @@ fn scaled_delay_window_retains_original_unit_sums_and_idle_tail() {
     assert_eq!(proved_value(&record), ratio(3, 5));
     let proof = document(&record);
     assert_accepted(&world, "Claim", &proof);
-    // FR-921-AC-38: exhausting the work limit stops the reconstruction before
-    // acceptance. Measure the work W the accepted check consumes: limit W
-    // accepts and limit W - 1 stops on WorkUnits. (The streamed certificate
-    // writer of #5026 charges less than the old buffered one, so the default
-    // 1,000,000 limit no longer exhausts on this certificate.)
-    let (accepted, work) =
-        check_measured(&world, "Claim", &proof, original_limits(&world, "Claim"));
-    assert!(accepted.is_ok(), "{accepted:?}");
-    assert!(work > 0, "the check consumes work");
-    let mut exact = original_limits(&world, "Claim");
-    exact.accounting.work_units = work;
-    let (at_limit, _) = check_measured(&world, "Claim", &proof, exact);
-    assert!(at_limit.is_ok(), "limit W accepts: {at_limit:?}");
-    let mut short = original_limits(&world, "Claim");
-    short.accounting.work_units = work - 1;
-    let (bounded, _) = check_measured(&world, "Claim", &proof, short);
-    assert!(
-        matches!(bounded, Err(ProbabilityDocumentError::Accounting(ref cause))
-        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == work - 1),
-        "limit W - 1 retains the actual work stop: {bounded:?}"
-    );
     let keys = document_keys(&proof);
     let complete: Vec<_> = keys.iter().filter(|key| key[5][2] == "complete").collect();
     assert!(

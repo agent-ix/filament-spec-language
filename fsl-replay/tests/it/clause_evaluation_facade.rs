@@ -8,9 +8,10 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::ValueLimits;
 use fsl_replay::{
-    evaluate_clause, AnchorKind, ClauseEvaluation, ClauseEvaluationRequest, ClauseIncomplete,
-    ClauseObservation, ClauseRefusal, DependencyInput, ObservationLimits, ScalarLimits,
+    evaluate_clause, AnchorKind, Cancel, CancelCause, ClauseEvaluation, ClauseEvaluationRequest,
+    ClauseIncomplete, ClauseObservation, ClauseRefusal, DependencyInput, ObservationLimits,
     SelectedAnchor, SelectedObject, SourceIdentity, SpineLimits,
 };
 use fsl_semantics::model::key::PopulationKey;
@@ -96,31 +97,19 @@ fn pre_call(rows: &[(&str, i64, Option<&str>)], key: &str) -> ClauseObservation 
     }
 }
 
-fn accounting(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
+fn accounting() -> ValueLimits {
+    fsl_replay_base::limits::default_value_limits()
 }
 
-fn evaluate(clause: &str, observation: ClauseObservation, work_units: u64) -> ClauseEvaluation {
-    evaluate_source(unit(), clause, observation, work_units)
+fn evaluate(clause: &str, observation: ClauseObservation) -> ClauseEvaluation {
+    evaluate_source(unit(), clause, observation, Cancel::new())
 }
 
 fn evaluate_source(
     source: String,
     clause: &str,
     observation: ClauseObservation,
-    work_units: u64,
+    cancel: Cancel,
 ) -> ClauseEvaluation {
     evaluate_clause(ClauseEvaluationRequest {
         source: SourceIdentity::new("a", "u"),
@@ -134,7 +123,8 @@ fn evaluate_source(
         observation,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: accounting(work_units),
+        accounting: accounting(),
+        cancel,
     })
 }
 
@@ -184,8 +174,9 @@ pub(super) fn parent_order_violation_document(child_version: i64) -> fsl_replay:
         selection: ClauseRunSelection::Clause(selection),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: accounting(1_000_000),
+        accounting: accounting(),
         clocks: Default::default(),
+        cancel: Cancel::new(),
     };
     let report = run_clause(request).expect("the well-formed clause request produces a report");
     assert_eq!(
@@ -200,20 +191,12 @@ pub(super) fn parent_order_violation_document(child_version: i64) -> fsl_replay:
 #[test]
 fn an_invariant_completes_true_or_false_at_its_current_snapshot() {
     // ParentOrder is `parent < self`: root 1 < child 2 holds, root 1 < child 0 does not.
-    let holds = evaluate(
-        "ParentOrder",
-        current(&rows_with_parent(2), "child"),
-        1_000_000,
-    );
+    let holds = evaluate("ParentOrder", current(&rows_with_parent(2), "child"));
     assert!(
         matches!(holds, ClauseEvaluation::Completed(true)),
         "{holds:?}"
     );
-    let violated = evaluate(
-        "ParentOrder",
-        current(&rows_with_parent(0), "child"),
-        1_000_000,
-    );
+    let violated = evaluate("ParentOrder", current(&rows_with_parent(0), "child"));
     assert!(
         matches!(violated, ClauseEvaluation::Completed(false)),
         "{violated:?}"
@@ -223,20 +206,12 @@ fn an_invariant_completes_true_or_false_at_its_current_snapshot() {
 #[trace("TC-1274", "FR-491-AC-2")]
 #[test]
 fn a_precondition_is_evaluated_at_its_pre_call_observation() {
-    let with_parent = evaluate(
-        "ParentPresent",
-        pre_call(&rows_with_parent(2), "child"),
-        1_000_000,
-    );
+    let with_parent = evaluate("ParentPresent", pre_call(&rows_with_parent(2), "child"));
     assert!(
         matches!(with_parent, ClauseEvaluation::Completed(true)),
         "{with_parent:?}"
     );
-    let without = evaluate(
-        "ParentPresent",
-        pre_call(&rows_with_parent(2), "root"),
-        1_000_000,
-    );
+    let without = evaluate("ParentPresent", pre_call(&rows_with_parent(2), "root"));
     assert!(
         matches!(without, ClauseEvaluation::Completed(false)),
         "{without:?}"
@@ -251,7 +226,7 @@ fn an_observation_of_the_wrong_kind_is_refused() {
         ("ParentOrder", pre_call(&rows, "child")),
         ("ParentPresent", current(&rows, "child")),
     ] {
-        match evaluate(clause, observation, 1_000_000) {
+        match evaluate(clause, observation) {
             ClauseEvaluation::Refused(ClauseRefusal::WrongObservation) => {}
             other => panic!("{clause}: {other:?}"),
         }
@@ -260,9 +235,9 @@ fn an_observation_of_the_wrong_kind_is_refused() {
 
 #[trace("TC-1274", "FR-491-AC-5")]
 #[test]
-fn refusals_and_exhausted_limits_have_their_own_variants() {
+fn refusals_and_stops_have_their_own_variants() {
     let rows = rows_with_parent(2);
-    let missing = evaluate("Absent", current(&rows, "child"), 1_000_000);
+    let missing = evaluate("Absent", current(&rows, "child"));
     assert!(
         matches!(&missing, ClauseEvaluation::Refused(ClauseRefusal::MissingClause { name }) if name == "Absent"),
         "{missing:?}"
@@ -277,7 +252,6 @@ fn refusals_and_exhausted_limits_have_their_own_variants() {
             },
             self_object: object("child"),
         },
-        1_000_000,
     );
     assert!(
         matches!(
@@ -286,14 +260,16 @@ fn refusals_and_exhausted_limits_have_their_own_variants() {
         ),
         "{unreadable:?}"
     );
-    let exhausted = evaluate("ParentOrder", current(&rows, "child"), 0);
+    // A cancelled handle stops the evaluation: a stop is never a verdict.
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let stopped = evaluate_source(unit(), "ParentOrder", current(&rows, "child"), cancel);
     assert!(
-        matches!(
-            &exhausted,
-            ClauseEvaluation::Incomplete(incomplete)
-                if matches!(incomplete.as_ref(), ClauseIncomplete::Accounting(_))
+        !matches!(
+            stopped,
+            ClauseEvaluation::Completed(_) | ClauseEvaluation::Undefined { .. }
         ),
-        "{exhausted:?}"
+        "{stopped:?}"
     );
 }
 
@@ -302,7 +278,7 @@ fn refusals_and_exhausted_limits_have_their_own_variants() {
 fn an_unproved_divisor_refuses_the_public_clause_before_evaluation() {
     let zero = [("root", 0, None)];
     let source = unit() + "invariant Quotient using v on Config::ConfigVersion at current { 10 mod self.versionNumber >= 0 }\n";
-    let result = evaluate_source(source, "Quotient", current(&zero, "root"), 1_000_000);
+    let result = evaluate_source(source, "Quotient", current(&zero, "root"), Cancel::new());
     assert!(
         matches!(
             result,
@@ -333,7 +309,8 @@ fn a_snapshot_over_the_observation_byte_limit_is_incomplete() {
         observation: current(&rows, "child"),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default().with_document_bytes(bound),
-        accounting: accounting(1_000_000),
+        accounting: accounting(),
+        cancel: Cancel::new(),
     };
     match evaluate_clause(request(size - 1)) {
         ClauseEvaluation::Incomplete(incomplete) => match incomplete.as_ref() {

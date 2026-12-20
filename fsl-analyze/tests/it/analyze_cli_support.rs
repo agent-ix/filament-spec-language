@@ -23,7 +23,7 @@ pub(crate) fn output_admission_for_limits(
     limits: &fsl_analyze::analyze::AnalyzeLimits,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: limits.subject.meter.work_units,
+        work_units: 1 << 40,
         output_bytes: limits.subject.emit.output_bytes,
     })
 }
@@ -537,19 +537,7 @@ pub(crate) fn request_over(
 pub(crate) fn zero_diagnostic_grant() -> fsl_foundation::budget::DiagnosticGrant {
     fsl_foundation::budget::DiagnosticGrant {
         retained_bytes: 0,
-        scalar_limits: filament_exact::ScalarLimits {
-            integer_bits: 0,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-        },
+        scalar_limits: crate::counter::ZERO,
         max_candidates: 0,
     }
 }

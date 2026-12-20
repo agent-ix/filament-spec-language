@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: generated refinement operation-contract inputs on the package route.
 
+use crate::route::TestRoot;
 use crate::refinement_fixture;
 
 use ix_trace_rs::trace;
@@ -989,7 +990,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let native_request = fsl_analyze::contract_check::ContractRequest {
         package: Some(compiled.checked()),
         input: None,
-        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim)
+        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds()))
             .expect("selects the initial rule"),
         subject: world.concrete_request(crate::counter::UNLIMITED),
         abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
@@ -1000,9 +1001,9 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     };
     let outcome = fsl_analyze::contract_check::check_contract(
         native_request,
-        &fsl_replay::Cancel::new(),
-        |request, candidate, wire| {
-            fsl_replay::contract_check::replay_contract_counterexample(request, candidate).map(
+        &mut TestRoot::new().exec(),
+        |request, candidate, wire, ctx| {
+            fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx).map(
                 |reproduced| {
                     reproduced.map(|reproduced| {
                         let wire = wire(reproduced.counterexample());
@@ -1061,7 +1062,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
             &explicit,
         )),
-        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim)
+        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds()))
             .expect("the source owner's initial claim"),
         subject: world.concrete_request(crate::counter::UNLIMITED),
         abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
@@ -1072,8 +1073,8 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     };
     let mixed_outcome = fsl_analyze::contract_check::check_contract::<()>(
         mixed(),
-        &fsl_replay::Cancel::new(),
-        |_, _, _| panic!("mixed simulation inputs never reach replay"),
+        &mut TestRoot::new().exec(),
+        |_, _, _, _| panic!("mixed simulation inputs never reach replay"),
     );
     assert!(matches!(&mixed_outcome,
         Err(fsl_analyze::contract_check::ContractRefusal::Admission)),
@@ -1094,7 +1095,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         package_initial_contract(
             &world,
             &input,
-            fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim)
+            fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim, &fsl_replay_spine::route::route_exec(TestRoot::new().bounds()))
                 .expect("the original initial occurrence")
         ),
         document
@@ -1110,12 +1111,12 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         abstract_initial: vec![world.abstract_initial()],
     };
     let ReadDocument::Reproduced(reproduced) =
-        read_contract_counterexample_document(&replay, &document).expect("package document replay")
+        read_contract_counterexample_document(&replay, &document, &mut TestRoot::new().exec()).expect("package document replay")
     else {
         panic!("the package's initial mapping violation must reproduce");
     };
     assert!(
-        replay_contract_counterexample(&replay, reproduced.counterexample())
+        replay_contract_counterexample(&replay, reproduced.counterexample(), &mut TestRoot::new().exec())
             .expect("package native replay")
             .is_some(),
         "the independently read evidence also reproduces through the native entry"
@@ -1123,7 +1124,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let mut wrong_claim = document;
     wrong_claim.violated.occurrence.ordinal = 1;
     assert!(matches!(
-        read_contract_counterexample_document(&replay, &wrong_claim)
+        read_contract_counterexample_document(&replay, &wrong_claim, &mut TestRoot::new().exec())
             .expect("mismatched claim is a replay refusal"),
         ReadDocument::NotReproduced(_)
     ));
@@ -1132,7 +1133,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         wrong_native_claim.violated.node().clone(),
         filament_exact::Origin::new(filament_exact::Role::new("generated"), 1),
     );
-    assert!(replay_contract_counterexample(&replay, &wrong_native_claim)
+    assert!(replay_contract_counterexample(&replay, &wrong_native_claim, &mut TestRoot::new().exec())
         .expect("mismatched native claim is a replay refusal")
         .is_none());
 }
@@ -1657,9 +1658,9 @@ fn package_initial_contract<'a>(
             abstract_subject: None,
             max_cases: None,
         },
-        &fsl_replay::Cancel::new(),
-        |request, candidate, wire| {
-            replay_contract_counterexample(request, candidate).map(|reproduced| {
+        &mut TestRoot::new().exec(),
+        |request, candidate, wire, ctx| {
+            replay_contract_counterexample(request, candidate, ctx).map(|reproduced| {
                 reproduced.map(|reproduced| ((), wire(reproduced.counterexample())))
             })
         },

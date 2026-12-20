@@ -78,4 +78,3 @@ mod weak_memory_support;
 #[path = "zone_support.rs"]
 mod zone_support;
 
-use fsl_replay::spine::default_accounting as units_default_accounting;

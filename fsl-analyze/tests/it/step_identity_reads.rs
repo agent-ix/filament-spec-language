@@ -17,7 +17,8 @@ use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{
     check_protocol, every_protocol_step_is_visible_for_test, ModelCheckRefusal,
     ProtocolCheckRequest,
@@ -120,7 +121,7 @@ impl ModelLetters for Plain {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(AtomReading::True)
     }
@@ -145,7 +146,7 @@ impl ModelLetters for Reading {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(AtomReading::True)
     }
@@ -243,7 +244,7 @@ impl ModelLetters for Recorder {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let position = self.position.lock().unwrap().clone();
         let bytes = |field, node| {
@@ -542,10 +543,10 @@ fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
 fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
     let model =
-        ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
+        ModelSystem::new(case.subject("Chat").model.simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &case.checked.checked().temporal_clauses()[0];
     let letters = model
-        .clause_letters(node)
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the production letters build");
     assert!(
         matches!(letters.step_reads(), StepReads::Source(reads) if !reads.message.is_empty() || !reads.delivery.is_empty()),

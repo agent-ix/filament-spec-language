@@ -5,17 +5,42 @@
 //! kernel composite declarations, `ValueType::Composite` types and values
 //! from those keys alone. This file names no `fsl_replay::spine` or
 //! `fsl_semantics` item, and builds no key: it decodes no digest, hashes
-//! nothing and calls no `NodeKey` constructor.
+//! nothing and calls no `NodeKey` constructor. The kernel calls run under the
+//! fixture bounds and storage of `fsl_replay_base::test_support`.
 
 use filament_exact::{FieldValue, Presence, Value, ValueType};
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    TypeEnvironmentLimits, UnionMemberDeclaration,
 };
 use fsl_replay::{
     compile_admitted, AdmittedCompositeForm, AdmittedContext, DependencyInput, NodeKey,
     ReplayLimits, SourceIdentity, StageLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_storage};
 use ix_trace_rs::trace;
+
+fn closed(declarations: Vec<CompositeDeclaration>) -> TypeEnvironment {
+    TypeEnvironment::bounded(
+        declarations,
+        [],
+        TypeEnvironmentLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the admitted keys form one closed environment")
+}
+
+fn copy_types(types: &[ValueType]) -> Vec<ValueType> {
+    types
+        .iter()
+        .map(|value_type| {
+            value_type
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("a payload type copies")
+        })
+        .collect()
+}
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
@@ -25,18 +50,22 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      union Wrap { Plain, Boxed(Shape) }\n";
 
 fn context() -> AdmittedContext {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: SOURCE.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &native,
+    )
     .expect("the unit compiles")
     .into_parts()
     .1
@@ -66,34 +95,32 @@ fn a_consumer_builds_composite_declarations_from_admitted_keys() {
     assert_eq!(holder.form(), AdmittedCompositeForm::Record);
     assert_ne!(pair.key(), holder.key());
 
-    let types = TypeEnvironment::new(
-        [
-            CompositeDeclaration::new(
-                pair.key().clone(),
-                "Pair",
-                CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
-            ),
-            CompositeDeclaration::new(
-                holder.key().clone(),
-                "Holder",
-                CompositeShape::Record(vec![
-                    FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required),
-                    FieldDeclaration::new(
-                        "pair",
-                        ValueType::Composite(pair.key().clone()),
-                        Presence::Required,
-                    ),
-                ]),
-            ),
-        ],
-        [],
-    )
-    .expect("the admitted keys form one closed environment");
+    let types = closed(vec![
+        CompositeDeclaration::new(
+            pair.key().clone(),
+            "Pair",
+            CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
+        ),
+        CompositeDeclaration::new(
+            holder.key().clone(),
+            "Holder",
+            CompositeShape::Record(vec![
+                FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required),
+                FieldDeclaration::new(
+                    "pair",
+                    ValueType::Composite(pair.key().clone()),
+                    Presence::Required,
+                ),
+            ]),
+        ),
+    ]);
 
     let pair_value = types
         .tuple(
             pair.key().clone(),
             vec![Value::Boolean(true), Value::Boolean(false)],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("a Pair value");
     let holder_value = types
@@ -103,10 +130,17 @@ fn a_consumer_builds_composite_declarations_from_admitted_keys() {
                 ("flag", FieldValue::Present(Value::Boolean(true))),
                 ("pair", FieldValue::Present(pair_value)),
             ],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("a Holder value");
     assert!(types
-        .admits(&ValueType::Composite(holder.key().clone()), &holder_value)
+        .admits(
+            &ValueType::Composite(holder.key().clone()),
+            &holder_value,
+            fixture_bounds(),
+            fixture_storage()
+        )
         .expect("admission runs"));
 }
 
@@ -152,28 +186,23 @@ fn a_consumer_seals_a_union_and_admits_a_value_of_each_member() {
                     .iter()
                     .map(|member| {
                         UnionMemberDeclaration::resolved(
-                            filament_exact::Identifier::new(member.identifier())
-                                .expect("a valid identifier"),
-                            member.payload().to_vec(),
+                            fixture_identifier(member.identifier()),
+                            copy_types(member.payload()),
                         )
                     })
                     .collect(),
             ),
         )
     };
-    let mut types = TypeEnvironment::new(
-        [
-            CompositeDeclaration::new(
-                pair.key().clone(),
-                "Pair",
-                CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
-            ),
-            declare(shape, "Shape"),
-            declare(wrap, "Wrap"),
-        ],
-        [],
-    )
-    .expect("the admitted keys form one closed environment");
+    let mut types = closed(vec![
+        CompositeDeclaration::new(
+            pair.key().clone(),
+            "Pair",
+            CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
+        ),
+        declare(shape, "Shape"),
+        declare(wrap, "Wrap"),
+    ]);
     for union in [shape, wrap] {
         let bindings = union
             .union_members()
@@ -182,7 +211,13 @@ fn a_consumer_seals_a_union_and_admits_a_value_of_each_member() {
             .map(|member| member.member().clone())
             .collect();
         types
-            .seal_union_verified(union.key().clone(), union.node().clone(), bindings)
+            .seal_union_verified(
+                union.key().clone(),
+                union.node().clone(),
+                bindings,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the admitted bindings seal the union");
     }
 
@@ -190,6 +225,8 @@ fn a_consumer_seals_a_union_and_admits_a_value_of_each_member() {
         .tuple(
             pair.key().clone(),
             vec![Value::Boolean(true), Value::Boolean(false)],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("a Pair value");
     let payloads = [
@@ -200,10 +237,21 @@ fn a_consumer_seals_a_union_and_admits_a_value_of_each_member() {
     let mut circle = None;
     for (member, payload) in members.iter().zip(payloads) {
         let value = types
-            .union(shape.key().clone(), member.variant(), payload)
+            .union(
+                shape.key().clone(),
+                member.variant(),
+                payload,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("a value of the member");
         assert!(types
-            .admits(&ValueType::Composite(shape.key().clone()), &value)
+            .admits(
+                &ValueType::Composite(shape.key().clone()),
+                &value,
+                fixture_bounds(),
+                fixture_storage()
+            )
             .expect("admission runs"));
         circle = Some(value);
     }
@@ -212,23 +260,43 @@ fn a_consumer_seals_a_union_and_admits_a_value_of_each_member() {
             wrap.key().clone(),
             wrap_members[1].variant(),
             vec![circle.expect("a Shape value")],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("a Wrap holding a Shape");
     assert!(types
-        .admits(&ValueType::Composite(wrap.key().clone()), &boxed)
+        .admits(
+            &ValueType::Composite(wrap.key().clone()),
+            &boxed,
+            fixture_bounds(),
+            fixture_storage()
+        )
         .expect("admission runs"));
     let plain = types
-        .union(wrap.key().clone(), wrap_members[0].variant(), vec![])
+        .union(
+            wrap.key().clone(),
+            wrap_members[0].variant(),
+            vec![],
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("a payload-free member");
     assert!(types
-        .admits(&ValueType::Composite(wrap.key().clone()), &plain)
+        .admits(
+            &ValueType::Composite(wrap.key().clone()),
+            &plain,
+            fixture_bounds(),
+            fixture_storage()
+        )
         .expect("admission runs"));
     // A member id of another union is not a member of this one.
     assert!(types
         .union(
             wrap.key().clone(),
             members[1].variant(),
-            vec![Value::Integer(3_i64.into())]
+            vec![Value::Integer(3_i64.into())],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .is_err());
 }

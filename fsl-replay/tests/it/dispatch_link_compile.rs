@@ -14,8 +14,7 @@ use std::collections::BTreeMap;
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    EffectiveId, FieldValue, Integer, LimitKind, Meter, ObjectId, ObjectReference, Outcome,
-    UniverseId, Value as Quire,
+    EffectiveId, FieldValue, Integer, ObjectReference, Outcome, Value as Quire,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -32,6 +31,10 @@ use filament_semantic_value::location::{
 };
 use fsl_replay::spine::{self, CheckedUnit, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_object_reference, fixture_storage, fixture_universe,
+};
+use fsl_replay_spine::route::{route_bounds, route_ctx, route_exec, test_bounds};
 use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -164,9 +167,15 @@ fn compile(
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map_err(refusal)?
+    .into_value();
     Ok(spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -174,7 +183,8 @@ fn compile(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .map_err(refusal)?
@@ -213,9 +223,15 @@ fn compile_text_with_execution_points(
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map_err(refusal)?
+    .into_value();
     Ok(spine::check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
@@ -226,7 +242,8 @@ fn compile_text_with_execution_points(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .map_err(refusal)?
@@ -915,20 +932,25 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
          pre preB using v on Config::Sub::size { false }\n\
          pre c using v on Config::ConfigVersion::probe { self.size() > 0 }\n",
     );
+    let route = test_bounds();
+    let exec = route_exec(&route);
     let emit = || {
-        fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-            fsl_replay::CompileUnit {
-                source: SourceIdentity::new("a", "u"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: text.as_bytes(),
-            },
-            &fsl_model_intake::package_input([document.as_slice()])
-                .expect("fixture model packages admit"),
-            &DependencyInput::default(),
-            fsl_replay::StageLimits::default(),
-            fsl_replay::ReplayLimits::default(),
-        ))
+        fsl_replay::compile_package(
+            fsl_replay::CompileRequest::new(
+                fsl_replay::CompileUnit {
+                    source: SourceIdentity::new("a", "u"),
+                    package_name: "fixture".to_owned(),
+                    path: "unit.native",
+                    bytes: text.as_bytes(),
+                },
+                &fsl_model_intake::package_input([document.as_slice()])
+                    .expect("fixture model packages admit"),
+                &DependencyInput::default(),
+                fsl_replay::StageLimits::default(),
+                fsl_replay::ReplayLimits::default(),
+            ),
+            &exec,
+        )
         .unwrap_or_else(|refusal| panic!("the linked unit emits, got {refusal:?}"))
     };
     let (first, second) = (emit(), emit());
@@ -1370,40 +1392,26 @@ fn a_unit_with_several_ambiguous_families_is_refused_once_naming_each() {
 }
 
 fn object_reference(effective: EffectiveId, key: &str) -> ObjectReference {
-    ObjectReference::new(
-        UniverseId::new(
-            filament_exact::NodeKey::new(
-                "fixture",
-                vec![filament_exact::PathSegment::Text("7".to_owned())],
-                0,
-            )
-            .expect("a fixture node"),
-        ),
-        effective,
-        ObjectId::new(key.to_owned()).expect("a key"),
-    )
+    fixture_object_reference(fixture_universe(7), effective, key)
 }
 
 /// Evaluates clause `name` of `checked` over one object of type `receiver`,
 /// a `ConfigVersion` with `versionNumber` 1 and no parent, and gives the
-/// outcome with the work units it consumed.
-fn run_pre(
-    checked: &CheckedUnit,
-    name: &str,
-    receiver: EffectiveId,
-) -> (FamilyOutcome<Quire>, u64) {
+/// outcome.
+fn run_pre(checked: &CheckedUnit, name: &str, receiver: EffectiveId) -> FamilyOutcome<Quire> {
     let observations = pre_observations(checked, name, receiver);
-    let mut meter = Meter::new(fsl_replay::spine::default_accounting(1_000_000));
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
     let evaluation = checked
         .package()
         .evaluate_clause(
-            &QualifiedName::unqualified(name).unwrap(),
+            &QualifiedName::unqualified(name, fixture_bounds(), fixture_storage()).unwrap(),
             &observations,
-            &mut meter,
+            &mut ctx,
         )
         .unwrap_or_else(|failure| panic!("{name} evaluates, got {failure:?}"))
         .evaluation;
-    (evaluation.outcome, meter.consumed(LimitKind::WorkUnits))
+    evaluation.outcome
 }
 
 fn pre_observations(
@@ -1429,6 +1437,8 @@ fn pre_observations(
                 ],
             )],
             &[],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("a closed environment"),
     );
@@ -1479,19 +1489,20 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
         .state_clause("c")
         .unwrap()
         .context();
-    let (ordinary, work) = run_pre(&checked, "c", receiver.clone());
+    let ordinary = run_pre(&checked, "c", receiver.clone());
     assert!(matches!(
         ordinary,
         FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
     ));
     let observations = pre_observations(&checked, "c", receiver.clone());
-    let mut meter = Meter::new(spine::default_accounting(1_000_000));
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
     let observed = checked
         .package()
         .evaluate_clause_observed(
-            &QualifiedName::unqualified("c").unwrap(),
+            &QualifiedName::unqualified("c", fixture_bounds(), fixture_storage()).unwrap(),
             &observations,
-            &mut meter,
+            &mut ctx,
             ConsequentObservationLimits {
                 retained_bytes: 1_000_000,
             },
@@ -1501,7 +1512,6 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
         observed.evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
     ));
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), work);
     let observation = observed.consequent_observation().unwrap();
     let events = observation.events().expect("complete native observation");
     assert_eq!(
@@ -1523,7 +1533,7 @@ fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
 
 /// [`run_pre`]'s completed Boolean.
 fn evaluate_pre(checked: &CheckedUnit, name: &str, receiver: EffectiveId) -> bool {
-    match run_pre(checked, name, receiver).0 {
+    match run_pre(checked, name, receiver) {
         FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(value))) => value,
         other => panic!("a completed Boolean, got {other:?}"),
     }
@@ -1598,7 +1608,8 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
             parameter: "x".to_owned(),
             value: filament_exact::Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: spine::default_accounting(1_000_000),
+        accounting: fsl_replay_base::test_support::scalar_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -1620,7 +1631,12 @@ fn a_clause_function_is_a_known_owner_and_no_fault() {
         &objects,
         &cancel,
     );
-    let (result, ()) = fsl_replay::run_with_requirements(request, |_, _| ())
+    let route = route_bounds(
+        fsl_replay_base::test_support::scalar_limits(),
+        &cancel,
+    );
+    let exec = route_exec(&route);
+    let (result, ()) = fsl_replay::run_with_requirements(request, &exec, |_, _| ())
         .expect("a clause function's record is no fault");
     assert_eq!(result.requirements().members().len(), 1);
 }
@@ -1654,9 +1670,15 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1664,7 +1686,8 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("checks")
@@ -1672,6 +1695,8 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("packages")
         .into_value();
+    let route = test_bounds();
+    let exec = route_exec(&route);
     let context = fsl_replay::PluginReplayContext::new(
         &checked,
         &emitted,
@@ -1696,7 +1721,9 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             },
             Vec::new(),
         ),
-    );
+        &exec,
+    )
+    .expect("the context builds");
     let graph = checked.package().checker_record();
     let (synthesized, inc): (Vec<_>, Vec<_>) = graph
         .requirements()
@@ -1709,7 +1736,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
         let owner = record.owner().expect("an owner");
         assert!(graph.checked().functions().callable(owner).is_none());
         let refusal = context
-            .request(key, &[], &plugin, Vec::new())
+            .request(key, &[], &plugin, Vec::new(), &exec)
             .err()
             .expect("a synthesized owner is no function replay selects");
         assert_eq!(
@@ -1727,7 +1754,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     // The unit's own function is replayable.
     for (key, _) in inc {
         context
-            .request(key, &[], &plugin, Vec::new())
+            .request(key, &[], &plugin, Vec::new(), &exec)
             .expect("an application item of `inc`");
     }
 }
@@ -1740,8 +1767,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
 /// first the undefined clause is neither evaluated nor reported (the call is
 /// undefined for `size`'s own false precondition); with the undefined clause
 /// named first the false one is not reached (the call is undefined for
-/// `other`'s). Swapping only the source order changes neither the outcome nor
-/// the charges.
+/// `other`'s). Swapping only the source order does not change the outcome.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-19", "FR-120-AC-15")]
 #[test]
 fn own_precondition_clauses_conjoin_in_ascending_name_whatever_the_source_order() {
@@ -1768,8 +1794,8 @@ fn own_precondition_clauses_conjoin_in_ascending_name_whatever_the_source_order(
             .state_clause("c1")
             .expect("c1")
             .context();
-        let (outcome, charged) = run_pre(&checked, "c1", receiver.clone());
-        (format!("{outcome:?}"), charged)
+        let outcome = run_pre(&checked, "c1", receiver.clone());
+        format!("{outcome:?}")
     };
     let falsy =
         |name: &str| format!("pre {name} using v on Config::ConfigVersion::size {{ false }}");
@@ -1786,18 +1812,18 @@ fn own_precondition_clauses_conjoin_in_ascending_name_whatever_the_source_order(
     // The two orders differ in what they evaluate: the false clause makes
     // `size`'s own precondition false, the undefined one carries `other`'s.
     assert!(
-        false_first.0.contains("\"operation\": \"size\""),
+        false_first.contains("\"operation\": \"size\""),
         "{false_first:?}"
     );
     assert!(
-        undefined_first.0.contains("\"operation\": \"other\""),
+        undefined_first.contains("\"operation\": \"other\""),
         "{undefined_first:?}"
     );
 }
 
 /// Runs `pre c1 ... Sub::probe { self.size() = 2 }` on a `Sub` receiver with
 /// `sub_pre` as `Sub::size`'s own `pre` clauses and `a_pre` as
-/// `ConfigVersion::size`'s: the clause's outcome and charged work.
+/// `ConfigVersion::size`'s: the clause's outcome.
 fn run_sub_size_probe(sub_pre: &[(&str, bool)], a_pre: &[(&str, bool)]) -> FamilyOutcome<Quire> {
     let document = package(
         vec![
@@ -1832,7 +1858,7 @@ fn run_sub_size_probe(sub_pre: &[(&str, bool)], a_pre: &[(&str, bool)]) -> Famil
         .state_clause("c1")
         .expect("c1")
         .context();
-    run_pre(&checked, "c1", receiver.clone()).0
+    run_pre(&checked, "c1", receiver.clone())
 }
 
 fn is_precondition_false(outcome: &FamilyOutcome<Quire>) -> bool {

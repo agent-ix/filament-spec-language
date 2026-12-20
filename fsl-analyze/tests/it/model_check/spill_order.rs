@@ -24,7 +24,6 @@ fn parity(
                     &world.documents,
                     world.initial.clone(),
                     keys,
-                    UNLIMITED,
                 ),
                 item,
                 max_depth: None,

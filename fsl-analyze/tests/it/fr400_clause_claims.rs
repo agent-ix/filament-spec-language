@@ -12,7 +12,6 @@ use fsl_replay::spine::{self, AuthenticationFailure, SpineLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::UNLIMITED;
 use crate::model_world::{self, Clause, World, BOUNDED};
 
 const EXPECTED: &str = include_str!("fr400_clause_claims.expected");
@@ -37,7 +36,7 @@ fn each_clause_is_claimed_by_the_recorded_occurrence() {
         ],
         &[("a", json!({"value": {"integer": "0"}}))],
     );
-    let subject = world.subject(&["a"], UNLIMITED);
+    let subject = world.subject(&["a"]);
     let claims = world
         .extra
         .clauses

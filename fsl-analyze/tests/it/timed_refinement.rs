@@ -21,6 +21,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use ix_trace_rs::trace;
+use crate::route::TestRoot;
 
 use fsl_semantics::model::intake::meaning;
 use serde_json::{json, Value as Json};
@@ -83,10 +84,9 @@ pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> 
 pub(crate) fn replay_request<'w, 'r>(
     world: &'w Refining,
     abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
-    cancel: &'r Cancel,
+    _cancel: &'r Cancel,
 ) -> fsl_replay::RefinementReplayRequest<'w, 'r> {
     fsl_replay::RefinementReplayRequest {
-        cancel,
         subject: fsl_replay::SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
@@ -281,21 +281,25 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let refinement = the_refinement(&world);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &refinement,
         &world.concrete_request(),
         &world.package,
         vec![world.abstract_initial.clone()],
+        &mut exec,
     )
     .expect("the subjects open");
-    let timed_abstract = TimedSystem::new(&systems.abstract_system, refinement.abstract_model())
+    let timed_abstract = TimedSystem::new(&systems.abstract_system, refinement.abstract_model(), &exec)
         .expect("the abstract model is timed");
     let abstract_steps = timed_abstract
         .guarded_steps(
             timed_abstract
-                .initial()
+                .initial(&exec)
                 .expect("the fixture native initial domain constructs")[0]
                 .discrete(),
+                &mut exec,
         )
         .expect("the abstract initial state expands");
     assert!(
@@ -520,16 +524,20 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     snapshot["populations"][0]["objects"][0]["fields"]["r"] = json!({"absent": {}});
     *initial = serde_json::to_vec(&snapshot).expect("snapshot JSON");
     concrete_request.snapshots = &snapshots;
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &the_refinement(&world),
         &concrete_request,
         &world.package,
         world.abstract_initials.clone(),
+        &mut exec,
     )
     .expect("subjects open");
     let generic = fsl_eval::simulation::model::check_model_bounds(
         &systems.concrete,
         fsl_eval::simulation::BOUND_POSITIONS,
+        &exec,
     );
     let Err(fsl_eval::simulation::NotSimulated::RequiresBound(bound)) = generic else {
         panic!("the generic subject has no clock-profile selector bound: {generic:?}");
@@ -607,6 +615,7 @@ fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
                 &filament_exact::Cancel::new()
             ),
             &counterexample,
+            &mut TestRoot::new().exec(),
         ),
         Ok(RefinementTraceSettlement::Reproduced {
             failure: RefinementFailure::AbstractClockGuard { .. },
@@ -778,6 +787,7 @@ pub(crate) fn replay_attempt(
         ),
         payload,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -864,6 +874,7 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
         ),
         &counterexample,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &mut TestRoot::new().exec(),
     )
     .is_err());
 }
@@ -1066,8 +1077,8 @@ fn undo_world_with(retried: bool, invariant: bool, idle: bool) -> Refining {
 
 /// The time-lock-freedom item of `world`'s concrete model.
 fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
-    let system = ModelSystem::new(world.concrete_request()).expect("the system admits");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let system = ModelSystem::new(world.concrete_request(), &mut crate::route::TestRoot::new().exec()).expect("the system admits");
+    let timed = TimedSystem::new(&system, "M", &TestRoot::new().exec()).expect("a timed subject");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,

@@ -73,7 +73,7 @@ fn the_zone_search_reads_the_clocks_of_a_granted_collection() {
 #[trace("TC-1270")]
 #[test]
 fn a_set_or_bag_filter_carries_clocks_through_search_and_certificate() {
-    use filament_exact::Meter;
+    use crate::route::TestRoot;
     use fsl_eval::model_subject::ModelInstance;
     use fsl_eval::simulation::model::{
         BehaviourLetters, BehaviourReading, ModelSystem, TimedBehaviour, TimedSystem,
@@ -109,17 +109,21 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             &serde_json::json!({"ts": {kind: [timer("1"), timer("2")]}}),
         );
         let system: ModelSystem<'_> = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
         assert!(timed.carries_clocks(), "{kind}");
 
         // The evaluator applies the same element match: slot 1's clock moves
         // to slot 0 when the filter removes slot 0.
         let mut behaviour = TimedBehaviour::new(
             timed
-                .initial()
+                .initial(&exec)
                 .expect("the fixture native initial domain constructs")
                 .remove(0),
-        );
+            &exec,
+        )
+        .expect("the behaviour starts");
         behaviour
             .advance_where(
                 &timed,
@@ -134,7 +138,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             .enumerate()
             .filter(|(_, place)| {
                 timed.model().clock(place.clock()).map(|clock| clock.name()) == Some("ts.[slot].x")
-                    && timed.live(place, after.discrete())
+                    && timed.live(place, after.discrete(), &exec)
             })
             .map(|(index, place)| (place.slots()[0], after.clocks().values()[index].clone()))
             .collect();
@@ -148,12 +152,12 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         );
         let node = &world.package.checked().temporal_clauses()[0];
         let BehaviourReading::Untimed(trace) = behaviour
-            .clause_reading(&timed, node.clause().profile())
+            .clause_reading(&timed, node.clause().profile(), &mut exec)
             .expect("the behavior's reading")
         else {
             panic!("the infinite-trace profile reads positions");
         };
-        let letters = system.clause_letters(node).expect("the clause's letters");
+        let letters = system.clause_letters(node, &exec).expect("the clause's letters");
         let instance = ModelInstance {
             population: filament_checked::key::DeclarationKey {
                 package: "test/timed".to_owned(),
@@ -169,7 +173,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
                     trace,
                     TemporalPosition::new(0),
                     &mut letters,
-                    &mut Meter::new(system.meter_limits()),
+                    &mut exec,
                 )
                 .expect("the evaluator reads the behavior"),
                 TemporalOutcome::Holds,
@@ -248,8 +252,13 @@ fn en6_settles_the_bare_clock_counts() {
     let unbounded = bare_clocks(0, None, false);
     let system: ModelSystem<'_> = unbounded.system();
     let timed =
-        TimedSystem::with_max_clocks(&system, "M", std::num::NonZeroU64::new(2).expect("2"))
-            .expect("a timed subject");
+        TimedSystem::with_max_clocks(
+        &system,
+        "M",
+        std::num::NonZeroU64::new(2).expect("2"),
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("a timed subject");
     let outcome = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,

@@ -21,10 +21,13 @@ use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use std::collections::{BTreeMap, VecDeque};
 
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_exact::{Integer, ValueType};
 use filament_semantic_value::bound::DomainKey;
-use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
+use fsl_analyze::model_check::{
+    check_model as check_model_in, ModelCheckRefusal, ModelCheckRequest,
+};
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PopulationUniverse, TerminalClass};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -186,15 +189,34 @@ fn world_in_mode(
     }
 }
 
+/// [`check_model_in`] under a context with generous value limits observing
+/// `cancel`.
+fn check_model(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_under(request, cancel, crate::counter::UNLIMITED)
+}
+
+/// [`check_model_in`] under a context with `value` limits observing `cancel`.
+fn check_model_under(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    value: ValueLimits,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let root = TestRoot::with_limits(value, cancel);
+    check_model_in(request, cancel, &mut root.exec())
+}
+
 fn run(
     world: &World,
     keys: &[&str],
     item: ModelCheckItem<'_>,
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
+    value: ValueLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    run_in(world, &world.package, keys, item, max_depth, limits, meter)
+    run_in(world, &world.package, keys, item, max_depth, limits, value)
 }
 
 /// [`run`] over `package`, the world's package with a clause declared.
@@ -205,7 +227,7 @@ fn run_in(
     item: ModelCheckItem<'_>,
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
+    value: ValueLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     run_in_with_workers(
         world,
@@ -215,7 +237,7 @@ fn run_in(
         WorkerConfig {
             max_depth,
             limits,
-            meter,
+            value,
             workers: 1,
             reductions: Reductions::default(),
         },
@@ -225,7 +247,7 @@ fn run_in(
 struct WorkerConfig {
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
+    value: ValueLimits,
     workers: usize,
     reductions: Reductions,
 }
@@ -240,23 +262,17 @@ fn run_in_with_workers(
     let WorkerConfig {
         max_depth,
         limits,
-        meter,
+        value,
         workers,
         reductions,
     } = config;
-    check_model(
+    check_model_under(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &[],
-            subject: subject(
-                package,
-                &world.documents,
-                world.initial.clone(),
-                keys,
-                meter,
-            ),
+            subject: subject(package, &world.documents, world.initial.clone(), keys),
             item,
             max_depth,
             limits,
@@ -265,6 +281,7 @@ fn run_in_with_workers(
             reductions,
         },
         &Cancel::new(),
+        value,
     )
 }
 
@@ -274,7 +291,7 @@ fn run_with_workers(
     item: ModelCheckItem<'_>,
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
+    value: ValueLimits,
     workers: usize,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     run_with_workers_and_reductions(
@@ -284,7 +301,7 @@ fn run_with_workers(
         WorkerConfig {
             max_depth,
             limits,
-            meter,
+            value,
             workers,
             reductions: Reductions::default(),
         },
@@ -318,7 +335,6 @@ fn run_temporal_fixture_with_workers(
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
-                UNLIMITED,
             ),
             item: ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
@@ -554,7 +570,7 @@ fn model_safety_worker_modes_preserve_results() {
             WorkerConfig {
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
-                meter: UNLIMITED,
+                value: UNLIMITED,
                 workers,
                 reductions: reductions.clone(),
             },
@@ -611,9 +627,9 @@ fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
             &world.documents,
             world.initial.clone(),
             keys,
-            UNLIMITED,
         )
         .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits")
 }
@@ -628,12 +644,12 @@ fn positions(
 ) -> Vec<ModelSimState> {
     let system = system(world, keys);
     let mut current = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[counterexample.initial_state]
         .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
-        let expansion = system.successors(&current).expect("the state expands");
+        let expansion = system.successors(&current, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
         current = expansion
             .successors
             .into_iter()
@@ -643,6 +659,7 @@ fn positions(
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("encodes")
                         .0
@@ -689,12 +706,12 @@ fn the_terminal_state_is_deadlocked_only_without_a_declaration_covering_it() {
         let world = world(terminal, &starts);
         let system = system(&world, &["c"]);
         for (index, state) in system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .iter()
             .enumerate()
         {
-            let expansion = system.successors(state).expect("the state expands");
+            let expansion = system.successors(state, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
             let class = system
                 .terminal_class(state, !expansion.successors.is_empty())
                 .expect("the state classifies");
@@ -723,7 +740,7 @@ fn terminal_when_self_ranges_over_every_object_and_is_vacuous_when_empty() {
             system
                 .terminal_class(
                     &system
-                        .try_initial()
+                        .try_initial(&mut crate::route::TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
                     false
                 )
@@ -754,7 +771,7 @@ fn terminal_when_population_predicates_are_read_once_even_without_objects() {
                     system
                         .terminal_class(
                             &system
-                                .try_initial()
+                                .try_initial(&mut crate::route::TestRoot::new().exec())
                                 .expect("the fixture native initial domain constructs")[0],
                             false
                         )
@@ -806,14 +823,14 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
         "objects": [{"key": "g1", "type": "ix://test/counter/Gate", "fields": {"open": {"boolean": false}}}]
     }));
     *bytes = serde_json::to_vec(&snapshot).expect("JSON");
-    let mut request = subject(&package, &documents, vec![start], &["c1"], UNLIMITED).simulation;
+    let mut request = subject(&package, &documents, vec![start], &["c1"]).simulation;
     request.universes.push(PopulationUniverse {
         population: crate::counter::key("gates"),
         keys: vec!["g1".to_owned()],
     });
-    let system = ModelSystem::new(request).expect("two-population subject");
+    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("two-population subject");
     let mut queue: VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .collect();
@@ -825,13 +842,14 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("key")
                 .0,
         ) {
             continue;
         }
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("expands");
         if expansion.successors.is_empty() {
             terminals += 1;
             assert_eq!(value(&state, "c1"), 3);
@@ -869,7 +887,7 @@ fn terminal_when_false_outweighs_undefined_regardless_of_object_order() {
         let class = system
             .terminal_class(
                 &system
-                    .try_initial()
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 false,
             )
@@ -1210,6 +1228,7 @@ fn an_undefined_atom_refutes_at_the_first_position_it_is_undefined() {
         .state_key(
             last.last().expect("a state"),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("encodes")
         .1;
@@ -1280,20 +1299,19 @@ fn an_undefined_model_side_expression_refutes_the_deadlock_item() {
 /// horizon of 2 completes without the depth-3 deadlock and settles
 /// `BoundReached{2}`, a horizon of 3 finds it; `max_states` 2 and
 /// `max_transitions` 1 stop the run naming the limit and its value; an
-/// already-cancelled handle stops it with no limit; a zero evaluation meter
-/// stops it at `inc`'s precondition naming the meter, 0.
+/// already-cancelled handle stops it with no limit.
 #[trace("TC-521", "FR-126-AC-8", "FR-126-AC-19", "FR-255-AC-13")]
 #[test]
 fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     let world = self::world("", &[&[("c", 0)]]);
-    let with = |max_depth, limits, meter| {
+    let with = |max_depth, limits, value| {
         run(
             &world,
             &["c"],
             ModelCheckItem::DeadlockFreedom,
             max_depth,
             limits,
-            meter,
+            value,
         )
         .expect("checked")
     };
@@ -1346,23 +1364,11 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
             value: 1
         })
     );
-    let (cause, limit) = stopped(with(None, defaults, ZERO));
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::ValueOccurrences
-            },
-            value: 0,
-        })
-    );
     let mut candidate_subject = subject(
         &world.package,
         &world.documents,
         world.initial.clone(),
         &["c"],
-        UNLIMITED,
     );
     candidate_subject.simulation.limits.expansion.max_candidates = 1;
     let candidate_stop = check_model(
@@ -1401,7 +1407,6 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
                 &world.documents,
                 world.initial.clone(),
                 &["c"],
-                UNLIMITED,
             ),
             item: ModelCheckItem::DeadlockFreedom,
             max_depth: None,
@@ -1423,52 +1428,14 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     assert_eq!(limit, None);
 }
 
-/// FR-126-AC-19: the settings operation given `accounting.work_units=1000000`
+/// FR-126-AC-19: the settings operation given `expansion.max_candidates=1000000`
 /// raises the bound that stopped the run, so the same check that stopped at
-/// `work_units` 0 no longer stops there. The meter is the operation's
-/// accounting limits, raised to every counter's `UNLIMITED` bound except the
-/// one the operand names. The candidate bound is raised by its own
-/// `max_candidates` limit (1000000), the bound `expansion.max_candidates`
-/// names.
+/// `max_candidates` 1 no longer stops there.
 #[trace("TC-521", "FR-126-AC-19")]
 #[test]
 fn raising_the_reached_bound_lets_the_run_continue() {
     let world = self::world("", &[&[("c", 0)]]);
     let defaults = ModelCheckLimits::default();
-    let stopped_at = |meter| match run(
-        &world,
-        &["c"],
-        ModelCheckItem::DeadlockFreedom,
-        None,
-        defaults,
-        meter,
-    )
-    .expect("checked")
-    {
-        ModelCheckOutcome::Stopped { limit, .. } => limit,
-        other => {
-            assert_eq!(
-                violated(&other).kind,
-                CounterexampleKind::Deadlock,
-                "a run that is not stopped finds the depth-3 deadlock"
-            );
-            None
-        }
-    };
-    let work_units = |meter: ScalarLimits| ScalarLimits {
-        work_units: meter.work_units,
-        ..UNLIMITED
-    };
-    let reached = stopped_at(work_units(ZERO)).expect("work_units 0 stops the run");
-    assert_eq!(reached.limit.setting(), "accounting.work_units");
-    assert_eq!(reached.value, 0);
-    let operand = format!("{}=1000000", reached.limit.setting());
-    let raised = CallerLimits::from_operands([operand.as_str()])
-        .expect("the settings operation accepts the reached limit's setting")
-        .accounting
-        .0;
-    assert_eq!(raised.work_units, 1_000_000);
-    assert_eq!(stopped_at(work_units(raised)), None);
 
     let candidates = |max_candidates| {
         let mut candidate_subject = subject(
@@ -1476,7 +1443,6 @@ fn raising_the_reached_bound_lets_the_run_continue() {
             &world.documents,
             world.initial.clone(),
             &["c"],
-            UNLIMITED,
         );
         candidate_subject.simulation.limits.expansion.max_candidates = max_candidates;
         check_model(
@@ -1517,42 +1483,6 @@ fn raising_the_reached_bound_lets_the_run_continue() {
     );
 }
 
-#[trace("TC-521", "FR-126-AC-5", "FR-126-AC-19", "FR-127-AC-4")]
-#[test]
-fn a_terminal_when_meter_denial_stops_deadlock_check() {
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&document(false)).expect("counter model document");
-    document["types"][1]["operations"] = serde_json::json!([]);
-    let document = serde_json::to_vec(&document).expect("model document");
-    let world = world_with(
-        document,
-        "terminal Done using v on M when { self.value = 0 };\n",
-        &[&[("c", 0)]],
-    );
-    let outcome = run(
-        &world,
-        &["c"],
-        ModelCheckItem::DeadlockFreedom,
-        None,
-        ModelCheckLimits::default(),
-        ZERO,
-    )
-    .expect("checked");
-    let ModelCheckOutcome::Stopped { cause, limit, .. } = outcome else {
-        panic!("terminal predicate exhaustion stops the run: {outcome:?}");
-    };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    let reached = limit.expect("denied meter counter");
-    assert_eq!(
-        reached.limit,
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::ValueOccurrences
-        }
-    );
-    assert_eq!(reached.value, 0);
-    assert_eq!(reached.limit.setting(), "accounting.value_occurrences");
-}
-
 /// Verifies the cancelled-handle row of FR-126-AC-5 over a TP-1 clause: the
 /// clause's root is resolved from the package, and a handle cancelled before
 /// the call stops that resolution, so the run returns `Stopped{Cancelled,
@@ -1580,13 +1510,7 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(
-                &package,
-                &world.documents,
-                world.initial.clone(),
-                &["c"],
-                UNLIMITED,
-            ),
+            subject: subject(&package, &world.documents, world.initial.clone(), &["c"]),
             item: ModelCheckItem::Clause {
                 clause,
                 letters: &letters,
@@ -1733,13 +1657,7 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
         } if stats.product_states == 0
     ));
 
-    let mut no_universe = subject(
-        &package,
-        &world.documents,
-        world.initial.clone(),
-        &["c"],
-        UNLIMITED,
-    );
+    let mut no_universe = subject(&package, &world.documents, world.initial.clone(), &["c"]);
     no_universe.simulation.universes = Vec::new();
     let refusal = check_model(
         ModelCheckRequest {
@@ -1762,7 +1680,7 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);
     let held: Vec<_> = system_without_universe(&world)
-        .domains()
+        .domains(&crate::route::TestRoot::new().exec())
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();
@@ -1893,23 +1811,22 @@ fn two_runs_give_equal_outcomes() {
 }
 
 /// Run the deadlock item over `world` with `universes` in place of the
-/// subject's universe and `proof_bounds` beside it, under `meter`.
+/// subject's universe and `proof_bounds` beside it, under `value` limits.
 fn run_with(
     world: &World,
     universes: Vec<PopulationUniverse>,
     proof_bounds: Vec<ProofBound>,
-    meter: ScalarLimits,
+    value: ValueLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let mut subject = subject(
         &world.package,
         &world.documents,
         world.initial.clone(),
         &["c"],
-        meter,
     );
     subject.simulation.universes = universes;
     subject.proof_bounds = proof_bounds;
-    check_model(
+    check_model_under(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -1924,6 +1841,7 @@ fn run_with(
             reductions: Default::default(),
         },
         &Cancel::new(),
+        value,
     )
 }
 
@@ -1933,11 +1851,10 @@ fn system_without_universe(world: &World) -> ModelSystem<'_> {
         &world.documents,
         world.initial.clone(),
         &["c"],
-        UNLIMITED,
     )
     .simulation;
     simulation.universes = Vec::new();
-    ModelSystem::new(simulation).expect("the subject admits")
+    ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits")
 }
 
 fn unbounded_roots(refusal: &ModelCheckRefusal) -> Vec<(DomainKey, DomainKind)> {
@@ -1954,7 +1871,7 @@ fn unbounded_roots(refusal: &ModelCheckRefusal) -> Vec<(DomainKey, DomainKind)> 
 }
 
 /// FR-336-AC-2: a population root with no universe is refused
-/// `RequiresBound` naming it, before any state is sampled -- a zero meter,
+/// `RequiresBound` naming it, before any state is sampled -- zero value limits,
 /// which stops any exploration, changes nothing. This covers the refusal
 /// half of FR-336-AC-2 only: its "explores and returns FR-126-AC-1's
 /// outcome" half needs `Holds` over 15 product states for `always
@@ -1969,7 +1886,7 @@ fn a_population_with_no_universe_is_refused_before_exploring() {
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);
     let held: Vec<_> = system_without_universe(&world)
-        .domains()
+        .domains(&crate::route::TestRoot::new().exec())
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();

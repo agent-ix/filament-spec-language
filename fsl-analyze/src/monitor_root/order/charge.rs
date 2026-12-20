@@ -17,13 +17,12 @@ struct Accounting<'call, 'budget> {
 
 impl Accounting<'_, '_> {
     fn reserve(&self, bytes: usize) -> Result<(), ReservationDenied> {
-        let mut charge = self.charge.borrow_mut();
-        let result = charge.work(1).and_then(|()| charge.storage(bytes as u128));
+        let result = self.charge.borrow_mut().storage(bytes);
         match result {
             Ok(()) => Ok(()),
             Err(error) => {
                 // The writer stops at its first denied growth. Retain the
-                // original fixed-size native denial, not an encoder surrogate.
+                // route's stop, not an encoder surrogate.
                 if self.refusal.borrow().is_none() {
                     *self.refusal.borrow_mut() = Some(error);
                 }
@@ -56,15 +55,6 @@ impl Sink for Output<'_, '_, '_> {
             .map_err(|ReservationDenied| Error::ReservationDenied {
                 requested: bytes.len(),
             })?;
-        {
-            let mut charge = self.accounting.charge.borrow_mut();
-            if let Err(error) = charge.work(bytes.len() as u128) {
-                *self.accounting.refusal.borrow_mut() = Some(error);
-                return Err(Error::ReservationDenied {
-                    requested: bytes.len(),
-                });
-            }
-        }
         self.bytes
             .try_reserve_exact(bytes.len())
             .map_err(|_| Error::Allocation {
@@ -81,9 +71,9 @@ pub(super) fn encode(
     charge: &mut Charge<'_>,
 ) -> Result<ModelStepOrder, PlanAuthorityRefusal> {
     // The output container itself is retained by ModelStepOrder. The two
-    // callbacks borrow this one ledger and run sequentially, never owning or
-    // resetting an allowance; RefCell holds only their shared mutable borrow.
-    charge.storage(1)?;
+    // callbacks borrow this one charge and run sequentially; RefCell holds
+    // only their shared mutable borrow.
+    charge.storage(std::mem::size_of::<Vec<u8>>())?;
     let accounting = Accounting {
         charge: RefCell::new(charge),
         refusal: RefCell::new(None),
@@ -109,9 +99,8 @@ pub(super) fn encode(
 
 #[cfg(test)]
 mod tests {
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
+    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -139,82 +128,56 @@ mod tests {
         }
     }
 
-    fn materialize(budget: &mut NativeJoinBudget) -> Result<ModelStepOrder, PlanAuthorityRefusal> {
-        budget.resume();
-        encode(
+    /// Encode the value under a budget bound to a route observing `cancel`
+    /// and a workspace owner of `storage` bytes; the owner is returned so a
+    /// test can read what stays reserved.
+    fn materialize(
+        storage: u64,
+        cancel: &Cancel,
+    ) -> (Result<ModelStepOrder, PlanAuthorityRefusal>, StorageBudget) {
+        let root = crate::test_context::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let owner = StorageBudget::new(StorageClass::Workspace, storage);
+        let mut budget =
+            NativeJoinBudget::new(u64::MAX, storage).with_execution(exec.bounds(), &owner);
+        let result = encode(
             &Value,
             Limits::new(1 << 16),
-            &mut Charge {
-                budget,
-                locus: locus(),
-            },
-        )
+            &mut Charge::new(&mut budget, locus()),
+        );
+        (result, owner)
     }
 
     #[test]
     #[trace("TC-1081", "FR-251-AC-49")]
-    fn writer_reservations_and_output_copy_share_one_original_ledger() {
-        let mut budget = NativeJoinBudget::new(1 << 20, 1 << 20);
-        budget.resume();
-        budget
-            .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
-            .unwrap();
-        budget
-            .accounted_charge(NativeJoinChargeKind::Storage, 11, locus())
-            .unwrap();
-        let result = materialize(&mut budget).unwrap();
+    fn writer_reservations_and_output_copy_share_one_storage_owner() {
+        let (result, owner) = materialize(1 << 20, &Cancel::new());
+        let result = result.unwrap();
         assert_eq!(result.bytes(), br#"{"kind":"model-step","source":"dense"}"#);
-        let spent = budget.consumed();
-        assert!(spent.work > 7 + result.bytes().len() as u64);
-        assert!(spent.storage > 11 + result.bytes().len() as u64);
-        let mut fresh = NativeJoinBudget::new(1 << 20, 1 << 20);
-        assert_eq!(materialize(&mut fresh).unwrap().bytes(), result.bytes());
-        assert_eq!(spent.work, fresh.consumed().work + 7);
-        assert_eq!(spent.storage, fresh.consumed().storage + 11);
+        // Every lease is released once the selection ends.
+        assert_eq!(owner.live(), 0);
     }
 
     #[test]
     #[trace("TC-1081", "FR-251-AC-49")]
-    fn exact_writer_allowances_succeed_and_one_short_retains_the_native_denial() {
-        let mut ample = NativeJoinBudget::new(1 << 20, 1 << 20);
-        let expected = materialize(&mut ample).unwrap();
-        let total = ample.consumed();
-        let mut exact = NativeJoinBudget::new(total.work, total.storage);
-        assert_eq!(materialize(&mut exact).unwrap().bytes(), expected.bytes());
-        assert_eq!(exact.consumed(), total);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let mut short = NativeJoinBudget::new(
-                total.work - u64::from(kind == NativeJoinChargeKind::Work),
-                total.storage - u64::from(kind == NativeJoinChargeKind::Storage),
-            );
-            let error = materialize(&mut short).unwrap_err();
-            let PlanAuthorityRefusal::Budget {
-                denied,
-                locus: unpaid_locus,
-                configured_bound,
-                consumed,
-            } = error
-            else {
-                panic!("writer returned an encoder surrogate instead of a native denial");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(Some(denied), short.first_unpaid());
-            assert_eq!(unpaid_locus, Some(locus()));
-            assert_eq!(consumed, short.consumed());
-            assert_eq!(
-                configured_bound,
-                match kind {
-                    NativeJoinChargeKind::Work => short.work_limit(),
-                    NativeJoinChargeKind::Storage => short.storage_limit(),
-                }
-            );
-        }
-        let mut zero = NativeJoinBudget::new(1 << 20, 0);
+    fn a_short_owner_or_a_cancelled_route_retains_the_stop() {
+        let (short, _) = materialize(8, &Cancel::new());
+        let Err(PlanAuthorityRefusal::Stopped { stop, locus: at }) = short else {
+            panic!("writer returned an encoder surrogate instead of the owner's stop");
+        };
+        assert!(matches!(stop, Stop::Physical(PhysicalStop::WorkspaceLimit { .. })));
+        assert_eq!(at, locus());
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let (cancelled, _) = materialize(1 << 20, &cancel);
         assert!(matches!(
-            materialize(&mut zero),
-            Err(PlanAuthorityRefusal::Budget { .. })
+            cancelled,
+            Err(PlanAuthorityRefusal::Stopped {
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Requested
+                },
+                ..
+            })
         ));
-        assert_eq!(zero.consumed().storage, 0);
-        assert_eq!(zero.consumed().work, 0);
     }
 }

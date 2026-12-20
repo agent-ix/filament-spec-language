@@ -4,6 +4,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
@@ -15,11 +16,9 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
-    cas_refines_counter, key, lost_update_refinement, mutated, Variant, World, CAS, UNLIMITED,
+    cas_refines_counter, key, lost_update_refinement, mutated, Variant, World, CAS,
 };
-use crate::ring_world::{
-    key as ring_key, RingWorld, Variant as RingVariant, QUEUE, RING, UNLIMITED as RING_UNLIMITED,
-};
+use crate::ring_world::{key as ring_key, RingWorld, Variant as RingVariant, QUEUE, RING};
 
 fn run_with(
     world: &World,
@@ -35,7 +34,7 @@ fn run_with(
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -259,7 +258,7 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(RING_UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),

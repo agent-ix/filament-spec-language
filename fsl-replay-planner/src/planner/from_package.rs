@@ -15,7 +15,7 @@
 //! item writes the same member.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role};
+use filament_exact::{EffectiveId, NodeKey, Origin, OriginalDeclarationKey, Role, Stop};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
 };
@@ -82,6 +82,19 @@ pub enum DeclarationRefusal {
     /// A key member could not be written.
     #[error(transparent)]
     Key(#[from] KeyWireError),
+    /// The fixed wire bounds or storage of the declaration reader stopped an
+    /// identity it builds; the kernel stop is kept as it arose.
+    #[error("the declaration reader stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+/// The claim occurrence `claim#ordinal`, built under the declaration
+/// reader's fixed wire bounds.
+fn claim_origin(ordinal: u64) -> Result<Origin, DeclarationRefusal> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    Role::construct("claim".to_owned(), bounds, storage)
+        .and_then(|role| Origin::construct(role, ordinal, bounds, storage))
+        .map_err(DeclarationRefusal::Stopped)
 }
 
 /// The canonical text of the `subject` member a premise's request item
@@ -334,10 +347,7 @@ fn item_key(key: &SemSlotKey, assumptions: &[u64]) -> Result<ItemKey, Declaratio
             })
         });
     Ok(item_key_from_input(ItemKeyInput {
-        claim: OccurrenceKey::new(
-            key.claim.clone(),
-            Origin::new(Role::new("claim"), u64::from(key.ordinal)),
-        ),
+        claim: OccurrenceKey::new(key.claim.clone(), claim_origin(u64::from(key.ordinal))?),
         kind,
         subject_identity: &key.subject,
         assumptions,
@@ -361,22 +371,63 @@ fn supplied_constraint(
     granularity: FairnessGranularity,
     context: &NodeKey,
     operation: &str,
-) -> FairnessConstraint {
-    let declaring = clause
+) -> Result<FairnessConstraint, DeclarationRefusal> {
+    let declaring = match clause
         .iter()
         .find(|entry| entry.context == *context && entry.operation.as_str() == operation)
-        .map(|entry| entry.constraint.operation().declaring_type())
-        .unwrap_or_else(|| {
-            EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new(context.package(), context.to_string()),
-            )
-        });
-    FairnessConstraint::new(
+    {
+        Some(entry) => entry.constraint.operation().declaring_type(),
+        None => {
+            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+            context
+                .to_identity_text(bounds, storage)
+                .and_then(|node| {
+                    OriginalDeclarationKey::construct(
+                        context.package().to_owned(),
+                        node.as_str().to_owned(),
+                        bounds,
+                        storage,
+                    )
+                })
+                .and_then(|original| EffectiveId::construct(None, original, bounds, storage))
+                .map_err(DeclarationRefusal::Stopped)?
+        }
+    };
+    Ok(FairnessConstraint::new(
         kind,
         FairnessOperation::new(declaring, operation.to_owned()),
         granularity,
-    )
+    ))
+}
+
+/// One environment member of a declaration, its supplied scheduling
+/// constraint spelled against `clause`.
+fn environment_member(
+    member: &fsl_semantics::check::EnvironmentMember,
+    clause: &[ClauseConstraint],
+) -> Result<EnvironmentMember, DeclarationRefusal> {
+    Ok(EnvironmentMember {
+        name: member.name.as_str().to_owned(),
+        supplier: member.supplier.clone(),
+        supplies: match &member.supplies {
+            Supplies::Fairness {
+                kind,
+                granularity,
+                context,
+                operation,
+            } => EnvSupplies::Fairness(SchedulingPremise {
+                constraint: supplied_constraint(
+                    clause,
+                    *kind,
+                    *granularity,
+                    context,
+                    operation.as_str(),
+                )?,
+                operation: operation_ref(context, operation.as_str()),
+            }),
+            Supplies::Assumption(node) => EnvSupplies::Assumption(node.clone()),
+        },
+    })
 }
 
 fn guarantee_declaration(
@@ -398,29 +449,8 @@ fn guarantee_declaration(
     let environment = guarantee
         .environment()
         .iter()
-        .map(|member| EnvironmentMember {
-            name: member.name.as_str().to_owned(),
-            supplier: member.supplier.clone(),
-            supplies: match &member.supplies {
-                Supplies::Fairness {
-                    kind,
-                    granularity,
-                    context,
-                    operation,
-                } => EnvSupplies::Fairness(SchedulingPremise {
-                    constraint: supplied_constraint(
-                        &clause.fairness,
-                        *kind,
-                        *granularity,
-                        context,
-                        operation.as_str(),
-                    ),
-                    operation: operation_ref(context, operation.as_str()),
-                }),
-                Supplies::Assumption(node) => EnvSupplies::Assumption(node.clone()),
-            },
-        })
-        .collect();
+        .map(|member| environment_member(member, &clause.fairness))
+        .collect::<Result<Vec<_>, _>>()?;
     let slots = guarantee
         .slots(identity)
         .iter()
@@ -564,29 +594,8 @@ fn composition_declaration(
     let environment = composition
         .environment()
         .iter()
-        .map(|member| EnvironmentMember {
-            name: member.name.as_str().to_owned(),
-            supplier: member.supplier.clone(),
-            supplies: match &member.supplies {
-                Supplies::Fairness {
-                    kind,
-                    granularity,
-                    context,
-                    operation,
-                } => EnvSupplies::Fairness(SchedulingPremise {
-                    constraint: supplied_constraint(
-                        &clause_constraints,
-                        *kind,
-                        *granularity,
-                        context,
-                        operation.as_str(),
-                    ),
-                    operation: operation_ref(context, operation.as_str()),
-                }),
-                Supplies::Assumption(node) => EnvSupplies::Assumption(node.clone()),
-            },
-        })
-        .collect();
+        .map(|member| environment_member(member, &clause_constraints))
+        .collect::<Result<Vec<_>, _>>()?;
     let supplies = composition
         .supplies()
         .iter()
@@ -599,7 +608,7 @@ fn composition_declaration(
                 supply.operation.as_str(),
             )
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let context = CompositionContext {
         composition,
         regions,
@@ -673,21 +682,27 @@ impl CompositionContext<'_> {
     /// The item occurrence of the declared peer guarantee, when that clause
     /// has a component-guarantee slot in this composition.
     #[implements("FR-530-AC-2")]
-    fn peer_occurrence(&self, reference: &ClauseRef) -> Option<OccurrenceKey> {
-        self.slots.iter().find_map(|slot| {
+    fn peer_occurrence(
+        &self,
+        reference: &ClauseRef,
+    ) -> Result<Option<OccurrenceKey>, DeclarationRefusal> {
+        let ordinal = self.slots.iter().find_map(|slot| {
             if slot.role != SemRole::ComponentGuarantee {
                 return None;
             }
             let Some(CompositionSlotKey::ComponentGuarantee(key)) = &slot.key else {
                 return None;
             };
-            (key.key.claim == reference.node).then(|| {
-                OccurrenceKey::new(
+            (key.key.claim == reference.node).then_some(key.key.ordinal)
+        });
+        ordinal
+            .map(|ordinal| {
+                Ok(OccurrenceKey::new(
                     reference.node.clone(),
-                    Origin::new(Role::new("claim"), u64::from(key.key.ordinal)),
-                )
+                    claim_origin(u64::from(ordinal))?,
+                ))
             })
-        })
+            .transpose()
     }
 
     #[implements("FSpec-FR-491-AC-9")]
@@ -744,7 +759,7 @@ impl CompositionContext<'_> {
                 derived.key = local(role, vec![guarantee.to_string(), on.to_string()]);
                 derived.premise_subject = Some(self.peer_subject(on)?);
                 derived.peer_clause = Some(on.node.clone());
-                derived.peer_occurrence = self.peer_occurrence(on);
+                derived.peer_occurrence = self.peer_occurrence(on)?;
             }
             (SemRole::Fairness, _) => {
                 let constraint = slot
@@ -855,12 +870,11 @@ mod tests {
     #[ix_trace_rs::trace("FSpec-FR-491-AC-9")]
     #[test]
     fn assumption_slots_keep_distinct_peers_with_the_same_node_key() {
-        let node = NodeKey::new(
+        let node = super::super::test_values::node_key(
             "shared",
             vec![filament_exact::PathSegment::Text("peer".into())],
             0,
-        )
-        .expect("node");
+        );
         let peer_a = ClauseRef {
             component: "A".to_owned(),
             name: "G".to_owned(),

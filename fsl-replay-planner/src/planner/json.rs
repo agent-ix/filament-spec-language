@@ -450,27 +450,23 @@ mod deep_tests {
         let Err(error) = parse_strict_accounted(&bytes, Some(&context)) else {
             panic!("growing pointers must refuse before allocation");
         };
-        let super::super::RequestRefusal::Native {
-            denied,
-            configured_bound,
+        let super::super::RequestRefusal::Stopped {
+            stop:
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                    bound,
+                    ..
+                }),
             locus: Some(locus),
-            attempted_total,
         } = error
         else {
-            panic!("original storage denial: {error:?}")
+            panic!("original storage stop: {error:?}")
         };
-        assert_eq!(
-            denied.kind,
-            filament_contract_model::NativeJoinChargeKind::Storage
-        );
-        assert_eq!(configured_bound, STORAGE);
+        assert_eq!(bound, STORAGE);
         assert_eq!(locus.form, "planner_json_member");
         assert!(
-            denied.amount > 2 * name.len() as u128,
-            "the growing retained paths are paid before allocation"
+            original.0.lock().unwrap().storage().live() <= STORAGE,
+            "the growing retained paths are leased before allocation"
         );
-        assert!(attempted_total > u128::from(STORAGE));
-        assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(denied));
     }
 
     /// FR-356-AC-5: a value nested 100,000 deep is written on a 512 KiB stack.

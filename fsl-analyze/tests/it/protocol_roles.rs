@@ -12,7 +12,7 @@ use crate::fill::CellStarts as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Value};
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner;
 use filament_semantic_value::memory::MemoryModelName;
@@ -1202,7 +1202,7 @@ impl ModelLetters for CellV {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if (self.holds)(v(state, &instance.key)) {
             AtomReading::True

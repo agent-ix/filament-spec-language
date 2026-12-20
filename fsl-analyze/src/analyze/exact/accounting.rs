@@ -373,8 +373,7 @@ pub(super) fn unbounded_stop(
         | UnboundedError::MissingAction
         | UnboundedError::InvalidProbability
         | UnboundedError::Singular
-        | UnboundedError::WorkLimit
-        | UnboundedError::Accounting(_)
+        | UnboundedError::Stopped(_)
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent
         | UnboundedError::Cancelled(_) => {}

@@ -37,7 +37,6 @@ use serde_json::{json, Value as Json};
 
 use crate::shared_world::{self, write_snapshot, OperationClauses, UnitSource};
 
-use crate::counter::UNLIMITED;
 
 pub(crate) const PACKAGE: &str = "test/litmus";
 
@@ -706,7 +705,6 @@ impl Documents {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
-                        meter: UNLIMITED,
                         emit: fsl_package::EmitLimits::fixture(),
                     },
                 },

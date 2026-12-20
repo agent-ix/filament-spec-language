@@ -25,7 +25,6 @@ use super::request::{
     EnvironmentRecord, PremiseResult, RecordSupplies, SettlementRequest, SlotFill,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::node_wire::node_key_to_json;
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, SettlementBasis,
@@ -787,7 +786,7 @@ fn conclusion(
 // ---- Wire --------------------------------------------------------------
 
 fn node_value(node: &NodeKey) -> Result<Value, KeyWireError> {
-    Ok(node_key_to_json(node)?)
+    super::key::node_value(node)
 }
 
 fn region_value(region: &SourceRegion) -> Value {

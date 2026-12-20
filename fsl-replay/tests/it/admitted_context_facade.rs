@@ -15,15 +15,14 @@ use fsl_replay::{
 };
 use fsl_semantics::value::enumeration::EnumMemberPreimage;
 use fsl_semantics::value::nominal_payload::NominalPayload;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_identifier, fixture_node, fixture_storage,
+};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 
-fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("fixture node")
+fn native() -> filament_contract_model::NativeJoinBudget {
+    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
 }
 
 const HEADER: &str =
@@ -44,7 +43,7 @@ fn limits(source_bytes: u64) -> StageLimits {
 }
 
 fn id(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    fixture_identifier(text)
 }
 
 fn wire(key: NodeKey) -> NodeKey {
@@ -66,18 +65,21 @@ fn admit(
     stages: StageLimits,
     replay: ReplayLimits,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: unit_identity(),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        dependencies,
-        stages,
-        replay,
-    ))
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: unit_identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            dependencies,
+            stages,
+            replay,
+        ),
+        &native(),
+    )
 }
 
 fn admit_ok(text: &str) -> EmittedUnit<AdmittedContext> {
@@ -107,9 +109,15 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -117,7 +125,8 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("checks")
@@ -151,18 +160,23 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
 fn the_context_holds_every_case_with_the_keys_the_check_minted() {
     let text = format!("{HEADER}{COLORS}");
     let admitted = admit_ok(&text);
-    let plain = compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: unit_identity(),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        limits(1 << 20),
-        ReplayLimits::default(),
-    ))
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    let plain = compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: unit_identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            limits(1 << 20),
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .expect("compile_package compiles the unit");
     assert_eq!(admitted.package().bytes(), plain.package().bytes());
     assert_eq!(
@@ -250,18 +264,21 @@ fn alone(
     library: &SuppliedLibrary,
     dependencies: &DependencyInput,
 ) -> EmittedUnit<AdmittedContext> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: library.source.clone(),
-            package_name: library.identity.clone(),
-            path: &library.path,
-            bytes: &library.bytes,
-        },
-        &Default::default(),
-        dependencies,
-        limits(1 << 20),
-        ReplayLimits::default(),
-    ))
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: library.source.clone(),
+                package_name: library.identity.clone(),
+                path: &library.path,
+                bytes: &library.bytes,
+            },
+            &Default::default(),
+            dependencies,
+            limits(1 << 20),
+            ReplayLimits::default(),
+        ),
+        &native(),
+    )
     .expect("the library compiles")
 }
 
@@ -359,8 +376,10 @@ fn compile_failures_are_package_or_resource_refusals() {
     };
     let text = format!("{HEADER}{COLORS}");
     let owned = DependencyInput::new([owned]).unwrap();
-    let Err(ReplayRefusal::DependencyInput(expected)) =
-        compile_package(fsl_replay::CompileRequest::new(
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    let Err(ReplayRefusal::DependencyInput(expected)) = compile_package(
+        fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: unit_identity(),
                 package_name: "fixture".to_owned(),
@@ -371,8 +390,9 @@ fn compile_failures_are_package_or_resource_refusals() {
             &owned,
             limits(1 << 20),
             defaults(),
-        ))
-    else {
+        ),
+        &exec,
+    ) else {
         panic!("compile_package refuses the owned library as a dependency input");
     };
     let expected = ReplayRefusal::DependencyInput(expected);

@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::CheckedReward;
-use filament_exact::{Integer, ScalarLimits, Value};
+use filament_exact::{Integer, Value, ValueLimits};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -59,7 +59,12 @@ pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let record = settle_exact_engine_report(request, &mut output_owner, &cancel)
+    let record = settle_exact_engine_report(
+        request,
+        &mut output_owner,
+        &cancel,
+        crate::route::value_limits(),
+    )
         .expect("the declared exact request admits terminal settlement");
     let terminal = record
         .terminal()
@@ -316,7 +321,7 @@ pub(crate) struct ProbExtra {
 pub(crate) type World = crate::shared_world::World<ProbExtra>;
 
 /// The evaluation budget: ample for every fixture.
-pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
+pub(crate) const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -325,9 +330,6 @@ pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 /// Lets S3 assemble a deliberately unsafe reward graph so ModelSystem's
@@ -340,7 +342,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut filament_exact::Meter,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Value, RewardEvaluationFailure> {
         Ok(Value::Integer(Integer::zero()))
     }
@@ -698,7 +700,8 @@ impl World {
             models,
             Vec::new(),
             fsl_semantics::check::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
+            crate::route::TestRoot::new().bounds(),
+            crate::route::TestRoot::new().exec().builder(),
         )
         .expect("the units assemble")
         .check(
@@ -773,7 +776,6 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }
@@ -792,7 +794,6 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }

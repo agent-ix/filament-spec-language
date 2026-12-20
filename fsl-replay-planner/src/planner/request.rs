@@ -477,25 +477,27 @@ impl SettlementRequest {
     }
 }
 
-/// Pay for inspecting and retaining an original JSON value without allocating a
-/// serialized copy first. Serialization visits every original member and value.
+/// Inspect an original JSON value without allocating a serialized copy:
+/// serialization visits every original member and value, observing the
+/// caller's cancellation and the original operation's bounds at each write,
+/// and the written size is held to `identity_limit` when one is given.
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub fn charge_original_json(
     value: &Value,
-    budget: &mut NativeJoinBudget,
+    budget: &NativeJoinBudget,
     identity_limit: Option<u64>,
     cancel: &filament_exact::Cancel,
 ) -> Result<(), RequestRefusal> {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    struct Meter<'a> {
-        budget: &'a mut NativeJoinBudget,
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+    struct BudgetedWriter<'a> {
+        budget: &'a NativeJoinBudget,
         failure: Option<RequestRefusal>,
         bytes: u64,
         limit: Option<u64>,
         cancel: &'a filament_exact::Cancel,
     }
-    impl std::io::Write for Meter<'_> {
+    impl std::io::Write for BudgetedWriter<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             if self.cancel.poll() {
                 self.failure = Some(RequestRefusal::Cancelled(
@@ -505,30 +507,13 @@ pub fn charge_original_json(
                 ));
                 return Err(std::io::Error::other("original planner stopped"));
             }
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "planner_original_request",
-            };
-            for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-                if let Err(denied) = self
-                    .budget
-                    .accounted_charge(kind, bytes.len() as u128, locus)
-                {
-                    self.failure = Some(RequestRefusal::Native {
-                        denied,
-                        locus: self.budget.first_unpaid_locus(),
-                        attempted_total: u128::from(match denied.kind {
-                            NativeJoinChargeKind::Work => self.budget.consumed().work,
-                            NativeJoinChargeKind::Storage => self.budget.consumed().storage,
-                        })
-                        .saturating_add(denied.amount),
-                        configured_bound: match denied.kind {
-                            NativeJoinChargeKind::Work => self.budget.work_limit(),
-                            NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                        },
-                    });
-                    return Err(std::io::Error::other("native planner charge refused"));
-                }
+            if let Err(stop) = self.budget.bounds().poll() {
+                let locus = NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "planner_original_request",
+                };
+                self.failure = Some(RequestRefusal::stopped(stop, Some(locus)));
+                return Err(std::io::Error::other("original planner stopped"));
             }
             self.bytes = self
                 .bytes
@@ -547,7 +532,7 @@ pub fn charge_original_json(
             Ok(())
         }
     }
-    let mut meter = Meter {
+    let mut meter = BudgetedWriter {
         budget,
         failure: None,
         bytes: 0,
@@ -575,7 +560,7 @@ impl PlannerDeclaration {
         &mut self,
         requests: &[Value],
         graphs: &DependencyGraphs,
-        native: &mut NativeJoinBudget,
+        native: &NativeJoinBudget,
         identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<(), RequestRefusal> {
@@ -648,15 +633,12 @@ impl PlannerDeclaration {
         for (&index, request) in &originals {
             let pointer = format!("/slots/{index}/result");
             let graph = original_component_graph(&self.slots[index], graphs, &pointer)?;
-            // Pay for the conversion's visit and retained copy before materializing it.
-            charge_original_json(request, native, None, cancel)?;
             charge_original_json(request, native, None, cancel)?;
             let wire = graph
                 .document_value_accounted(request, native, identity_limits, cancel)
                 .map_err(|error| {
                     super::accounting::AccountingContext::graph_error(
                         error,
-                        native,
                         &pointer,
                         identity_limits.input_bytes,
                     )
@@ -666,7 +648,6 @@ impl PlannerDeclaration {
                 .map_err(|error| {
                     super::accounting::AccountingContext::graph_error(
                         error,
-                        native,
                         &pointer,
                         identity_limits.input_bytes,
                     )
@@ -724,11 +705,24 @@ fn normalize_bound_pair(
         .ok_or_else(|| Fault::invalid(pointer.to_owned()))?;
     let normalized = match context {
         Some(context) => context.structural_value(graph, request, pointer)?,
-        None => graph
-            .structural_value(request)
-            .map_err(|_| Fault::invalid(pointer.to_owned()))?,
+        None => unbound_structural_value(graph, request, pointer)?,
     };
     compare_bound_pair(pair, original, normalized, pointer).map_err(Into::into)
+}
+
+/// `value` in its structural form under the context-free reader's native
+/// context.
+fn unbound_structural_value(
+    graph: &fsl_package_base::wire_id::WireGraph,
+    value: &Value,
+    pointer: &str,
+) -> Result<Value, RequestRefusal> {
+    let (native, identity) = super::accounting::unbound_native();
+    graph
+        .structural_value_accounted(value, &native, identity, native.bounds().cancel())
+        .map_err(|error| {
+            AccountingContext::graph_error(error, pointer, identity.input_bytes)
+        })
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
@@ -765,15 +759,13 @@ fn normalize_bound_pool_pair(
         }
         let graph = original_component_graph(&declaration.slots[slot], graphs, pointer)?;
         let normalized = match context {
-            Some(context) => match context.structural_value(graph, request, pointer) {
-                Ok(value) => value,
-                Err(RequestRefusal::Invalid(_)) => continue,
-                Err(error) => return Err(error),
-            },
-            None => match graph.structural_value(request) {
-                Ok(value) => value,
-                Err(_) => continue,
-            },
+            Some(context) => context.structural_value(graph, request, pointer),
+            None => unbound_structural_value(graph, request, pointer),
+        };
+        let normalized = match normalized {
+            Ok(value) => value,
+            Err(RequestRefusal::Invalid(_)) => continue,
+            Err(error) => return Err(error),
         };
         if normalized.get("claim") != original.get("claim")
             || normalized.get("kind") != original.get("kind")
@@ -837,17 +829,23 @@ pub enum RequestRefusal {
     /// The original native accounting owner is unavailable.
     #[error("the original native accounting owner is poisoned")]
     BudgetPoisoned,
-    /// The original invocation's cumulative native allowance refused a charge.
-    #[error("native planner binding exceeded {denied:?} at {locus:?}")]
-    Native {
-        /// Original first unpaid charge.
-        denied: filament_contract_model::NativeJoinDeniedCharge,
-        /// Original first unpaid locus.
+    /// The original operation's bounds or live storage owner stopped the
+    /// request: a value or storage bound, or a physical failure. A
+    /// cancellation is [`Self::Cancelled`].
+    #[error("native planner binding stopped: {stop:?} at {locus:?}")]
+    Stopped {
+        /// The kernel stop, as it arose.
+        stop: filament_exact::Stop,
+        /// The planner step the stop refused, when known.
         locus: Option<filament_contract_model::NativeJoinLocus>,
-        /// Configured bound of the exhausted resource.
-        configured_bound: u64,
-        /// Original consumed amount plus this unpaid charge, captured under its guard.
-        attempted_total: u128,
+    },
+    /// The original operation's discrete visit limit refused a planner step.
+    #[error("native planner binding visit limit {limit} reached at {locus:?}")]
+    Visits {
+        /// The configured visit limit.
+        limit: u64,
+        /// The planner step the limit refused.
+        locus: filament_contract_model::NativeJoinLocus,
     },
     /// The original invocation's canonical identity ceiling was reached.
     #[error("planner identity exceeded identity.input_bytes={configured_bound}")]
@@ -871,13 +869,26 @@ pub enum RequestRefusal {
 }
 
 impl RequestRefusal {
+    /// The refusal of a kernel `stop` at `locus`: a cancellation keeps its
+    /// cause as [`Self::Cancelled`]; every other stop is [`Self::Stopped`].
+    pub(crate) fn stopped(
+        stop: filament_exact::Stop,
+        locus: Option<filament_contract_model::NativeJoinLocus>,
+    ) -> Self {
+        match stop {
+            filament_exact::Stop::Cancelled { cause } => Self::Cancelled(cause),
+            stop => Self::Stopped { stop, locus },
+        }
+    }
+
     /// The FR-272 code.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn code(&self) -> &'static str {
         match self {
             Self::Cancelled(_) => "cancelled",
             Self::BudgetPoisoned => "runtime_invariant",
-            Self::Native { .. } | Self::IdentityLimit { .. } => "stage_limit_exceeded",
+            Self::Stopped { stop, .. } => stop_catalog(stop).0,
+            Self::Visits { .. } | Self::IdentityLimit { .. } => "stage_limit_exceeded",
             Self::Invalid(fault) => fault.cause.code(),
             Self::Entry { refusal, .. } => refusal.cause.code(),
         }
@@ -889,14 +900,8 @@ impl RequestRefusal {
         match self {
             Self::Cancelled(_) => "cancelled",
             Self::BudgetPoisoned => "broken-authority",
-            Self::Native { denied, .. } => match denied.kind {
-                filament_contract_model::NativeJoinChargeKind::Work => {
-                    fsl_foundation::diagnostic::LimitKind::WorkBudget.catalog_cause()
-                }
-                filament_contract_model::NativeJoinChargeKind::Storage => {
-                    fsl_foundation::diagnostic::LimitKind::LogicalStorage.catalog_cause()
-                }
-            },
+            Self::Stopped { stop, .. } => stop_catalog(stop).1,
+            Self::Visits { .. } => fsl_foundation::stop_record::StopCause::SearchLimit.as_str(),
             Self::IdentityLimit { .. } => "input-bytes-exceeded",
             Self::Invalid(fault) => fault.cause.as_str(),
             Self::Entry { refusal, .. } => refusal.cause.as_str(),
@@ -909,11 +914,36 @@ impl RequestRefusal {
         match self {
             Self::Cancelled(_)
             | Self::BudgetPoisoned
-            | Self::Native { .. }
+            | Self::Stopped { .. }
+            | Self::Visits { .. }
             | Self::IdentityLimit { .. } => String::new(),
             Self::Invalid(fault) => fault.pointer.clone(),
             Self::Entry { pointer, refusal } => format!("{pointer}{}", refusal.pointer),
         }
+    }
+}
+
+/// The FR-272 code and cause of a kernel stop that ended a request: a
+/// storage bound is the logical-storage stage limit, a value bound its own
+/// stop cause, an interruption its cancel cause, and a failed allocation or
+/// an established invariant its runtime code.
+fn stop_catalog(stop: &filament_exact::Stop) -> (&'static str, &'static str) {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_foundation::stop_record::StopCause;
+    match stop {
+        Stop::Cancelled { cause } => ("cancelled", StopCause::from(*cause).as_str()),
+        Stop::ValueLimit {
+            limit: filament_exact::LimitKind::LiveOccurrences,
+            ..
+        } => ("stage_limit_exceeded", StopCause::LiveFrames.as_str()),
+        Stop::ValueLimit { .. } => ("stage_limit_exceeded", StopCause::ValueLimit.as_str()),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            ("stage_limit_exceeded", "logical-storage-exceeded")
+        }
+        Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }) => {
+            ("resource_exhausted", "allocation-failed")
+        }
+        Stop::Semantic(_) => ("runtime_invariant", "established-invariant-broken"),
     }
 }
 
@@ -1696,6 +1726,15 @@ fn source_sccs(
         peers.sort_unstable();
         peers.dedup();
     }
+    let graph_refusal = |error: fsl_semantics::check::CompositionGraphRefusal| match error {
+        fsl_semantics::check::CompositionGraphRefusal::Visits { limit, locus } => {
+            RequestRefusal::Visits { limit, locus }
+        }
+        fsl_semantics::check::CompositionGraphRefusal::Storage { stop, locus } => {
+            RequestRefusal::stopped(stop, Some(locus))
+        }
+        _ => Fault::invalid("/item/node".to_owned()).into(),
+    };
     let components = if let Some(context) = context {
         context.poll()?;
         let mut ledger = context
@@ -1704,34 +1743,12 @@ fn source_sccs(
             .lock()
             .map_err(|_| RequestRefusal::BudgetPoisoned)?;
         context.poll()?;
-        let components = composition_components(&successors, &mut ledger).map_err(|error| {
-            super::accounting::AccountingContext::graph_error(
-                match error {
-                    fsl_semantics::check::CompositionGraphRefusal::Budget {
-                        denied,
-                        configured_bound,
-                        locus,
-                    } => fsl_package_base::wire_id::WireGraphError::Materialization(
-                        fsl_package_base::wire_id::StructuralKeyMaterializationError::Budget {
-                            denied,
-                            configured_bound,
-                            locus,
-                        },
-                    ),
-                    _ => return Fault::invalid("/item/node".to_owned()).into(),
-                },
-                &ledger,
-                "/item/node",
-                context.original.1.input_bytes,
-            )
-        })?;
+        let components = composition_components(&successors, &mut ledger).map_err(graph_refusal)?;
         context.poll()?;
         components
     } else {
-        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        ledger.resume();
-        composition_components(&successors, &mut ledger)
-            .map_err(|_| Fault::invalid("/item/node".to_owned()))?
+        let (mut ledger, _) = super::accounting::unbound_native();
+        composition_components(&successors, &mut ledger).map_err(graph_refusal)?
     };
     let mut groups = components
         .into_iter()
@@ -2165,17 +2182,31 @@ pub enum DependencyGraphsRefusal {
         /// The reader's message.
         message: String,
     },
+    /// The original operation's bounds, storage owner or cancellation
+    /// stopped reading a dependency's graph.
+    #[error("reading the dependency {package}'s graph stopped: {stop:?}")]
+    Stopped {
+        /// The dependency's package identity.
+        package: String,
+        /// The kernel stop, as it arose.
+        stop: filament_exact::Stop,
+    },
 }
 
 /// The graphs of `package`'s dependency closure, each emitted under its own
-/// `emit` limit (`emit.output_bytes`), never the request's `input_bytes`.
+/// `emit` limit (`emit.output_bytes`), never the request's `input_bytes`, and
+/// read under the original operation's storage owner, identity ceiling and
+/// cancellation.
 ///
 /// # Errors
 ///
-/// [`DependencyGraphsRefusal`] for the first dependency that has no graph.
+/// [`DependencyGraphsRefusal`] for the first dependency that has no graph, or
+/// [`DependencyGraphsRefusal::Stopped`] when reading one stopped.
 pub fn dependency_graphs(
     package: &CheckedPackage,
     emit: fsl_package_base::EmitLimits,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
 ) -> Result<DependencyGraphs, DependencyGraphsRefusal> {
     let mut graphs = DependencyGraphs::new();
     let request = fsl_package::EmitRequest::new(emit);
@@ -2187,12 +2218,21 @@ pub fn dependency_graphs(
             package: name.clone(),
             refusal: Box::new(refusal),
         })?;
-        let graph = WireGraph::read_package_bytes(emission.package().bytes()).map_err(|error| {
-            DependencyGraphsRefusal::Unreadable {
-                package: name.clone(),
-                message: error.to_string(),
-            }
-        })?;
+        let graph = read_context_dependency_graph(emission.package().bytes(), original, cancel)
+            .map_err(|refusal| match refusal {
+                RequestRefusal::Cancelled(cause) => DependencyGraphsRefusal::Stopped {
+                    package: name.clone(),
+                    stop: filament_exact::Stop::Cancelled { cause },
+                },
+                RequestRefusal::Stopped { stop, .. } => DependencyGraphsRefusal::Stopped {
+                    package: name.clone(),
+                    stop,
+                },
+                other => DependencyGraphsRefusal::Unreadable {
+                    package: name.clone(),
+                    message: other.to_string(),
+                },
+            })?;
         graphs.insert(name, graph);
     }
     Ok(graphs)
@@ -2254,7 +2294,7 @@ fn resolve_held_slots(
         context.json(slots, "planner_held_slot_copy")?;
     }
     use fsl_package_base::wire_id::{
-        check_component_key_package, component_key_structural, key_holds_index_segment,
+        check_component_key_package, component_key_structural_accounted, key_holds_index_segment,
     };
     let mut resolved = slots.to_vec();
     let mut assumed = scope.assumptions.iter();
@@ -2308,13 +2348,21 @@ fn resolve_held_slots(
                         expected.map_or(&[], Vec::as_slice),
                         &pointer,
                     )?,
-                    None => component_key_structural(
-                        graph,
-                        Some(package),
-                        identity,
-                        expected.map_or(&[], Vec::as_slice),
-                    )
-                    .map_err(|_| Fault::invalid(pointer))?,
+                    None => {
+                        let (native, limits) = super::accounting::unbound_native();
+                        component_key_structural_accounted(
+                            graph,
+                            Some(package),
+                            identity,
+                            expected.map_or(&[], Vec::as_slice),
+                            &native,
+                            limits,
+                            native.bounds().cancel(),
+                        )
+                        .map_err(|error| {
+                            AccountingContext::graph_error(error, &pointer, limits.input_bytes)
+                        })?
+                    }
                 };
             }
         }
@@ -2339,6 +2387,22 @@ mod original_context_tests {
 
     fn ledger() -> NativeJoinBudget {
         NativeJoinBudget::new(100_000_000, 100_000_000)
+    }
+
+    /// The fixture package's dependency graphs, read under a test root
+    /// reference context.
+    fn graphs_of(fixture: &AdmittedCompositionFixture) -> DependencyGraphs {
+        let original = (
+            std::sync::Arc::new(std::sync::Mutex::new(ledger())),
+            IdentityLimits::default(),
+        );
+        dependency_graphs(
+            &fixture.source,
+            fsl_package_base::EmitLimits::fixture(),
+            &original,
+            &filament_exact::Cancel::new(),
+        )
+        .expect("original dependency graphs")
     }
 
     fn source_declaration(fixture: &AdmittedCompositionFixture) -> PlannerDeclaration {
@@ -2423,8 +2487,7 @@ mod original_context_tests {
     #[test]
     fn source_and_admitted_settlement_retain_full_original_context_and_held_keys() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let graphs = dependency_graphs(&fixture.source, fsl_package_base::EmitLimits::fixture())
-            .expect("original dependency graphs");
+        let graphs = graphs_of(&fixture);
         let mut native = ledger();
         let mut source = source_declaration(&fixture);
         let originals = original_requests(&source);
@@ -2532,8 +2595,7 @@ mod original_context_tests {
     #[test]
     fn bound_premises_refuse_changed_settings_references_and_component_metadata() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let graphs = dependency_graphs(&fixture.source, fsl_package_base::EmitLimits::fixture())
-            .expect("original dependency graphs");
+        let graphs = graphs_of(&fixture);
         let mut declaration = source_declaration(&fixture);
         let mut native = ledger();
         let originals = original_requests(&declaration);
@@ -2694,56 +2756,34 @@ mod original_context_tests {
 
     #[trace("FSpec-FR-492-AC-19")]
     #[test]
-    fn original_native_unpaid_state_and_identity_ceiling_are_preserved() {
+    fn original_stop_and_identity_ceiling_are_preserved() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let graphs = dependency_graphs(&fixture.source, fsl_package_base::EmitLimits::fixture())
-            .expect("original dependency graphs");
+        let graphs = graphs_of(&fixture);
         let declaration = source_declaration(&fixture);
         let originals = original_requests(&declaration);
-        let mut exhausted = NativeJoinBudget::new(0, 100_000_000);
-        let first = declaration
-            .clone()
-            .bind_original_requests(
-                &originals,
-                &graphs,
-                &mut exhausted,
-                IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
-            )
-            .expect_err("original work exhausted");
-        let consumed = exhausted.consumed();
-        let second = declaration
-            .clone()
-            .bind_original_requests(
-                &originals,
-                &graphs,
-                &mut exhausted,
-                IdentityLimits::default(),
-                &filament_exact::Cancel::new(),
-            )
-            .expect_err("unpaid state remains unpaid");
-        let (
-            RequestRefusal::Native {
-                denied: first_denied,
-                locus: first_locus,
-                configured_bound: first_bound,
-                attempted_total: first_attempted,
-            },
-            RequestRefusal::Native {
-                denied: second_denied,
-                locus: second_locus,
-                configured_bound: second_bound,
-                attempted_total: second_attempted,
-            },
-        ) = (first, second)
-        else {
-            panic!("repeated unpaid work keeps the same native refusal kind");
-        };
-        assert_eq!(first_denied, second_denied);
-        assert_eq!(first_locus, second_locus);
-        assert_eq!(first_bound, second_bound);
-        assert_eq!(first_attempted, second_attempted);
-        assert_eq!(exhausted.consumed(), consumed);
+        // A cancelled original operation stops the binding with its cause,
+        // and stays stopped on a second binding.
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        for _ in 0..2 {
+            let error = declaration
+                .clone()
+                .bind_original_requests(
+                    &originals,
+                    &graphs,
+                    &ledger(),
+                    IdentityLimits::default(),
+                    &cancel,
+                )
+                .expect_err("cancelled original operation");
+            assert!(
+                matches!(
+                    error,
+                    RequestRefusal::Cancelled(filament_exact::CancelCause::Deadline)
+                ),
+                "{error:?}"
+            );
+        }
         let error = declaration
             .clone()
             .bind_original_requests(
@@ -2770,8 +2810,7 @@ mod original_context_tests {
                 IdentityLimits::default(),
                 &filament_exact::Cancel::new(),
             )
-            .expect("paid binding");
-        assert!(paid.consumed().work > 0 && paid.consumed().storage > 0);
+            .expect("bound original requests");
     }
 }
 
@@ -2781,7 +2820,6 @@ mod held_slot_tests {
     //! slot identity is read in its structural form at step 3, after the
     //! step 1 shape checks.
 
-    use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::node_wire::node_key_from_json;
     use fsl_semantics::check::{
@@ -2805,19 +2843,26 @@ mod held_slot_tests {
 
     /// The graph of `package`: `label`, then its wrapper holding `{"node": 0}`.
     fn graph(package: &str, label: &str) -> WireGraph {
-        WireGraph::of_package_value(&json!({"semantic_graph": {"nodes": [
-            {"node_id": {"package": package, "path": [label], "ordinal": 0}},
-            {"node_id": {"package": package, "path": ["wrap", {"node": 0}], "ordinal": 0}}
-        ]}}))
+        let (bounds, storage) = super::super::test_values::wire();
+        WireGraph::of_package_value(
+            &json!({"semantic_graph": {"nodes": [
+                {"node_id": {"package": package, "path": [label], "ordinal": 0}},
+                {"node_id": {"package": package, "path": ["wrap", {"node": 0}], "ordinal": 0}}
+            ]}}),
+            bounds,
+            storage,
+        )
         .expect("a graph")
     }
 
     fn key(package: &str, label: &str) -> ItemKey {
-        let node = node_key_from_json(&wrapped(package, label)).expect("a node key");
+        let (bounds, storage) = super::super::test_values::wire();
+        let node =
+            node_key_from_json(&wrapped(package, label), bounds, storage).expect("a node key");
         ItemKey {
             component_package: Some(package.to_owned()),
             assumptions: Vec::new(),
-            claim: OccurrenceKey::new(node, Origin::new(Role::new("claim"), 0)),
+            claim: OccurrenceKey::new(node, super::super::test_values::origin("claim", 0)),
             kind: ClaimKind::TemporalSatisfaction,
             temporal: Some(TemporalKey {
                 subject: super::super::json::canonical_text(

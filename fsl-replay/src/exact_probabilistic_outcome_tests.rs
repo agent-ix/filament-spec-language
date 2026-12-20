@@ -7,12 +7,37 @@ use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
 use fsl_replay_base::statistical::settle::vocabulary::SubjectLimits;
-use fsl_replay_settle::settle::exact_probabilistic::settle_exact_prob_build_issue;
+use fsl_replay_settle::settle::exact_probabilistic::{
+    settle_exact_prob_build_issue, ExactProbBuildRecord,
+};
 use std::sync::Arc;
 
 // The unchanged failure code supplied to these original negative fixtures.
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
-use filament_exact::{CancelCause, Integer, IntegerInterval, ScalarLimits};
+use filament_exact::{CancelCause, Integer, IntegerInterval, ValueLimits};
+
+/// Settle `issue` under a never-cancelled route context.
+fn settle(
+    issue: ExactProbBuildIssue,
+    subject: SubjectLimits<'_>,
+) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    settle_exact_prob_build_issue(issue, subject, &fsl_replay_spine::route::route_exec(&bounds))
+}
+
+/// Value limits of 64 in every dimension.
+const fn limits_64() -> ValueLimits {
+    ValueLimits {
+        integer_bits: 64,
+        decimal_digits: 64,
+        scale_expansion: 64,
+        text_input_bytes: 64,
+        text_scalars: 64,
+        normalized_scalars: 64,
+        unit_edges: 64,
+        value_occurrences: 64,
+    }
+}
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -35,8 +60,8 @@ fn shared_predicate_settlement_retains_the_original_semantic_cause() {
     let ClauseOutcome::FamilyIncomplete(original) = source.as_ref() else {
         unreachable!("the fixture retains the actual incomplete variant")
     };
-    let meter = crate::AccountingLimits::default().0;
-    let settled = settle_exact_prob_build_issue(
+    let meter = crate::limits::default_value_limits();
+    let settled = settle(
         ExactProbBuildIssue::PredicateShared(Arc::clone(&source)),
         SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
@@ -60,7 +85,7 @@ fn shared_predicate_settlement_retains_the_original_semantic_cause() {
 #[test]
 fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
-    let meter = crate::AccountingLimits::default().0;
+    let meter = crate::limits::default_value_limits();
     let subject = SubjectLimits {
         expansion: ExpansionLimits { max_candidates: 2 },
         meter: &meter,
@@ -75,7 +100,7 @@ fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
         }
         _ => unreachable!("the fixture is an allocation failure"),
     };
-    let issue = settle_exact_prob_build_issue(
+    let issue = settle(
         ExactProbBuildIssue::PredicateShared(Arc::clone(&source)),
         subject,
     )
@@ -90,7 +115,7 @@ fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
         matches!(issue, ExactProbBuildIssue::PredicateShared(actual) if Arc::ptr_eq(&actual, &source))
     );
 
-    let issue = settle_exact_prob_build_issue(
+    let issue = settle(
         ExactProbBuildIssue::Predicate(ClauseOutcome::Allocation {
             requested: 41,
             location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[5])),
@@ -102,7 +127,7 @@ fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
         matches!(issue, ExactProbBuildIssue::Predicate(ClauseOutcome::Allocation { requested: 41, location: Some(location) }) if location == ExpressionLocation::at(ExpressionOwner::Expression, &[5]))
     );
 
-    let issue = settle_exact_prob_build_issue(
+    let issue = settle(
         ExactProbBuildIssue::Expansion(ExpansionStop::allocation(43)),
         subject,
     )
@@ -115,10 +140,10 @@ fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
 fn not_markov() -> fsl_eval::simulation::model::NotMarkov {
     let transition = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
-        receiver: filament_exact::ObjectReference::new(
+        receiver: crate::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            filament_exact::ObjectId::new("n").expect("a key"),
+            "n",
         ),
         arguments: Vec::new(),
     };
@@ -163,13 +188,13 @@ fn malformed_not_markov_evidence_fails_before_terminal_serialization() {
         (2, vec![b.clone(), a.clone()]),
         (4, vec![a, b, c]),
     ];
-    let meter = crate::AccountingLimits::default().0;
+    let meter = crate::limits::default_value_limits();
     for (count, examples) in cases {
         let mut cause = not_markov();
         cause.post_states = count;
         cause.post_state_examples = examples;
         let unsupported = UnavailabilityCause::NotMarkov(Box::new(cause.clone()));
-        let settled = settle_exact_prob_build_issue(
+        let settled = settle(
             ExactProbBuildIssue::NotMarkov(Box::new(cause)),
             SubjectLimits {
                 expansion: ExpansionLimits { max_candidates: 64 },
@@ -210,19 +235,22 @@ fn malformed_not_markov_evidence_fails_before_terminal_serialization() {
 #[trace("TC-638", "FR-203-AC-6", "FR-203-AC-7")]
 #[test]
 fn build_stops_and_refusals_have_the_fr203_terminal_map() {
-    let meter = ScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 64,
-        scale_expansion: 64,
-        text_input_bytes: 64,
-        text_scalars: 64,
-        normalized_scalars: 64,
-        unit_edges: 64,
-        value_occurrences: 64,
-        work_units: 4_096,
-        result_units: 64,
-        projection_bytes: 64,
+    use crate::test_support::{fixture_bounds, fixture_rational, fixture_storage};
+    use fsl_foundation::stop_record::StopCause;
+    let integer_bits = filament_exact::Stop::ValueLimit {
+        limit: filament_exact::LimitKind::IntegerBits,
+        bound: 64,
+        needed: filament_exact::Needed::Exact(65),
     };
+    let exact = |numerator, denominator| {
+        fsl_replay_base::result::terminal_data::ExactRational::new(
+            fixture_rational(numerator, denominator),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("a fixture terminal rational")
+    };
+    let meter = limits_64();
     let subject = SubjectLimits {
         expansion: ExpansionLimits { max_candidates: 2 },
         meter: &meter,
@@ -255,6 +283,7 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::MaxCandidates),
+                kernel: None,
             }),
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::MaxCandidates,
@@ -268,6 +297,7 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: None,
+                kernel: None,
             }),
             TerminalValue::Failed,
             Some(CatalogCode::new(
@@ -289,38 +319,37 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
         ),
         (
             ExactProbBuildIssue::PrecisionBudget {
-                lower: filament_exact::Rational::new(1_i64.into(), 3_i64.into())
-                    .expect("a nonzero denominator"),
-                upper: filament_exact::Rational::new(2_i64.into(), 3_i64.into())
-                    .expect("a nonzero denominator"),
+                lower: fixture_rational(1, 3),
+                upper: fixture_rational(2, 3),
             },
             TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-                lower: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(
-                    filament_exact::Rational::new(1_i64.into(), 3_i64.into())
-                        .expect("a nonzero denominator"),
-                )),
-                upper: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(
-                    filament_exact::Rational::new(2_i64.into(), 3_i64.into())
-                        .expect("a nonzero denominator"),
-                )),
+                lower: Box::new(exact(1, 3)),
+                upper: Box::new(exact(2, 3)),
             }),
             None,
         ),
         (
+            // An expansion stopped by a kernel value limit keeps that stop.
+            ExactProbBuildIssue::Expansion(ExpansionStop::from(integer_bits.clone())),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: fsl_replay_spine::route::route_exec(fixture_bounds())
+                    .stop_record(integer_bits.clone())
+                    .expect("a value limit is a stop"),
+            }),
+            None,
+        ),
+        (
+            // A value limit with no kernel stop beside it names no configured
+            // budget.
             ExactProbBuildIssue::Expansion(ExpansionStop {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                limit: Some(ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits,
+                limit: Some(ExpansionLimit::ValueLimit(
+                    filament_exact::LimitKind::IntegerBits,
                 )),
+                kernel: None,
             }),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                value: 4_096,
-                required: None,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
             None,
         ),
         (
@@ -355,27 +384,18 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
             Some(CatalogCode::new("invalid_runtime_input", "invalid-value")),
         ),
         (
-            ExactProbBuildIssue::Predicate(ClauseOutcome::Incomplete(filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 9,
-                consumed: 9,
-                next_charge: filament_exact::Integer::from(1_i64),
-                charge_point: filament_exact::ChargePoint::TextInputBytes,
-            })),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                value: 9,
-                required: None,
+            ExactProbBuildIssue::Predicate(ClauseOutcome::KernelStopped(integer_bits.clone())),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: fsl_replay_spine::route::route_exec(fixture_bounds())
+                    .stop_record(integer_bits.clone())
+                    .expect("a value limit is a stop"),
             }),
             None,
         ),
     ];
 
     for (issue, expected, diagnostic) in cases {
-        let record = settle_exact_prob_build_issue(issue, subject)
-            .expect("the fixture native construction succeeds");
+        let record = settle(issue, subject).expect("the fixture native construction succeeds");
         match (record.value(), expected) {
             (TerminalValue::Failed, TerminalValue::Failed)
             | (
@@ -406,6 +426,17 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                 TerminalValue::Incomplete(IncompleteCause::Cancelled { source: expected }),
             ) => assert_eq!(*source, expected),
             (
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop }),
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop: expected }),
+            ) => {
+                assert_eq!(stop.cause, StopCause::ValueLimit);
+                assert_eq!(stop, &expected);
+            }
+            (
+                TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+                TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            ) => {}
+            (
                 TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }),
                 TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
                     lower: expected_lower,
@@ -430,19 +461,7 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
 #[trace("TC-639", "FR-204-AC-2", "FR-204-AC-4")]
 #[test]
 fn digital_product_unsupported_causes_keep_their_wire_identities() {
-    let meter = ScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 64,
-        scale_expansion: 64,
-        text_input_bytes: 64,
-        text_scalars: 64,
-        normalized_scalars: 64,
-        unit_edges: 64,
-        value_occurrences: 64,
-        work_units: 4_096,
-        result_units: 64,
-        projection_bytes: 64,
-    };
+    let meter = limits_64();
     let subject = SubjectLimits {
         expansion: ExpansionLimits { max_candidates: 2 },
         meter: &meter,
@@ -477,9 +496,8 @@ fn digital_product_unsupported_causes_keep_their_wire_identities() {
     ];
 
     for (cause, wire_name) in cases {
-        let record =
-            settle_exact_prob_build_issue(ExactProbBuildIssue::Unsupported(cause.clone()), subject)
-                .expect("the fixture native construction succeeds");
+        let record = settle(ExactProbBuildIssue::Unsupported(cause.clone()), subject)
+            .expect("the fixture native construction succeeds");
         let TerminalValue::Unsupported(settled) = record.value() else {
             unreachable!("an unsupported build issue stays unsupported")
         };

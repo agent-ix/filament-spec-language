@@ -5,6 +5,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
+use crate::route::{value_limits, TestRoot};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
@@ -49,10 +50,12 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let claim = undefined.claim("Likely");
     let item = claim_identity(claim).unwrap();
     assert_ne!(item, claim_identity(valid.claim("Likely")).unwrap());
-    let mut document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let mut document = read_probability_proof_document(&bytes, limits(), &mut exec).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
-        fsl_replay::write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();
+        fsl_replay::write_probability_proof_document(&document, limits(), &mut exec).unwrap();
     let binding = claim_binding(&system, claim).unwrap().unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
@@ -84,7 +87,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         &item,
         &bytes,
         limits(),
-        &Cancel::new(),
+        &mut exec,
     );
     let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
         panic!("the exact undefined predicate cause is returned: {result:?}");
@@ -97,11 +100,11 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
 fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     let world = World::new(&prob_world::link(CLAIM));
     let bytes = produce(&world, "Likely");
-    assert!(
-        read_probability_proof_document(&bytes, limits(), &Cancel::new())
-            .unwrap()
-            .is_bounded_fair()
-    );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    assert!(read_probability_proof_document(&bytes, limits(), &mut exec)
+        .unwrap()
+        .is_bounded_fair());
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
     let claims = world.package.checked().probabilistic_model().claims();
@@ -119,7 +122,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
                 &item,
                 &bytes,
                 limits(),
-                &Cancel::new(),
+                &mut exec,
                 &mut probe,
             )
             .unwrap();
@@ -130,37 +133,41 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
+            let cancelled_root = TestRoot::with_cancel(&cancel);
+            let mut cancelled_exec = cancelled_root.exec();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_bounded_fair_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                &mut cancelled_exec,
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
             assert_cancelled(stopped, cause);
         }
     }
-    for cap in 0..7 {
+    for cap in 0..6 {
         let mut narrow = limits();
+        let mut value = value_limits();
         match cap {
             0 => narrow.bytes = 0,
             1 => narrow.storage_bytes = 0,
             2 => narrow.states = 0,
             3 => narrow.edges = 0,
-            4 => narrow.accounting.work_units = 0,
-            5 => narrow.scalar_bits = 0,
-            6 => narrow.accounting.integer_bits = 0,
+            4 => narrow.scalar_bits = 0,
+            5 => value.integer_bits = 0,
             _ => unreachable!(),
         }
-        let stopped = subject.check_document(claims, &item, &bytes, narrow, &Cancel::new());
+        let narrow_root = TestRoot::with_limits(value, &Cancel::new());
+        let mut narrow_exec = narrow_root.exec();
+        let stopped = subject.check_document(claims, &item, &bytes, narrow, &mut narrow_exec);
         assert!(
             matches!(
                 stopped,
                 Err(ProbabilityDocumentError::Limit { .. }
-                    | ProbabilityDocumentError::Accounting(_)
+                    | ProbabilityDocumentError::Stopped(_)
                     | ProbabilityDocumentError::IntegerText { .. })
             ),
             "cap {cap}: {stopped:?}"
@@ -185,6 +192,7 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 empty.request("Likely", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -216,6 +224,7 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     world.request("Likely", ModelCheckLimits::default()),
+                    output_limits.value,
                 )],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -268,6 +277,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 invalid.request("Likely", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -299,6 +309,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Likely", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -334,13 +345,15 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .flat_map(|action| &action.draws)
         .all(|draw| draw.successors.len() == 1));
     let item = claim_identity(world.claim("Likely")).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     assert!(matches!(
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),
-            &Cancel::new()
+            &mut exec
         ),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));

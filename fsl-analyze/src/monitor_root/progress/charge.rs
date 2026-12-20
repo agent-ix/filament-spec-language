@@ -1,42 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Incremental selection charges on the caller's actual preparation budget.
+//! Selection work under the caller's preparation budget: the route's stop
+//! before each step and a lease of the bytes a selection keeps.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodePathSegment, NativeJoinBudget, NativeJoinChargeKind,
-    NativeJoinDeniedCharge, NativeJoinLocus,
+    CheckedNodeId, CheckedNodePathSegment, NativeJoinBudget, NativeJoinLocus,
 };
-use filament_exact::{NodeKey, PathSegmentView};
+use filament_exact::{NodeKey, PathSegmentView, StorageLease, Stop};
 use fsl_package_base::wire_id::{try_structural_id, StructuralIdMaterializationError};
 use fsl_replay::MonitorSubject;
 
 use super::PlanAuthorityRefusal;
 
-/// Borrows the original ledger; owns neither allowance nor shadow counters.
+/// Borrows the original budget, whose bounds and storage owner are the
+/// caller's route; holds the lease of the bytes this selection reserved.
 pub(in crate::monitor_root) struct Charge<'budget> {
     pub(in crate::monitor_root) budget: &'budget mut NativeJoinBudget,
     pub(in crate::monitor_root) locus: NativeJoinLocus,
+    held: Option<StorageLease>,
 }
 
-impl Charge<'_> {
-    fn pay(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-    ) -> Result<(), PlanAuthorityRefusal> {
-        self.budget
-            .accounted_charge(kind, amount, self.locus)
-            .map_err(|denied| self.denial(denied))
+fn unrepresentable() -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Unrepresentable,
+    })
+}
+
+impl<'budget> Charge<'budget> {
+    pub(in crate::monitor_root) fn new(
+        budget: &'budget mut NativeJoinBudget,
+        locus: NativeJoinLocus,
+    ) -> Self {
+        Self {
+            budget,
+            locus,
+            held: None,
+        }
     }
 
-    fn denial(&self, denied: NativeJoinDeniedCharge) -> PlanAuthorityRefusal {
-        PlanAuthorityRefusal::Budget {
-            denied,
-            locus: self.budget.first_unpaid_locus(),
-            configured_bound: match denied.kind {
-                NativeJoinChargeKind::Work => self.budget.work_limit(),
-                NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-            },
-            consumed: self.budget.consumed(),
+    fn stopped(&self, stop: Stop) -> PlanAuthorityRefusal {
+        PlanAuthorityRefusal::Stopped {
+            stop,
+            locus: self.locus,
         }
     }
 
@@ -46,25 +50,46 @@ impl Charge<'_> {
     ) -> Result<CheckedNodeId, PlanAuthorityRefusal> {
         match try_structural_id(key, self.budget, self.locus) {
             Ok(id) => Ok(id),
-            Err(StructuralIdMaterializationError::Budget(denied)) => Err(self.denial(denied)),
+            Err(StructuralIdMaterializationError::Stopped { stop, locus }) => {
+                Err(PlanAuthorityRefusal::Stopped { stop, locus })
+            }
             Err(StructuralIdMaterializationError::Allocation(error)) => {
                 Err(PlanAuthorityRefusal::Allocation(error))
             }
         }
     }
 
-    pub(in crate::monitor_root) fn work(
-        &mut self,
-        amount: u128,
-    ) -> Result<(), PlanAuthorityRefusal> {
-        self.pay(NativeJoinChargeKind::Work, amount)
+    /// Observe the route's stop before the next step.
+    pub(in crate::monitor_root) fn poll(&mut self) -> Result<(), PlanAuthorityRefusal> {
+        self.budget
+            .bounds()
+            .poll()
+            .map_err(|stop| self.stopped(stop))
     }
 
+    /// Reserve `bytes` more from the route's storage owner before they are
+    /// allocated. The lease lives as long as this selection.
     pub(in crate::monitor_root) fn storage(
         &mut self,
-        amount: u128,
+        bytes: usize,
     ) -> Result<(), PlanAuthorityRefusal> {
-        self.pay(NativeJoinChargeKind::Storage, amount)
+        self.poll()?;
+        let locus = self.locus;
+        let stopped = |stop| PlanAuthorityRefusal::Stopped { stop, locus };
+        let more = u64::try_from(bytes).map_err(|_| stopped(unrepresentable()))?;
+        match self.held.as_mut() {
+            Some(lease) => {
+                let total = lease
+                    .bytes()
+                    .checked_add(more)
+                    .ok_or_else(|| stopped(unrepresentable()))?;
+                lease.resize(total).map_err(stopped)
+            }
+            None => {
+                self.held = Some(self.budget.storage().reserve(more).map_err(stopped)?);
+                Ok(())
+            }
+        }
     }
 
     pub(in crate::monitor_root) fn text(
@@ -72,15 +97,8 @@ impl Charge<'_> {
         left: &str,
         right: &str,
     ) -> Result<bool, PlanAuthorityRefusal> {
-        let (mut left, mut right) = (left.bytes(), right.bytes());
-        loop {
-            self.work(2)?;
-            match (left.next(), right.next()) {
-                (None, None) => return Ok(true),
-                (Some(left), Some(right)) if left == right => {}
-                _ => return Ok(false),
-            }
-        }
+        self.poll()?;
+        Ok(left == right)
     }
 
     pub(in crate::monitor_root) fn node(
@@ -88,26 +106,23 @@ impl Charge<'_> {
         left: &NodeKey,
         right: &NodeKey,
     ) -> Result<bool, PlanAuthorityRefusal> {
-        self.storage(1)?;
         let mut pending = Vec::new();
-        self.storage(1)?;
+        let first = (left.view(), right.view());
+        self.storage(std::mem::size_of_val(&first))?;
         pending.try_reserve(1)?;
-        pending.push((left.view(), right.view()));
+        pending.push(first);
         loop {
-            self.work(1)?;
+            self.poll()?;
             let Some((left, right)) = pending.pop() else {
                 return Ok(true);
             };
-            if !self.text(left.package(), right.package())? {
-                return Ok(false);
-            }
-            self.work(2)?;
-            if left.ordinal() != right.ordinal() {
+            if !self.text(left.package(), right.package())? || left.ordinal() != right.ordinal()
+            {
                 return Ok(false);
             }
             let (mut left, mut right) = (left.path(), right.path());
             loop {
-                self.work(2)?;
+                self.poll()?;
                 match (left.next(), right.next()) {
                     (None, None) => break,
                     (Some(PathSegmentView::Text(left)), Some(PathSegmentView::Text(right))) => {
@@ -116,9 +131,12 @@ impl Charge<'_> {
                         }
                     }
                     (Some(PathSegmentView::Node(left)), Some(PathSegmentView::Node(right))) => {
-                        self.storage(1)?;
-                        pending.try_reserve(1)?;
-                        pending.push((left, right));
+                        let entry = (left, right);
+                        if pending.len() == pending.capacity() {
+                            self.storage(std::mem::size_of_val(&entry))?;
+                            pending.try_reserve(1)?;
+                        }
+                        pending.push(entry);
                     }
                     _ => return Ok(false),
                 }
@@ -126,31 +144,30 @@ impl Charge<'_> {
         }
     }
 
-    /// Compare the original admitted identities without invoking an uncharged
-    /// recursive Eq or manufacturing another encoded identity.
+    /// Compare the original admitted identities iteratively, observing the
+    /// route at each step and leasing the comparison stack.
     pub(in crate::monitor_root) fn checked_node(
         &mut self,
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<bool, PlanAuthorityRefusal> {
-        self.storage(2)?;
         let mut pending = Vec::new();
+        self.storage(std::mem::size_of::<(&CheckedNodeId, &CheckedNodeId)>())?;
         pending.try_reserve_exact(1)?;
         pending.push((left, right));
         loop {
-            self.work(1)?;
+            self.poll()?;
             let Some((left, right)) = pending.pop() else {
                 return Ok(true);
             };
-            if !self.text(&left.package, &right.package)? {
-                return Ok(false);
-            }
-            self.work(4)?;
-            if left.ordinal != right.ordinal || left.path.len() != right.path.len() {
+            if !self.text(&left.package, &right.package)?
+                || left.ordinal != right.ordinal
+                || left.path.len() != right.path.len()
+            {
                 return Ok(false);
             }
             for (left, right) in left.path.iter().zip(&right.path) {
-                self.work(2)?;
+                self.poll()?;
                 match (left, right) {
                     (CheckedNodePathSegment::Name(left), CheckedNodePathSegment::Name(right)) => {
                         if !self.text(left, right)? {
@@ -158,7 +175,6 @@ impl Charge<'_> {
                         }
                     }
                     (CheckedNodePathSegment::Index(left), CheckedNodePathSegment::Index(right)) => {
-                        self.work(2)?;
                         if left != right {
                             return Ok(false);
                         }
@@ -166,7 +182,7 @@ impl Charge<'_> {
                     (CheckedNodePathSegment::Node(left), CheckedNodePathSegment::Node(right)) => {
                         // Reserve the actual additional stack slot before growing it.
                         if pending.len() == pending.capacity() {
-                            self.storage(1)?;
+                            self.storage(std::mem::size_of::<(&CheckedNodeId, &CheckedNodeId)>())?;
                             pending.try_reserve_exact(1)?;
                         }
                         pending.push((left.as_ref(), right.as_ref()));
@@ -189,11 +205,8 @@ impl Charge<'_> {
                 left.occurrence().origin().role().as_str(),
                 right.occurrence().origin().role().as_str(),
             )?
+            || left.occurrence().origin().ordinal() != right.occurrence().origin().ordinal()
         {
-            return Ok(false);
-        }
-        self.work(2)?;
-        if left.occurrence().origin().ordinal() != right.occurrence().origin().ordinal() {
             return Ok(false);
         }
         self.text(left.clause_name(), right.clause_name())

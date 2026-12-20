@@ -6,6 +6,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{SettingLimits, SourceIdentity};
 use fsl_replay::spine::{self, ComponentKind, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::SuppliedLibrary;
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::{route_bounds, test_limits};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -33,6 +35,7 @@ fn checked(
 ) -> spine::CheckedUnit {
     let identity = SourceIdentity::new("test", "unit");
     let cancel = Cancel::new();
+    let bounds = route_bounds(test_limits(), &cancel);
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -45,7 +48,7 @@ fn checked(
     .unwrap_or_else(|failure| panic!("parse refused source:\n{source_text}\n{failure:?}"))
     .into_value();
     let input = fsl_model_intake::package_input([model]).expect("the fixture package admits");
-    let admitted = spine::select(&parsed, &input, limits.model, &cancel)
+    let admitted = spine::select(&parsed, &input, limits.model, &bounds, fixture_storage())
         .expect("select")
         .into_value();
     let dependencies = DependencyInput::new(libraries).expect("dependency input");
@@ -56,7 +59,8 @@ fn checked(
             &admitted,
             &dependencies,
             limits,
-            &cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("check")
@@ -326,6 +330,7 @@ fn aggregate_units_keep_sibling_imports_and_references_out_of_each_subject() {
     );
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let bounds = route_bounds(test_limits(), &cancel);
     let parse_unit = |source: &SourceIdentity, bytes: &str| {
         spine::parse(
             &ParseRequest {
@@ -364,7 +369,8 @@ fn aggregate_units_keep_sibling_imports_and_references_out_of_each_subject() {
         &model_input,
         limits.model,
         limits.source,
-        &cancel,
+        &bounds,
+        fixture_storage(),
     )
     .expect("unit model selections are admitted")
     .into_value();
@@ -375,7 +381,8 @@ fn aggregate_units_keep_sibling_imports_and_references_out_of_each_subject() {
             &models,
             &dependencies,
             limits,
-            &cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("aggregate units check")
@@ -606,6 +613,7 @@ fn a_refused_check_produces_no_static_subject() {
     let identity = SourceIdentity::new("test", "bad");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let bounds = route_bounds(test_limits(), &cancel);
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -618,7 +626,7 @@ fn a_refused_check_produces_no_static_subject() {
     .expect("parse")
     .into_value();
     let input = fsl_model_intake::package_input([MODEL]).expect("the fixture package admits");
-    let admitted = spine::select(&parsed, &input, limits.model, &cancel)
+    let admitted = spine::select(&parsed, &input, limits.model, &bounds, fixture_storage())
         .expect("select")
         .into_value();
     let refusal = spine::check(
@@ -628,7 +636,8 @@ fn a_refused_check_produces_no_static_subject() {
             &admitted,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect_err("invalid body is refused");

@@ -12,16 +12,18 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Identifier, Meter};
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSimulationRequest};
 use fsl_eval::temporal::AtomReading;
+use fsl_foundation::qualified_name::QualifiedNameError;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{CertificateRequest, ModelCheckItem, QualifiedName};
 use fsl_route::request::ItemKind;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 use ix_trace_rs::implements;
 
 use super::items::{joined_replay, run_model_item, ModelItem};
@@ -35,9 +37,22 @@ use crate::model_check::ModelCheckRequest;
 const DERIVED_TARGET: &str = "derived_item";
 
 /// The function target used by protocol replay, whose checked protocol item
-/// is represented by its caller-selected function target.
-pub(crate) fn derived_target() -> Option<QualifiedName> {
-    QualifiedName::new(vec![Identifier::new(DERIVED_TARGET).ok()?]).ok()
+/// is represented by its caller-selected function target, admitted under the
+/// caller's bounds. `Ok(None)` when the name is not formed; a kernel stop while
+/// admitting it is the `Err`, never an absent target.
+///
+/// # Errors
+///
+/// The kernel stop that ended the admission.
+pub(crate) fn derived_target(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<QualifiedName>, Stop> {
+    match QualifiedName::unqualified(DERIVED_TARGET, bounds, storage) {
+        Ok(name) => Ok(Some(name)),
+        Err(QualifiedNameError::Invalid(_)) => Ok(None),
+        Err(QualifiedNameError::Stopped(stop)) => Err(stop),
+    }
 }
 
 /// The letters of a derived item: it has no `holds` atom and no activation,
@@ -59,7 +74,7 @@ impl ModelLetters for NoLetters {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(Self::fault())
     }
@@ -68,16 +83,23 @@ impl ModelLetters for NoLetters {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(Self::fault())
     }
 
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+    fn activation_reads(
+        &self,
+        _exec: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         Ok(BTreeSet::new())
     }
 
-    fn reads(&self, _atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _exec: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         Ok(BTreeSet::new())
     }
 }
@@ -132,7 +154,6 @@ pub fn deadlock_model_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
@@ -189,6 +210,7 @@ pub fn deadlock_model_item<'a>(
         stutter_closure: false,
         certificate,
         engines: limits.engines,
+        value: limits.value,
         replay,
     })
 }
@@ -312,6 +334,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
+            value: self.limits.value,
             replay: super::clause_item::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Package {
                     bytes: self.package_bytes,
@@ -363,7 +386,6 @@ impl<'a> PackageDeadlockSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }

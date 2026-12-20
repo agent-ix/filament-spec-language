@@ -30,7 +30,7 @@ use crate::task_product_certificate::{
     accounted_verdict, checked, claim_of, no_release, over_utilised, preempting, rejected,
     releasable, solo, tied, verdict, world_for, Certificate, Stored,
 };
-use crate::timed_world::{document, world, World, DENSE, METER};
+use crate::timed_world::{document, world, World, DENSE, VALUE_LIMITS};
 use crate::zone_search::TIMED;
 
 /// These EN-6 correctness fixtures exercise quotient/certificate correctness
@@ -54,7 +54,7 @@ impl SettingLimits for Stated {
 }
 
 pub(crate) fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
-    Budget::from_settings(&Stated(bounds.to_vec()), METER, cancel)
+    Budget::from_settings(&Stated(bounds.to_vec()), VALUE_LIMITS, cancel)
 }
 
 /// FR-239 "Task-product symbolic pass": the pass charges each symbolic state

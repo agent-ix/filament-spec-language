@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 #[cfg(test)]
 use filament_eval::{Admission, BodyFactory, CallFailure, Evaluation, SessionLimits, Signature};
 #[cfg(test)]
-use filament_exact::{Meter, NodeKey, Presence, Value};
+use filament_exact::{NodeKey, Presence, Value};
 #[cfg(test)]
 use filament_semantic_value::{declaration::CompositeShape, object_closure::ObjectClosure};
 #[cfg(test)]
@@ -28,8 +28,9 @@ mod tests {
     use crate::acquire_checked_closure;
     use filament_eval::{Body, BodyFailure, ChildRequest, FamilyOutcome, Resume, Transition};
     use filament_exact::{
-        Cancel, CancelCause, Integer, LimitKind, Outcome, ScalarLimits, ValueType,
+        Bounds, Cancel, CancelCause, Integer, LimitKind, Needed, Outcome, Stop, ValueType,
     };
+    use fsl_eval::context::EvalContext;
     use filament_semantic_value::call::InputRefusal;
     use filament_semantic_value::location::ExpressionLocation as Location;
     use fsl_foundation::SourceIdentity;
@@ -64,21 +65,13 @@ mod tests {
             .expect("function")
             .clone()
     }
-    fn meter(work_units: u64) -> Meter {
-        let large = u64::from(u32::MAX);
-        Meter::new(ScalarLimits {
-            integer_bits: large,
-            decimal_digits: large,
-            scale_expansion: large,
-            text_input_bytes: large,
-            text_scalars: large,
-            normalized_scalars: large,
-            unit_edges: large,
-            value_occurrences: large,
-            work_units,
-            result_units: large,
-            projection_bytes: large,
-        })
+    /// Generous value limits over `cancel`.
+    fn bounds(cancel: &Cancel) -> Bounds {
+        fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), cancel)
+    }
+    /// A route-root context over `bounds`.
+    fn route(bounds: &Bounds) -> EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
     }
     fn int(value: u64) -> Value {
         Value::Integer(Integer::from(value))
@@ -111,7 +104,7 @@ mod tests {
             &mut self,
             input: Resume,
             _context: &mut filament_eval::LiveContext,
-            _meter: &mut Meter,
+            _exec: &mut filament_eval::Exec<'_>,
         ) -> Result<Transition, BodyFailure> {
             Ok(match input {
                 Resume::Start(arguments) => match self.child.clone() {
@@ -127,7 +120,7 @@ mod tests {
                         outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(7))),
                         location: None,
                         losses: vec![],
-                        frame_depth: 0,
+                        stop: None,
                         peak_live_occurrences: 0,
                     }),
                 },
@@ -191,34 +184,30 @@ mod tests {
         assert_eq!(selection.signature().parameters().len(), 1);
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin")
             .run()
             .expect("run");
         assert_eq!(completed(&result), Some(3));
-        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
         use fsl_eval::value::CheckedPackageEvaluation;
         use fsl_foundation::QualifiedName;
-        let mut reference_meter = self::meter(1000);
+        let reference_bounds = self::bounds(&Cancel::new());
+        let mut reference_ctx = route(&reference_bounds);
+        let name = QualifiedName::unqualified("f", reference_ctx.bounds(), reference_ctx.builder())
+            .expect("function name");
         let reference = handle
             .fixture_package()
             .call(
-                &QualifiedName::unqualified("f").expect("function name"),
+                &name,
                 vec![int(3)],
                 &ObjectEnvironment::default(),
-                &mut reference_meter,
+                &mut reference_ctx,
             )
             .expect("reference call");
         assert_eq!(format!("{result:?}"), format!("{reference:?}"));
-        for kind in LimitKind::ALL {
-            assert_eq!(
-                meter.consumed(kind),
-                reference_meter.consumed(kind),
-                "{kind:?}"
-            );
-        }
     }
 
     /// NFR-130-AC-1: the public application evaluator forwards an explicit
@@ -240,24 +229,31 @@ mod tests {
         };
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(100_000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let evaluation = registry
             .begin_call(
                 &selection,
                 vec![int(1_000)],
                 limits,
                 &environment,
-                &mut meter,
+                ctx.exec_mut(),
             )
             .expect("begin checked recursion")
             .run()
             .expect("bounded evaluation");
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
+        let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed: Needed::Exact(needed),
+        })) = evaluation.outcome
+        else {
             panic!("explicit live-occurrence limit should stop recursion");
         };
-        assert_eq!(incomplete.limit_kind, LimitKind::LiveOccurrences);
-        assert_eq!(incomplete.limit, limits.live_occurrences);
-        assert_eq!(incomplete.consumed, limits.live_occurrences);
+        assert_eq!(bound, limits.live_occurrences);
+        assert!(needed > limits.live_occurrences);
+        assert_eq!(evaluation.peak_live_occurrences, limits.live_occurrences);
+        assert!(evaluation.stop.is_some(), "the stop carries its record");
     }
 
     /// FR-013, NFR-130-AC-5: a host frame and its interpreted recursive child
@@ -294,19 +290,24 @@ mod tests {
             held: 0,
         };
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(100_000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let evaluation = registry
-            .begin_call(&g, vec![int(100)], limits, &environment, &mut meter)
+            .begin_call(&g, vec![int(100)], limits, &environment, ctx.exec_mut())
             .expect("begin bounded host call")
             .run()
-            .expect("host and FSL evaluation return an incomplete outcome");
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
+            .expect("host and FSL evaluation return a stopped outcome");
+        let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed,
+        })) = evaluation.outcome
+        else {
             panic!("host and FSL frames must share the live-occurrence bound");
         };
-        assert_eq!(incomplete.limit_kind, LimitKind::LiveOccurrences);
-        assert_eq!(incomplete.limit, limits.live_occurrences);
-        assert_eq!(incomplete.consumed, limits.live_occurrences);
-        assert_eq!(incomplete.next_charge, filament_exact::Integer::from(2_u64));
+        assert_eq!(bound, limits.live_occurrences);
+        // The live count at the limit plus the denied frame's two occurrences.
+        assert_eq!(needed, Needed::Exact(limits.live_occurrences + 2));
         assert_eq!(evaluation.peak_live_occurrences, limits.live_occurrences);
         assert_eq!(begun.load(Ordering::SeqCst), 1);
     }
@@ -384,9 +385,10 @@ mod tests {
         );
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry
-            .begin_call_default(&dependency, vec![int(4)], &environment, &mut meter)
+            .begin_call_default(&dependency, vec![int(4)], &environment, ctx.exec_mut())
             .expect("begin imported")
             .run()
             .expect("run imported");
@@ -437,9 +439,10 @@ mod tests {
             Ok(Admission::DuplicateBinding)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         assert!(matches!(
-            registry.begin_call_default(&selection, vec![], &environment, &mut meter),
+            registry.begin_call_default(&selection, vec![], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::Call(CallFailure::Input(
                 InputRefusal::Arity { .. }
             )))
@@ -449,20 +452,19 @@ mod tests {
                 &selection,
                 vec![Value::Boolean(true)],
                 &environment,
-                &mut meter
+                ctx.exec_mut()
             ),
             Err(ApplicationBeginRefusal::Call(CallFailure::Input(
                 InputRefusal::WrongValueKind { parameter: 0 }
             )))
         ));
         assert!(!registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
         assert!(matches!(
-            registry.begin_call_default(&foreign, vec![int(3)], &environment, &mut meter),
+            registry.begin_call_default(&foreign, vec![int(3)], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::WrongAcquisition)
         ));
         let session = registry
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin");
         assert!(registry.is_sealed());
         assert_eq!(begun.load(Ordering::SeqCst), 0);
@@ -473,25 +475,23 @@ mod tests {
             Err(SelectionRefusal::WrongAcquisition)
         );
         assert!(matches!(
-            registry.begin_call_default(&foreign, vec![int(3)], &environment, &mut meter),
+            registry.begin_call_default(&foreign, vec![int(3)], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::WrongAcquisition)
         ));
         assert!(registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
         assert_eq!(
             registry.register(&selection, selection.signature(), host),
             Ok(Admission::RegistrySealed)
         );
         let result = registry
-            .begin_call_default(&selection, vec![int(4)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(4)], &environment, ctx.exec_mut())
             .expect("second begin")
             .run()
             .expect("host run");
         assert_eq!(completed(&result), Some(7));
         assert_eq!(begun.load(Ordering::SeqCst), 1);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
         let later = registry
-            .begin_call_default(&selection, vec![int(5)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(5)], &environment, ctx.exec_mut())
             .expect("later begin")
             .run()
             .expect("later host run");
@@ -548,15 +548,15 @@ mod tests {
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let mut meter = meter(1000).with_cancel(cancel);
+        let bounds = bounds(&cancel);
+        let mut ctx = route(&bounds);
         assert!(matches!(
-            registry.begin_call_default(&selected, vec![int(3)], &environment, &mut meter),
+            registry.begin_call_default(&selected, vec![int(3)], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::Call(CallFailure::Cancelled(
                 CancelCause::Requested
             )))
         ));
         assert!(!registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
     }
 
     /// A private malformed selection reaches the leaf's own callable admission.
@@ -582,7 +582,7 @@ mod tests {
             Some(CallableLookupRefusal::WrongKind)
         );
         let name =
-            crate::QualifiedName::new(vec![crate::Identifier::new("f").expect("identifier")])
+            crate::QualifiedName::new(vec![crate::test_support::fixture_identifier("f")])
                 .expect("function name");
         let parser_context = fsl_cst::ParserContext::new();
         let site = crate::call_site(
@@ -663,15 +663,15 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry
-            .begin_call_default(&g, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&g, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin")
             .run()
             .expect("child application");
         assert_eq!(completed(&result), Some(3));
         assert_eq!(begun.load(Ordering::SeqCst), 1);
-        assert!(meter.admission_count() >= 2, "root and child call charges");
     }
 
     /// Cancellation after Begin is a located incomplete outcome at the denied charge.
@@ -728,67 +728,54 @@ mod tests {
             [(&selection, &own_location), (&imported, &imported_location)]
         {
             let cancel = Cancel::new();
-            let mut cancelled_meter = meter(1000).with_cancel(cancel.clone());
+            let cancelled_bounds = bounds(&cancel);
+            let mut cancelled_ctx = route(&cancelled_bounds);
             let mut registry = handle.registry();
             let session = registry
-                .begin_call_default(callable, vec![int(3)], &environment, &mut cancelled_meter)
+                .begin_call_default(callable, vec![int(3)], &environment, cancelled_ctx.exec_mut())
                 .expect("begin");
             cancel.cancel(CancelCause::Requested);
             let result = session.run().expect("located cancelled outcome");
             assert!(matches!(
                 result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }))
             ));
             assert_eq!(result.location.as_ref(), Some(expected_location));
-            assert_eq!(cancelled_meter.admission_count(), 0);
             assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
 
-            let mut denied_meter = meter(0);
+            // A stop at the root's first dispatch is located at the root body,
+            // exactly as the cancellation observed there.
+            let first_bounds = bounds(&Cancel::new());
+            let mut first_ctx = route(&first_bounds).stopping_at(filament_eval::StopAtStep {
+                step: std::num::NonZeroU64::MIN,
+                cause: CancelCause::Deadline,
+            });
             let result = handle
                 .registry()
-                .begin_call_default(callable, vec![int(3)], &environment, &mut denied_meter)
-                .expect("begin root work denial")
+                .begin_call_default(callable, vec![int(3)], &environment, first_ctx.exec_mut())
+                .expect("begin root stop")
                 .run()
-                .expect("located root work denial");
+                .expect("located root stop");
             assert!(matches!(
                 result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                }))
             ));
             assert_eq!(result.location.as_ref(), Some(expected_location));
-            assert_eq!(denied_meter.admission_count(), 0);
         }
 
-        let mut baseline = meter(1000);
+        let baseline_bounds = bounds(&Cancel::new());
+        let mut baseline = route(&baseline_bounds);
         let successful = handle
             .registry()
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut baseline)
+            .begin_call_default(&selection, vec![int(3)], &environment, baseline.exec_mut())
             .expect("begin baseline")
             .run()
             .expect("baseline run");
         assert_eq!(completed(&successful), Some(3));
-        let spend = baseline.consumed(LimitKind::WorkUnits);
-        assert!(spend > 0);
-        let mut limited = meter(spend - 1);
-        let result = handle
-            .registry()
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut limited)
-            .expect("begin limited")
-            .run()
-            .expect("incomplete run");
-        assert!(matches!(
-            result.outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-        ));
-        assert!(result.location.is_some());
-        assert!(limited.consumed(LimitKind::WorkUnits) < spend);
-        let mut exact = meter(spend);
-        let result = handle
-            .registry()
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut exact)
-            .expect("begin exact")
-            .run()
-            .expect("exact run");
-        assert_eq!(completed(&result), Some(3));
     }
 
     /// Dropping a runnable session does not resume a generated body again.
@@ -818,7 +805,7 @@ mod tests {
                 &mut self,
                 input: Resume,
                 _context: &mut filament_eval::LiveContext,
-                _meter: &mut Meter,
+                _exec: &mut filament_eval::Exec<'_>,
             ) -> Result<Transition, BodyFailure> {
                 match input {
                     Resume::Start(_) => {
@@ -831,7 +818,7 @@ mod tests {
                             outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(9))),
                             location: None,
                             losses: vec![],
-                            frame_depth: 0,
+                            stop: None,
                             peak_live_occurrences: 0,
                         }))
                     }
@@ -862,9 +849,10 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let session = registry
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin");
         let session = match session.step() {
             CheckedApplicationProgress::Runnable(session) => session,
@@ -880,10 +868,9 @@ mod tests {
         assert_eq!(continued.load(Ordering::SeqCst), 0);
         drop(session);
         assert_eq!(continued.load(Ordering::SeqCst), 0);
-        assert_eq!(meter.admission_count(), 1);
 
         let result = registry
-            .begin_call_default(&selection, vec![int(4)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(4)], &environment, ctx.exec_mut())
             .expect("second begin")
             .run()
             .expect("second run");
@@ -996,12 +983,13 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry.begin_call_default(
             &selection,
             vec![Value::Population(PopulationId::new(crate::fixture_node(7)))],
             &environment,
-            &mut meter,
+            ctx.exec_mut(),
         );
         assert!(matches!(
             result,
@@ -1010,7 +998,6 @@ mod tests {
             )))
         ));
         assert!(!registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
         assert_eq!(begun.load(Ordering::SeqCst), 0);
     }
 
@@ -1118,7 +1105,7 @@ mod tests {
             &mut self,
             input: Resume,
             _context: &mut filament_eval::LiveContext,
-            _meter: &mut Meter,
+            _exec: &mut filament_eval::Exec<'_>,
         ) -> Result<Transition, BodyFailure> {
             Ok(match (input, self.callee.clone()) {
                 (Resume::Start(arguments), Some(callee)) => Transition::Call(ChildRequest {
@@ -1130,7 +1117,7 @@ mod tests {
                     outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(7))),
                     location: None,
                     losses: vec![],
-                    frame_depth: 0,
+                    stop: None,
                     peak_live_occurrences: 0,
                 }),
                 (Resume::Child(result), _) => Transition::Done(*result),
@@ -1140,7 +1127,7 @@ mod tests {
     }
 
     /// Run `caller` with a generated body requesting `callee` at `site`, with the
-    /// work limit that admits the root `function.call` and denies the nested one.
+    /// live-occurrence limit that admits the root frame and denies the nested one.
     fn denied_nested_call(
         handle: &CheckedClosureHandle,
         caller: &CallableSelection,
@@ -1148,7 +1135,8 @@ mod tests {
         site: &Location,
     ) -> Evaluation {
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut root_only = meter(1000);
+        let root_bounds = bounds(&Cancel::new());
+        let mut root_only = route(&root_bounds);
         let mut registry = handle.registry();
         assert_eq!(
             registry.register(
@@ -1161,15 +1149,20 @@ mod tests {
             ),
             Ok(Admission::Accepted)
         );
-        registry
-            .begin_call_default(caller, vec![int(3)], &environment, &mut root_only)
+        let root = registry
+            .begin_call_default(caller, vec![int(3)], &environment, root_only.exec_mut())
             .expect("begin root only")
             .run()
             .expect("root only");
-        let root_spend = root_only.consumed(LimitKind::WorkUnits);
-        assert!(root_spend > 0);
+        let root_peak = root.peak_live_occurrences;
+        assert!(root_peak > 0);
 
-        let mut limited = meter(root_spend);
+        let limited_bounds = bounds(&Cancel::new());
+        let mut limited = route(&limited_bounds);
+        let limits = SessionLimits {
+            live_occurrences: root_peak,
+            held: 0,
+        };
         let mut registry = handle.registry();
         assert_eq!(
             registry.register(
@@ -1183,11 +1176,18 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let result = registry
-            .begin_call_default(caller, vec![int(3)], &environment, &mut limited)
+            .begin_call(caller, vec![int(3)], limits, &environment, limited.exec_mut())
             .expect("begin nested")
             .run()
             .expect("denied nested call");
-        assert_eq!(limited.consumed(LimitKind::WorkUnits), root_spend);
+        assert!(matches!(
+            result.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound,
+                ..
+            })) if bound == root_peak
+        ));
         result
     }
 
@@ -1225,10 +1225,6 @@ mod tests {
                 filament_semantic_value::location::ExpressionOwner::Body { function, index: 2 } if function == "twice"
             ));
             let result = denied_nested_call(handle, &twice, &f, site.location());
-            assert!(matches!(
-                result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-            ));
             assert_eq!(result.location.as_ref(), Some(site.location()));
         }
 
@@ -1275,15 +1271,11 @@ mod tests {
                 assert!(!oracle(handle.fixture_package(), own).contains(site.location()));
             }
             let result = denied_nested_call(handle, &outer, &leaf, site.location());
-            assert!(matches!(
-                result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-            ));
             assert_eq!(result.location.as_ref(), Some(site.location()));
         }
     }
 
-    /// Every refusal cause is distinct, typed, and made before any registry or meter change.
+    /// Every refusal cause is distinct, typed, and made before any registry change.
     #[trace("TC-1263", "FR-485-AC-11")]
     #[test]
     fn call_site_refusals_are_distinct_and_charge_nothing() {
@@ -1310,7 +1302,6 @@ mod tests {
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let meter_before = meter(1000);
         let refusals = [
             handle.nested_call_site(&other, g_call.clone()),
             handle.nested_call_site(&g, outer_call.clone()),
@@ -1338,7 +1329,6 @@ mod tests {
                 |right| right != left || matches!(left, NestedCallSiteRefusal::ForeignCall(_))
             ));
         }
-        assert_eq!(meter_before.admission_count(), 0);
         assert!(!registry.is_sealed());
         assert_eq!(
             registry.register(
@@ -1352,9 +1342,10 @@ mod tests {
             Ok(Admission::Accepted)
         );
         assert_eq!(begun.load(Ordering::SeqCst), 0);
-        let mut meter_after = meter(1000);
+        let after_bounds = bounds(&Cancel::new());
+        let mut after = route(&after_bounds);
         registry
-            .begin_call_default(&g, vec![int(3)], &environment, &mut meter_after)
+            .begin_call_default(&g, vec![int(3)], &environment, after.exec_mut())
             .expect("begin after refusals")
             .run()
             .expect("run");
@@ -1388,9 +1379,10 @@ mod tests {
             .nested_call_site(&g, occurrence.clone())
             .expect("after register");
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut work = meter(1000);
+        let work_bounds = bounds(&Cancel::new());
+        let mut work = route(&work_bounds);
         let session = registry
-            .begin_call_default(&g, vec![int(3)], &environment, &mut work)
+            .begin_call_default(&g, vec![int(3)], &environment, work.exec_mut())
             .expect("begin");
         assert!(registry.is_sealed());
         let begun = handle
@@ -1641,8 +1633,7 @@ mod tests {
                                     unreachable!("union view has union members")
                                 };
                                 UnionMemberDeclaration::resolved(
-                                    filament_exact::Identifier::new(member.identifier())
-                                        .expect("a valid identifier"),
+                                    crate::test_support::fixture_identifier(member.identifier()),
                                     payload.clone(),
                                 )
                             })

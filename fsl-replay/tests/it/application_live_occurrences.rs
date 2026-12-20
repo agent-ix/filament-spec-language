@@ -5,9 +5,7 @@ use filament_eval::{
     Admission, Body, BodyFactory, BodyFailure, Evaluation, FamilyOutcome, LiveContext, Resume,
     SessionLimits, Transition,
 };
-use filament_exact::{
-    ChargePoint, Identifier, Incomplete, Integer, LimitKind, Meter, Outcome, ScalarLimits, Value,
-};
+use filament_exact::{Integer, LimitKind, Needed, Outcome, Stop, Value};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_foundation::SourceIdentity;
@@ -15,6 +13,8 @@ use fsl_replay::{
     acquire_checked_closure, call_site, ApplicationEnvironment, CallableSelection,
     CheckedClosureHandle, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_bounds, route_ctx, route_exec, test_limits};
 use ix_trace_rs::trace;
 
 const HEADER: &str =
@@ -27,7 +27,6 @@ struct Fixture {
     c: CallableSelection,
 }
 
-#[derive(Clone)]
 struct RequestFactory {
     callee: fsl_replay::NodeKey,
     arguments: Vec<Value>,
@@ -37,7 +36,15 @@ impl BodyFactory for RequestFactory {
     fn begin(&self) -> Box<dyn Body> {
         Box::new(RequestBody {
             callee: self.callee.clone(),
-            arguments: self.arguments.clone(),
+            arguments: self
+                .arguments
+                .iter()
+                .map(|argument| {
+                    argument
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("a request argument copies")
+                })
+                .collect(),
         })
     }
 }
@@ -52,12 +59,12 @@ impl Body for RequestBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut filament_eval::Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(_) => Ok(Transition::Call(filament_eval::ChildRequest {
                 callee: self.callee.clone(),
-                arguments: self.arguments.clone(),
+                arguments: std::mem::take(&mut self.arguments),
                 site: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
             })),
             Resume::Child(result) => Ok(Transition::Done(*result)),
@@ -92,18 +99,21 @@ fn source(c_has_three_arguments: bool) -> String {
 }
 
 fn key(source: &str, name: &str) -> fsl_replay::NodeKey {
-    let selection = fsl_replay::QualifiedName::new(vec![
-        Identifier::new(name).expect("function name is an identifier")
-    ])
-    .expect("function name is non-empty");
+    let selection = fsl_replay::QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
+        .expect("function name is a non-empty identifier");
+    let bounds = route_bounds(test_limits(), &filament_exact::Cancel::new());
+    let exec = route_exec(&bounds);
     call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), PATH, source.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selection,
+        &exec,
     )
     .expect("function selection locates in source")
     .site
@@ -115,6 +125,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
     let dependencies = DependencyInput::default();
     let p_key = key(&source, "p");
     let c_key = key(&source, "c");
+    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let acquired = acquire_checked_closure(
         CompileUnit {
             source: identity(),
@@ -126,37 +137,31 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
+        &native,
     )
     .expect("checked closure is acquired");
     let handle = acquired.handle().clone();
     let p = handle
-        .lookup_callable(handle.package_name(), &p_key)
+        .lookup_callable(
+            handle.package_name(),
+            &p_key,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("p is an admitted callable");
     let c = handle
-        .lookup_callable(handle.package_name(), &c_key)
+        .lookup_callable(
+            handle.package_name(),
+            &c_key,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("c is an admitted callable");
     Fixture { handle, p, c }
 }
 
 fn integer(value: u64) -> Value {
     Value::Integer(Integer::from(value))
-}
-
-fn meter() -> Meter {
-    let large = u64::from(u32::MAX);
-    Meter::new(ScalarLimits {
-        integer_bits: large,
-        decimal_digits: large,
-        scale_expansion: large,
-        text_input_bytes: large,
-        text_scalars: large,
-        normalized_scalars: large,
-        unit_edges: large,
-        value_occurrences: large,
-        work_units: 100_000,
-        result_units: large,
-        projection_bytes: large,
-    })
 }
 
 fn run(fixture: &Fixture, host_root: bool, c_has_three_arguments: bool, limit: u64) -> Evaluation {
@@ -180,8 +185,9 @@ fn run(fixture: &Fixture, host_root: bool, c_has_three_arguments: bool, limit: u
         );
     }
     let environment = ApplicationEnvironment::new(ObjectClosure::default());
-    let mut meter = meter();
-    registry
+    let bounds = route_bounds(test_limits(), &filament_exact::Cancel::new());
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let evaluation = registry
         .begin_call(
             &fixture.p,
             vec![integer(1), integer(2)],
@@ -190,37 +196,31 @@ fn run(fixture: &Fixture, host_root: bool, c_has_three_arguments: bool, limit: u
                 held: 0,
             },
             &environment,
-            &mut meter,
+            ctx.exec_mut(),
         )
         .expect("root application is admitted")
         .run()
-        .expect("application yields its evaluation")
+        .expect("application yields its evaluation");
+    evaluation
 }
 
-fn assert_incomplete(
-    evaluation: &Evaluation,
-    expected_limit: u64,
-    consumed: u64,
-    next_charge: u64,
-) {
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(Incomplete {
-        limit_kind,
-        limit: actual_limit,
-        consumed: actual_consumed,
-        next_charge: actual_next_charge,
-        charge_point,
+/// The evaluation stopped at the live-occurrence limit `expected_limit`: `live`
+/// occurrences were held and the refused frame needed `frame` more.
+fn assert_incomplete(evaluation: &Evaluation, expected_limit: u64, live: u64, frame: u64) {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+        limit,
+        bound,
+        needed,
     })) = &evaluation.outcome
     else {
         panic!(
-            "expected live-occurrence incomplete, got {:?}",
+            "expected live-occurrence stop, got {:?}",
             evaluation.outcome
         );
     };
-    assert_eq!(*limit_kind, LimitKind::LiveOccurrences);
-    assert_eq!(*actual_limit, expected_limit);
-    assert_eq!(*actual_consumed, consumed);
-    assert_eq!(*actual_next_charge, Integer::from(next_charge));
-    assert_eq!(*charge_point, ChargePoint::FunctionCall);
+    assert_eq!(*limit, LimitKind::LiveOccurrences);
+    assert_eq!(*bound, expected_limit);
+    assert_eq!(*needed, Needed::Exact(live + frame));
 }
 
 fn completed_integer(evaluation: &Evaluation) -> &Integer {
@@ -244,8 +244,6 @@ fn live_occurrences_aggregate_across_host_and_interpreted_roots() {
     assert_incomplete(&interpreted_stop, 10, 7, 4);
     assert_incomplete(&host_stop, 10, 7, 4);
     assert_eq!(interpreted_stop.location, host_stop.location);
-    assert_eq!(interpreted_stop.frame_depth, 1);
-    assert_eq!(host_stop.frame_depth, 1);
     assert!(interpreted_stop.location.is_some());
     assert_eq!(interpreted_stop.peak_live_occurrences, 7);
     assert_eq!(host_stop.peak_live_occurrences, 7);
@@ -261,15 +259,16 @@ fn live_occurrences_aggregate_across_host_and_interpreted_roots() {
     assert_eq!(host_complete.peak_live_occurrences, 10);
 }
 
-/// A refused root has not opened a frame and must not contribute caller depth.
+/// A refused root has not opened a frame and must not contribute live
+/// occurrences to the peak.
 #[trace("NFR-130-AC-5")]
 #[test]
-fn unopened_host_root_is_not_counted_in_live_frame_depth() {
+fn unopened_host_root_is_not_counted_in_live_occurrences() {
     let fixture = fixture(true);
     let evaluation = run(&fixture, true, true, 2);
 
     assert_incomplete(&evaluation, 2, 0, 3);
-    assert_eq!(evaluation.frame_depth, 0);
+    assert_eq!(evaluation.peak_live_occurrences, 0);
 }
 
 /// TC-3125: the acquired application facade forwards the caller's session limit.
@@ -282,8 +281,6 @@ fn registry_live_occurrence_limit_is_the_callers() {
     assert_incomplete(&interpreted_stop, 10, 7, 4);
     assert_incomplete(&host_stop, 10, 7, 4);
     assert_eq!(interpreted_stop.location, host_stop.location);
-    assert_eq!(interpreted_stop.frame_depth, 1);
-    assert_eq!(host_stop.frame_depth, 1);
     assert!(interpreted_stop.location.is_some());
     assert_eq!(interpreted_stop.peak_live_occurrences, 7);
     assert_eq!(host_stop.peak_live_occurrences, 7);
@@ -299,11 +296,5 @@ fn registry_live_occurrence_limit_is_the_callers() {
     assert_eq!(host_complete.peak_live_occurrences, 10);
 
     let limited = run(&three, true, true, 6);
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = limited.outcome else {
-        panic!("caller limit of six must stop before c's frame");
-    };
-    assert_eq!(incomplete.limit_kind, LimitKind::LiveOccurrences);
-    assert_eq!(incomplete.limit, 6);
-    assert_eq!(incomplete.consumed, 3);
-    assert_eq!(incomplete.next_charge, Integer::from(4_u64));
+    assert_incomplete(&limited, 6, 3, 4);
 }

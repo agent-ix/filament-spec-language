@@ -56,7 +56,7 @@ fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
     let cancel = filament_exact::Cancel::new();
     let grant = DiagnosticGrant {
         retained_bytes: 1_000_000,
-        scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+        scalar_limits: crate::test_context::value_limits(),
         max_candidates: 1_000_000,
     };
     let diagnostic_budget = DiagnosticBudget::new(1_000_000, grant.scalar_limits, &cancel);
@@ -160,7 +160,6 @@ protocol Flow using p over (input: Boolean) on origin {
         expansion: ExpansionLimits {
             max_candidates: 100,
         },
-        meter: fsl_replay::spine::default_accounting(1_000_000),
         emit: fsl_package::EmitLimits::new(1_000_000),
     };
     let subject = crate::protocol_analysis::protocol_subject(
@@ -189,7 +188,6 @@ protocol Flow using p over (input: Boolean) on origin {
             normalization: subject_limits.normalization,
             observation: subject_limits.observation,
             expansion: subject_limits.expansion,
-            meter: subject_limits.meter,
             emit: subject_limits.emit,
         },
     )
@@ -208,11 +206,7 @@ protocol Flow using p over (input: Boolean) on origin {
             }),
             true,
         ),
-        (
-            "unprepared refusal",
-            Err(ModelCheckRefusal::Workers),
-            false,
-        ),
+        ("unprepared refusal", Err(ModelCheckRefusal::Workers), false),
         (
             "model-prepared",
             Ok(fsl_replay::ModelCheckOutcome::BoundReached {
@@ -299,7 +293,9 @@ protocol Flow using p over (input: Boolean) on origin {
                 finalizer.accounting_handed_off,
             );
         } else if entry == "model-prepared" {
-            let model = ModelSystem::new(subject.model.simulation.clone())
+            let root = crate::test_context::TestRoot::new();
+            let mut exec = root.exec();
+            let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
                 .expect("the original model system prepares");
             let (record, _, _, _) = finalizer
                 .model_prepared(result, model, Some(&mut accounting))
@@ -317,7 +313,9 @@ protocol Flow using p over (input: Boolean) on origin {
                 finalizer.accounting_handed_off,
             );
         } else {
-            let model = ModelSystem::new(subject.model.simulation.clone())
+            let root = crate::test_context::TestRoot::new();
+            let mut exec = root.exec();
+            let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
                 .expect("the original model system prepares");
             let result_for_callback = result;
             let (record, _, _, _) = ProtocolSystem::new_with_preparation_recovery(
@@ -828,39 +826,19 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
 
 /// FR-281's table for EN-4: a refused predicate is not intercepted, so
 /// `analyze` settles it as FR-192-AC-7's rows do (a family refusal by its
-/// own code, an exhausted meter `incomplete`/`limit-reached`, anything else
+/// own code, a stopped predicate `incomplete`, anything else
 /// broken), equal to the provider entry's record (FR-280); `NotStatistical`
 /// is a disposition; the rest settle through FR-192's map.
 #[trace("TC-763", "FR-281-AC-11")]
 #[test]
 fn statistical_refusals_follow_the_table() {
-    use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
-
     let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source()) {
         EngineReport::Statistical(record, _) => {
             let expected = settle_statistical_refusal(source()).expect("a terminal record");
             assert_eq!(record.diagnostic(), expected.diagnostic());
             match (record.value(), expected.value()) {
                 (TerminalValue::Failed, TerminalValue::Failed) => {}
-                (
-                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter },
-                        value,
-                        required,
-                    }),
-                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                        limit:
-                            fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                counter: expected_counter,
-                            },
-                        value: expected_value,
-                        required: expected_required,
-                    }),
-                ) => {
-                    assert_eq!(counter, expected_counter);
-                    assert_eq!(value, expected_value);
-                    assert_eq!(required, expected_required);
-                }
+                (TerminalValue::Incomplete(_), TerminalValue::Incomplete(_)) => {}
                 other => panic!("the original refusal table differs: {other:?}"),
             }
             *record
@@ -870,25 +848,28 @@ fn statistical_refusals_follow_the_table() {
     let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
     let family =
         settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside)));
-    assert!(matches!(family.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        family.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(family.diagnostic(), Some(outside));
 
     let exhausted = settled(&|| {
-        StatisticalRefusal::PredicateRefused(ClauseOutcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 9,
-            consumed: 9,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::TextInputBytes,
-        }))
+        StatisticalRefusal::PredicateRefused(ClauseOutcome::KernelStopped(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 9,
+                needed: filament_exact::Needed::Exact(10),
+            },
+        ))
     });
-    assert!(matches!(
-        exhausted.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 9, .. })
-    ));
+    assert!(matches!(exhausted.value(), TerminalValue::Incomplete(_)));
 
     let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
-    assert!(matches!(broken.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        broken.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
     let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal) {

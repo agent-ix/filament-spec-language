@@ -199,7 +199,7 @@ fn check_document(world: &crate::timed_world::World, document: &Json) -> String 
             states: 4096,
             edges: 65_536,
             scalar_bits: 1 << 20,
-            accounting: crate::timed_world::METER,
+            accounting: crate::timed_world::VALUE_LIMITS,
         },
         &Cancel::new(),
     );

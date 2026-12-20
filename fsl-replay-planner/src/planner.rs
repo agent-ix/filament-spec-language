@@ -58,6 +58,8 @@ mod composition_tests;
 #[cfg(test)]
 mod mutation_tests;
 #[cfg(test)]
+mod test_values;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod transfer_tests;

@@ -13,7 +13,9 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -69,7 +71,7 @@ impl ModelLetters for R1 {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if (self.0)(field(state, "cores", &instance.key, "r1")) {
             AtomReading::True
@@ -241,7 +243,7 @@ impl Unit {
             &self.certificate_request(&self.tso(), self.item()),
             certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -707,7 +709,7 @@ fn a_protocol_component_certificate_is_checked_by_the_protocol_checker() {
             &unit.certificate_request(&unit.tso(), unit.item()),
             &certificate.closure,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         ),
         Err(ClosureRefusal::LivenessNeedsComponents)
     ));
@@ -716,7 +718,7 @@ fn a_protocol_component_certificate_is_checked_by_the_protocol_checker() {
             &unit.certificate_request(&unit.tso(), ModelCheckItem::DeadlockFreedom),
             &certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         ),
         Err(ClosureRefusal::NotLiveness)
     ));
@@ -1101,7 +1103,7 @@ impl ModelLetters for UndefinedAtOne {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if field(state, "cores", &instance.key, "r1") == 1 {
             AtomReading::Undefined(fsl_eval::temporal::UndefinedCause::Kernel(
@@ -1537,6 +1539,7 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
         },
         certificate: unit.certificate_request(&tso, unit.item()),
         engines: Default::default(),
+        value: crate::route::value_limits(),
         replay: Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "test",

@@ -2,9 +2,9 @@
 //! Native physical failure evidence through the shared outcome writer.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{FieldValue, IntegerCopyError, Reservation, Value};
-use fsl_foundation::native_allocation::NoQuotaReservation;
+use filament_exact::{FieldValue, Needed, PhysicalStop, Stop, Value};
 use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{admit_current_snapshot, ObservationLimits};
@@ -25,22 +25,26 @@ static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
 #[trace("FR-286-AC-43")]
 #[test]
 fn key_buffer_growth_retains_the_native_request_and_distinguishes_capacity() {
-    use filament_exact::IdentityCopyError;
     use fsl_foundation::native_allocation::try_grow_vec;
 
     let mut buffer = vec![7_u8];
     let too_large = try_grow_vec(&mut buffer, usize::MAX);
     assert_eq!(
         too_large,
-        Err(IdentityCopyError::Capacity {
-            requested: usize::MAX
+        Err(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable
         }),
     );
     fsv_failing_allocator::arm(0);
     let refused = try_grow_vec(&mut buffer, 16);
     let requested = fsv_failing_allocator::disarm().expect("the allocator refused a valid layout");
     assert_eq!(requested, 17);
-    assert_eq!(refused, Err(IdentityCopyError::Allocation { requested }));
+    assert_eq!(
+        refused,
+        Err(PhysicalStop::Allocation {
+            requested_bytes: requested
+        })
+    );
     assert_eq!(buffer, [7]);
     let document = OutcomeDocument::native_allocation(Operation::Replay, requested, None);
     let diagnostic = serde_json::to_value(&document.diagnostics()[0]).unwrap();
@@ -104,6 +108,8 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
         &snapshots,
         &native_clock::identity(),
         ObservationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the original heap Integer snapshot admits");
     let reference = environment
@@ -127,15 +133,14 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
         integer.copy_footprint().bytes > 0,
         "the input requires a native heap copy"
     );
-    let mut allocation = NoQuotaReservation;
-    allocation
-        .reserve(integer.copy_footprint().bytes)
-        .expect("ordinary construction has no byte quota");
     fsv_failing_allocator::arm(0);
-    let result = integer.try_clone();
+    let result = integer.checked_copy(fixture_bounds(), fixture_storage());
     let failed = fsv_failing_allocator::disarm()
         .expect("the original native allocator actually refused a layout");
-    let Err(IntegerCopyError::Allocation { requested }) = result else {
+    let Err(Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: requested,
+    })) = result
+    else {
         panic!("native copy reports its original physical failure");
     };
     assert_eq!(requested, failed);
@@ -204,7 +209,9 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     });
     assert!(!validator.is_valid(&malformed));
     assert_eq!(
-        &integer.try_clone().expect("a disarmed retry succeeds"),
+        &integer
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("a disarmed retry succeeds"),
         integer
     );
 }

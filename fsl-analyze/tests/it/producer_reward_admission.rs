@@ -71,7 +71,6 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
     }
 }
 

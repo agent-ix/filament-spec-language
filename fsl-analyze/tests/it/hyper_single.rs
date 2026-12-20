@@ -18,7 +18,8 @@
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Meter, Undefined};
+use filament_exact::{Cancel, CancelCause, Undefined};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{
@@ -44,7 +45,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_world::{
     high, input_of, instance, low, non_interference, Seams, Vault, World, STARTS,
 };
@@ -93,7 +93,6 @@ fn settle_at_depth(
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -180,7 +179,6 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let mut malformed = vec![vec![], vec![paths[0].clone()]];
     let mut outside = paths.clone();
@@ -267,7 +265,6 @@ fn closed_existential_reversed_honest_witnesses_are_refused() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let result = fsl_replay::settle_existential(
         &request,
@@ -328,7 +325,6 @@ fn closed_existential_without_initials_has_no_certified_witness() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let result = fsl_replay::settle_existential(
         &request,
@@ -390,7 +386,6 @@ fn closed_existential_traps_are_bound_to_an_admitted_initial() {
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         };
         for initial in [
             u32::try_from(starts.len()).expect("small fixture"),
@@ -484,7 +479,7 @@ impl TupleLetters for Letters<'_, '_> {
         atom: FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(components[0].position.index()).expect("a small position");
         let state = self
@@ -492,7 +487,7 @@ impl TupleLetters for Letters<'_, '_> {
             .get(index)
             .ok_or(LetterStop::Fault(InternalFault::new("oracle", "position")))?;
         self.seams
-            .atom(atom, &instance(), &[state], meter)
+            .atom(atom, &instance(), &[state], ctx)
             .map_err(LetterStop::from)
     }
 }
@@ -542,7 +537,7 @@ struct Expansions<'w> {
 impl<'w> Expansions<'w> {
     fn new(world: &'w World) -> Rc<Self> {
         Rc::new(Self {
-            system: ModelSystem::new(world.subject().simulation).expect("the subject admits"),
+            system: ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits"),
             successors: RefCell::new(HashMap::new()),
             enables_reset: RefCell::new(HashMap::new()),
         })
@@ -575,7 +570,7 @@ impl<'w> Expansions<'w> {
         }
         let expanded: Vec<_> = self
             .system
-            .successors(&node.state)
+            .successors(&node.state, &mut crate::route::TestRoot::new().exec())
             .expect("the vault expands")
             .successors
             .into_iter()
@@ -722,7 +717,7 @@ impl<'w> Oracle<'w> {
             evaluator_clause,
             &[component],
             &mut letters,
-            &mut Meter::new(UNLIMITED),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the evaluator reads the lasso");
         matches!(outcome, TemporalOutcome::Holds)
@@ -2137,7 +2132,6 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                         .clone(),
                     position_limit: u64::MAX,
                 },
-                meter: UNLIMITED,
             };
             let method = StateGraphMethod {
                 limits: unsampled(),
@@ -2329,9 +2323,10 @@ fn initial_readings(world: &World) -> Vec<(bool, bool)> {
 /// `read` of the product of `world`'s clause body, its initial states read and
 /// none expanded.
 fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T) -> T {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let seams = world.seams();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let instance = instance();
     let evaluator_clause = &world.extra.clause;
     let mut product = HyperProduct::new(HyperInputs {
@@ -2343,8 +2338,7 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
         letters: &seams,
         matcher: None,
         max_automaton_states: u64::MAX,
-        meter: UNLIMITED,
-        cancel: &cancel,
+        ctx: &mut exec,
         copy_swap: None,
         key_generators: Vec::new(),
         constraint: None,

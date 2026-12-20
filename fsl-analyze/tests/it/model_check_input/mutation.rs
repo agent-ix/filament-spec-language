@@ -20,7 +20,7 @@ use serde_json::Value;
 fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
     let world = counter_with(CONTRACT);
     let written = crate::derived_request_support::written(
-        &world.subject(&["c"], UNLIMITED),
+        &world.subject(&["c"]),
         &DerivedLimits::default(),
     );
     let item = &written.items()[1];

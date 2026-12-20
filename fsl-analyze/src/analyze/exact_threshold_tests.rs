@@ -7,10 +7,8 @@ mod threshold_tests {
 
     #[test]
     fn delay_key_document_failures_preserve_original_denial_cancel_and_allocator() {
-        let meter = fsl_replay::AccountingLimits::default().0;
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
         };
         let denied = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::Limit {
@@ -70,15 +68,13 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
 
-        let meter = fsl_replay::AccountingLimits::default().0;
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
         };
         for (name, member) in [
             ("reading", fsl_replay::CertificateMember::Reading),
@@ -129,7 +125,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -172,7 +168,7 @@ mod threshold_tests {
         request_limits.subject.emit.output_bytes = 0;
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -221,7 +217,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
@@ -289,10 +285,8 @@ mod threshold_tests {
     #[trace("TC-763", "FR-281-AC-11", "FR-621-AC-37", "FR-621-AC-10")]
     #[test]
     fn swallowed_exact_errors_settle_as_their_own_outcome() {
-        let meter = fsl_replay::AccountingLimits::default().0;
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let stop = fsl_eval::simulation::ExpansionStop {
@@ -380,7 +374,7 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: request_limits.subject.emit.output_bytes,
             },
         );

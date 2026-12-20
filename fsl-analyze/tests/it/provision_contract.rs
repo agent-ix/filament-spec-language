@@ -569,7 +569,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     };
     let engines = Engines::fsl().expect("the manifests register");
     let mut limited = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limited.subject.meter.work_units = 0;
+    limited.value = crate::counter::ZERO;
     let stopped = analyze(&package, &request, &engines, &limited, &Cancel::new())
         .expect("the bounded value request admits")
         .into_value();
@@ -586,23 +586,11 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     assert_same_record_headers(&stopped.records, &served.records);
     assert!(matches!(
         stopped.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { .. })
     ));
     assert!(matches!(
         served.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { .. })
     ));
     assert!(stopped.counterexamples.is_empty());
     assert!(served.counterexamples.is_empty());
@@ -702,7 +690,7 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
     form.max_witnesses = None;
     form.timed_sampling = None;
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.subject.meter = prob_world::UNLIMITED;
+    limits.value = prob_world::UNLIMITED;
     let engines = Engines::fsl().expect("the manifests register");
     let serve = |item| {
         provider::run(

@@ -142,9 +142,9 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(&forged).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&forged, &crate::route::TestRoot::new().exec()).expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("another item's obligation");
     assert!(matches!(
@@ -312,14 +312,15 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         "NoLateReply"
     );
     let system = refused.system();
-    let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("the refused timed model");
     let expansion = timed
         .guarded_expansion(
             timed
-                .initial()
+                .initial(&crate::route::TestRoot::new().exec())
                 .expect("the initial timed states construct")
                 .remove(0)
                 .discrete(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the initial state expands");
     assert!(expansion.undefined.is_some(), "one guard is undefined");
@@ -341,9 +342,9 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             },
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec()).expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert_verdict(
         &((check).expect("the original certificate check returns a verdict")),
@@ -487,9 +488,9 @@ fn identity_and_budgets_are_checked_first() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec()).expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("another item's obligation");
     assert_eq!(
@@ -572,9 +573,9 @@ fn a_locked_node_is_checked_for_divergence() {
     // bounds carry `L = 0`.
     let resetting = lock_resetting(true);
     let system = resetting.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let start = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
@@ -582,6 +583,7 @@ fn a_locked_node_is_checked_for_divergence() {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("a state key")
             .1
@@ -605,7 +607,7 @@ fn a_locked_node_is_checked_for_divergence() {
     }
     let transition = |state: &fsl_eval::simulation::model::ModelSimState, operation: &str| {
         timed
-            .guarded_steps(state)
+            .guarded_steps(state, &mut crate::route::TestRoot::new().exec())
             .expect("decided")
             .into_iter()
             .find(|step| step.operation().contains(&format!("Call/{operation}\"")))
@@ -1043,9 +1045,9 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     );
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
     let start = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
@@ -1053,6 +1055,7 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("a key")
             .1
@@ -1065,7 +1068,7 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
         .expect("go");
     let transition = |state: &fsl_eval::simulation::model::ModelSimState, operation: &str| {
         timed
-            .guarded_steps(state)
+            .guarded_steps(state, &mut crate::route::TestRoot::new().exec())
             .expect("decided")
             .into_iter()
             .find(|step| step.operation().contains(&format!("Call/{operation}\"")))
@@ -1245,9 +1248,9 @@ fn an_identity_mismatch_names_both_identities() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec()).expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("a clause's certificate");
     assert_eq!(

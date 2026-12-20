@@ -38,6 +38,7 @@ fn an_item_keeps_every_note_in_code_order() {
             smt_cross_check_disagreement: Some(disagreement.clone()),
         },
         None,
+        None,
     )
     .expect("complete item");
 

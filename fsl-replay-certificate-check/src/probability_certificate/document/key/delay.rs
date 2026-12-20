@@ -138,7 +138,6 @@ mod tests {
     use super::*;
     use crate::{
         digital_probability_product_key, DigitalClockKey, DigitalTail, ProbabilityDocumentError,
-        ProbabilityDocumentLimit, ProbabilityKeyAdmission,
     };
     use filament_exact::CancelCause;
     use ix_trace_rs::trace;
@@ -196,38 +195,41 @@ mod tests {
         }
     }
 
-    fn funded<T>(
+    fn funded_with<T>(
         bound: u64,
-        work: u64,
+        scalar_bits: u64,
         cancel: &Cancel,
-        operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
-    ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let bounds_limits = limits(work, 1 << 20);
+        operation: impl FnOnce(&fsl_eval::context::EvalContext<'_>) -> Result<T, ModelKeyError>,
+    ) -> Result<T, ProbabilityDocumentError> {
+        let mut bounds_limits = limits(u64::MAX, scalar_bits);
+        bounds_limits.storage_bytes = bound;
         let bounds = ProbabilityBounds::new(&bounds_limits, cancel);
         let meter = ProbabilityCheck::start(&bounds);
-        let mut storage = 0;
-        let result = {
-            let mut budget = ProbabilityKeyAdmission::new(&meter, &mut storage, bound, cancel);
-            operation(&mut budget).map_err(|error| budget.refusal(error))
-        };
-        (result, storage)
+        let result = operation(&meter.ctx());
+        result.map_err(|error| meter.key_refusal(error))
+    }
+
+    fn funded<T>(
+        bound: u64,
+        cancel: &Cancel,
+        operation: impl FnOnce(&fsl_eval::context::EvalContext<'_>) -> Result<T, ModelKeyError>,
+    ) -> Result<T, ProbabilityDocumentError> {
+        funded_with(bound, 1 << 20, cancel, operation)
     }
 
     fn encode(
         scale: u64,
         bound: u64,
-        work: u64,
         cancel: &Cancel,
-    ) -> (Result<ProbabilityProductKey, ProbabilityDocumentError>, u64) {
-        funded(bound, work, cancel, |budget| {
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+        funded(bound, cancel, |ctx| {
             digital_probability_product_key_with_delay(
                 input(scale),
                 &crate::fixture_node(2),
                 &Rational::new(Integer::from(3_u64), Integer::from(scale)).unwrap(),
                 &Rational::new(Integer::from(5_u64), Integer::from(scale)).unwrap(),
                 IdentityLimits::default(),
-                budget,
-                cancel,
+                ctx,
             )
         })
     }
@@ -237,8 +239,7 @@ mod tests {
     fn native_delay_bytes_match_existing_recipe_with_physical_sums() {
         let cancel = Cancel::new();
         for scale in [1, 2] {
-            let (key, _) = encode(scale, u64::MAX, u64::MAX, &cancel);
-            let key = key.unwrap();
+            let key = encode(scale, u64::MAX, &cancel).unwrap();
             let mut legacy = input(scale);
             legacy.accumulator = Some(json!([
                 "weighted-fraction",
@@ -251,8 +252,9 @@ mod tests {
             let value: Value = serde_json::from_slice(key.as_bytes()).unwrap();
             assert_eq!(value[6][3], json!(["3", scale.to_string()]));
             // The one existing native grammar owns tuple admission.
-            let (admitted, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
-                let scope = ModelKeyScope::new(IdentityLimits::default(), budget, &cancel);
+            let admitted = funded(u64::MAX, &cancel, |ctx| {
+                let scope =
+                    ModelKeyScope::new(IdentityLimits::default(), ctx.bounds(), ctx.builder());
                 let document = scope.read(key.as_bytes())?;
                 let filament_canonical::Node::Array(parts) = document.root().node() else {
                     panic!("product array")
@@ -267,35 +269,45 @@ mod tests {
 
     #[trace("FR-920-AC-15")]
     #[test]
-    fn native_delay_uses_the_original_cumulative_storage_bound() {
+    fn native_delay_uses_the_caller_storage_bound() {
         let cancel = Cancel::new();
-        let (complete, required) = encode(2, u64::MAX, u64::MAX, &cancel);
-        let complete = complete.unwrap();
+        let complete = encode(2, u64::MAX, &cancel).unwrap();
+        let (mut low, mut high) = (0_u64, 1_u64 << 24);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if encode(2, mid, &cancel).is_ok() {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        let required = low;
         assert!(required > u64::try_from(complete.as_bytes().len()).unwrap());
-        let (exact, used) = encode(2, required, u64::MAX, &cancel);
-        assert_eq!(exact.unwrap(), complete);
-        assert_eq!(used, required);
-        let (refused, _) = encode(2, required - 1, u64::MAX, &cancel);
-        assert!(matches!(refused, Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-        }) if bound == required - 1 && actual > bound));
+        assert_eq!(encode(2, required, &cancel).unwrap(), complete);
+        match encode(2, required - 1, &cancel) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::StorageLimit
+                );
+                assert_eq!(record.bound, Some(required - 1));
+            }
+            other => panic!("expected a storage stop, got {other:?}"),
+        }
     }
 
     #[trace("FR-920-AC-15")]
     #[test]
-    fn native_delay_preserves_work_and_cancellation_causes() {
+    fn native_delay_preserves_cancellation_causes() {
         let cancel = Cancel::new();
-        assert!(matches!(
-            encode(1, u64::MAX, 0, &cancel).0,
-            Err(ProbabilityDocumentError::Stopped(_))
-        ));
         cancel.cancel(CancelCause::Deadline);
-        let (result, used) = encode(1, u64::MAX, u64::MAX, &cancel);
-        assert!(matches!(
-            result,
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-        ));
-        assert_eq!(used, 0);
+        match encode(1, u64::MAX, &cancel) {
+            Err(ProbabilityDocumentError::Stopped(record)) => assert_eq!(
+                record.cause,
+                fsl_foundation::stop_record::StopCause::Deadline
+            ),
+            other => panic!("expected a deadline stop, got {other:?}"),
+        }
     }
 
     #[trace("FR-920-AC-15")]
@@ -309,19 +321,17 @@ mod tests {
             } else {
                 value.window = None;
             }
-            let (result, used) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
+            let result = funded(u64::MAX, &cancel, |ctx| {
                 digital_probability_product_key_with_delay(
                     value,
                     &crate::fixture_node(2),
                     &Rational::new(Integer::from(3_u64), Integer::from(1_u64)).unwrap(),
                     &Rational::new(Integer::from(5_u64), Integer::from(1_u64)).unwrap(),
                     IdentityLimits::default(),
-                    budget,
-                    &cancel,
+                    ctx,
                 )
             });
             assert!(matches!(result, Err(ProbabilityDocumentError::Unsupported)));
-            assert_eq!(used, 0);
         }
     }
 
@@ -332,45 +342,38 @@ mod tests {
         let digits = "9".repeat(800);
         let numerator: Integer = digits.parse().unwrap();
         let amount = Rational::new(numerator.clone(), Integer::from(1_u64)).unwrap();
-        let (key, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
+        let key = funded(u64::MAX, &cancel, |ctx| {
             digital_probability_product_key_with_delay(
                 input(1),
                 &crate::fixture_node(2),
                 &amount,
                 &amount,
                 IdentityLimits::default(),
-                budget,
-                &cancel,
+                ctx,
             )
         });
         let value: Value = serde_json::from_slice(key.unwrap().as_bytes()).unwrap();
         assert_eq!(value[6][3][0], digits);
-        let narrow = limits(u64::MAX, 64);
-        let narrow_bounds = ProbabilityBounds::new(&narrow, &cancel);
-        let meter = ProbabilityCheck::start(&narrow_bounds);
-        let mut used = 0;
-        let mut budget = ProbabilityKeyAdmission::new(&meter, &mut used, u64::MAX, &cancel);
-        let result = digital_probability_product_key_with_delay(
-            input(1),
-            &crate::fixture_node(2),
-            &amount,
-            &amount,
-            IdentityLimits::default(),
-            &mut budget,
-            &cancel,
-        );
-        let error = budget.refusal(result.unwrap_err());
+        let error = funded_with(u64::MAX, 64, &cancel, |ctx| {
+            digital_probability_product_key_with_delay(
+                input(1),
+                &crate::fixture_node(2),
+                &amount,
+                &amount,
+                IdentityLimits::default(),
+                ctx,
+            )
+        })
+        .unwrap_err();
         assert!(matches!(error, ProbabilityDocumentError::Stopped(_)));
-        assert_eq!(used, 0, "scalar denial precedes decimal buffer retention");
-        let (result, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
+        let result = funded(u64::MAX, &cancel, |ctx| {
             digital_probability_product_key_with_delay(
                 input(1),
                 &crate::fixture_node(2),
                 &amount,
                 &amount,
                 IdentityLimits { input_bytes: 32 },
-                budget,
-                &cancel,
+                ctx,
             )
         });
         assert!(matches!(

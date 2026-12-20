@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_eval::StorageLimits;
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
@@ -21,6 +22,8 @@ use fsl_replay::{
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
     PlanCertificateSelection, SourcePlanSelection,
 };
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::{route_bounds, route_ctx};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
@@ -59,7 +62,20 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
     )
     .expect("FSpec publishes the planning counter model")
     .to_vec();
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let cancel = Cancel::new();
+    let limits = ValueLimits {
+        integer_bits: 1 << 20,
+        decimal_digits: 1 << 20,
+        scale_expansion: 1 << 20,
+        text_input_bytes: 1 << 20,
+        text_scalars: 1 << 20,
+        normalized_scalars: 1 << 20,
+        unit_edges: 1 << 20,
+        value_occurrences: 1 << 20,
+    };
+    let bounds = route_bounds(limits, &cancel);
+    let storage = fixture_storage();
+    let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, storage)
         .expect("the counter model package admits");
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -86,6 +102,8 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &bounds,
+        storage,
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -103,6 +121,8 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         built,
         models,
         Vec::new(),
+        &bounds,
+        storage,
     )
     .expect("the synthesis package assembles");
     let graph = declarations
@@ -146,19 +166,6 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         package: COUNTER_PACKAGE.to_owned(),
         node: format!("ix://{COUNTER_PACKAGE}/counters"),
     };
-    let limits = ScalarLimits {
-        integer_bits: 1 << 20,
-        decimal_digits: 1 << 20,
-        scale_expansion: 1 << 20,
-        text_input_bytes: 1 << 20,
-        text_scalars: 1 << 20,
-        normalized_scalars: 1 << 20,
-        unit_edges: 1 << 20,
-        value_occurrences: 1 << 20,
-        work_units: 1 << 30,
-        result_units: 1 << 30,
-        projection_bytes: 1 << 30,
-    };
     let mut model = ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &packages,
@@ -174,7 +181,6 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: limits,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -188,9 +194,10 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         );
     }
     let subject = fsl_replay::checked_subject(&model, Vec::new()).expect("checked subject");
-    let system = ModelSystem::new(model).expect("the checked counter subject admits");
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = ModelSystem::new(model, &mut ctx).expect("the checked counter subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut ctx)
         .expect("the initial state constructs")
         .into_iter()
         .next()
@@ -199,19 +206,19 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         .state_key(
             &initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx,
         )
         .expect("the canonical state key")
         .0;
 
-    let cancel = Cancel::new();
-    let budget = Budget::from_settings(&IntakeLimits::default(), limits, &cancel);
+    let budget = Budget::from_settings(&IntakeLimits::default(), &cancel);
     let selection = PlanCertificateSelection::Source(
         SourcePlanSelection::new(&package, synthesis, &[]),
     );
-    let result = check_plan_certificate(PlanCertificateCheckRequest {
+    let result = check_plan_certificate(
+        PlanCertificateCheckRequest {
         subject: &subject,
         selection: &selection,
-        ledger: system.plan_ledger(),
         transport: PlanCertificateTransport {
             kind: CertificateKind::Closure,
             objective: CertificateObjective::General,
@@ -241,9 +248,10 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
             }],
         },
         budget,
-        cancel: &cancel,
         plan_value: None,
-    });
+        },
+        &mut ctx,
+    );
     if let Some(bound) = identity_bound {
         use fsl_eval::temporal::TemporalRefusal;
         use fsl_foundation::diagnostic::EncodingRefusal;

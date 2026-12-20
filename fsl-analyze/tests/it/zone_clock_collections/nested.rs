@@ -278,83 +278,6 @@ fn slots(row: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Stop at the restoration request for the first state key, after the
-/// surrounding carrier has already consumed a nonempty work prefix.
-struct KeyCharge {
-    key_bytes: u64,
-    seen: u64,
-    cancel: Option<Cancel>,
-}
-
-impl filament_exact::Reservation for KeyCharge {
-    fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-        Ok(())
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for KeyCharge {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        if units == self.key_bytes {
-            assert!(self.seen > 0);
-            if let Some(cancel) = &self.cancel {
-                cancel.cancel(filament_exact::CancelCause::Requested);
-            } else {
-                return Err(filament_exact::ReservationDenied);
-            }
-        }
-        self.seen += units;
-        Ok(())
-    }
-}
-
-fn check_resource_stops(
-    world: &World,
-    timed: &TimedSystem<'_, '_>,
-    certificate: &ZoneCertificate<ItemObligation<serde_json::Value>>,
-) {
-    use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_replay::{ReferenceCodecError, ZoneCertificateReferenceError};
-    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let catalog = fsl_package::ReferenceCatalog::from_checked_model(
-        &world.package,
-        timed.system().reference_model(),
-        &mut joins,
-    )
-    .unwrap();
-    let codec = fsl_replay::ReferenceCodec::new(&catalog, timed.system()).unwrap();
-    for cancel_mid_key in [false, true] {
-        let cancel = Cancel::new();
-        let mut budget = KeyCharge {
-            key_bytes: u64::try_from(certificate.nodes[0].state_key.as_bytes().len()).unwrap(),
-            seen: 0,
-            cancel: cancel_mid_key.then(|| cancel.clone()),
-        };
-        let mut scope = codec.scope(
-            &mut budget,
-            &cancel,
-            usize::MAX,
-            filament_canonical::Limits::new(1 << 20),
-        );
-        let error = certificate
-            .to_wire_with_references(json!({}), Some(timed), &mut scope)
-            .unwrap_err();
-        let ZoneCertificateReferenceError::Reference(ReferenceCodecError::Key { pointer, source }) =
-            error
-        else {
-            panic!("expected a typed layout stop, got {error:?}")
-        };
-        assert_eq!(pointer, "/nodes/0/state");
-        assert_eq!(
-            source,
-            if cancel_mid_key {
-                ModelKeyError::Cancelled(filament_exact::CancelCause::Requested)
-            } else {
-                ModelKeyError::Denied
-            }
-        );
-    }
-}
-
 #[trace("FR-230-AC-78", "FR-244-AC-9", "FR-245-AC-20", "FSpec-FR-418-AC-23")]
 #[test]
 fn nested_zone_clock_argument_names_the_later_occupant() {
@@ -445,7 +368,6 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         assert_eq!(paths, [first, last]);
         assert!(restored.edges.iter().any(|edge| edge.transition.is_some()
             && wire["nodes"][edge.from]["state"] == rows[1]["state"]));
-        check_resource_stops(&world, &timed, &certificate);
         let reject = |wire: Value, pointer: &str| {
             assert!(
                 matches!(read(&wire), Err(ZoneCertificateWireError::Shape(error)) if error.pointer == pointer)

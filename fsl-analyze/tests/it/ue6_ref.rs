@@ -14,7 +14,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::refinement_fixture::{cas_refines_counter, Variant, World, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, Variant, World};
 
 /// The position both refuted fixtures report: position 4 of the counter pair's
 /// refinement run, where each guard first has no value.
@@ -45,7 +45,7 @@ fn outcome_in(world: &World) -> SafetyOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -155,7 +155,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
          post PeekPost using v on Impl::Counter::peek { self.value = pre(self.value) }\n";
     let world = world_with(Q, contracts);
     let outcome = outcome_in(&world);
-    let concrete = world.concrete_request(UNLIMITED);
+    let concrete = world.concrete_request();
     let initials = vec![world.abstract_initial()];
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -163,9 +163,9 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             output_bytes: 1_000_000,
         },
     );
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let request = fsl_replay::RefinementReplayRequest {
-        cancel: &cancel,
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
@@ -184,6 +184,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         record
             .counterexample()
             .expect("the refuted item retains its witness"),
+        &mut exec,
     )
     .expect("the retained witness independently replays");
     assert!(matches!(

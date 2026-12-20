@@ -8,7 +8,7 @@ use filament_contract_model::{
     CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
     NativeJoinBudget,
 };
-use filament_exact::{NodeKey, PathSegment, ScalarLimits};
+use filament_exact::{PathSegment, ValueLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ExpansionLimits;
@@ -24,6 +24,8 @@ use fsl_replay::{
     ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestTargetWire, StageLimits,
     StateEnvironment, SubjectIdentity, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::fixture_key;
+use fsl_replay_spine::route::{route_ctx, route_exec, test_bounds};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
@@ -46,12 +48,7 @@ fn read_limits() -> V2ReadLimits {
 }
 
 fn join_budget() -> NativeJoinBudget {
-    let mut budget = read_limits()
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
-    budget.resume();
-    budget
+    read_limits().native_join_budget()
 }
 
 /// One content of the package `name`, whose unit `ms` is `1/divisor` of a
@@ -152,7 +149,7 @@ fn assert_name_refuses(
         "{case}"
     );
     assert_eq!(refusal.code(), Some(Code::InvalidPackage), "{case}");
-    assert_eq!(budget.consumed(), join_budget().consumed(), "{case}");
+    assert_eq!(budget.visits(), join_budget().visits(), "{case}");
 }
 
 /// An artifact whose package name is the root's refuses, with the root's own
@@ -209,14 +206,13 @@ fn a_repeated_dependency_name_refuses_at_the_join() {
 /// handoff supply. The claim names no node of `root`, so a replay whose supply
 /// is admitted refuses later, on the claim.
 fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> ReplayRefusal {
-    let node = NodeKey::new(
+    let node = fixture_key(
         root.package.name(),
         vec![PathSegment::Text("claim".into())],
         0,
-    )
-    .expect("a node key");
+    );
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
-    let limits = ScalarLimits {
+    let limits = || ValueLimits {
         integer_bits: 1 << 20,
         decimal_digits: 1 << 20,
         scale_expansion: 1 << 20,
@@ -225,9 +221,6 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         normalized_scalars: 1 << 20,
         unit_edges: 1 << 20,
         value_occurrences: 1 << 20,
-        work_units: 1 << 20,
-        result_units: 1 << 20,
-        projection_bytes: 1 << 20,
     };
     let envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
@@ -239,7 +232,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         OccurrenceKey::declaration(node.clone()),
         node,
         Vec::new(),
-        limits,
+        limits(),
         Vec::new(),
         BackendId::new("test-backend".to_owned()),
         Vec::new(),
@@ -250,14 +243,14 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::default(),
-        source: ReplaySource::ModelGraph(Box::new(envelope)),
+        source: Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
         invocation: None,
         observation: None,
         source_invocation: None,
         obligation_identity: obligation,
         backend: "test-backend".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits,
+        value_limits: limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -272,6 +265,8 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         timed: None,
         stutter_closure: false,
     };
+    let route = test_bounds();
+    let mut ctx = route_ctx(&route, filament_eval::StorageLimits::default());
     replay_model_graph_from_package(
         fsl_replay::ReplayRequestInput {
             wire,
@@ -292,7 +287,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
                 input_bytes: 1 << 20,
             },
             replay_limits: ReplayLimits::default(),
-            cancel: &filament_exact::Cancel::new(),
+            ctx: &mut ctx,
         },
     )
     .expect_err("the claim names no claim of the package")
@@ -381,18 +376,23 @@ fn compile(
     let dependencies =
         DependencyInput::new(libraries.to_vec()).expect("the libraries are supplied");
     let text = format!("{HEADER}{}", importing(import));
-    compile_package(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: fsl_replay::SourceIdentity::new("fixture", "unit"),
-            package_name: root_name.to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &dependencies,
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    compile_package(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: fsl_replay::SourceIdentity::new("fixture", "unit"),
+                package_name: root_name.to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &dependencies,
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .map(|_| ())
 }
 

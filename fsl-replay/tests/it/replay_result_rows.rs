@@ -5,7 +5,6 @@
 
 use filament_checked::model::protocol::Port;
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::Category;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::{
@@ -13,6 +12,7 @@ use fsl_eval::temporal::{
     WindowLimitReached,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_package::protocol_view::PortRef;
 use fsl_replay::protocol_analysis::{
     ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
@@ -23,24 +23,9 @@ use fsl_replay::{
     ObservedTemporalKind, ObservedTemporalResult, ReachedLimit, ReplayResult, ReplayResultVerdict,
     WitnessArmResult, WitnessCheck,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-
-fn charges() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 0,
-        work_units: 3,
-        result_units: 0,
-        projection_bytes: 0,
-    }
-}
 
 /// The `results` row `result` writes.
 fn row(result: &ReplayResult) -> Value {
@@ -48,7 +33,8 @@ fn row(result: &ReplayResult) -> Value {
         work_units: 10_000,
         output_bytes: 65_536,
     });
-    let text = replay_result_function_json(result, Some(&mut output_owner))
+    let wire = WireLimits::new(fixture_bounds(), fixture_storage());
+    let text = replay_result_function_json(result, Some(&mut output_owner), &wire)
         .expect("every replay-result arm writes its row under the output owner");
     assert!(output_owner.output_bytes() > 0);
     serde_json::from_str(&text).expect("the row is JSON")
@@ -61,22 +47,6 @@ fn assert_closed_row(value: &Value, expected: &[&str]) {
     actual.sort_unstable();
     expected.sort_unstable();
     assert_eq!(actual, expected, "row members: {value}");
-}
-
-fn charges_json() -> Value {
-    json!({
-        "integer_bits": "0",
-        "decimal_digits": "0",
-        "scale_expansion": "0",
-        "text_input_bytes": "0",
-        "text_scalars": "0",
-        "normalized_scalars": "0",
-        "unit_edges": "0",
-        "value_occurrences": "0",
-        "work_units": "3",
-        "result_units": "0",
-        "projection_bytes": "0",
-    })
 }
 
 /// FSpec FR-323-AC-40: an observed-temporal replay that reproduces its
@@ -94,7 +64,6 @@ fn an_observed_temporal_replay_writes_its_row() {
         TemporalPosition::new(2),
         violated(),
         None,
-        charges(),
     ));
     let written = row(&reproduced);
     assert_closed_row(
@@ -106,7 +75,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             "position",
             "outcome",
             "undefined_locus",
-            "charges",
         ],
     );
     assert_eq!(written["arm"], "observed-temporal", "{written}");
@@ -124,14 +92,12 @@ fn an_observed_temporal_replay_writes_its_row() {
     );
     assert_eq!(written["undefined_locus"], Value::Null, "{written}");
     assert!(written.get("parity").is_none(), "{written}");
-    assert_eq!(written["charges"]["work_units"], "3", "{written}");
 
     let differs = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
         ObservedTemporalKind::Formula,
         TemporalPosition::new(1),
         violated(),
         None,
-        charges(),
     ));
     let written = row(&differs);
     assert_closed_row(
@@ -144,7 +110,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             "outcome",
             "undefined_locus",
             "parity",
-            "charges",
         ],
     );
     assert_eq!(written["settlement"], "inconclusive", "{written}");
@@ -160,7 +125,6 @@ fn an_observed_temporal_replay_writes_its_row() {
         TemporalPosition::new(1),
         TemporalOutcome::Pending,
         None,
-        charges(),
     ));
     let written = row(&pending);
     assert_eq!(written["category"], "pending", "{written}");
@@ -183,7 +147,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             ),
         }),
         Some(filament_checked::model::temporal::FormulaNodeId::from_arena_index(4)),
-        charges(),
     ));
     let written = row(&undefined);
     assert_eq!(
@@ -195,7 +158,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             "position": "1",
             "outcome": {"kind": "undefined", "position": 1, "reason": "division-by-zero"},
             "undefined_locus": 4,
-            "charges": charges_json(),
         }),
         "undefined judgment row"
     );
@@ -212,7 +174,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             },
         }),
         None,
-        charges(),
     ));
     assert_eq!(
         row(&insufficient),
@@ -224,7 +185,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             "outcome": {"kind": "insufficient-data", "position": 3, "count": 2, "min_count": 4},
             "undefined_locus": null,
             "parity": {"expected": {"kind": "formula"}, "expected_position": "3", "actual_locus": null},
-            "charges": charges_json(),
         }),
         "insufficient-data judgment row"
     );
@@ -234,7 +194,6 @@ fn an_observed_temporal_replay_writes_its_row() {
         TemporalPosition::new(6),
         TemporalOutcome::Pending,
         None,
-        charges(),
     ));
     assert_eq!(
         row(&pending),
@@ -246,7 +205,6 @@ fn an_observed_temporal_replay_writes_its_row() {
             "outcome": {"kind": "pending"},
             "undefined_locus": null,
             "parity": {"expected": {"kind": "formula"}, "expected_position": "6", "actual_locus": null},
-            "charges": charges_json(),
         }),
         "pending judgment row"
     );
@@ -261,10 +219,19 @@ fn missing_fairness_and_window_limit_judgments_write_complete_rows() {
     let constraint = FairnessConstraint::new(
         FairnessKind::Weak,
         FairnessOperation::new(
-            filament_exact::EffectiveId::new(
+            filament_exact::EffectiveId::construct(
                 None,
-                filament_exact::OriginalDeclarationKey::new("fixture", "Type"),
-            ),
+                filament_exact::OriginalDeclarationKey::construct(
+                    "fixture".to_owned(),
+                    "Type".to_owned(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("the fixture declaration key admits"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture effective identity admits"),
             "send".to_owned(),
         ),
         FairnessGranularity::Each,
@@ -276,7 +243,6 @@ fn missing_fairness_and_window_limit_judgments_write_complete_rows() {
             constraint: constraint.clone(),
         },
         None,
-        charges(),
     ));
     assert_eq!(
         row(&missing_fairness),
@@ -301,7 +267,6 @@ fn missing_fairness_and_window_limit_judgments_write_complete_rows() {
             },
             "undefined_locus": null,
             "parity": {"expected": {"kind": "formula"}, "expected_position": "5", "actual_locus": null},
-            "charges": charges_json(),
         }),
         "missing-fairness judgment row"
     );
@@ -316,7 +281,6 @@ fn missing_fairness_and_window_limit_judgments_write_complete_rows() {
             position: TemporalPosition::new(8),
         }),
         None,
-        charges(),
     ));
     assert_eq!(
         row(&window_limit),
@@ -333,7 +297,6 @@ fn missing_fairness_and_window_limit_judgments_write_complete_rows() {
             },
             "undefined_locus": null,
             "parity": {"expected": {"kind": "formula"}, "expected_position": "8", "actual_locus": null},
-            "charges": charges_json(),
         }),
         "window-limit judgment row"
     );
@@ -403,7 +366,6 @@ fn a_state_graph_replay_writes_its_row() {
         "{written}"
     );
     assert_eq!(written["first_target"], Value::Null, "{written}");
-    assert!(written.get("charges").is_none(), "{written}");
 
     let stopped = ReplayResult::ModelGraph(GraphReplayResult {
         settlement: GraphReplaySettlement::Stopped(ReachedLimit {
@@ -540,7 +502,6 @@ fn function_replay_rows_are_closed_per_arm() {
         Some(EvaluatedValue::Boolean(true)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        charges(),
     ));
     let written = row(&input);
     assert_closed_row(
@@ -550,7 +511,6 @@ fn function_replay_rows_are_closed_per_arm() {
             "settlement",
             "category",
             "value",
-            "charges",
             "resolved_regions",
             "record",
         ],
@@ -565,7 +525,6 @@ fn function_replay_rows_are_closed_per_arm() {
         Some(EvaluatedValue::Boolean(true)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        charges(),
     ));
     let written = row(&witness);
     assert_closed_row(
@@ -575,7 +534,6 @@ fn function_replay_rows_are_closed_per_arm() {
             "settlement",
             "category",
             "value",
-            "charges",
             "resolved_regions",
             "record",
         ],

@@ -8,11 +8,14 @@ use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, default_accounting, Call, CallArgument, CallOutcome, CallValue, CheckedUnit,
+    self, Call, CallArgument, CallOutcome, CallValue, CheckedUnit,
     DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
     SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::{compile_package, CompileUnit, OutcomeDocument, ReplayLimits, StageLimits};
+use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_bounds, route_exec, test_bounds, test_limits};
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
@@ -72,10 +75,12 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("no model is selected")
     .into_value();
+    let bounds = route_bounds(test_limits(), cancel);
     spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -83,7 +88,8 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
             &models,
             dependencies,
             limits,
-            cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
 }
@@ -105,7 +111,7 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        default_accounting(spine::DEFAULT_WORK_UNITS),
+        default_value_limits(),
         Default::default(),
     );
     spine::run(fsl_replay::RunRequest::new(
@@ -128,18 +134,23 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
 
 /// The FR-278 composition's bytes over the same source and inputs.
 fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
-    compile_package(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: program_identity(),
-            package_name: "fixture".to_owned(),
-            path: "program.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies,
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    compile_package(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: program_identity(),
+                package_name: "fixture".to_owned(),
+                path: "program.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies,
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .expect("the composition compiles the source")
     .package()
     .bytes()

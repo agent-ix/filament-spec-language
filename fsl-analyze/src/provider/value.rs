@@ -8,10 +8,9 @@ use super::{
     ScalarQuerySelectionRefusal,
 };
 use crate::value_check::{confirm_reported, ValueOutcome, ValueRefusal};
-use filament_exact::{Cancel, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::budget::BudgetStop;
-use fsl_replay::outcome::Stop;
+use fsl_eval::context::EvalContext;
 use fsl_replay::value_check::ValueTarget;
 use ix_trace_rs::implements;
 
@@ -22,13 +21,15 @@ pub(super) fn report(
     target: &ValueTarget<'_>,
     verdict: ProviderVerdict,
     evidence: Option<Evidence>,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     budget: u64,
 ) -> EngineReport {
     if let Some(evidence) = evidence {
         return match evidence.candidate {
             Candidate::Proof => {
-                let report = if cancel.cause().is_none() && target.check_induction_proof() {
+                let report = if exec.bounds().cancel().cause().is_none()
+                    && target.check_induction_proof()
+                {
                     ProviderReport::Proved
                 } else {
                     ProviderReport::Unknown
@@ -36,7 +37,7 @@ pub(super) fn report(
                 EngineReport::Provider(Box::new(report))
             }
             Candidate::Refutation(assignments) => {
-                replay_induction(target, &assignments, cancel, budget)
+                replay_induction(target, &assignments, exec, budget)
             }
         };
     }
@@ -84,7 +85,7 @@ pub(super) fn report(
     let parameters = target.parameters().iter().map(|p| p.wire()).collect();
     let claim = target.claim().clone();
     let replayed = |report| EngineReport::Provider(Box::new(ProviderReport::Replayed(report)));
-    match confirm_reported(target, &counterexample, cancel, budget) {
+    match confirm_reported(target, &counterexample, exec, budget) {
         Ok((outcome, _)) => replayed(ValueReport::Found(outcome, parameters, claim)),
         Err(ValueRefusal::Unsupported(form, reason)) => {
             replayed(ValueReport::Unsupported(form, reason))
@@ -104,25 +105,15 @@ pub(super) fn report(
 fn replay_induction(
     target: &ValueTarget<'_>,
     assignments: &[(NodeKey, Value)],
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     budget: u64,
 ) -> EngineReport {
     let Some(obligation) = target.induction() else {
         return EngineReport::Provider(Box::new(ProviderReport::ReplayParity));
     };
     let mut parameters = Vec::new();
-    let outcome = match target.replay_induction(assignments, cancel, budget) {
-        Ok((Err(BudgetStop::Cancelled(cause)), _, _)) => {
-            ValueOutcome::Stopped(Stop::Cancelled(cause))
-        }
-        Ok((Err(BudgetStop::Limit(limit)), _, _)) => ValueOutcome::Stopped(Stop::Limit(limit)),
-        Ok((Err(BudgetStop::Accounting(cause)), _, _)) => ValueOutcome::Stopped(Stop::Meter(cause)),
-        Ok((Err(BudgetStop::NotHeld(_)), _, _)) => {
-            return EngineReport::Refused(Refusal::Failed(
-                InternalFault::new("external-provider", "induction-replay-held-budget")
-                    .catalog_code(),
-            ))
-        }
+    let outcome = match target.replay_induction(assignments, exec, budget) {
+        Ok((Err(stop), _, _)) => ValueOutcome::Stopped(stop),
         Ok((Ok(_), _, true)) => ValueOutcome::MaxCases(budget),
         Ok((Ok(None), _, false)) => ValueOutcome::ReplayParity,
         Ok((Ok(Some(found)), _, false)) => {

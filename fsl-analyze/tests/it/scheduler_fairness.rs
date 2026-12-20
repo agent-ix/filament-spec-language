@@ -9,6 +9,7 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
+use crate::route::TestRoot;
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::CheckedTemporalClause;
@@ -17,7 +18,8 @@ use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
@@ -120,7 +122,7 @@ impl ModelLetters for AtV {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         Ok(if (self.0)(v(state, &instance.key)) {
             AtomReading::True
@@ -380,7 +382,7 @@ fn package_clause_fairness(
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
     );
     let form = bare
-        .temporal_clause_form(&occurrence)
+        .temporal_clause_form(&occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .expect("package clause form retains protocol targets");
     let metered = bare
         .temporal_clause_form_for_use(&occurrence, &mut budget)
@@ -533,7 +535,7 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
     let system = concrete_sc_system(&subject);
     let s = ThreadPath::root(0).child("Both", "s", 0);
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut loop_states = Vec::new();
@@ -542,7 +544,7 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
             loop_states.push(state.clone());
         }
         let (_, next) = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -557,7 +559,7 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         state = next;
     }
     for at in &loop_states {
-        let enabled = system.successors(at).expect("expands").successors;
+        let enabled = system.successors(at, &mut TestRoot::new().exec()).expect("expands").successors;
         assert!(enabled.iter().any(|(transition, _)| {
             transition.kind() == StepKind::Attempt
                 && transition.thread() == Some(&s)
@@ -1155,7 +1157,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
         );
         let package_form = bare
-            .temporal_clause_form(&occurrence)
+            .temporal_clause_form(&occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder())
             .expect("package form retains compensation fairness");
         let source_clause = checked.checked().temporal_clauses()[0].clause();
         let expected: Vec<_> = source_clause.protocol_fairness().to_vec();
@@ -1177,7 +1179,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
                     .fairness_set_with_targets(evaluator.fairness(), evaluator.protocol_fairness())
                     .expect("source compensation targets resolve");
                 let package_system = ProtocolSystem::new_package(
-                    ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+                    ModelSystem::new(package.model.simulation.clone(), &mut TestRoot::new().exec()).expect("package model"),
                     package,
                     Sc,
                 )
@@ -1377,9 +1379,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
         let checked = fsl_replay::check_protocol_components(
             &request,
             certificate,
-            &ModelCheckLimits::default(),
-            &Cancel::new(),
-        );
+            &ModelCheckLimits::default(), &mut TestRoot::new().exec());
         assert!(
             matches!(checked, Ok(fsl_replay::TemporalCertificateCheck::Accepted)),
             "{fairness}: {checked:?}"
@@ -1587,7 +1587,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         .occurrence()
         .clone();
     let (package_evaluator, _) = input
-        .temporal_clause_with_source(&claim, u64::MAX)
+        .temporal_clause_with_source(&claim, u64::MAX, TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .unwrap_or_else(|refusal| {
             panic!("the package input resolves its emitted claim occurrence: {refusal:?}")
         });
@@ -1608,7 +1608,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     .expect("the package route resolves the checked claim");
     assert!(
         matches!(
-            check_protocol_components(&request, &certificate, &limits, &Cancel::new())
+            check_protocol_components(&request, &certificate, &limits, &mut TestRoot::new().exec())
                 .expect("the package-route checker admits"),
             TemporalCertificateCheck::Accepted
         ),
@@ -1622,7 +1622,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     forged.closure.states.pop();
     assert!(
         matches!(
-            check_protocol_components(&request, &forged, &limits, &Cancel::new())
+            check_protocol_components(&request, &forged, &limits, &mut TestRoot::new().exec())
                 .expect("the forged proof remains well-formed"),
             TemporalCertificateCheck::Rejected(_)
         ),

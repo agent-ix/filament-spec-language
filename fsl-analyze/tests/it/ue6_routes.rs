@@ -31,7 +31,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, UNLIMITED};
+use crate::counter::document;
 use crate::graph_world::counter_kernel_world;
 use crate::liveness_support::fixture_in_mode;
 use crate::model_world::{self, Atom, Clause, Letters, World, INFINITE};
@@ -198,13 +198,14 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
     let atoms: Vec<Atom> = vec![Box::new(|_, _| Some(true))];
     let letters = Letters::new(&world.extra.clauses[0], atoms);
     let selections = crate::fill::tcb_01_event_position_selection(&world.package);
+    let root = crate::route::TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &selections,
-            subject: world.subject(&["c"], UNLIMITED),
+            subject: world.subject(&["c"]),
             item: ModelCheckItem::Clause {
                 clause: &world.extra.clauses[0],
                 letters: &letters,
@@ -216,6 +217,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
             reductions: Default::default(),
         },
         &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("checked");
     (world, outcome)
@@ -429,7 +431,7 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .probabilistic
         .workload("Steady")
         .expect("declared");
-    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload)
+    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload, &mut crate::route::TestRoot::new().exec())
     else {
         panic!("weighted_steps gives an UndecidedSuccessor");
     };

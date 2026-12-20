@@ -12,16 +12,13 @@ use fsl_replay::{
     DependencyInput, EmittedUnit, NodeKey, ReplayLimits, SourceIdentity, StageLimits,
     SuppliedLibrary,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_node, fixture_storage};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
-fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("fixture node")
+fn native() -> filament_contract_model::NativeJoinBudget {
+    filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
 }
 
 use filament_exact::Cancel;
@@ -62,18 +59,21 @@ fn wire(key: NodeKey) -> NodeKey {
 }
 
 fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: unit_identity(),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        dependencies,
-        limits(),
-        ReplayLimits::default(),
-    ))
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: unit_identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            dependencies,
+            limits(),
+            ReplayLimits::default(),
+        ),
+        &native(),
+    )
     .expect("the unit compiles")
 }
 
@@ -107,9 +107,15 @@ fn with_spine_package<T>(text: &str, read: impl FnOnce(&fsl_package::CheckedPack
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -117,7 +123,8 @@ fn with_spine_package<T>(text: &str, read: impl FnOnce(&fsl_package::CheckedPack
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("checks")
@@ -196,8 +203,10 @@ fn selected_record(
             ReplayLimits::default(),
         )
     };
-    let plain = fsl_replay::compile_package(request()).expect("checked emission");
-    let admitted = compile_admitted(request()).expect("selected record context");
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    let plain = fsl_replay::compile_package(request(), &exec).expect("checked emission");
+    let admitted = compile_admitted(request(), &native()).expect("selected record context");
     let context = admitted.context();
     assert_eq!(context.package_bytes(), plain.package().bytes());
     assert_eq!(context.package_bytes(), admitted.package().bytes());
@@ -554,18 +563,21 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
 #[test]
 fn a_dependencys_composite_is_foreign() {
     let points = library("test/points", "points", POINTS);
-    let alone = compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: points.source.clone(),
-            package_name: points.identity.clone(),
-            path: &points.path,
-            bytes: &points.bytes,
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        limits(),
-        ReplayLimits::default(),
-    ))
+    let alone = compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: points.source.clone(),
+                package_name: points.identity.clone(),
+                path: &points.path,
+                bytes: &points.bytes,
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            limits(),
+            ReplayLimits::default(),
+        ),
+        &native(),
+    )
     .expect("the library compiles");
     let found = |name: &str| {
         wire(

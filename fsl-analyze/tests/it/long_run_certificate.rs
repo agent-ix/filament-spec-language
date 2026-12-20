@@ -6,6 +6,7 @@ use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity};
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -138,10 +139,9 @@ fn assert_long_run_dense_limit(name: &str) {
     let product_request = world.request(name, ModelCheckLimits::default());
     let mut limits = product_request.limits;
     let mut working_bytes = 0;
-    let mut meter = filament_exact::Meter::new(product_request.subject.simulation.limits.meter)
-        .with_cancel(cancel.clone());
-    let mut admission =
-        ProbabilityKeyAdmission::new(&mut meter, &mut working_bytes, u64::MAX, &cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let mut admission = ProbabilityKeyAdmission::new(&mut exec, &mut working_bytes, u64::MAX);
     let ProbBuild::Built(product) = build_product_with_key_budget(
         product_request,
         IdentityLimits::default(),
@@ -177,6 +177,7 @@ fn assert_long_run_dense_limit(name: &str) {
             UnboundedObjective::Min,
             &limits,
             &cancel,
+            &mut exec,
         )
         .map(|_| ())
     };
@@ -195,7 +196,11 @@ fn assert_long_run_dense_limit(name: &str) {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                crate::route::value_limits(),
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -243,6 +248,7 @@ pub(super) fn produce(world: &World, name: &str) -> Vec<u8> {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request(name, ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -341,6 +347,7 @@ fn fair_long_run_holds_with_an_independently_checked_component_document() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("FairLongRun", ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -405,6 +412,7 @@ fn long_run_zero_weight_component() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Zero", ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -523,12 +531,6 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
         );
     }
     let mut capped = limits();
-    capped.accounting.work_units = 0;
-    assert!(matches!(
-        check(&world, "Lower", &bytes, &Cancel::new(), capped),
-        Err(ProbabilityDocumentError::Accounting(_))
-    ));
-    let mut capped = limits();
     capped.states = 1;
     assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), capped),
@@ -568,7 +570,14 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_long_run_observing(claims, &item, &bytes, limits(), &Cancel::new(), &mut probe)
+            .check_long_run_observing(
+                claims,
+                &item,
+                &bytes,
+                limits(),
+                &mut TestRoot::new().exec(),
+                &mut probe,
+            )
             .unwrap();
         assert!(probe.has_reached(phase), "phase {phase:?}");
         assert!(matches!(
@@ -576,14 +585,14 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
+            let root = TestRoot::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_long_run_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                &mut root.exec(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
@@ -621,8 +630,9 @@ fn valid_long_run_equations_still_require_the_checked_initial_threshold() {
 fn reachable_undefined_predicate_retains_its_family_cause() {
     let source="probabilistic Dropped using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let item = claim_identity(world.claim("Dropped")).unwrap();
+    let root = TestRoot::new();
     let result = fsl_analyze::analyze::long_run_document(
         &system,
         world.claim("Dropped"),
@@ -631,7 +641,7 @@ fn reachable_undefined_predicate_retains_its_family_cause() {
         vec![],
         limits(),
         &Cancel::new(),
-        None,
+        &mut root.exec(),
     );
     assert!(
         matches!(result,Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
@@ -660,6 +670,7 @@ fn an_event_position_workload_claim_settles_as_its_infinite_trace_twin_does() {
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     world.request("Below", ModelCheckLimits::default()),
+                    crate::route::value_limits(),
                 )],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -721,6 +732,7 @@ fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Settles", ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -756,6 +768,7 @@ fn no_bound_instance_produces_no_document_or_fabricated_probability() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Empty", ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -841,7 +854,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &item,
             &foreign,
             limits(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
             &mut probe
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
@@ -857,7 +870,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &item,
             &bytes,
             limits(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
             &mut probe,
         )
         .unwrap();
@@ -920,7 +933,6 @@ fn conflicting_identity_precedes_source_provision_and_compilation() {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 100_000,
                 },
-                scalar: fsl_replay::AccountingLimits::default().0,
                 document: limits(),
             },
             &Cancel::new(),
@@ -1156,9 +1168,9 @@ fn apply(
     fsl_eval::simulation::model::ModelSimState,
     fsl_replay::ProductAction,
 ) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let action = system
-        .actions(state)
+        .actions(state, &mut TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1178,13 +1190,12 @@ fn product_key(
     name: &str,
     state: &fsl_eval::simulation::model::ModelSimState,
 ) -> fsl_replay::ProbabilityProductKey {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let raw = system
         .state_key(
             state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
         .unwrap()
         .0;
     fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
@@ -1208,7 +1219,7 @@ fn forged(
     values: Vec<(fsl_replay::ProbabilityProductKey, Rational)>,
     components: Vec<Claimed>,
 ) -> ExactProbabilityCertificateCheck {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let mut values = values
         .into_iter()
@@ -1243,6 +1254,7 @@ fn forged(
         })
         .collect::<Vec<_>>();
     components.sort_by(|a, b| a.bias[0].state.cmp(&b.bias[0].state));
+    let root = TestRoot::new();
     let document = fsl_analyze::analyze::long_run_document(
         &system,
         world.claim(name),
@@ -1251,7 +1263,7 @@ fn forged(
         components,
         limits(),
         &Cancel::new(),
-        None,
+        &mut root.exec(),
     )
     .unwrap();
     let bytes =
@@ -1284,6 +1296,7 @@ fn refuted_by_analysis(world: &World, name: &str) -> bool {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request(name, ModelCheckLimits::default()),
+                crate::route::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1313,9 +1326,9 @@ fn a_component_state_may_leave_for_a_better_component_and_a_pinned_value_is_reje
         &[("idle0", 0, 0), ("go", 0, 1), ("park", 1, 1)],
         claims,
     );
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let zero_state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (one_state, go) = apply(&world, &zero_state, "go");
@@ -1386,9 +1399,9 @@ fn under_minimum_a_component_state_may_leave_for_a_worse_component_and_a_pinned_
         &[("idle0", 0, 0), ("go", 0, 1), ("park", 1, 1)],
         every_claim("MinW", "s.phase = 0", ">= rational(1,2)"),
     );
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let zero_state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (one_state, _) = apply(&world, &zero_state, "go");
@@ -1448,9 +1461,9 @@ fn equalities_under_the_policy_do_not_suffice_when_another_action_breaks_an_ineq
     // (u: h = 0 + h, v: h = 1 + h(u)), yet action `a` at `u` breaks the
     // inequality h(u) >= h(v): the pair is not the maximum, and a document
     // claiming `<= 1/4` from it is rejected.
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let u = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (v, _) = apply(&world, &u, "toV");

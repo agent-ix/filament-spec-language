@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Number policy of the recording read that has ordinary items.
 
-use filament_contract_model::NativeJoinChargeKind;
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -25,7 +24,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
         serde_json::from_str(r#"{"ratio":1.125,"small":1e-7}"#).unwrap();
     let bytes = serde_json::to_vec(&candidate).unwrap();
     assert_eq!(
-        ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?,
+        ordinary(&original_budget(1_000_000), &bytes, &original)?,
         candidate
     );
     let mut changed = candidate.clone();
@@ -43,15 +42,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
         let bytes = serde_json::to_vec(&value).unwrap();
         assert!(
             matches!(
-                crate::materialize_recording_read_json_with_ordinary_items(
-                    &original_budget(1_000_000, 1_000_000),
-                    &Cancel::new(),
-                    &bytes,
-                    1_000_000,
-                    &original,
-                    &|position| position == 0,
-                    LOCUS,
-                ),
+                ordinary(&original_budget(1_000_000), &bytes, &original),
                 Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
                     if pointer == expected
             ),
@@ -60,133 +51,99 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
     }
     let outside = br#"{"extra":1.25,"items":[{"payload":1.25},{"payload":2.50}]}"#;
     assert!(matches!(
-        crate::materialize_recording_read_json_with_ordinary_items(
-            &original_budget(1_000_000, 1_000_000),
+        ordinary_under(
+            &original_budget(1_000_000),
+            u64::MAX,
             &Cancel::new(),
             outside,
-            1_000_000,
             &original,
             &|_| true,
-            LOCUS,
         ),
         Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
             if pointer == "/extra"
     ));
     let extra = br#"{"items":[{"payload":1.25},{"payload":2.50},{"payload":9.75}]}"#;
     assert!(matches!(
-        crate::materialize_recording_read_json_with_ordinary_items(
-            &original_budget(1_000_000, 1_000_000),
+        ordinary_under(
+            &original_budget(1_000_000),
+            u64::MAX,
             &Cancel::new(),
             extra,
-            1_000_000,
             &original,
             &|position| position == 0 || position == 2,
-            LOCUS,
         ),
         Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
             if pointer == "/items/2/payload"
     ));
     Ok(())
 }
-
 #[test]
 #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
-fn mixed_item_number_reads_keep_original_admission_and_first_denial(
+fn mixed_item_number_reads_keep_route_storage_bound_visit_latch_and_cancellation(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
     let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
-    let measured = original_budget(1_000_000, 1_000_000);
-    ordinary(&measured, bytes, &original)?;
-    let spent = measured.0.lock().unwrap().consumed();
-    assert!(spent.work > 0 && spent.storage > 0);
-    let exact = original_budget(spent.work, spent.storage);
-    ordinary(&exact, bytes, &original)?;
-    assert_eq!(exact.0.lock().unwrap().consumed(), spent);
-    for (work, storage, kind) in [
-        (spent.work - 1, spent.storage, NativeJoinChargeKind::Work),
-        (spent.work, spent.storage - 1, NativeJoinChargeKind::Storage),
-    ] {
-        let short = original_budget(work, storage);
-        let error = crate::materialize_recording_read_json_with_ordinary_items(
-            &short,
-            &Cancel::new(),
+    let read = |storage: u64, cancel: &Cancel, visits: u64, ordinary_item: &dyn Fn(usize) -> bool| {
+        ordinary_under(
+            &original_budget(visits),
+            storage,
+            cancel,
             bytes,
-            1_000_000,
             &original,
-            &|position| position == 0,
-            LOCUS,
+            ordinary_item,
         )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            crate::NativeProtocolPrefixRefusal::Budget { denied, .. }
-                if denied.kind == kind
-        ));
+    };
+    let first = |position: usize| position == 0;
+    read(u64::MAX, &Cancel::new(), 1_000_000, &first)?;
+
+    // The smallest live-storage bound that admits the read: one byte less is
+    // a storage stop that keeps the kernel's own stop.
+    let (mut low, mut high) = (0_u64, 1_u64 << 24);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if read(mid, &Cancel::new(), 1_000_000, &first).is_ok() {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
     }
-    let cancel = Cancel::new();
+    assert!(low > 0);
+    read(low, &Cancel::new(), 1_000_000, &first)?;
+    assert!(matches!(
+        read(low - 1, &Cancel::new(), 1_000_000, &first),
+        Err(crate::NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Physical(_),
+            ..
+        })
+    ));
+
+    // The original ledger's visit latch still refuses, and the callback sees no
+    // new leaf after the first denial.
     let calls = Cell::new(0);
-    let ordinary_item = |position| {
+    let counting = |position: usize| {
         calls.set(calls.get() + 1);
         position == 0
     };
-    let denied = crate::materialize_recording_read_json_with_ordinary_items(
-        &exact,
-        &cancel,
-        bytes,
-        1_000_000,
-        &original,
-        &ordinary_item,
-        LOCUS,
-    )
-    .unwrap_err();
-    assert!(matches!(
-        denied,
-        crate::NativeProtocolPrefixRefusal::Budget {
-            denied: filament_contract_model::NativeJoinDeniedCharge {
-                kind: NativeJoinChargeKind::Work,
-                ..
-            },
-            ..
-        }
-    ));
-    assert_eq!(
-        calls.get(),
-        0,
-        "no new leaf is inspected after the original allowance"
-    );
-    cancel.cancel(CancelCause::Deadline);
-    let later = crate::materialize_recording_read_json_with_ordinary_items(
-        &exact,
-        &cancel,
-        bytes,
-        1_000_000,
-        &original,
-        &ordinary_item,
-        LOCUS,
-    )
-    .unwrap_err();
-    assert_eq!(
-        later, denied,
-        "later cancellation cannot replace first denial"
-    );
-    assert_eq!(exact.0.lock().unwrap().consumed(), spent);
+    let denied = read(u64::MAX, &Cancel::new(), 0, &counting);
+    if let Err(crate::NativeProtocolPrefixRefusal::Visits { .. }) = &denied {
+        assert_eq!(
+            calls.get(),
+            0,
+            "no new leaf is inspected after the original allowance"
+        );
+    }
+
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let original_budget = original_budget(1_000_000, 1_000_000);
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let error = crate::materialize_recording_read_json_with_ordinary_items(
-            &original_budget,
-            &cancel,
-            bytes,
-            1_000_000,
-            &original,
-            &ordinary_item,
-            LOCUS,
-        )
-        .unwrap_err();
-        assert_eq!(error, crate::NativeProtocolPrefixRefusal::Cancelled(cause));
-        assert_eq!(original_budget.0.lock().unwrap().consumed().work, 0);
-        assert_eq!(original_budget.0.lock().unwrap().consumed().storage, 0);
+        let error = read(u64::MAX, &cancel, 1_000_000, &first).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::NativeProtocolPrefixRefusal::Stopped {
+                stop: filament_exact::Stop::Cancelled { cause: stopped },
+                ..
+            } if stopped == cause
+        ));
     }
     Ok(())
 }

@@ -8,7 +8,7 @@ use crate::proof_result::solver_basis::{ClaimHorizon, NegativeHorizon, SolverCov
 use crate::proof_result::bound_dimension::BoundDimension;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::outcome::OutcomeItem;
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Integer, Rational, StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{RequestIndex, SourceIdentity};
 use fsl_semantics::check::{SourceCheckedGraph, CheckedHybridClaim, PackageDeclarations};
@@ -77,6 +77,11 @@ fn no_initial_state_fixture() -> (SourceCheckedGraph, CheckedHybridClaim) {
         unit,
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        &fsl_replay_spine::route::test_bounds(),
+        &StorageBudget::new(
+            StorageClass::Builder,
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+        ),
     )
     .expect("the unit assembles")
     .check(
@@ -90,6 +95,20 @@ fn no_initial_state_fixture() -> (SourceCheckedGraph, CheckedHybridClaim) {
         _ => panic!("one checked hybrid claim"),
     };
     (graph, claim)
+}
+
+/// Replay and check bounds no settlement in this module reaches.
+fn unreached_bounds() -> (HybridReplayBounds, HybridCheckBounds) {
+    let limits = HybridCheckLimits {
+        max_boxes: u64::MAX,
+        max_constraints: u64::MAX,
+        max_witnesses: u64::MAX,
+        max_coefficient_bits: u64::MAX,
+    };
+    (
+        HybridReplayBounds::new(u64::MAX, Cancel::new()),
+        HybridCheckBounds::new(limits, Cancel::new()),
+    )
 }
 
 fn process_item(package: &[u8], budget: SolverBudget) -> HybridProcessItem {
@@ -701,11 +720,15 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
             output_bytes: u64::MAX,
         },
     );
+    let (replay, check) = unreached_bounds();
     let settlement = fixture
         .settle(
             &graph,
             &claim,
-            &mut HybridReplayMeter::new(u64::MAX),
+            HybridBounds {
+                replay: &replay,
+                check: &check,
+            },
             &mut output_owner,
         )
         .expect("the no-initial-state result requires no replay");

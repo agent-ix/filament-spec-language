@@ -18,7 +18,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
-    Cancel, CancelCause, Incomplete, Meter, ObjectId, ObjectReference, ScalarLimits,
+    Cancel, CancelCause, ObjectId, ObjectReference,
 };
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -34,8 +34,8 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::declared_type_universe_for;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, UNLIMITED, ZERO};
-use crate::liveness_support::{counter, is_zero};
+use fsl_eval::context::EvalContext;
+
 use crate::units::config_version::unit_text as shipped_unit_text;
 use crate::units::{clause, config_object, health, unit, Atoms, Domain, World};
 
@@ -122,7 +122,7 @@ fn run(
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(UNLIMITED),
+            subject: world.subject(),
             item: ModelCheckItem::Clause {
                 clause: &world.extra.clauses[0],
                 letters,
@@ -291,8 +291,7 @@ fn over_the_shipped_unit_each_needs_both_updates_in_the_loop() {
 /// the AC-1 loop, found by the second phase over the retained graph although
 /// depth 3 left a frontier; `max_states` 2 and `max_transitions` 3 stop the
 /// run naming the limit; an already-cancelled handle returns `Stopped{
-/// Cancelled, None}`; and over the `Counter` subject an evaluation meter
-/// budget of zero stops the run at the `inc` precondition.
+/// Cancelled, None}`.
 #[trace("TC-521", "FR-126-AC-5")]
 #[test]
 fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
@@ -349,22 +348,6 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
             None
         )
     ));
-
-    // FR-127-AC-4: the translation's GraphExpand charge meets the zero work
-    // limit before any value is counted, so WorkUnits names the stop.
-    let meter: ScalarLimits = ZERO;
-    let metered = counter(document(false), "", "always eventually holds(c.value = 0)")
-        .run(is_zero, None, defaults, meter, &Cancel::new())
-        .expect("checked");
-    crate::liveness_support::assert_stop(
-        stopped(metered),
-        reached(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            0,
-        ),
-    );
 }
 
 /// FR-126-AC-7's determinism, over AC-1's two requests: run each request
@@ -570,7 +553,7 @@ impl<'w> Versions<'w> {
         let atoms = fsl_eval::automaton::translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            Cancel::new(),
         )
         .expect("the clause translates")
         .atoms()
@@ -596,7 +579,7 @@ impl ModelLetters for Versions<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms
@@ -981,7 +964,7 @@ fn an_incomplete_first_binding_blocks_later_findings() {
 /// `b`: used to ensure a later binding is not evaluated after `a` refutes.
 struct Interfering<'w> {
     inner: &'w Versions<'w>,
-    on_b: Box<dyn Fn() -> Option<Incomplete> + 'w>,
+    on_b: Box<dyn Fn() -> Option<filament_exact::Stop> + 'w>,
 }
 
 impl ModelLetters for Interfering<'_> {
@@ -996,14 +979,14 @@ impl ModelLetters for Interfering<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if instance.key == "b" {
             if let Some(stop) = (self.on_b)() {
                 return Err(stop.into());
             }
         }
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, ctx)
     }
 }
 
