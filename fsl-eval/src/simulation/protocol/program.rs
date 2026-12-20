@@ -464,10 +464,12 @@ fn unsupported(construct: Unsupported) -> ProtocolRefusal {
 fn refuse_unsupported(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ProtocolRefusal> {
     // The pre-check (TS-5) has already refused an unbounded record type.
     refuse_unenumerable_records(
         model,
+        ctx,
         protocol
             .slots()
             .scopes()
@@ -481,11 +483,12 @@ fn refuse_unsupported(
 #[implements("FR-1048-AC-2", "FR-1048-AC-5")]
 fn refuse_unenumerable_records<'a>(
     model: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     records: impl Iterator<Item = &'a ValueType>,
 ) -> Result<(), ProtocolRefusal> {
     for value_type in records {
         if !model
-            .enumerates(value_type)
+            .enumerates(value_type, ctx)
             .map_err(ProtocolRefusal::InitialStop)?
         {
             return Err(unsupported(Unsupported::UnenumerableRecord));
@@ -926,7 +929,7 @@ impl<'a> Program<'a> {
         capacities: &Capacities,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ProtocolRefusal> {
-        refuse_unsupported(model, protocol)?;
+        refuse_unsupported(model, protocol, ctx)?;
         let tree = protocol.controls().controls();
         let root = tree
             .first()
@@ -1436,6 +1439,7 @@ impl<'a> Program<'a> {
         use fsl_package_read::protocol_view::ControlOperation;
         refuse_unenumerable_records(
             model,
+            ctx,
             package
                 .controls
                 .values()

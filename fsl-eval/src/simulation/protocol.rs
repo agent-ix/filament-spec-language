@@ -64,7 +64,8 @@ use std::rc::Rc;
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox, Value, ValueType,
+    Bounds, Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -1538,10 +1539,12 @@ fn check_attempt_types(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), NotSimulated> {
     let keys = evaluator.protocol_node_keys(protocol.name());
     check_attempt_domains(
         model,
+        ctx,
         protocol
             .obligations()
             .compensations()
@@ -1557,18 +1560,19 @@ fn check_attempt_types(
 #[implements("FR-1048-AC-3")]
 fn check_attempt_domains<'a>(
     model: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     attempts: impl IntoIterator<Item = (&'a NodeKey, &'a ValueType)>,
 ) -> Result<(), NotSimulated> {
     let mut domains = BTreeMap::new();
     for (node, value_type) in attempts {
         if model
-            .enumerates(value_type)
+            .enumerates(value_type, ctx)
             .map_err(NotSimulated::native_construction)?
         {
             continue;
         }
         for path in model
-            .unenumerable_paths(value_type)
+            .unenumerable_paths(value_type, ctx)
             .map_err(NotSimulated::native_construction)?
         {
             domains.insert(
@@ -1611,7 +1615,7 @@ pub fn check_protocol_bounds(
 ) -> Result<(), NotSimulated> {
     let domains = subject_domains(model, protocol, evaluator, ctx)?;
     check_protocol_root_bounds(model, &domains, capacities, position_limit, ctx)?;
-    check_attempt_types(model, protocol, evaluator)
+    check_attempt_types(model, protocol, evaluator, ctx)
         .map_err(|refusal| with_unbound_capacities(refusal, capacities))?;
     check_capacity_bounds(capacities)
 }
@@ -1683,6 +1687,7 @@ pub fn check_package_protocol_bounds(
     check_protocol_root_bounds(model, &domains, capacities, position_limit, ctx)?;
     check_attempt_domains(
         model,
+        ctx,
         program.templates.iter().filter_map(|template| {
             template
                 .identity
@@ -1786,7 +1791,7 @@ pub fn explore_protocol<M: MemoryModel>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<crate::simulation::explore::Exploration<ModelFinding>, NotSimulated> {
     if let Some(protocol) = system.protocol {
-        check_attempt_types(&system.model, protocol, system.evaluator)?;
+        check_attempt_types(&system.model, protocol, system.evaluator, ctx)?;
     }
     let domains = match system.protocol {
         None => system.model.rooted_domains(ctx)?,
@@ -2251,36 +2256,40 @@ fn loop_variant_components<'v>(
     value: &'v Value,
     value_type: &'v ValueType,
     typing: &'v encode::Typing<'_>,
-) -> Option<Vec<(&'v Integer, &'v ValueType)>> {
-    match value_type {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<(&'v Integer, &'v ValueType)>>, Stop> {
+    Ok(match value_type {
         ValueType::Integer | ValueType::Int(_) => match value {
             Value::Integer(value) => Some(vec![(value, value_type)]),
             _ => None,
         },
         ValueType::Composite(key) => {
             let Value::Composite(value) = value else {
-                return None;
+                return Ok(None);
             };
-            let types = typing.tuple_types(key)?;
+            let Some(types) = typing.tuple_types(key, bounds, storage)? else {
+                return Ok(None);
+            };
             if value.slots().len() != types.len() {
-                return None;
+                return Ok(None);
             }
             let mut components = Vec::with_capacity(types.len());
             for (slot, value_type) in value.slots().iter().zip(types) {
                 let filament_exact::FieldValue::Present(value) = slot else {
-                    return None;
+                    return Ok(None);
                 };
                 let (Value::Integer(value), ValueType::Integer | ValueType::Int(_)) =
                     (value, value_type)
                 else {
-                    return None;
+                    return Ok(None);
                 };
                 components.push((value, value_type));
             }
             Some(components)
         }
         _ => None,
-    }
+    })
 }
 
 /// The lexicographic comparison of `left` and `right`, with `None` for a
@@ -2290,19 +2299,25 @@ fn compare_loop_variants(
     right: &Value,
     value_type: &ValueType,
     typing: encode::Typing<'_>,
-) -> Option<std::cmp::Ordering> {
-    let left = loop_variant_components(left, value_type, &typing)?;
-    let right = loop_variant_components(right, value_type, &typing)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<std::cmp::Ordering>, Stop> {
+    let (Some(left), Some(right)) = (
+        loop_variant_components(left, value_type, &typing, bounds, storage)?,
+        loop_variant_components(right, value_type, &typing, bounds, storage)?,
+    ) else {
+        return Ok(None);
+    };
     if left.len() != right.len() {
-        return None;
+        return Ok(None);
     }
     for ((left, _), (right, _)) in left.iter().zip(right.iter()) {
         let ordering = left.cmp(right);
         if ordering != std::cmp::Ordering::Equal {
-            return Some(ordering);
+            return Ok(Some(ordering));
         }
     }
-    Some(std::cmp::Ordering::Equal)
+    Ok(Some(std::cmp::Ordering::Equal))
 }
 
 /// Whether each component of the first-decision variant meets its
@@ -2311,15 +2326,18 @@ fn loop_variant_floor_holds(
     value: &Value,
     value_type: &ValueType,
     typing: encode::Typing<'_>,
-) -> bool {
-    let Some(components) = loop_variant_components(value, value_type, &typing) else {
-        return false;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    let Some(components) = loop_variant_components(value, value_type, &typing, bounds, storage)?
+    else {
+        return Ok(false);
     };
-    components.iter().all(|(value, value_type)| {
+    Ok(components.iter().all(|(value, value_type)| {
         let type_proves_floor =
             matches!(value_type, ValueType::Int(interval) if !interval.lower().is_negative());
         type_proves_floor || !value.is_negative()
-    })
+    }))
 }
 
 /// The model locations of each application of an attempt, by attempt node
