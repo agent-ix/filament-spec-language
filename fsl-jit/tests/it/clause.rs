@@ -8,8 +8,7 @@ use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
-    Cancel, Meter, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence, UniverseId,
-    Value,
+    Cancel, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence, UniverseId, Value,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{
@@ -17,7 +16,6 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_foundation::QualifiedName;
 use fsl_jit::Jit;
 use fsl_package::CheckedPackage;
 use fsl_qualification::{
@@ -137,6 +135,8 @@ fn orders_package_with_population_clause_source(
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        crate::common::fixture_bounds(),
+        crate::common::fixture_storage(),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -154,6 +154,8 @@ fn orders_package_with_population_clause_source(
         built,
         selected,
         vec![],
+        crate::common::fixture_bounds(),
+        crate::common::fixture_storage(),
     )
     .expect("the model assembles");
     let package = CheckedPackage::link(
@@ -242,22 +244,20 @@ fn compare_clause(body: &str) {
         .with_population_sizes([(population.clone(), 1)].into())
         .with_population_completeness(current.populations.clone())
         .with_population_members([(population, vec![observations.self_object.clone()])].into());
-    let accounting = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
-    let expected = package
-        .evaluate_clause(
-            &QualifiedName::unqualified("TankLevel").expect("qualified name"),
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
+    })
+    .expect("the interpreter evaluates the clause");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate(
+            &crate::common::name("TankLevel"),
             &observations,
-            &mut Meter::new(accounting),
+            ctx,
+            bounds.cancel(),
         )
-        .expect("the interpreter evaluates the clause");
-    let actual = prepared
-        .evaluate(
-            &QualifiedName::unqualified("TankLevel").expect("qualified name"),
-            &observations,
-            &mut Meter::new(accounting),
-            &Cancel::new(),
-        )
-        .expect("the JIT evaluates the clause");
+    })
+    .expect("the JIT evaluates the clause");
     assert!(matches!(
         (&actual.outcome, &expected.evaluation.outcome),
         (

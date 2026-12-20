@@ -6,7 +6,7 @@ use filament_eval::{
     CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
     UntranslatableConstruct,
 };
-use filament_exact::{Decimal, Integer, Outcome, Rational, Value, ValueType};
+use filament_exact::{Integer, Outcome, Value, ValueType};
 use fsl_eval::execution::PreparedEntries;
 use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType};
 use ix_trace_rs::trace;
@@ -158,14 +158,14 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &prepared,
         "half",
         &[
-            Value::Rational(Rational::new(3_i64.into(), 1_i64.into()).expect("rational")),
-            Value::Rational(Rational::new(1_i64.into(), 2_i64.into()).expect("rational")),
+            Value::Rational(crate::common::rational(3, 1)),
+            Value::Rational(crate::common::rational(1, 2)),
         ],
     );
     assert!(matches!(
         half.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
-            if value == Rational::new(3_i64.into(), 2_i64.into()).expect("rational")
+            if value == crate::common::rational(3, 2)
     ));
     let integer_equals_rational = compared_call(
         &package,
@@ -173,7 +173,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         "integerEqualsRational",
         &[
             Value::Integer(Integer::from(2_i64)),
-            Value::Rational(Rational::new(2_i64.into(), 1_i64.into()).expect("rational")),
+            Value::Rational(crate::common::rational(2, 1)),
         ],
     );
     assert!(
@@ -187,19 +187,13 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &package,
         &prepared,
         "rationalToInteger",
-        &[Value::Rational(
-            Rational::new(3_i64.into(), 1_i64.into()).expect("rational"),
-        )],
+        &[Value::Rational(crate::common::rational(3, 1))],
     );
     assert!(
         matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3_i64))
     );
 
-    let text = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"value").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
+    let text = crate::common::admitted_text(b"value");
     let Outcome::Completed(text) = text else {
         panic!("the text argument is admitted");
     };
@@ -207,16 +201,8 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         compared_call(&package, &prepared, "text", &[Value::Text(text)]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Text(_)))
     ));
-    let text_a = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"a").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
-    let text_b = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"b").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
+    let text_a = crate::common::admitted_text(b"a");
+    let text_b = crate::common::admitted_text(b"b");
     let (Outcome::Completed(text_a), Outcome::Completed(text_b)) = (text_a, text_b) else {
         panic!("text ordering arguments are admitted");
     };
@@ -225,23 +211,22 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
             &package,
             &prepared,
             "before",
-            &[Value::Text(text_a.clone()), Value::Text(text_b)],
+            &[
+                Value::Text(crate::common::copy_text(&text_a)),
+                Value::Text(text_b)
+            ],
         )
         .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     assert!(matches!(
-        compared_call(&package, &prepared, "textSize", &[Value::Text(text_a.clone())])
+        compared_call(&package, &prepared, "textSize", &[Value::Text(crate::common::copy_text(&text_a))])
 
             .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(size)))
             if size == Integer::from(1_i64)
     ));
-    let digits = filament_exact::admit_text(
-        &filament_exact::TextPayload::from_utf8(b"42").expect("text payload"),
-        &filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).expect("text type"),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
-    );
+    let digits = crate::common::admitted_text(b"42");
     let Outcome::Completed(digits) = digits else {
         panic!("the numeric text argument is admitted");
     };
@@ -257,14 +242,14 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &prepared,
         "decimalAdd",
         &[
-            Value::Decimal(Decimal::new(Integer::from(3_i64), 0)),
-            Value::Decimal(Decimal::new(Integer::from(2_i64), 0)),
+            Value::Decimal(crate::common::decimal(3, 0)),
+            Value::Decimal(crate::common::decimal(2, 0)),
         ],
     );
     assert!(matches!(
         sum.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(value)))
-            if value.numerically_equal(&Decimal::new(Integer::from(5_i64), 0))
+            if crate::common::same_decimal(&value, &crate::common::decimal(5, 0))
     ));
     let pair = compared_call(&package, &prepared, "pair", &[]);
     let FamilyOutcome::Evaluated(Outcome::Completed(pair_value @ Value::Composite(_))) =
@@ -342,21 +327,15 @@ fn jit_executes_map_filter_count_sum_and_fold() {
     );
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
-        ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into())
-                .expect("the interval is non-empty"),
-        ),
+        ValueType::Int(crate::common::interval(0, 3)),
         Some(
             filament_exact::CardinalityBound::new(1, 2)
                 .expect("the cardinality bound is non-empty"),
         ),
     );
-    let sequence = filament_exact::form(
+    let sequence = crate::common::admitted_form(
         &sequence_type,
-        [1_i64, 2]
-            .map(|value| Value::Integer(Integer::from(value)))
-            .to_vec(),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
+        Vec::from([1_i64, 2].map(|value| Value::Integer(Integer::from(value)))),
     );
     let Outcome::Completed(input @ Value::Collection(_)) = sequence else {
         panic!("the input sequence is admitted");
@@ -405,32 +384,31 @@ fn bounded_fold_step_uses_register_operand() {
     );
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
-        ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into())
-                .expect("the interval is non-empty"),
-        ),
+        ValueType::Int(crate::common::interval(0, 3)),
         Some(
             filament_exact::CardinalityBound::new(1, 2)
                 .expect("the cardinality bound is non-empty"),
         ),
     );
-    let input = filament_exact::form(
+    let input = crate::common::admitted_form(
         &sequence_type,
-        [1_i64, 2]
-            .map(|value| Value::Integer(Integer::from(value)))
-            .to_vec(),
-        &mut filament_exact::Meter::new(crate::common::UNLIMITED),
+        Vec::from([1_i64, 2].map(|value| Value::Integer(Integer::from(value)))),
     );
     let Outcome::Completed(input @ Value::Collection(_)) = input else {
         panic!("the input sequence is admitted");
     };
     let arguments = [input];
 
-    let reference = interpreted(&package, "folded", &arguments, crate::common::UNLIMITED);
-    let actual = jitted(&prepared, "folded", &arguments, crate::common::UNLIMITED);
+    let reference = interpreted(&package, "folded", &arguments, crate::common::ROOMY);
+    let actual = jitted(
+        &prepared,
+        &package,
+        "folded",
+        &arguments,
+        crate::common::ROOMY,
+    );
 
     assert_eq!(actual.result, reference.result);
-    assert_eq!(actual.charges, reference.charges);
 }
 
 const SOURCE: &str = "\
@@ -454,9 +432,9 @@ fn a_parameter_of_an_unlisted_type_is_listed_with_that_type_and_the_rest_are_pre
         *construct,
         UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
     );
-    let called = jitted_call(&prepared, "stamped", &[]);
+    let called = jitted_call(&prepared, &package, "stamped", &[]);
     assert!(matches!(called, Err(CallFailure::Unsupported(_))));
-    assert!(jitted_call(&prepared, "ok", &[int(4)]).is_ok());
+    assert!(jitted_call(&prepared, &package, "ok", &[int(4)]).is_ok());
 }
 
 #[trace("FR-560-AC-2", "FR-295-AC-1")]
@@ -465,8 +443,8 @@ fn an_operation_whose_result_does_not_fit_64_bits_uses_exact_values() {
     let package = package_of(SOURCE);
     let prepared = prepare(&package, &["wide"]);
     assert!(unsupported_names(&prepared).is_empty());
-    let result =
-        jitted_call(&prepared, "wide", &[int(i64::MAX), int(i64::MAX)]).expect("wide call");
+    let result = jitted_call(&prepared, &package, "wide", &[int(i64::MAX), int(i64::MAX)])
+        .expect("wide call");
     assert!(
         matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(i128::from(i64::MAX) * 2))
     );
@@ -508,7 +486,7 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
             .name()
             .expect("test entries are named")
             .render_double_colon();
-        let failure = crate::common::jitted_call(&denied, &name, &[])
+        let failure = crate::common::jitted_call(&denied, &package, &name, &[])
             .expect_err("a denied executable-memory entry is unsupported");
         assert_eq!(failure.category().exit_code(), 21);
         let CallFailure::Unsupported(actual) = failure else {
@@ -528,6 +506,123 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
         .expect("an allowed executable-memory request translates the same entries");
     assert!(allowed.unsupported().is_empty());
     for name in ["one", "two", "three"] {
-        assert!(crate::common::jitted_call(&allowed, name, &[]).is_ok());
+        assert!(crate::common::jitted_call(&allowed, &package, name, &[]).is_ok());
+    }
+}
+
+/// A sequence of `length` small integers admitted as `Sequence<Int[0, 3]>[1, 8]`.
+fn small_sequence(length: usize) -> Value {
+    let sequence_type = filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Sequence,
+        ValueType::Int(crate::common::interval(0, 3)),
+        Some(
+            filament_exact::CardinalityBound::new(1, 8)
+                .expect("the cardinality bound is non-empty"),
+        ),
+    );
+    let elements = (0..length)
+        .map(|index| Value::Integer(Integer::from((index % 4) as i64)))
+        .collect();
+    let Outcome::Completed(value @ Value::Collection(_)) =
+        crate::common::admitted_form(&sequence_type, elements)
+    else {
+        panic!("the input sequence is admitted");
+    };
+    value
+}
+
+/// A stop injected inside a compiled iteration is a cancellation, never a
+/// verdict, and every iteration offers its own stop point: a longer input
+/// can be stopped later than a shorter one, and past the last stop point the
+/// call completes with the interpreter's value. A handle tripped before the
+/// call stops it before any dispatch.
+#[trace("FR-1056-AC-3", "FR-560-AC-2", "FR-560-AC-1")]
+#[test]
+fn a_stop_inside_a_compiled_iteration_is_a_cancellation_never_a_verdict() {
+    use crate::common::{bounds, jitted_over, jitted_stopping, ROOMY};
+    use filament_eval::{SessionLimits, StopAtStep};
+    use filament_exact::{Cancel, CancelCause};
+    use std::num::NonZeroU64;
+
+    let package = package_of(
+        "type Total = Integer;\n\
+         type Count = Int[0, 8];\n\
+         function folded using v(s: Sequence<Int[0, 3]>[1, 8]): Total pure { fold<Total>(acc, x in s: acc + x, identity: 0) }\n\
+         function summed using v(s: Sequence<Int[0, 3]>[1, 8]): Total pure { sum<Total>(x in s: x) }\n\
+         function counted using v(s: Sequence<Int[0, 3]>[1, 8]): Count pure { count<Count>(x in s: x > 0) }\n",
+    );
+    let names = ["folded", "summed", "counted"];
+    let prepared = prepare(&package, &names);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    for function in names {
+        let mut last_stop = Vec::new();
+        for length in [1, 8] {
+            let arguments = [small_sequence(length)];
+            let want = interpreted(&package, function, &arguments, ROOMY);
+            assert!(
+                want.result.contains("Completed"),
+                "{function}: {}",
+                want.result
+            );
+            let mut stopped = 0_u64;
+            let mut completed = false;
+            for step in 1..=400_u64 {
+                let at = Some(StopAtStep {
+                    step: NonZeroU64::new(step).expect("a step"),
+                    cause: CancelCause::Requested,
+                });
+                let got = jitted_stopping(
+                    &prepared,
+                    &package,
+                    function,
+                    &arguments,
+                    ROOMY,
+                    SessionLimits::default(),
+                    at,
+                );
+                if got.cancelled {
+                    assert!(
+                        got.stop.is_some(),
+                        "{function} {length} step {step}: a stop carries its record"
+                    );
+                    assert!(got.result != want.result, "{function} {length} step {step}");
+                    stopped = step;
+                } else {
+                    assert_eq!(got.result, want.result, "{function} {length} step {step}");
+                    completed = true;
+                    break;
+                }
+            }
+            assert!(completed, "{function} {length} never completed");
+            assert!(stopped > 0, "{function} {length} was never stopped");
+            last_stop.push(stopped);
+        }
+        assert!(
+            last_stop[1] > last_stop[0],
+            "{function}: a longer sequence is stoppable later ({last_stop:?})"
+        );
+
+        let tripped = Cancel::new();
+        tripped.cancel(CancelCause::Requested);
+        let result = jitted_over(
+            &prepared,
+            function,
+            &[small_sequence(8)],
+            &bounds_with(&tripped),
+            SessionLimits::default(),
+            None,
+        );
+        assert!(
+            matches!(result, Err(CallFailure::Cancelled(CancelCause::Requested))),
+            "{function}: {result:?}"
+        );
+    }
+
+    fn bounds_with(cancel: &Cancel) -> filament_exact::Bounds {
+        filament_exact::Bounds::new(*bounds(ROOMY).limits(), cancel.clone())
     }
 }

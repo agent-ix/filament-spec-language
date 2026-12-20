@@ -18,6 +18,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
+use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
@@ -248,12 +249,22 @@ fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Ha
 }
 
 /// The decimal a kernel decimal operation completed with, copied under the
-/// execution's bounds. A result that rounded carries a loss record the kernel
-/// does not export an owned copy of, so it has none to report here.
-fn decimal_value(outcome: Outcome<DecimalResult>, exec: &EvalContext<'_>) -> Result<Value, Halt> {
+/// execution's bounds. A result that rounded has its loss record copied and
+/// pushed to `losses` at the operation's location.
+fn decimal_value(
+    outcome: Outcome<DecimalResult>,
+    exec: &EvalContext<'_>,
+    losses: &mut Vec<LocatedLoss>,
+    op: &Op<'_>,
+) -> Result<Value, Halt> {
     let result = completed(outcome)?;
-    if result.loss().is_some() {
-        return Err(Halt::Fault("jit-decimal-loss-not-recordable"));
+    if let Some(loss) = result.loss() {
+        losses.push(LocatedLoss {
+            location: op.location.clone(),
+            loss: filament_semantic_value::loss::ValueLoss::Decimal(
+                loss.checked_copy(exec.bounds(), exec.builder())?,
+            ),
+        });
     }
     Ok(Value::Decimal(
         result.value().checked_copy(exec.bounds(), exec.builder())?,
@@ -354,6 +365,28 @@ impl<'a, 'e> KernelState<'a, 'e> {
     /// The cancellation stop at this dispatch.
     pub(crate) fn dispatch(&mut self) -> Result<(), Stop> {
         self.exec.begin_dispatch().map(|_| ())
+    }
+
+    /// The refusal of a native operation's operand over the integer-width
+    /// bound, with the node it is read at: the interpreter admits each local
+    /// or literal it reads under the bounds there, in operand order.
+    pub(crate) fn operand_refusal(
+        &self,
+        op: &Op<'_>,
+        (a, b): (i64, i64),
+    ) -> Option<(Stop, ExpressionLocation)> {
+        [a, b]
+            .into_iter()
+            .zip(&op.sites)
+            .zip(op.operands)
+            .find_map(|((word, site), repr)| {
+                let site = site.as_ref().filter(|_| repr == Repr::Register)?;
+                self.exec
+                    .bounds()
+                    .check(LimitKind::IntegerBits, Integer::from(word).magnitude_bits())
+                    .err()
+                    .map(|stop| (stop, site.clone()))
+            })
     }
 
     /// The record of a stop arising now: the frame stack and the step.
@@ -833,6 +866,8 @@ impl KernelState<'_, '_> {
                 let result = decimal_value(
                     evaluate_decimal(operation, target, bounds, exec.builder()),
                     exec,
+                    losses,
+                    op,
                 )?;
                 store(values, exec, &result)
             }
@@ -846,6 +881,8 @@ impl KernelState<'_, '_> {
                         exec.builder(),
                     ),
                     exec,
+                    losses,
+                    op,
                 )?;
                 store(values, exec, &result)
             }
@@ -860,6 +897,8 @@ impl KernelState<'_, '_> {
                             exec.builder(),
                         ),
                         exec,
+                        losses,
+                        op,
                     )?,
                     Value::Rational(source) => {
                         let numerator = decimal_of(source.numerator(), exec)?;
@@ -872,6 +911,8 @@ impl KernelState<'_, '_> {
                                 exec.builder(),
                             ),
                             exec,
+                            losses,
+                            op,
                         )?
                     }
                     _ => return Err(Halt::Fault("jit-convert-decimal-source-is-covered")),

@@ -204,6 +204,12 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         frame.failed = 1;
         return 0;
     }
+    if let Some((stop, site)) = frame.state.operand_refusal(op, (a, b)) {
+        let record = frame.state.stop_record();
+        frame.halt = Some(Halt::Stop(stop, site, record));
+        frame.failed = 1;
+        return 0;
+    }
     match frame.state.run(op, a, b) {
         Ok(value) => value,
         Err(KernelHalt::Stop(stop)) => {
@@ -468,9 +474,8 @@ impl Entry {
 mod exit_tests {
     use super::*;
     use crate::translate::{OpKind, Repr};
-    use filament_eval::origins::CheckedOriginMaps;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
-    use filament_exact::{Bounds, Cancel, ValueLimits};
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::location::ExpressionOwner;
@@ -478,6 +483,7 @@ mod exit_tests {
         InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
         ValuePathStep, ValuePathSubject,
     };
+    use fsl_eval::context::StorageSettings;
     use fsl_eval::value::S6aRewardEvaluator;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
@@ -500,6 +506,8 @@ mod exit_tests {
             unit,
             Vec::new(),
             Vec::new(),
+            &bounds(),
+            &StorageBudget::new(StorageClass::Workspace, 1 << 28),
         )
         .expect("exit fixture assembles");
         fsl_package::CheckedPackage::link(
@@ -535,23 +543,29 @@ mod exit_tests {
     fn pending_family_incomplete_keeps_actual_unwind_and_exit_precedence() {
         let package = package();
         let graph = package.checker_record();
-        let units = [graph.checked()];
-        let origins = CheckedOriginMaps {
-            units: &units,
-            expression: None,
-        };
         let callee = graph
             .function_identity_at(0)
             .expect("the fixture declares one function");
         for broken_unwind in [true, false] {
             let bounds = bounds();
-            let mut exec = Exec::new(&bounds, &origins, StorageLimits::default());
+            let mut exec = EvalContext::route_root(
+                &bounds,
+                StorageLimits {
+                    pending_bytes: 1 << 28,
+                    builder_bytes: 1 << 28,
+                },
+                StorageSettings {
+                    builder: "storage.builder_bytes",
+                    pending: "storage.pending_bytes",
+                },
+            );
             let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);
             let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
             let op = |kind| Op {
                 kind,
                 operands: [Repr::Register; 2],
                 location: location.clone(),
+                sites: [None, None],
             };
             let index = match frame.state.run(
                 &op(OpKind::FrameStart {

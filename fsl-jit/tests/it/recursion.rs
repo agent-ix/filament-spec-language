@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1056: recursive JIT calls use heap activations and preserve interpreter behavior.
 
-use filament_eval::CallFailure;
-use filament_exact::{Cancel, CancelCause, LimitKind, Meter, Value};
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{CallLimits, PreparedCall, PreparedEntries};
-use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use std::num::NonZeroU64;
+
+use filament_eval::{CallFailure, FamilyOutcome, StopAtStep};
+use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop};
 use ix_trace_rs::trace;
 
 use crate::common::{
-    int, interpreted, jitted, jitted_with_session, package_of, prepare, unsupported_names,
-    UNLIMITED,
+    int, interpreted, jitted, jitted_over, jitted_stopping, jitted_with_session, package_of,
+    prepare, unsupported_names, ROOMY,
 };
 
 /// The depth the heap-frame checks recurse to, far past any native stack.
@@ -46,17 +44,17 @@ fn recursive_count_matches_interpreter() {
             assert!(unsupported_names(&prepared).is_empty());
             for depth in [10, 20] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "recursive_count", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "recursive_count", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             let deep = [int(DEEP as i64)];
             let counted = jitted_with_session(
                 &prepared,
+                &package,
                 "recursive_count",
                 &deep,
-                UNLIMITED,
+                ROOMY,
                 session_for_depth(DEEP),
             );
             assert!(
@@ -88,14 +86,19 @@ fn tail_mutual_recursion_uses_small_native_stack() {
             assert!(unsupported_names(&prepared).is_empty());
             for depth in [10, 20] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "even", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "even", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "even", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "even", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             let deep = [int(DEEP as i64)];
-            let parity =
-                jitted_with_session(&prepared, "even", &deep, UNLIMITED, session_for_depth(DEEP));
+            let parity = jitted_with_session(
+                &prepared,
+                &package,
+                "even",
+                &deep,
+                ROOMY,
+                session_for_depth(DEEP),
+            );
             assert!(parity.result.contains("Boolean(true)"), "{}", parity.result);
         })
         .expect("the small-stack thread starts")
@@ -124,10 +127,9 @@ fn long_acyclic_call_chain_keeps_its_native_calls() {
             let prepared = prepare(&package, &["chain_0"]);
             assert!(unsupported_names(&prepared).is_empty());
             let arguments = [int(1)];
-            let expected = interpreted(&package, "chain_0", &arguments, UNLIMITED);
-            let actual = jitted(&prepared, "chain_0", &arguments, UNLIMITED);
+            let expected = interpreted(&package, "chain_0", &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, "chain_0", &arguments, ROOMY);
             assert_eq!(actual.result, expected.result);
-            assert_eq!(actual.charges, expected.charges);
         })
         .expect("the small-stack thread starts")
         .join()
@@ -191,16 +193,15 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
             assert!(unsupported_names(&prepared).is_empty());
             for depth in [10, 20] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "recursive_total", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "recursive_total", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "recursive_total", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "recursive_total", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             let needed = live_occurrences_for_depth(DEEP);
             let deep = [int(DEEP as i64)];
             let sized = session_for_depth(DEEP);
             let completed =
-                jitted_with_session(&prepared, "recursive_total", &deep, UNLIMITED, sized);
+                jitted_with_session(&prepared, &package, "recursive_total", &deep, ROOMY, sized);
             assert!(
                 completed.result.contains("Integer(500000500000)"),
                 "{}",
@@ -209,52 +210,46 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
             // Control: the default session limit stops the same call, as a limit
             // and not as a native-stack overflow.
             assert!(needed > filament_eval::SessionLimits::default().live_occurrences);
-            let stopped = jitted(&prepared, "recursive_total", &deep, UNLIMITED);
+            let stopped = jitted(&prepared, &package, "recursive_total", &deep, ROOMY);
             assert!(
-                stopped.result.contains("limit_kind: LiveOccurrences"),
+                stopped.result.contains("limit: LiveOccurrences"),
                 "{}",
                 stopped.result
             );
             let arguments = [int(32)];
-            let expected = interpreted(&package, "nested", &arguments, UNLIMITED);
-            let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
+            let expected = interpreted(&package, "nested", &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, "nested", &arguments, ROOMY);
             assert_eq!(actual.result, expected.result);
-            assert_eq!(actual.charges, expected.charges);
             for depth in [1, 4, 8] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "recurse_test", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "recurse_test", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "recurse_test", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "recurse_test", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             for depth in [1, 4, 8] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "twice", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "twice", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "twice", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "twice", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             for depth in [1, 4, 8] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "negated", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "negated", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "negated", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "negated", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             for depth in [1, 4, 8] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "selected", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "selected", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "selected", &arguments, ROOMY);
+                let actual = jitted(&prepared, &package, "selected", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
             }
             for function in ["collected", "queried", "folded"] {
                 for depth in [1, 3] {
                     let arguments = [int(depth)];
-                    let expected = interpreted(&package, function, &arguments, UNLIMITED);
-                    let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+                    let expected = interpreted(&package, function, &arguments, ROOMY);
+                    let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
                     assert_eq!(actual.result, expected.result, "{function}({depth})");
-                    assert_eq!(actual.charges, expected.charges, "{function}({depth})");
                 }
             }
         })
@@ -264,8 +259,9 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
 }
 
 #[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20")]
+#[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20")]
 #[test]
-fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
+fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellation() {
     let package = package_of(
         "function recursive_total using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
          if n = 0 then 0 else recursive_total(n - 1) + n\
@@ -273,136 +269,85 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     );
     let prepared = prepare(&package, &["recursive_total"]);
     let arguments = [int(32)];
-    let work = interpreted_work_units(&package, "recursive_total", &arguments);
-    let mut limits = UNLIMITED;
-    limits.work_units = work - 1;
-    let mut meter = Meter::new(limits);
-    let cancel = Cancel::new();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
-    let stopped = prepared
-        .call_metered(fsl_eval::execution::PreparedCall {
-            entry: &crate::common::name("recursive_total"),
-            arguments: &arguments,
-            environment: &ObjectEnvironment::default(),
-            limits: &fsl_eval::execution::CallLimits {
-                session: filament_eval::SessionLimits::default(),
-            },
-            meter: &mut meter,
-            run: &mut run,
-            cancel: &cancel,
-        })
-        .expect("a metered recursion stop is an evaluation");
-    assert!(
-        stopped.frame_depth > 0,
-        "a recursive stop retains its open frame depth after cleanup"
+
+    // A stop injected inside the recursion is a cancellation that keeps the
+    // open frames of the recursion when it arose, and the next call is clean.
+    let at = Some(StopAtStep {
+        step: NonZeroU64::new(40).expect("a step"),
+        cause: CancelCause::Requested,
+    });
+    let stopped = jitted_stopping(
+        &prepared,
+        &package,
+        "recursive_total",
+        &arguments,
+        ROOMY,
+        filament_eval::SessionLimits::default(),
+        at,
     );
+    assert!(stopped.cancelled, "{}", stopped.result);
+    let record = stopped.stop.expect("a stop carries its record");
+    assert_eq!(record.steps, 40);
+    assert!(
+        record.frames.len() > 1,
+        "a recursive stop retains its open frames: {record:?}"
+    );
+    let expected = interpreted(&package, "recursive_total", &arguments, ROOMY);
+    let again = jitted(&prepared, &package, "recursive_total", &arguments, ROOMY);
+    assert_eq!(again.result, expected.result);
 
-    for budget in [work, work - 1] {
-        let mut limits = UNLIMITED;
-        limits.work_units = budget;
-        let expected = interpreted(&package, "recursive_total", &arguments, limits);
-        let actual = jitted(&prepared, "recursive_total", &arguments, limits);
-        if budget == work {
-            assert_eq!(actual.result, expected.result);
-        } else {
-            assert!(expected.result.contains("Incomplete("));
-            assert!(actual.result.contains("Incomplete("));
-        }
-        assert_eq!(actual.charges, expected.charges);
-    }
-
+    // A handle tripped before the call stops it before any dispatch.
     let pre_cancel = Cancel::new();
     pre_cancel.cancel(CancelCause::Requested);
-    let mut pre_cancel_run =
-        SuppliedRun::new(SuppliedLimits::default(), pre_cancel.clone()).expect("a run");
-    let entry = crate::common::name("recursive_total");
-    let arguments = [int(32)];
-    let environment = ObjectEnvironment::default();
-    let limits = CallLimits {
-        session: Default::default(),
-    };
-    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(pre_cancel.clone());
-    let stopped_before_growth = prepared.call(PreparedCall {
-        entry: &entry,
-        arguments: &arguments,
-        environment: &environment,
-        limits: &limits,
-        meter: &mut meter,
-        run: &mut pre_cancel_run,
-        cancel: &pre_cancel,
-    });
+    let stopped_before_growth = call_under(&prepared, &pre_cancel, 32);
     assert!(matches!(
         stopped_before_growth,
         Err(CallFailure::Cancelled(CancelCause::Requested))
     ));
 
-    let observed_charges = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let observed_charges_for_cancel = observed_charges.clone();
-    let cancel = Cancel::observing(move || {
-        observed_charges_for_cancel.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    });
+    // A cancellation requested from another thread while the recursion runs
+    // stops it with a cancellation, never a verdict.
+    let cancel = Cancel::new();
     let cancel_for_thread = cancel.clone();
-    let observed_for_thread = observed_charges.clone();
-    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let finished_for_thread = finished.clone();
     let canceller = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while observed_for_thread.load(std::sync::atomic::Ordering::Relaxed) < 100
-            && !finished_for_thread.load(std::sync::atomic::Ordering::Relaxed)
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::yield_now();
-        }
-        if !finished_for_thread.load(std::sync::atomic::Ordering::Relaxed)
-            && observed_for_thread.load(std::sync::atomic::Ordering::Relaxed) >= 100
-        {
-            cancel_for_thread.cancel(CancelCause::Requested);
-        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        cancel_for_thread.cancel(CancelCause::Requested);
     });
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
-    let entry = crate::common::name("recursive_total");
-    let arguments = [int(1_000_000)];
-    let environment = ObjectEnvironment::default();
-    let limits = CallLimits {
-        session: Default::default(),
-    };
-    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
-    let stopped = prepared.call(PreparedCall {
-        entry: &entry,
-        arguments: &arguments,
-        environment: &environment,
-        limits: &limits,
-        meter: &mut meter,
-        run: &mut run,
-        cancel: &cancel,
-    });
-    finished.store(true, std::sync::atomic::Ordering::Relaxed);
+    let stopped = call_under(&prepared, &cancel, 1_000_000);
     canceller
         .join()
         .expect("the cancellation request completes");
-    assert!(matches!(
-        stopped,
-        Err(CallFailure::Cancelled(CancelCause::Requested))
-    ));
-    assert!(jitted(&prepared, "recursive_total", &[int(4)], UNLIMITED)
-        .result
-        .contains("Ok"));
+    let cancelled = match &stopped {
+        Err(CallFailure::Cancelled(CancelCause::Requested)) => true,
+        Ok(evaluation) => matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ),
+        Err(_) => false,
+    };
+    assert!(cancelled, "{stopped:?}");
+    assert!(
+        jitted(&prepared, &package, "recursive_total", &[int(4)], ROOMY)
+            .result
+            .contains("Completed")
+    );
 }
 
-fn interpreted_work_units(
-    package: &fsl_package::CheckedPackage,
-    function: &str,
-    arguments: &[Value],
-) -> u64 {
-    let mut meter = Meter::new(UNLIMITED);
-    let cancel = Cancel::new();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel).expect("a run");
-    let _ = package.call_supplied(
-        &crate::common::name(function),
-        arguments.to_vec(),
-        &ObjectEnvironment::default(),
-        &mut meter,
-        &mut run,
-    );
-    meter.consumed(LimitKind::WorkUnits)
+/// One `recursive_total(n)` call whose bounds carry `cancel`, under a session
+/// roomy enough that only the cancellation can stop it.
+fn call_under(
+    prepared: &fsl_jit::PreparedJit<'_>,
+    cancel: &Cancel,
+    n: i64,
+) -> Result<filament_eval::Evaluation, CallFailure> {
+    jitted_over(
+        prepared,
+        "recursive_total",
+        &[int(n)],
+        &Bounds::new(ROOMY, cancel.clone()),
+        session_for_depth(1_000_000),
+        None,
+    )
 }

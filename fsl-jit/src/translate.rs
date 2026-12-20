@@ -223,6 +223,12 @@ pub(crate) struct NativeArithmetic {
     pub(crate) unary: bool,
 }
 
+/// The location of `node` when evaluating it reads a local or a literal.
+fn read_site(node: CheckedNode<'_>, ty: Ty) -> Option<ExpressionLocation> {
+    (matches!(ty, Ty::Int(..)) && matches!(node.kind(), NodeKind::Local(_) | NodeKind::Literal(_)))
+        .then(|| node.location().clone())
+}
+
 /// How a generated 64-bit operand is represented at a shim boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Repr {
@@ -237,6 +243,11 @@ pub(crate) struct Op<'g> {
     pub(crate) kind: OpKind<'g>,
     pub(crate) operands: [Repr; 2],
     pub(crate) location: ExpressionLocation,
+    /// Where each register integer operand is read when it is a local or a
+    /// literal: the interpreter admits the read value under the bounds at
+    /// that node, so an operand over a limit is refused there and not at the
+    /// operation.
+    pub(crate) sites: [Option<ExpressionLocation>; 2],
 }
 
 /// The register representation of a checked value: a Boolean (`0` or `1`),
@@ -3903,6 +3914,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         (a, left_ty),
                         (b, right_ty),
                     );
+                    self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                     return Ok(self.restore_bounded_integer(node, result));
                 };
                 let (low, high) = match operator {
@@ -3953,6 +3965,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                             b,
                             [Repr::Register; 2],
                         );
+                        self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                         if matches!(type_of(node.value_type()), Some(Ty::Opaque)) {
                             let zero = self.builder.ins().iconst(types::I64, 0);
                             let handle = self.shim_call_typed(
@@ -3972,6 +3985,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                             (a, left_ty),
                             (b, right_ty),
                         );
+                        self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                         Ok(self.restore_bounded_integer(node, result))
                     }
                 } else {
@@ -3981,6 +3995,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         (a, left_ty),
                         (b, right_ty),
                     );
+                    self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                     Ok(self.restore_bounded_integer(node, result))
                 }
             }
@@ -4855,6 +4870,10 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                                             b,
                                             [Repr::Register; 2],
                                         );
+                                        self.read_sites([
+                                            (node.at(*left), left_ty),
+                                            (node.at(*right), right_ty),
+                                        ]);
                                         let remainder = self.builder.ins().srem(a, b);
                                         let negative = self.builder.ins().icmp_imm_s(
                                             IntCC::SignedLessThan,
@@ -4874,6 +4893,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     }
                 }
                 let result = self.shim_call_typed(node, kind, (a, left_ty), (b, right_ty));
+                self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                 Ok((result, Ty::Opaque))
             }
             NodeKind::Divide {
@@ -4916,6 +4936,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     (a, left_ty),
                     (b, right_ty),
                 );
+                self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                 Ok((result, Ty::Boolean))
             }
             NodeKind::Coerce(operand, target) => {
@@ -4951,6 +4972,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     right_integer,
                 };
                 let result = self.shim_call_typed(node, kind, (a, left_ty), (b, right_ty));
+                self.read_sites([(node.at(*left), left_ty), (node.at(*right), right_ty)]);
                 Ok((result, Ty::Boolean))
             }
             NodeKind::Not(operand) => {
@@ -5328,6 +5350,13 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         self.shim_call_with_repr(node, kind, a, b, [Repr::Handle; 2])
     }
 
+    /// Record where the last operation's register integer operands are read.
+    fn read_sites(&mut self, operands: [(CheckedNode<'g>, Ty); 2]) {
+        if let Some(op) = self.ops.last_mut() {
+            op.sites = operands.map(|(node, ty)| read_site(node, ty));
+        }
+    }
+
     fn shim_call_typed(
         &mut self,
         node: CheckedNode<'g>,
@@ -5354,6 +5383,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             kind,
             operands,
             location: node.location().clone(),
+            sites: [None, None],
         });
         let function = self
             .module
