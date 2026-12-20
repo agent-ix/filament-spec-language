@@ -12,7 +12,10 @@ use std::collections::HashMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{LimitKind, Undefined};
+use core::num::NonZeroU64;
+
+use filament_eval::StopAtStep;
+use filament_exact::{CancelCause, Undefined};
 use fsl_eval::temporal::{
     evaluate, evaluate_finite_window, Assessment, AtomReading, Basis, CaptureReading, ClockCover,
     Containment, IndeterminateReason, LetterStop, LowerBoundary, OrderKey, StampInterval,
@@ -21,6 +24,7 @@ use fsl_eval::temporal::{
     WindowProgress, WindowVerdict,
 };
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
@@ -85,8 +89,12 @@ fn assert_window_verdict(
         ) => assert_eq!(actual, expected),
         (WindowVerdict::FamilyIncomplete(actual), WindowVerdict::FamilyIncomplete(expected)) => {
             assert!(
-                fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                    actual, expected, oracle
+                fsl_foundation::runtime_value_path::semantic_incomplete_equal(
+                    actual,
+                    expected,
+                    crate::shared_bounds(),
+                    &crate::support::route::builder(1 << 24),
+                    oracle,
                 )
                 .expect("the declared observation owner admits exact typed cause comparison")
             );
@@ -340,36 +348,42 @@ impl TemporalLetters for Letters<'_> {
     }
 }
 
-fn limits(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        work_units,
-        ..SCALAR_LIMITS_UNLIMITED
-    }
+/// A temporal visit bound of `visits`: the context stops before the visit
+/// after them, each visit being one dispatch of the context.
+fn visits(visits: u64) -> Option<NonZeroU64> {
+    NonZeroU64::new(visits + 1)
 }
 
-/// The report and the work consumed.
+/// The report under a context that stops before the dispatch `stop_at`,
+/// when one is given, and the dispatches the run took.
 fn run_with(
     fixture: &Fixture,
     request: &Request,
-    budget: ScalarLimits,
+    stop_at: Option<NonZeroU64>,
 ) -> (
     Result<fsl_eval::temporal::WindowEvaluation, TemporalRefusal>,
     u64,
 ) {
     let trace = request.admit(fixture).expect("the trace admits");
     let mut letters = Letters::new(fixture, request, &trace);
-    let mut meter = Meter::new(budget);
+    let mut ctx = match stop_at {
+        Some(step) => crate::ctx().stopping_at(StopAtStep {
+            step,
+            cause: CancelCause::Deadline,
+        }),
+        None => crate::ctx(),
+    };
     let result = evaluate_finite_window(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause),
         &trace,
         &mut letters,
-        &mut meter,
+        &mut ctx,
     );
-    (result, meter.consumed(LimitKind::WorkUnits))
+    (result, ctx.stop_record(None).steps)
 }
 
 fn verdict(fixture: &Fixture, request: &Request) -> WindowVerdict {
-    run_with(fixture, request, SCALAR_LIMITS_UNLIMITED)
+    run_with(fixture, request, None)
         .0
         .expect("the trace is readable")
         .verdict
@@ -760,7 +774,6 @@ fn an_open_window_is_pending_until_progress_or_a_decisive_event() {
 #[test]
 fn missing_and_conflicting_valuations_are_never_false() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -940,7 +953,7 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
         assert_eq!(*actual_at, at(0));
         assert_eq!(*deadline, 3);
     };
-    let report = run_with(&silent, &half_open, SCALAR_LIMITS_UNLIMITED)
+    let report = run_with(&silent, &half_open, None)
         .0
         .expect("readable");
     assert_eq!(report.premises.watermark, 2);
@@ -952,7 +965,6 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
 #[test]
 fn equal_stamps_need_comparable_order_keys() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -982,7 +994,7 @@ fn equal_stamps_need_comparable_order_keys() {
     );
     let refused = |body: &str, activation: &str| {
         let fixture = clause(activation, body);
-        run_with(&fixture, &plain, SCALAR_LIMITS_UNLIMITED).0
+        run_with(&fixture, &plain, None).0
     };
     for (body, activation) in [
         ("holds(p) until[0,1] holds(q)", "on origin"),
@@ -1015,11 +1027,11 @@ fn equal_stamps_need_comparable_order_keys() {
     };
     let until = clause("on origin", "holds(p) until[0,1] holds(q)");
     let one_authority = keyed_rows(1, 2, "A");
-    let forward = run_with(&until, &one_authority, SCALAR_LIMITS_UNLIMITED)
+    let forward = run_with(&until, &one_authority, None)
         .0
         .expect("evaluates");
     let swapped = keyed_rows(2, 1, "A");
-    let reordered = run_with(&until, &swapped, SCALAR_LIMITS_UNLIMITED)
+    let reordered = run_with(&until, &swapped, None)
         .0
         .expect("evaluates");
     assert_window_verdict(&(forward.verdict), &(reordered.verdict), &mut oracle);
@@ -1030,7 +1042,7 @@ fn equal_stamps_need_comparable_order_keys() {
     );
     let two_authorities = keyed_rows(1, 2, "B");
     assert!(
-        matches!(&(run_with(&until, &two_authorities, SCALAR_LIMITS_UNLIMITED)
+        matches!(&(run_with(&until, &two_authorities, None)
             .0
             .err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
     );
@@ -1100,7 +1112,6 @@ fn handshake(ack: u64, through: u64, uncertainty: Option<u64>) -> Request {
 #[test]
 fn a_counter_cover_straddling_the_bound_is_indeterminate() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -1212,13 +1223,12 @@ fn a_false_activation_outranks_a_pending_one() {
     };
 }
 
-/// FR-501-AC-12 (row 23, 26): seven charges; a meter of six returns
-/// `Incomplete` at `temporal.visit`; equal inputs give equal results.
+/// FR-501-AC-12 (row 23, 26): seven visits; a visit bound of six returns
+/// `Incomplete`; equal inputs give equal results.
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
-fn work_is_charged_per_visit_and_scan() {
+fn a_visit_bound_below_the_visits_and_scans_returns_incomplete() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -1227,21 +1237,21 @@ fn work_is_charged_per_visit_and_scan() {
 
     let clause = origin("eventually[0,5] holds(p)");
     let request = request(rows(&[0, 2, 5], &["F", "T", "F"]), 5, Some(5));
-    let (done, charged) = run_with(&clause, &request, limits(7));
+    let (done, charged) = run_with(&clause, &request, visits(7));
     assert!(matches!(
         &(done.expect("readable").verdict),
         WindowVerdict::Holds
     ));
     assert_eq!(charged, 7);
-    let (denied, _) = run_with(&clause, &request, limits(6));
+    let (denied, _) = run_with(&clause, &request, visits(6));
     match denied.expect("readable").verdict {
         WindowVerdict::Incomplete(incomplete) => {
-            assert_eq!(incomplete.charge_point, ChargePoint::TemporalVisit);
+            assert_eq!(incomplete.cause, StopCause::Deadline);
         }
         other => panic!("expected Incomplete, not {other:?}"),
     }
-    let first = run_with(&clause, &request, limits(7)).0.expect("readable");
-    let second = run_with(&clause, &request, limits(7)).0.expect("readable");
+    let first = run_with(&clause, &request, visits(7)).0.expect("readable");
+    let second = run_with(&clause, &request, visits(7)).0.expect("readable");
     {
         assert_members(&first, &second, &mut oracle);
         assert_eq!(first.visits, second.visits);
@@ -1255,7 +1265,7 @@ fn work_is_charged_per_visit_and_scan() {
 fn a_settled_sibling_keeps_its_verdict_when_a_charge_is_denied() {
     let each = clause("on each (q: Counter)", "eventually[0,0] holds(p)");
     let request = request(rows(&[0, 1], &["F", "T"]), 1, Some(1));
-    let (full, charged) = run_with(&each, &request, SCALAR_LIMITS_UNLIMITED);
+    let (full, charged) = run_with(&each, &request, None);
     {
         let actual = &(full.expect("readable").verdict);
         let WindowVerdict::Violated { at: actual_at } = actual else {
@@ -1264,7 +1274,7 @@ fn a_settled_sibling_keeps_its_verdict_when_a_charge_is_denied() {
         assert_eq!(*actual_at, at(0));
     };
     // One charge short of the whole run: the first activation is settled.
-    let (short, _) = run_with(&each, &request, limits(charged - 1));
+    let (short, _) = run_with(&each, &request, visits(charged - 1));
     {
         let actual = &(short.expect("readable").verdict);
         let WindowVerdict::Violated { at: actual_at } = actual else {
@@ -1277,7 +1287,7 @@ fn a_settled_sibling_keeps_its_verdict_when_a_charge_is_denied() {
     let (denied, _) = run_with(
         &alone,
         &self::request(vec![p(0, "T")], 0, Some(0)),
-        limits(1),
+        visits(1),
     );
     assert!(matches!(
         denied.expect("readable").verdict,
@@ -1340,7 +1350,7 @@ fn the_report_gives_basis_and_decision_support() {
     let atom = atom_id(&always);
     let stamps = [0, 2, 5];
     let closed = request(rows(&stamps, &["T", "F", "T"]), 5, Some(5));
-    let report = run_with(&always, &closed, SCALAR_LIMITS_UNLIMITED)
+    let report = run_with(&always, &closed, None)
         .0
         .expect("r");
     {
@@ -1356,7 +1366,7 @@ fn the_report_gives_basis_and_decision_support() {
         (report.support[0].position, report.support[0].atom),
         (at(1), atom)
     );
-    let open = run_with(&always, &closed.clone().open(), SCALAR_LIMITS_UNLIMITED)
+    let open = run_with(&always, &closed.clone().open(), None)
         .0
         .expect("r");
     {
@@ -1370,7 +1380,7 @@ fn the_report_gives_basis_and_decision_support() {
     assert_eq!(open.support, report.support);
     let eventually = origin("eventually[0,5] holds(p)");
     let witnessed = request(rows(&stamps, &["F", "F", "T"]), 5, Some(5));
-    let report = run_with(&eventually, &witnessed, SCALAR_LIMITS_UNLIMITED)
+    let report = run_with(&eventually, &witnessed, None)
         .0
         .expect("r");
     assert!(matches!(&(report.verdict), WindowVerdict::Holds));
@@ -1380,7 +1390,7 @@ fn the_report_gives_basis_and_decision_support() {
     let pending_report = run_with(
         &eventually,
         &request(rows(&[0, 1], &["F", "F"]), 1, Some(1)).open(),
-        SCALAR_LIMITS_UNLIMITED,
+        None,
     )
     .0
     .expect("r");
@@ -1388,7 +1398,7 @@ fn the_report_gives_basis_and_decision_support() {
     let open_witness = run_with(
         &eventually,
         &request(rows(&[0, 1], &["F", "T"]), 1, Some(1)),
-        SCALAR_LIMITS_UNLIMITED,
+        None,
     )
     .0
     .expect("r");
@@ -1396,7 +1406,7 @@ fn the_report_gives_basis_and_decision_support() {
     let unknown = run_with(
         &eventually,
         &request(rows(&stamps, &["F", "absent", "F"]), 5, Some(5)),
-        SCALAR_LIMITS_UNLIMITED,
+        None,
     )
     .0
     .expect("r");
@@ -1414,7 +1424,6 @@ fn the_report_gives_basis_and_decision_support() {
 #[test]
 fn the_four_dimensions_stay_independent() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -1423,10 +1432,10 @@ fn the_four_dimensions_stay_independent() {
 
     let always = origin("always[0,5] holds(p)");
     let base = request(rows(&[0, 2, 5], &["T", "F", "T"]), 5, Some(5));
-    let closed = run_with(&always, &base, SCALAR_LIMITS_UNLIMITED)
+    let closed = run_with(&always, &base, None)
         .0
         .expect("r");
-    let open = run_with(&always, &base.clone().open(), SCALAR_LIMITS_UNLIMITED)
+    let open = run_with(&always, &base.clone().open(), None)
         .0
         .expect("r");
     assert_window_verdict(&(open.verdict), &(closed.verdict), &mut oracle);
@@ -1439,7 +1448,7 @@ fn the_four_dimensions_stay_independent() {
     );
     let mut surrounding = base.clone();
     surrounding.execution = ProgressClosure::Open;
-    let moved = run_with(&always, &surrounding, SCALAR_LIMITS_UNLIMITED)
+    let moved = run_with(&always, &surrounding, None)
         .0
         .expect("r");
     assert_eq!(moved.premises.execution, ProgressClosure::Open);
@@ -1450,12 +1459,12 @@ fn the_four_dimensions_stay_independent() {
         assert_eq!(moved.support, closed.support);
     };
     assert_eq!(closed.premises.assessment, Assessment::Completed);
-    let (stopped, _) = run_with(&always, &base, limits(1));
+    let (stopped, _) = run_with(&always, &base, visits(1));
     assert_eq!(stopped.expect("r").premises.assessment, Assessment::Failed);
     let incomplete = run_with(
         &always,
         &request(rows(&[0, 2, 5], &["T", "T", "T"]), 5, None),
-        SCALAR_LIMITS_UNLIMITED,
+        None,
     )
     .0
     .expect("r");
@@ -1482,47 +1491,40 @@ fn the_four_dimensions_stay_independent() {
 fn the_result_identity_follows_every_input() {
     let always = origin("always[0,5] holds(p)");
     let base = request(rows(&[0, 2, 5], &["T", "F", "T"]), 5, Some(5));
-    let identity = |request: &Request, budget: ScalarLimits| {
-        run_with(&always, request, budget).0.expect("r").identity
-    };
-    let original = identity(&base, SCALAR_LIMITS_UNLIMITED);
-    assert_eq!(original, identity(&base, SCALAR_LIMITS_UNLIMITED));
-    let mut changes: Vec<(&str, Request, ScalarLimits)> = Vec::new();
+    let identity = |request: &Request| run_with(&always, request, None).0.expect("r").identity;
+    let original = identity(&base);
+    assert_eq!(original, identity(&base));
+    let mut changes: Vec<(&str, Request)> = Vec::new();
     let mut unit = base.clone();
     unit.unit = "us";
-    changes.push(("unit", unit, SCALAR_LIMITS_UNLIMITED));
-    changes.push(("cover", base.clone().counter(0), SCALAR_LIMITS_UNLIMITED));
+    changes.push(("unit", unit));
+    changes.push(("cover", base.clone().counter(0)));
     let mut stamp = base.clone();
     stamp.rows[1].stamp = 3;
-    changes.push(("stamp", stamp, SCALAR_LIMITS_UNLIMITED));
+    changes.push(("stamp", stamp));
     let mut value = base.clone();
     value.rows[0].atoms = vec![("p", "F")];
-    changes.push(("valuation", value, SCALAR_LIMITS_UNLIMITED));
+    changes.push(("valuation", value));
     let mut key = base.clone();
     key.rows[2].key = Some(("A", 1));
-    changes.push(("order key", key, SCALAR_LIMITS_UNLIMITED));
+    changes.push(("order key", key));
     let mut watermark = base.clone();
     watermark.watermark = Watermark::Inclusive(6);
-    changes.push(("watermark", watermark, SCALAR_LIMITS_UNLIMITED));
+    changes.push(("watermark", watermark));
     let mut through = base.clone();
     through.complete = ProgressCompleteness::Complete { through: 6 };
-    changes.push(("through", through, SCALAR_LIMITS_UNLIMITED));
-    changes.push((
-        "lower boundary",
-        base.clone().cutoff(),
-        SCALAR_LIMITS_UNLIMITED,
-    ));
-    changes.push(("ceiling", base.clone(), limits(1_000)));
+    changes.push(("through", through));
+    changes.push(("lower boundary", base.clone().cutoff()));
     let mut seen = vec![original.clone()];
-    for (name, changed, budget) in changes {
-        let changed = identity(&changed, budget);
+    for (name, changed) in changes {
+        let changed = identity(&changed);
         assert!(
             !seen.contains(&changed),
             "{name} did not change the identity"
         );
         seen.push(changed);
     }
-    assert_eq!(original, identity(&base, SCALAR_LIMITS_UNLIMITED));
+    assert_eq!(original, identity(&base));
 }
 
 /// FR-501-AC-17 (row 31): completeness may run ahead of the watermark; an
@@ -1587,7 +1589,6 @@ fn listed(listing: &[u64]) -> Request {
 #[test]
 fn the_listing_order_changes_neither_outcome_support_nor_identity() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -1595,11 +1596,11 @@ fn the_listing_order_changes_neither_outcome_support_nor_identity() {
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
     let always = origin("always[0,5] holds(p)");
-    let canonical = run_with(&always, &listed(&[0, 2, 5]), SCALAR_LIMITS_UNLIMITED)
+    let canonical = run_with(&always, &listed(&[0, 2, 5]), None)
         .0
         .expect("readable");
     for listing in [[5, 0, 2], [2, 5, 0], [5, 2, 0], [2, 0, 5], [0, 5, 2]] {
-        let got = run_with(&always, &listed(&listing), SCALAR_LIMITS_UNLIMITED)
+        let got = run_with(&always, &listed(&listing), None)
             .0
             .expect("readable");
         assert_window_verdict(&(got.verdict), &(canonical.verdict), &mut oracle);
@@ -1615,7 +1616,7 @@ fn the_listing_order_changes_neither_outcome_support_nor_identity() {
 fn positions_are_canonical_indices() {
     let always = origin("always[0,5] holds(p)");
     let atom = atom_id(&always);
-    let report = run_with(&always, &listed(&[5, 0, 2]), SCALAR_LIMITS_UNLIMITED)
+    let report = run_with(&always, &listed(&[5, 0, 2]), None)
         .0
         .expect("readable");
     {
@@ -1644,7 +1645,6 @@ fn positions_are_canonical_indices() {
 #[test]
 fn a_reversed_listing_gives_one_outcome() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -1663,14 +1663,14 @@ fn a_reversed_listing_gives_one_outcome() {
     let forward = run_with(
         &until,
         &request(listing, 1, Some(1)),
-        SCALAR_LIMITS_UNLIMITED,
+        None,
     )
     .0
     .expect("evaluates");
     let backward = run_with(
         &until,
         &request(reversed, 1, Some(1)),
-        SCALAR_LIMITS_UNLIMITED,
+        None,
     )
     .0
     .expect("evaluates");
@@ -1717,7 +1717,7 @@ fn mixed_authorities_have_one_canonical_order() {
             .collect();
         assert_eq!(order, vec!["a1", "a2", "b1", "none"]);
         identities.push(
-            run_with(&eventually, &request, SCALAR_LIMITS_UNLIMITED)
+            run_with(&eventually, &request, None)
                 .0
                 .expect("evaluates")
                 .identity,
@@ -2054,7 +2054,6 @@ fn a_window_settles_at_exactly_the_deadline() {
 #[test]
 fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -2082,15 +2081,15 @@ fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
         let fixture = clause(activation, body);
         for listing in [&forward, &backward] {
             assert!(
-                matches!(&(run_with(&fixture, listing, SCALAR_LIMITS_UNLIMITED).0.err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
+                matches!(&(run_with(&fixture, listing, None).0.err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
             );
         }
     }
     let eventually = clause("on origin", "eventually[0,1] holds(p)");
-    let first = run_with(&eventually, &forward, SCALAR_LIMITS_UNLIMITED)
+    let first = run_with(&eventually, &forward, None)
         .0
         .expect("evaluates");
-    let second = run_with(&eventually, &backward, SCALAR_LIMITS_UNLIMITED)
+    let second = run_with(&eventually, &backward, None)
         .0
         .expect("evaluates");
     assert!(matches!(&(first.verdict), WindowVerdict::Holds));
@@ -2120,7 +2119,6 @@ fn assert_members(
 /// largest number held.
 fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosure) -> usize {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,
@@ -2175,7 +2173,7 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
         prefix.complete = progress.completeness;
         prefix.scope = progress.scope;
         prefix.execution = progress.execution;
-        let batch = run_with(fixture, &prefix, SCALAR_LIMITS_UNLIMITED).0;
+        let batch = run_with(fixture, &prefix, None).0;
         let mut meter = crate::ctx();
         let carried = state.evaluate(&facts, &[], progress, progress, &mut letters, &mut meter);
         match (&batch, &carried) {
@@ -2464,7 +2462,6 @@ fn one_sided_bounds_decide_eligibility_on_the_scaled_endpoints() {
 #[test]
 fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
     // One finite observation request owns comparison across this fixture's results.
-    // This allowance is separate from every unchanged evaluator meter below.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 100_000,
         output_bytes: 1_048_576,

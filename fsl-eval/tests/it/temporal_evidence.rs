@@ -10,7 +10,7 @@
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::CancelCause;
 use fsl_eval::temporal::evidence::{
-    ClauseSelection, ClauseStop, ClauseWork, EvidenceCounter, EvidenceStop,
+    CallCounters, ClauseSelection, ClauseStop, ClauseWork, EvidenceCounter, EvidenceStop,
     EvidenceUsage, IdentityBuilder, IdentityMember, MemberEncoder, MismatchedDimension, NodeReach,
     NodeShape, ReachFault, TemporalEvidenceLimits, TraceBinding, Visit,
 };

@@ -556,12 +556,12 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
     }
 }
 
-/// Representation work and full capacity reservations use the caller's
-/// original scalar ledger; cancellation is distinct from ordinary shortage.
+/// A source policy key encodes and admits under the caller.s context, and a
+/// cancelled context reports its original cause on both.
 #[test]
 #[trace("FSpec-FR-803")]
-fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
-    use filament_exact::{Cancel, CancelCause, LimitKind};
+fn source_policy_key_encoding_reports_the_original_cancel_cause() {
+    use filament_exact::CancelCause;
     use fsl_eval::automaton::{PolicyContext, PolicyStateError, StepPolicy};
     let fixture = fixture(
         INFINITE,
@@ -582,87 +582,41 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
     let state = policy
         .advance(None, true, &mut crate::ctx())
         .unwrap();
-    let mut ample = crate::ctx();
-    let expected = policy.encode(&contexts, &[state], &mut ample).unwrap();
-    for counter in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
-        let exact = ample.consumed(counter);
-        for (limit, succeeds) in [(exact, true), (exact - 1, false)] {
-            let mut limits = SCALAR_LIMITS_UNLIMITED;
-            match counter {
-                LimitKind::WorkUnits => limits.work_units = limit,
-                LimitKind::ResultUnits => limits.result_units = limit,
-                LimitKind::ProjectionBytes => limits.projection_bytes = limit,
-                _ => unreachable!(),
-            }
-            let result = policy.encode(&contexts, &[state], &mut Meter::new(limits));
-            if succeeds {
-                assert_eq!(result.unwrap(), expected);
-            } else {
-                let PolicyStateError::Accounting(denial) = result.unwrap_err() else {
-                    panic!("original scalar denial");
-                };
-                assert_eq!(denial.limit_kind, counter);
-                assert_eq!(denial.limit, limit);
-                assert_eq!(denial.charge_point, ChargePoint::ModelCandidate);
-            }
-        }
-    }
+    let expected = policy.encode(&contexts, &[state], &crate::ctx()).unwrap();
+    assert_eq!(
+        policy.admit(&contexts, &expected, &crate::ctx()).unwrap(),
+        [state]
+    );
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
-        let mut meter = Meter::new(ScalarLimits {
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-            ..SCALAR_LIMITS_UNLIMITED
-        })
-        .with_cancel(cancel);
+        let bounds = crate::support::route::cancelled(cause);
+        let ctx = crate::support::route::root(&bounds);
         assert!(
-            matches!(policy.encode(&contexts, &[state], &mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(policy.encode(&contexts, &[state], &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
         );
         assert!(
-            matches!(policy.admit(&contexts, &expected, &mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(policy.admit(&contexts, &expected, &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
         );
     }
 }
 
 /// Trace: .
 #[test]
-fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation() {
-    use filament_exact::{Cancel, CancelCause, LimitKind};
+fn source_policy_comparisons_order_by_prefix_and_report_the_original_cancellation() {
+    use filament_exact::CancelCause;
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};
     use std::cmp::Ordering;
     let left = [b"same-prefix-a".to_vec(), b"unvisited".to_vec()];
     let right = [b"same-prefix-b".to_vec(), b"unvisited-other".to_vec()];
-    let mut meter = crate::ctx();
     assert_eq!(
-        StepPolicy::compare_states(&left, &right, &mut meter).unwrap(),
+        StepPolicy::compare_states(&left, &right, &crate::ctx()).unwrap(),
         Ordering::Less
     );
-    // One vector visit and precisely thirteen compared bytes. The later
-    // vectors and the length tie-breakers are not read after the difference.
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 14);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
-    let mut limits = SCALAR_LIMITS_UNLIMITED;
-    limits.work_units = 13;
-    let mut denied = Meter::new(limits);
-    let Err(PolicyStateError::Accounting(cause)) =
-        StepPolicy::compare_states(&left, &right, &mut denied)
-    else {
-        panic!("the differing byte requires its own admitted unit");
-    };
-    assert_eq!(cause.charge_point, ChargePoint::ModelCandidate);
-    assert_eq!(cause.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(cause.limit, 13);
-    assert_eq!(denied.consumed(LimitKind::WorkUnits), 13);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
-        let mut meter = Meter::new(limits).with_cancel(cancel);
+        let bounds = crate::support::route::cancelled(cause);
+        let ctx = crate::support::route::root(&bounds);
         assert!(
-            matches!(StepPolicy::compare_states(&left, &right, &mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(StepPolicy::compare_states(&left, &right, &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
         );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 }
 
@@ -773,19 +727,14 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
         parameter: &parameter,
         instance,
     });
-    let mut full_meter = crate::ctx();
-    let full = policy.encode(&contexts, &states, &mut full_meter).unwrap();
-    let mut compact_meter = crate::ctx();
+    let full = policy.encode(&contexts, &states, &crate::ctx()).unwrap();
     assert_eq!(
         policy
-            .encode_source_monitor(2, &states, &mut compact_meter)
+            .encode_source_monitor(2, &states, &crate::ctx())
             .unwrap(),
         bytes
     );
-    assert!(
-        compact_meter.consumed(filament_exact::LimitKind::WorkUnits)
-            < full_meter.consumed(filament_exact::LimitKind::WorkUnits)
-    );
+    assert!(bytes.len() < full.len());
     assert_eq!(policy.admit(&contexts, &full, &mut meter).unwrap(), states);
     let resumed = policy.admit_source_monitor(2, &bytes, &mut meter).unwrap();
     assert_eq!(resumed, states);
@@ -887,12 +836,12 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     }
 }
 
-/// Both compact kinds pay for actual bytes and new capacity on encode and
-/// admission, with the original cancellation taking precedence over shortage.
+/// Both compact kinds encode and admit under the caller.s context and report
+/// the original cancellation on a cancelled one.
 #[test]
 #[trace("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
-fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
-    use filament_exact::{Cancel, CancelCause, LimitKind};
+fn compact_source_monitors_report_the_original_cancellation() {
+    use filament_exact::CancelCause;
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};
 
     for formula in ["always holds(true)", "eventually holds(true)"] {
@@ -918,44 +867,13 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
                         .map(|actual| assert_eq!(actual, bytes))
                 }
             };
-            let mut ample = crate::ctx();
-            run(&mut ample).unwrap();
-            for counter in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
-                let exact = ample.consumed(counter);
-                assert!(exact > 0, "{formula}, admit={admit}, {counter:?}");
-                for (limit, succeeds) in [(exact, true), (exact - 1, false)] {
-                    let mut limits = SCALAR_LIMITS_UNLIMITED;
-                    match counter {
-                        LimitKind::WorkUnits => limits.work_units = limit,
-                        LimitKind::ResultUnits => limits.result_units = limit,
-                        LimitKind::ProjectionBytes => limits.projection_bytes = limit,
-                        _ => unreachable!(),
-                    }
-                    let result = run(&mut Meter::new(limits));
-                    if succeeds {
-                        result.unwrap();
-                    } else {
-                        let PolicyStateError::Accounting(denial) = result.unwrap_err() else {
-                            panic!("original scalar denial");
-                        };
-                        assert_eq!(denial.limit_kind, counter);
-                        assert_eq!(denial.limit, limit);
-                        assert_eq!(denial.charge_point, ChargePoint::ModelCandidate);
-                    }
-                }
-            }
+            run(&mut crate::ctx()).unwrap();
             for cause in [CancelCause::Requested, CancelCause::Deadline] {
-                let cancel = Cancel::new();
-                cancel.cancel(cause);
-                let mut limits = SCALAR_LIMITS_UNLIMITED;
-                limits.work_units = 0;
-                limits.result_units = 0;
-                let mut meter = Meter::new(limits).with_cancel(cancel);
+                let bounds = crate::support::route::cancelled(cause);
+                let mut ctx = crate::support::route::root(&bounds);
                 assert!(
-                    matches!(run(&mut meter), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+                    matches!(run(&mut ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
                 );
-                assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
-                assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
             }
         }
     }
