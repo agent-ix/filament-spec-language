@@ -56,7 +56,11 @@ impl<'de> serde::Deserialize<'de> for WireNode {
         let (bounds, storage) = super::serde_context();
         let key = Self::read_json(&value, bounds, storage);
         fsl_foundation::node_wire::discard_node_json(value);
-        key.map_err(|stop| serde::de::Error::custom(format_args!("node key: {stop:?}")))
+        key.map_err(|_| {
+            serde::de::Error::custom(
+                "the node key could not be read under the fixed serde wire limits",
+            )
+        })
     }
 }
 
