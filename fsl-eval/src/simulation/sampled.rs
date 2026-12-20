@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_checked::model::task::Workload;
-use filament_exact::{CancelCause, Identifier, Integer, Rational, Value};
+use filament_exact::{CancelCause, Identifier, Rational, Stop, StorageBox, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
@@ -32,9 +32,11 @@ use crate::simulation::model::probabilistic::{
     order_key, same_rewards, same_values, sorted_by_key,
 };
 use crate::simulation::model::{
-    Action, ModelSimState, ModelSystem, NotMarkov, TransitionId, UndefinedContract, BROKEN,
+    Action, ModelKeyError, ModelSimState, ModelSystem, NotMarkov, TransitionId, UndefinedContract,
+    BROKEN,
 };
 use crate::simulation::sample::is_pinned_sampler;
+use crate::temporal::Numbers;
 
 mod replay;
 mod timed;
@@ -65,7 +67,7 @@ pub enum DrawValue {
         /// The racing scheduled identity.
         identity: ModelTransition,
         /// Its drawn delay.
-        delay: Rational,
+        delay: StorageBox<Rational>,
     },
     /// The 0-based index of the selected item in the choice's canonical
     /// order: an operation, a scheduled identity, a random value or a
@@ -96,7 +98,7 @@ pub enum SampleEnd {
         state: StateKey,
         /// The exact time stamp at which the run reaches it, so a race that
         /// advances time and takes no step is recorded.
-        stamp: Rational,
+        stamp: StorageBox<Rational>,
     },
 }
 
@@ -107,7 +109,7 @@ pub struct SampledStep {
     pub transition: TransitionId,
     /// The exact delay before this transition for a dense-time sample;
     /// `None` for the untimed sampler and terminal stutter steps (FR-254).
-    pub delay: Option<Rational>,
+    pub delay: Option<StorageBox<Rational>>,
     /// The post-state's canonical key.
     pub post_state: StateKey,
     /// Every draw the step consumed, in consumption order (FSpec's sampler
@@ -117,12 +119,12 @@ pub struct SampledStep {
     pub draws: Vec<Draw>,
     /// The drawn value of each random parameter, one-item supports
     /// included, in declared order.
-    pub random: Vec<Value>,
+    pub random: StorageBox<Vec<Value>>,
     /// The exact step probability FR-187 gives the transition.
-    pub probability: Rational,
+    pub probability: StorageBox<Rational>,
     /// The step's rewards: one per reward its operation declares, in
     /// ascending name order; none on the stutter step (FSpec FR-410).
-    pub rewards: Vec<(Identifier, Value)>,
+    pub rewards: StorageBox<Vec<(Identifier, Value)>>,
 }
 
 impl PartialEq for SampledStep {
@@ -187,6 +189,79 @@ impl From<ExpansionStop> for SampleStop {
     fn from(stop: ExpansionStop) -> Self {
         Self::Expansion(stop)
     }
+}
+
+/// A kernel stop ends the sample as that stop: a cancellation or deadline
+/// with its cause, any other stop carried by the expansion stop.
+impl From<Stop> for SampleStop {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => Self::Expansion(ExpansionStop::from_stop(other)),
+        }
+    }
+}
+
+/// A model key refusal met while sampling: a kernel stop stays the stop;
+/// any other refusal breaks an invariant of the admitted model.
+fn key_stop(error: ModelKeyError) -> SampleStop {
+    match error {
+        ModelKeyError::Stopped(stop) => stop.into(),
+        _ => broken(),
+    }
+}
+
+/// `value` held in a storage box reserved under the bounds of `ctx`.
+pub(crate) fn held<T>(value: T, ctx: &EvalContext<'_>) -> Result<StorageBox<T>, Stop> {
+    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+}
+
+/// Bounded copies of `values` under the bounds of `ctx`.
+pub(crate) fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
+    let mut copies = Vec::new();
+    copies
+        .try_reserve_exact(values.len())
+        .map_err(|_| allocation_stop::<Value>(values.len()))?;
+    for value in values {
+        copies.push(value.checked_copy(ctx.bounds(), ctx.builder())?);
+    }
+    Ok(copies)
+}
+
+/// The physical stop of a refused buffer of `count` items of `T`.
+fn allocation_stop<T>(count: usize) -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: count.saturating_mul(std::mem::size_of::<T>()),
+    })
+}
+
+/// The exact probability FR-187 gives a step: the operation's `weight` share
+/// of `total`, over its `identities` enabled scheduled identities, times the
+/// drawn vector's `drawn` probability; `None` for a zero total.
+pub(crate) fn step_probability(
+    weight: &Rational,
+    total: &Rational,
+    identities: usize,
+    drawn: &Rational,
+    numbers: &Numbers<'_>,
+) -> Result<Option<Rational>, Stop> {
+    let count = numbers.from_count(filament_exact::length_amount(identities))?;
+    let Some(share) = numbers.div(weight, total)? else {
+        return Ok(None);
+    };
+    let Some(share) = numbers.div(&share, &count)? else {
+        return Ok(None);
+    };
+    numbers.mul(&share, drawn).map(Some)
+}
+
+/// The sum of `weights`.
+pub(crate) fn total_weight(weights: &[Rational], numbers: &Numbers<'_>) -> Result<Rational, Stop> {
+    let mut total = numbers.zero()?;
+    for weight in weights {
+        total = numbers.add(&total, weight)?;
+    }
+    Ok(total)
 }
 
 /// `runtime_invariant`/`established-invariant-broken`: the sampler read a
@@ -478,6 +553,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
     ) -> Result<(SampledPosition, SampledStep), SampleStop> {
         let actions = self.actions(from, ctx)?;
         if actions.is_empty() {
+            let ctx = &*ctx;
             return Ok((
                 from.clone(),
                 SampledStep {
@@ -485,9 +561,9 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
                     delay: None,
                     post_state: from.key.clone(),
                     draws: Vec::new(),
-                    random: Vec::new(),
-                    probability: Rational::from_integer(Integer::one()),
-                    rewards: Vec::new(),
+                    random: held(Vec::new(), ctx)?,
+                    probability: held(Numbers::of(ctx).one()?, ctx)?,
+                    rewards: held(Vec::new(), ctx)?,
                 },
             ));
         }
@@ -499,7 +575,14 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
             draws: Vec::new(),
             digests: 0,
         };
-        let taken = take_step(self.system, self.workload, &actions, &from.key, &mut draws);
+        let taken = take_step(
+            self.system,
+            self.workload,
+            &actions,
+            &from.key,
+            &mut draws,
+            ctx,
+        );
         self.digests = self.digests.saturating_add(draws.digests);
         let taken = taken?;
         let position = self.position(taken.post)?;
@@ -520,18 +603,18 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
 struct Taken {
     post: ModelSimState,
     transition: TransitionId,
-    random: Vec<Value>,
-    probability: Rational,
-    rewards: Vec<(Identifier, Value)>,
+    random: StorageBox<Vec<Value>>,
+    probability: StorageBox<Rational>,
+    rewards: StorageBox<Vec<(Identifier, Value)>>,
 }
 
 /// The step [`take_step`] selects at `at`, with the draws it consumed.
 pub(crate) struct DrawnStep {
     pub(crate) transition: TransitionId,
     pub(crate) draws: Vec<Draw>,
-    pub(crate) random: Vec<Value>,
-    pub(crate) probability: Rational,
-    pub(crate) rewards: Vec<(Identifier, Value)>,
+    pub(crate) random: StorageBox<Vec<Value>>,
+    pub(crate) probability: StorageBox<Rational>,
+    pub(crate) rewards: StorageBox<Vec<(Identifier, Value)>>,
 }
 
 /// FR-408's step among `actions` at `at`, for a caller that has already
@@ -546,6 +629,7 @@ pub(crate) fn take_enabled_step(
     actions: &[Action],
     state: &StateKey,
     at: StepAt,
+    ctx: &EvalContext<'_>,
 ) -> Result<DrawnStep, SampleStop> {
     let mut draws = StepDraws {
         seed: at.seed,
@@ -555,7 +639,7 @@ pub(crate) fn take_enabled_step(
         draws: Vec::new(),
         digests: 0,
     };
-    let taken = take_step(system, workload, actions, state, &mut draws)?;
+    let taken = take_step(system, workload, actions, state, &mut draws, ctx)?;
     Ok(DrawnStep {
         transition: taken.transition,
         draws: draws.draws,
@@ -577,7 +661,9 @@ fn take_step(
     actions: &[Action],
     state: &StateKey,
     draws: &mut StepDraws,
+    ctx: &EvalContext<'_>,
 ) -> Result<Taken, SampleStop> {
+    let numbers = Numbers::of(ctx);
     // The enabled operations in canonical operation order (ascending
     // declaration identity text), each with its weight and its actions in
     // canonical transition order.
@@ -588,29 +674,28 @@ fn take_step(
         .collect();
     texts.sort_unstable();
     texts.dedup();
-    let mut operations: Vec<(&str, Rational, Vec<&Action>)> = Vec::new();
+    let mut operations: Vec<(&str, Vec<&Action>)> = Vec::new();
+    let mut weights: Vec<Rational> = Vec::new();
     for text in texts {
         let enabled: Vec<&Action> = actions
             .iter()
             .filter(|action| action.identity.operation == text)
             .collect();
         if !enabled.is_empty() {
-            let weight = system.weight_of(workload, text)?;
-            operations.push((text, weight, enabled));
+            weights.push(system.weight_of(workload, text)?);
+            operations.push((text, enabled));
         }
     }
-    let weights: Vec<Rational> = operations
-        .iter()
-        .map(|(_, weight, _)| weight.clone())
-        .collect();
-    let total = weights
-        .iter()
-        .fold(Rational::from_integer(Integer::zero()), |total, weight| {
-            total.add(weight)
-        });
-    let (operation, weight, enabled) =
-        operations.get(draws.choose(&weights)?).ok_or_else(broken)?;
-    let unit = vec![Rational::from_integer(Integer::one()); enabled.len()];
+    let total = total_weight(&weights, &numbers)?;
+    let selected = draws.choose(&weights)?;
+    let ((operation, enabled), weight) = operations
+        .get(selected)
+        .zip(weights.get(selected))
+        .ok_or_else(broken)?;
+    let mut unit = Vec::with_capacity(enabled.len());
+    for _ in 0..enabled.len() {
+        unit.push(numbers.one()?);
+    }
     let action = enabled.get(draws.choose(&unit)?).ok_or_else(broken)?;
 
     let mut random = Vec::new();
@@ -618,9 +703,12 @@ fn take_step(
         let items = sorted_by_key(support.items.iter().collect(), |item| {
             order_key(&item.value, system.typing())
         })?;
-        let weights: Vec<Rational> = items.iter().map(|item| item.weight.clone()).collect();
+        let mut weights = Vec::with_capacity(items.len());
+        for item in &items {
+            weights.push(numbers.copy(&item.weight)?);
+        }
         let item = items.get(draws.choose(&weights)?).ok_or_else(broken)?;
-        random.push(item.value.clone());
+        random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
     }
     let draw = action
         .draws
@@ -630,28 +718,28 @@ fn take_step(
     let [(transition, post)] = draw.successors.as_slice() else {
         return Err(SampleStop::NotMarkov(NotMarkov {
             state: state.clone(),
-            transition: action.identity.clone(),
+            transition: system
+                .clone_scheduled_identity_with_budget(
+                    &action.identity,
+                    system.identity_limits(),
+                    ctx,
+                )
+                .map_err(key_stop)?,
             drawn_transition: draw.transition.clone(),
-            random: random.clone(),
+            random,
             post_states: u64::try_from(draw.successors.len())
                 .expect("supported targets have at most 64-bit usize"),
-            post_state_examples: system.not_markov_post_keys(draw)?,
+            post_state_examples: system.not_markov_post_keys(draw, ctx)?,
         }));
     };
-    let identities = Rational::from_integer(Integer::from(
-        u64::try_from(enabled.len()).map_err(|_| broken())?,
-    ));
-    let probability = weight
-        .div(&total)
-        .and_then(|share| share.div(&identities))
-        .ok_or_else(broken)?
-        .mul(&draw.probability);
+    let probability = step_probability(weight, &total, enabled.len(), &draw.probability, &numbers)?
+        .ok_or_else(broken)?;
     Ok(Taken {
         post: post.clone(),
         transition: TransitionId::Operation(transition.clone()),
-        random: draw.random.clone(),
-        probability,
-        rewards: system.declared_rewards_of(operation, &draw.rewards),
+        random: held(copied_values(&draw.random, ctx)?, ctx)?,
+        probability: held(probability, ctx)?,
+        rewards: held(system.declared_rewards_of(operation, &draw.rewards), ctx)?,
     })
 }
 

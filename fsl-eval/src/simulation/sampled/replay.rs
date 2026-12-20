@@ -14,7 +14,7 @@
 //! FSL FR-1051).
 
 use filament_checked::model::task::Workload;
-use filament_exact::{Identifier, Integer, Rational, Value};
+use filament_exact::{Identifier, Rational, Stop, StorageBox, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
@@ -28,6 +28,7 @@ use crate::simulation::model::{
     Action, ModelSimState, ModelSystem, NotMarkov, TimedStop, TransitionId,
 };
 use crate::simulation::sample::is_pinned_sampler;
+use crate::temporal::Numbers;
 
 mod timed;
 
@@ -80,7 +81,7 @@ pub enum SampledDisagreement {
     /// product.
     PathProbability {
         /// The product of the recomputed step probabilities.
-        recomputed: Rational,
+        recomputed: StorageBox<Rational>,
     },
 }
 
@@ -193,6 +194,12 @@ impl From<SampleStop> for Departs {
 impl From<crate::simulation::expansion::ExpansionStop> for Departs {
     fn from(stop: crate::simulation::expansion::ExpansionStop) -> Self {
         Self::Refused(SampleStop::Expansion(stop).into())
+    }
+}
+
+impl From<Stop> for Departs {
+    fn from(stop: Stop) -> Self {
+        Self::Refused(SampleStop::from(stop).into())
     }
 }
 
@@ -312,7 +319,9 @@ pub(crate) fn drawn_step(
     state: &StateKey,
     at: StepAt,
     recorded: &SampledStep,
+    ctx: &EvalContext<'_>,
 ) -> Result<CheckedStep, Departs> {
+    let numbers = Numbers::of(ctx);
     let mut draws = RecordedDraws::new(
         ChoicePoint {
             seed: at.seed,
@@ -332,38 +341,40 @@ pub(crate) fn drawn_step(
         .collect();
     texts.sort_unstable();
     texts.dedup();
-    let mut operations: Vec<(&str, Rational, Vec<&Action>)> = Vec::new();
+    let mut operations: Vec<(&str, Vec<&Action>)> = Vec::new();
+    let mut weights: Vec<Rational> = Vec::new();
     for text in texts {
         let enabled: Vec<&Action> = actions
             .iter()
             .filter(|action| action.identity.operation == text)
             .collect();
         if !enabled.is_empty() {
-            let weight = system.weight_of(workload, text)?;
-            operations.push((text, weight, enabled));
+            weights.push(system.weight_of(workload, text)?);
+            operations.push((text, enabled));
         }
     }
-    let weights: Vec<Rational> = operations
-        .iter()
-        .map(|(_, weight, _)| weight.clone())
-        .collect();
-    let total = weights
-        .iter()
-        .fold(Rational::from_integer(Integer::zero()), |total, weight| {
-            total.add(weight)
-        });
-    let (operation, weight, enabled) =
-        operations.get(draws.choose(&weights)?).ok_or_else(broken)?;
-    let unit = vec![Rational::from_integer(Integer::one()); enabled.len()];
+    let total = super::total_weight(&weights, &numbers)?;
+    let selected = draws.choose(&weights)?;
+    let ((operation, enabled), weight) = operations
+        .get(selected)
+        .zip(weights.get(selected))
+        .ok_or_else(broken)?;
+    let mut unit = Vec::with_capacity(enabled.len());
+    for _ in 0..enabled.len() {
+        unit.push(numbers.one()?);
+    }
     let action = enabled.get(draws.choose(&unit)?).ok_or_else(broken)?;
     let mut random = Vec::new();
     for support in system.random_of_text(operation) {
         let items = sorted_by_key(support.items.iter().collect(), |item| {
             order_key(&item.value, system.typing())
         })?;
-        let weights: Vec<Rational> = items.iter().map(|item| item.weight.clone()).collect();
+        let mut weights = Vec::with_capacity(items.len());
+        for item in &items {
+            weights.push(numbers.copy(&item.weight)?);
+        }
         let item = items.get(draws.choose(&weights)?).ok_or_else(broken)?;
-        random.push(item.value.clone());
+        random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
     }
     if let Some(excess) = draws.excess() {
         return Err(Departs::Parity(excess));
@@ -376,27 +387,28 @@ pub(crate) fn drawn_step(
     let [(transition, post)] = draw.successors.as_slice() else {
         return Err(SampleStop::NotMarkov(NotMarkov {
             state: state.clone(),
-            transition: action.identity.clone(),
+            transition: system
+                .clone_scheduled_identity_with_budget(
+                    &action.identity,
+                    system.identity_limits(),
+                    ctx,
+                )
+                .map_err(super::key_stop)?,
             drawn_transition: draw.transition.clone(),
-            random: random.clone(),
+            random,
             post_states: u64::try_from(draw.successors.len())
                 .expect("supported targets have at most 64-bit usize"),
-            post_state_examples: system.not_markov_post_keys(draw)?,
+            post_state_examples: system.not_markov_post_keys(draw, ctx)?,
         })
         .into());
     };
-    let identities = Rational::from_integer(Integer::from(
-        u64::try_from(enabled.len()).map_err(|_| broken())?,
-    ));
-    let probability = weight
-        .div(&total)
-        .and_then(|share| share.div(&identities))
-        .ok_or_else(broken)?
-        .mul(&draw.probability);
+    let probability =
+        super::step_probability(weight, &total, enabled.len(), &draw.probability, &numbers)?
+            .ok_or_else(broken)?;
     Ok(CheckedStep {
         transition: TransitionId::Operation(transition.clone()),
         post: post.clone(),
-        random: draw.random.clone(),
+        random: super::copied_values(&draw.random, ctx)?,
         probability,
         rewards: system.declared_rewards_of(operation, &draw.rewards),
     })
@@ -440,7 +452,7 @@ fn outside_support(system: &ModelSystem<'_>, steps: &[SampledStep]) -> Option<(u
         };
         let supports = system.random_of_text(transition.operation());
         (0_u32..)
-            .zip(supports.iter().zip(&step.random))
+            .zip(supports.iter().zip(step.random.iter()))
             .find(|(_, (support, value))| {
                 !support
                     .items
@@ -493,14 +505,14 @@ fn replay_step(
             && recorded.delay.is_none()
             && recorded.post_state == key
             && recorded.random.is_empty()
-            && recorded.probability == Rational::from_integer(Integer::one());
+            && *recorded.probability == Numbers::of(ctx).one()?;
         return if stutter {
             Ok(state.clone())
         } else {
             Err(differs())
         };
     }
-    let taken = drawn_step(system, workload, &actions, &key, at, recorded)?;
+    let taken = drawn_step(system, workload, &actions, &key, at, recorded, ctx)?;
     check_rewards(step, &recorded.rewards, &taken.rewards)?;
     let post = system
         .canonical_state_key(&taken.post)
@@ -509,7 +521,7 @@ fn replay_step(
         && recorded.delay.is_none()
         && recorded.post_state == post
         && same_values(&recorded.random, &taken.random)
-        && recorded.probability == taken.probability;
+        && *recorded.probability == taken.probability;
     if agrees {
         Ok(taken.post)
     } else {
@@ -578,13 +590,15 @@ pub fn replay_record(
             Err(Departs::Refused(refusal)) => return Err(refusal),
         };
     }
-    let recomputed = record
-        .steps
-        .iter()
-        .fold(Rational::from_integer(Integer::one()), |product, step| {
-            product.mul(&step.probability)
-        });
+    let numbers = Numbers::of(ctx);
+    let mut recomputed = numbers.one().map_err(SampleStop::from)?;
+    for step in record.steps {
+        recomputed = numbers
+            .mul(&recomputed, &step.probability)
+            .map_err(SampleStop::from)?;
+    }
     if recomputed != *record.path_probability {
+        let recomputed = super::held(recomputed, ctx).map_err(SampleStop::from)?;
         return Ok(SampledReplay::Disagrees(
             SampledDisagreement::PathProbability { recomputed },
         ));
