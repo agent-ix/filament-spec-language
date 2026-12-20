@@ -4,7 +4,7 @@
 
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, Integer, Value};
-use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits};
+use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
 use fsl_jit::Jit;
 use ix_trace_rs::trace;
 
@@ -33,6 +33,7 @@ mod backend_conformance {
             filament_eval::SessionLimits {
                 live_occurrences: 0,
                 held: 0,
+                held_frames: 0,
             },
         );
         assert!(
@@ -67,27 +68,15 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
     let prepared = prepare(&package, &["id"]);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let bounds = filament_exact::Bounds::new(crate::common::ROOMY, cancel.clone());
-    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        cancel,
-    )
-    .expect("a run");
-    let result = crate::common::with_exec(&package, &bounds, None, |exec| {
-        fsl_eval::execution::PreparedEntries::call(
-            &prepared,
-            fsl_eval::execution::PreparedCall {
-                entry: &crate::common::name("id"),
-                arguments: &[int(1)],
-                environment: &Default::default(),
-                limits: &fsl_eval::execution::CallLimits {
-                    session: Default::default(),
-                },
-                run: &mut run,
-            },
-            exec,
-        )
-    });
+    let bounds = filament_exact::Bounds::new(crate::common::ROOMY, cancel);
+    let result = crate::common::jitted_over(
+        &prepared,
+        "id",
+        &[int(1)],
+        &bounds,
+        filament_eval::SessionLimits::default(),
+        None,
+    );
     assert!(matches!(
         result,
         Err(CallFailure::Cancelled(CancelCause::Requested))

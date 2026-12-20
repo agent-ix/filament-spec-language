@@ -6,7 +6,7 @@ use filament_eval::{
     CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
     UntranslatableConstruct,
 };
-use filament_exact::{Decimal, Integer, Outcome, Rational, Value, ValueType};
+use filament_exact::{Integer, Outcome, Value, ValueType};
 use fsl_eval::execution::PreparedEntries;
 use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType};
 use ix_trace_rs::trace;
@@ -158,14 +158,14 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &prepared,
         "half",
         &[
-            Value::Rational(Rational::new(3_i64.into(), 1_i64.into()).expect("rational")),
-            Value::Rational(Rational::new(1_i64.into(), 2_i64.into()).expect("rational")),
+            Value::Rational(crate::common::rational(3, 1)),
+            Value::Rational(crate::common::rational(1, 2)),
         ],
     );
     assert!(matches!(
         half.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
-            if value == Rational::new(3_i64.into(), 2_i64.into()).expect("rational")
+            if value == crate::common::rational(3, 2)
     ));
     let integer_equals_rational = compared_call(
         &package,
@@ -173,7 +173,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         "integerEqualsRational",
         &[
             Value::Integer(Integer::from(2_i64)),
-            Value::Rational(Rational::new(2_i64.into(), 1_i64.into()).expect("rational")),
+            Value::Rational(crate::common::rational(2, 1)),
         ],
     );
     assert!(
@@ -187,9 +187,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &package,
         &prepared,
         "rationalToInteger",
-        &[Value::Rational(
-            Rational::new(3_i64.into(), 1_i64.into()).expect("rational"),
-        )],
+        &[Value::Rational(crate::common::rational(3, 1))],
     );
     assert!(
         matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3_i64))
@@ -213,13 +211,16 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
             &package,
             &prepared,
             "before",
-            &[Value::Text(text_a.clone()), Value::Text(text_b)],
+            &[
+                Value::Text(crate::common::copy_text(&text_a)),
+                Value::Text(text_b)
+            ],
         )
         .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     assert!(matches!(
-        compared_call(&package, &prepared, "textSize", &[Value::Text(text_a.clone())])
+        compared_call(&package, &prepared, "textSize", &[Value::Text(crate::common::copy_text(&text_a))])
 
             .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(size)))
@@ -241,14 +242,14 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         &prepared,
         "decimalAdd",
         &[
-            Value::Decimal(Decimal::new(Integer::from(3_i64), 0)),
-            Value::Decimal(Decimal::new(Integer::from(2_i64), 0)),
+            Value::Decimal(crate::common::decimal(3, 0)),
+            Value::Decimal(crate::common::decimal(2, 0)),
         ],
     );
     assert!(matches!(
         sum.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(value)))
-            if value.numerically_equal(&Decimal::new(Integer::from(5_i64), 0))
+            if crate::common::same_decimal(&value, &crate::common::decimal(5, 0))
     ));
     let pair = compared_call(&package, &prepared, "pair", &[]);
     let FamilyOutcome::Evaluated(Outcome::Completed(pair_value @ Value::Composite(_))) =
@@ -326,10 +327,7 @@ fn jit_executes_map_filter_count_sum_and_fold() {
     );
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
-        ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into())
-                .expect("the interval is non-empty"),
-        ),
+        ValueType::Int(crate::common::interval(0, 3)),
         Some(
             filament_exact::CardinalityBound::new(1, 2)
                 .expect("the cardinality bound is non-empty"),
@@ -337,9 +335,7 @@ fn jit_executes_map_filter_count_sum_and_fold() {
     );
     let sequence = crate::common::admitted_form(
         &sequence_type,
-        [1_i64, 2]
-            .map(|value| Value::Integer(Integer::from(value)))
-            .to_vec(),
+        Vec::from([1_i64, 2].map(|value| Value::Integer(Integer::from(value)))),
     );
     let Outcome::Completed(input @ Value::Collection(_)) = sequence else {
         panic!("the input sequence is admitted");
@@ -388,10 +384,7 @@ fn bounded_fold_step_uses_register_operand() {
     );
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
-        ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into())
-                .expect("the interval is non-empty"),
-        ),
+        ValueType::Int(crate::common::interval(0, 3)),
         Some(
             filament_exact::CardinalityBound::new(1, 2)
                 .expect("the cardinality bound is non-empty"),
@@ -399,9 +392,7 @@ fn bounded_fold_step_uses_register_operand() {
     );
     let input = crate::common::admitted_form(
         &sequence_type,
-        [1_i64, 2]
-            .map(|value| Value::Integer(Integer::from(value)))
-            .to_vec(),
+        Vec::from([1_i64, 2].map(|value| Value::Integer(Integer::from(value)))),
     );
     let Outcome::Completed(input @ Value::Collection(_)) = input else {
         panic!("the input sequence is admitted");
@@ -495,7 +486,7 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
             .name()
             .expect("test entries are named")
             .render_double_colon();
-        let failure = crate::common::jitted_call(&denied, &name, &[])
+        let failure = crate::common::jitted_call(&denied, &package, &name, &[])
             .expect_err("a denied executable-memory entry is unsupported");
         assert_eq!(failure.category().exit_code(), 21);
         let CallFailure::Unsupported(actual) = failure else {
@@ -515,6 +506,6 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
         .expect("an allowed executable-memory request translates the same entries");
     assert!(allowed.unsupported().is_empty());
     for name in ["one", "two", "three"] {
-        assert!(crate::common::jitted_call(&allowed, name, &[]).is_ok());
+        assert!(crate::common::jitted_call(&allowed, &package, name, &[]).is_ok());
     }
 }

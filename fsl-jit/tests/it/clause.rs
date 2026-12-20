@@ -16,7 +16,6 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_foundation::QualifiedName;
 use fsl_jit::Jit;
 use fsl_package::CheckedPackage;
 use fsl_qualification::{
@@ -136,6 +135,8 @@ fn orders_package_with_population_clause_source(
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        crate::common::fixture_bounds(),
+        crate::common::fixture_storage(),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -153,6 +154,8 @@ fn orders_package_with_population_clause_source(
         built,
         selected,
         vec![],
+        crate::common::fixture_bounds(),
+        crate::common::fixture_storage(),
     )
     .expect("the model assembles");
     let package = CheckedPackage::link(
@@ -242,19 +245,16 @@ fn compare_clause(body: &str) {
         .with_population_completeness(current.populations.clone())
         .with_population_members([(population, vec![observations.self_object.clone()])].into());
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let expected = crate::common::with_exec(&package, &bounds, None, |exec| {
-        package.evaluate_clause(
-            &QualifiedName::unqualified("TankLevel").expect("qualified name"),
-            &observations,
-            exec,
-        )
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
     })
     .expect("the interpreter evaluates the clause");
-    let actual = crate::common::with_exec(&package, &bounds, None, |exec| {
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
         prepared.evaluate(
-            &QualifiedName::unqualified("TankLevel").expect("qualified name"),
+            &crate::common::name("TankLevel"),
             &observations,
-            exec,
+            ctx,
+            bounds.cancel(),
         )
     })
     .expect("the JIT evaluates the clause");

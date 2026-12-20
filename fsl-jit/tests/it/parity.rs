@@ -53,3 +53,41 @@ fn gate(count: u64) -> fsl_qualification::ParityReport {
     )
     .expect("the gate runs")
 }
+
+#[trace("FR-295-AC-1")]
+#[test]
+fn real_jit_compares_the_inc_corpus_vector() {
+    // The inc fixture from fsl-conformance/tests/it/parity.rs, without generated units.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("unit.native"),
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n").unwrap();
+    std::fs::write(
+        dir.path().join("call.json"),
+        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("complete-v1.json"),
+        r#"{"vectors":[{"id":"run-inc-0","applicability":{"consumer_types":["runtime"]},
+            "subject":{"consumer_type":"runtime","operation":"run"},
+            "input":{"files":[{"kind":"source","path":"unit.native"},{"kind":"call","path":"call.json"}]},
+            "expected":{"disposition":"value","value":null}}]}"#).unwrap();
+    let mut inputs = ParityInputs::new(dir.path());
+    inputs.count = 0;
+    let report = run_parity(
+        &[(
+            ExecutionBackendChoice::Jit,
+            &fsl_jit::Jit,
+            Some(fsl_jit::coverage()),
+        )],
+        &inputs,
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(report.units, 1);
+    assert!(report.unbuildable.is_empty());
+    let backend = &report.backends[0];
+    assert_eq!(backend.compared, 1);
+    assert!(backend.unsupported.is_empty());
+    assert_eq!(report.exit_code(), 0, "{:?}", backend.findings);
+}

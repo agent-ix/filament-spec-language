@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures shared by the `fsl-jit` tests.
 
-use filament_eval::origins::CheckedOriginMaps;
 use filament_eval::{
-    CallFailure, Evaluation, Exec, FamilyOutcome, StopAtStep, StopRecord, StorageLimits,
+    CallFailure, Evaluation, FamilyOutcome, StopAtStep, StopRecord, StorageLimits,
 };
 use filament_exact::{
-    admit_text, form, Bounds, Cancel, CollectionType, Integer, Outcome, Stop, StorageBudget,
-    StorageClass, Text, TextPayload, TextProfile, TextType, Value, ValueLimits,
+    admit_text, form, Bounds, Cancel, CollectionType, Decimal, Integer, IntegerInterval, Outcome,
+    Rational, Stop, StorageBudget, StorageClass, Text, TextPayload, TextProfile, TextType, Value,
+    ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::execution::{
     EntrySelection, ExecutionBackend, PrepareLimits, PreparedCall, PreparedEntries,
 };
@@ -63,6 +64,8 @@ pub fn package_of(declarations: &str) -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &FIXTURES.bounds,
+        &FIXTURES.storage,
     )
     .expect("the unit assembles");
     CheckedPackage::link(
@@ -71,8 +74,7 @@ pub fn package_of(declarations: &str) -> CheckedPackage {
                 CheckMode::Linked,
                 CheckingLimits::default()
                     .with_nodes(1 << 30)
-                    .with_input_bytes(1 << 30)
-                    .with_work_budget(1 << 40),
+                    .with_input_bytes(1 << 30),
                 &S6aRewardEvaluator,
             )
             .expect("the unit checks"),
@@ -80,7 +82,8 @@ pub fn package_of(declarations: &str) -> CheckedPackage {
 }
 
 pub fn name(function: &str) -> QualifiedName {
-    QualifiedName::unqualified(function).expect("an identifier")
+    QualifiedName::unqualified(function, &FIXTURES.bounds, &FIXTURES.storage)
+        .expect("an identifier")
 }
 
 pub fn int(value: i64) -> Value {
@@ -109,24 +112,57 @@ pub fn bounds(limits: ValueLimits) -> Bounds {
     Bounds::new(limits, Cancel::new())
 }
 
-/// Run `body` over an execution of `package` under `bounds`, stopping before
+/// The `storage.*` settings a storage stop of the test route names.
+const SETTINGS: StorageSettings = StorageSettings {
+    builder: "storage.builder_bytes",
+    pending: "storage.pending_bytes",
+};
+
+/// The byte bound of each of the test route's storage owners.
+const STORAGE_BYTES: u64 = 1 << 31;
+
+/// Run `body` over a route-root context under `bounds`, stopping before
 /// dispatch `stop_at` when one is named.
-pub fn with_exec<R>(
-    package: &CheckedPackage,
+pub fn with_ctx<R>(
     bounds: &Bounds,
     stop_at: Option<StopAtStep>,
-    body: impl FnOnce(&mut Exec<'_>) -> R,
+    body: impl FnOnce(&mut EvalContext<'_>) -> R,
 ) -> R {
-    let units = [package.checker_record().checked()];
-    let origins = CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
-    let mut exec = Exec::new(bounds, &origins, StorageLimits::default());
+    let mut ctx = EvalContext::route_root(
+        bounds,
+        StorageLimits {
+            pending_bytes: STORAGE_BYTES,
+            builder_bytes: STORAGE_BYTES,
+        },
+        SETTINGS,
+    );
     if let Some(stop_at) = stop_at {
-        exec = exec.stopping_at(stop_at);
+        ctx = ctx.stopping_at(stop_at);
     }
-    body(&mut exec)
+    body(&mut ctx)
+}
+
+/// A supplied-value run over `bounds`, sharing its cancellation handle.
+pub fn supplied_run(bounds: &Bounds) -> SuppliedRun {
+    SuppliedRun::new(
+        SuppliedLimits::default(),
+        bounds.clone(),
+        StorageBudget::new(StorageClass::Builder, STORAGE_BYTES),
+    )
+    .expect("a run")
+}
+
+/// Owned copies of `arguments`: a `Value` is not `Clone`, and a call takes
+/// its arguments by value.
+pub fn copied(arguments: &[Value]) -> Vec<Value> {
+    arguments
+        .iter()
+        .map(|argument| {
+            argument
+                .checked_copy(&FIXTURES.bounds, &FIXTURES.storage)
+                .expect("an argument copies")
+        })
+        .collect()
 }
 
 /// One call's outcome, rendered (an `Evaluation` has no equality): its
@@ -135,22 +171,49 @@ pub fn with_exec<R>(
 /// separately.
 pub struct Run {
     pub result: String,
-    pub stop: Option<StopRecord>,
+    /// The outcome alone, without its location, losses or peak.
+    pub outcome: String,
+    pub stop: Option<Box<StopRecord>>,
     /// The call stopped at a cancellation (a cancel or a stop-at-step), which
     /// is never a verdict.
     pub cancelled: bool,
 }
 
-fn rendered(result: Result<Evaluation, CallFailure>) -> Run {
+/// An outcome rendered with its completed value spelled out: `Value`'s own
+/// `Debug` names only the kind, which would make every value compare equal.
+fn outcome_text(outcome: &FamilyOutcome<Value>) -> String {
+    match outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
+            format!("Completed({})", value_text(value))
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+pub fn value_text(value: &Value) -> String {
+    match value {
+        Value::Boolean(flag) => format!("Boolean({flag})"),
+        Value::Integer(integer) => {
+            let spelled = integer
+                .to_decimal_text(&FIXTURES.bounds, &FIXTURES.storage)
+                .expect("an integer spells");
+            format!("Integer({})", spelled.as_str())
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+pub fn rendered(result: Result<Evaluation, CallFailure>) -> Run {
     match result {
         Ok(evaluation) => Run {
+            outcome: outcome_text(&evaluation.outcome),
             cancelled: matches!(
                 evaluation.outcome,
                 FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. }))
             ),
             result: format!(
-                "{:?} at {:?} losses {:?} peak {}",
-                evaluation.outcome,
+                "{} at {:?} losses {:?} peak {}",
+                outcome_text(&evaluation.outcome),
                 evaluation.location,
                 evaluation.losses,
                 evaluation.peak_live_occurrences
@@ -158,6 +221,7 @@ fn rendered(result: Result<Evaluation, CallFailure>) -> Run {
             stop: evaluation.stop,
         },
         Err(failure) => Run {
+            outcome: format!("{failure:?}"),
             result: format!("{failure:?}"),
             stop: None,
             cancelled: matches!(failure, CallFailure::Cancelled(_)),
@@ -182,18 +246,33 @@ pub fn interpreted_stopping(
     limits: ValueLimits,
     stop_at: Option<StopAtStep>,
 ) -> Run {
-    let bounds = bounds(limits);
-    let mut run =
-        SuppliedRun::new(SuppliedLimits::default(), bounds.cancel().clone()).expect("a run");
-    rendered(with_exec(package, &bounds, stop_at, |exec| {
+    rendered(interpreted_over(
+        package,
+        function,
+        arguments,
+        &bounds(limits),
+        stop_at,
+    ))
+}
+
+/// One interpreter call of `function` under `bounds`, whose handle the call polls.
+pub fn interpreted_over(
+    package: &CheckedPackage,
+    function: &str,
+    arguments: &[Value],
+    bounds: &Bounds,
+    stop_at: Option<StopAtStep>,
+) -> Result<Evaluation, CallFailure> {
+    let mut run = supplied_run(bounds);
+    with_ctx(bounds, stop_at, |ctx| {
         package.call_supplied(
             &name(function),
-            arguments.to_vec(),
+            copied(arguments),
             &ObjectEnvironment::default(),
-            exec,
+            ctx,
             &mut run,
         )
-    }))
+    })
 }
 
 pub fn jitted(
@@ -230,7 +309,7 @@ pub fn jitted_with_session(
 /// `jitted` stopping before dispatch `stop_at`.
 pub fn jitted_stopping(
     prepared: &PreparedJit<'_>,
-    package: &CheckedPackage,
+    _package: &CheckedPackage,
     function: &str,
     arguments: &[Value],
     limits: ValueLimits,
@@ -238,20 +317,33 @@ pub fn jitted_stopping(
     stop_at: Option<StopAtStep>,
 ) -> Run {
     let bounds = bounds(limits);
-    let mut run =
-        SuppliedRun::new(SuppliedLimits::default(), bounds.cancel().clone()).expect("a run");
-    rendered(with_exec(package, &bounds, stop_at, |exec| {
-        prepared.call(
-            PreparedCall {
-                entry: &name(function),
-                arguments,
-                environment: &ObjectEnvironment::default(),
-                limits: &fsl_eval::execution::CallLimits { session },
-                run: &mut run,
-            },
-            exec,
-        )
-    }))
+    rendered(jitted_over(
+        prepared, function, arguments, &bounds, session, stop_at,
+    ))
+}
+
+/// One JIT call of `function` under `bounds`, whose handle the call polls.
+pub fn jitted_over(
+    prepared: &PreparedJit<'_>,
+    function: &str,
+    arguments: &[Value],
+    bounds: &Bounds,
+    session: filament_eval::SessionLimits,
+    stop_at: Option<StopAtStep>,
+) -> Result<Evaluation, CallFailure> {
+    let mut run = supplied_run(bounds);
+    let arguments = copied(arguments);
+    with_ctx(bounds, stop_at, |ctx| {
+        prepared.call(PreparedCall {
+            entry: &name(function),
+            arguments: &arguments,
+            environment: &ObjectEnvironment::default(),
+            limits: &fsl_eval::execution::CallLimits { session },
+            ctx,
+            run: &mut run,
+            cancel: bounds.cancel(),
+        })
+    })
 }
 
 /// The trait object's `unsupported` list, for assertions.
@@ -271,27 +363,18 @@ pub fn unsupported_names(prepared: &impl PreparedEntries) -> Vec<String> {
 /// `call` through the seam trait under `ROOMY` limits.
 pub fn jitted_call(
     prepared: &PreparedJit<'_>,
-    package: &CheckedPackage,
+    _package: &CheckedPackage,
     function: &str,
     arguments: &[Value],
 ) -> Result<Evaluation, CallFailure> {
-    let bounds = bounds(ROOMY);
-    let mut run =
-        SuppliedRun::new(SuppliedLimits::default(), bounds.cancel().clone()).expect("a run");
-    with_exec(package, &bounds, None, |exec| {
-        prepared.call(
-            PreparedCall {
-                entry: &name(function),
-                arguments,
-                environment: &ObjectEnvironment::default(),
-                limits: &fsl_eval::execution::CallLimits {
-                    session: Default::default(),
-                },
-                run: &mut run,
-            },
-            exec,
-        )
-    })
+    jitted_over(
+        prepared,
+        function,
+        arguments,
+        &bounds(ROOMY),
+        filament_eval::SessionLimits::default(),
+        None,
+    )
 }
 
 /// The bounds and workspace fixtures admit their argument values under: wide
@@ -303,13 +386,20 @@ struct Fixtures {
 
 static FIXTURES: LazyLock<Fixtures> = LazyLock::new(|| Fixtures {
     bounds: Bounds::new(ROOMY, Cancel::new()),
-    storage: StorageBudget::new(StorageClass::Workspace, 1 << 28),
+    storage: StorageBudget::new(StorageClass::Workspace, STORAGE_BYTES),
 });
 
 /// `bytes` as an admitted NFC text of at most 8 scalars.
 pub fn admitted_text(bytes: &[u8]) -> Outcome<Text> {
+    let payload = TextPayload::construct(
+        std::str::from_utf8(bytes).expect("UTF-8 fixture text"),
+        None,
+        &FIXTURES.bounds,
+        &FIXTURES.storage,
+    )
+    .expect("text payload");
     admit_text(
-        &TextPayload::from_utf8(bytes).expect("text payload"),
+        &payload,
         &TextType::new(0, 8, TextProfile::Nfc).expect("text type"),
         &FIXTURES.bounds,
         &FIXTURES.storage,
@@ -324,4 +414,69 @@ pub fn admitted_form(collection_type: &CollectionType, elements: Vec<Value>) -> 
         &FIXTURES.bounds,
         &FIXTURES.storage,
     )
+}
+
+/// The integer spelled `spelling`, any value that fits 128 bits: wider than a
+/// machine word, which is what the wide-argument fixtures need.
+pub fn wide(spelling: &str) -> Integer {
+    Integer::from(
+        spelling
+            .parse::<i128>()
+            .expect("a 128-bit integer spelling"),
+    )
+}
+
+/// The wide bounds fixtures are built and admitted under.
+pub fn fixture_bounds() -> &'static Bounds {
+    &FIXTURES.bounds
+}
+
+/// The workspace budget fixtures are built and admitted under.
+pub fn fixture_storage() -> &'static StorageBudget {
+    &FIXTURES.storage
+}
+
+/// The reduced rational `numerator / denominator`.
+pub fn rational(numerator: i64, denominator: i64) -> Rational {
+    Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        &FIXTURES.bounds,
+        &FIXTURES.storage,
+    )
+    .expect("a rational")
+}
+
+/// The decimal `coefficient × 10^-scale`.
+pub fn decimal(coefficient: i64, scale: u32) -> Decimal {
+    Decimal::from_coefficient(
+        Integer::from(coefficient),
+        scale,
+        &FIXTURES.bounds,
+        &FIXTURES.storage,
+    )
+    .expect("a decimal")
+}
+
+/// Whether two decimals have the same normalized representation, which is
+/// their numerical equality.
+pub fn same_decimal(left: &Decimal, right: &Decimal) -> bool {
+    left.normalized() == right.normalized()
+}
+
+/// A copy of `text` (a `Text` is not `Clone`).
+pub fn copy_text(text: &Text) -> Text {
+    text.checked_copy(&FIXTURES.bounds, &FIXTURES.storage)
+        .expect("the text copies")
+}
+
+/// The integer interval `[lower, upper]`.
+pub fn interval(lower: i64, upper: i64) -> IntegerInterval {
+    IntegerInterval::construct(
+        Integer::from(lower),
+        Integer::from(upper),
+        &FIXTURES.bounds,
+        &FIXTURES.storage,
+    )
+    .expect("a non-empty interval")
 }

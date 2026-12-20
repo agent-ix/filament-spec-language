@@ -5,14 +5,11 @@ use std::num::NonZeroU64;
 
 use filament_eval::{CallFailure, FamilyOutcome, StopAtStep};
 use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop};
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{CallLimits, PreparedCall, PreparedEntries};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    int, interpreted, jitted, jitted_stopping, jitted_with_session, package_of, prepare,
-    unsupported_names, with_exec, ROOMY,
+    int, interpreted, jitted, jitted_over, jitted_stopping, jitted_with_session, package_of,
+    prepare, unsupported_names, ROOMY,
 };
 
 /// The depth the heap-frame checks recurse to, far past any native stack.
@@ -54,6 +51,7 @@ fn recursive_count_matches_interpreter() {
             let deep = [int(DEEP as i64)];
             let counted = jitted_with_session(
                 &prepared,
+                &package,
                 "recursive_count",
                 &deep,
                 ROOMY,
@@ -301,7 +299,7 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
     // A handle tripped before the call stops it before any dispatch.
     let pre_cancel = Cancel::new();
     pre_cancel.cancel(CancelCause::Requested);
-    let stopped_before_growth = call_under(&prepared, &package, &pre_cancel, 32);
+    let stopped_before_growth = call_under(&prepared, &pre_cancel, 32);
     assert!(matches!(
         stopped_before_growth,
         Err(CallFailure::Cancelled(CancelCause::Requested))
@@ -309,31 +307,13 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
 
     // A cancellation requested from another thread while the recursion runs
     // stops it with a cancellation, never a verdict.
-    let polls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let polls_for_cancel = polls.clone();
-    let cancel = Cancel::observing(move || {
-        polls_for_cancel.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    });
+    let cancel = Cancel::new();
     let cancel_for_thread = cancel.clone();
-    let polls_for_thread = polls.clone();
-    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let finished_for_thread = finished.clone();
     let canceller = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while polls_for_thread.load(std::sync::atomic::Ordering::Relaxed) < 100
-            && !finished_for_thread.load(std::sync::atomic::Ordering::Relaxed)
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::yield_now();
-        }
-        if !finished_for_thread.load(std::sync::atomic::Ordering::Relaxed)
-            && polls_for_thread.load(std::sync::atomic::Ordering::Relaxed) >= 100
-        {
-            cancel_for_thread.cancel(CancelCause::Requested);
-        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        cancel_for_thread.cancel(CancelCause::Requested);
     });
-    let stopped = call_under(&prepared, &package, &cancel, 1_000_000);
-    finished.store(true, std::sync::atomic::Ordering::Relaxed);
+    let stopped = call_under(&prepared, &cancel, 1_000_000);
     canceller
         .join()
         .expect("the cancellation request completes");
@@ -355,27 +335,19 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
     );
 }
 
-/// One `recursive_total(n)` call whose bounds carry `cancel`.
+/// One `recursive_total(n)` call whose bounds carry `cancel`, under a session
+/// roomy enough that only the cancellation can stop it.
 fn call_under(
     prepared: &fsl_jit::PreparedJit<'_>,
-    package: &fsl_package::CheckedPackage,
     cancel: &Cancel,
     n: i64,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
-    let bounds = Bounds::new(ROOMY, cancel.clone());
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
-    with_exec(package, &bounds, None, |exec| {
-        prepared.call(
-            PreparedCall {
-                entry: &crate::common::name("recursive_total"),
-                arguments: &[int(n)],
-                environment: &ObjectEnvironment::default(),
-                limits: &CallLimits {
-                    session: Default::default(),
-                },
-                run: &mut run,
-            },
-            exec,
-        )
-    })
+    jitted_over(
+        prepared,
+        "recursive_total",
+        &[int(n)],
+        &Bounds::new(ROOMY, cancel.clone()),
+        session_for_depth(1_000_000),
+        None,
+    )
 }

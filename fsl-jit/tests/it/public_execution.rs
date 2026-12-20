@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked JIT entry selection and parity against the interpreter.
 
-use crate::common::{bounds, int, jitted_call, name, package_of, prepare, with_exec, ROOMY};
+use crate::common::{
+    bounds, int, interpreted_over, jitted_call, jitted_over, name, package_of, prepare, value_text,
+    ROOMY,
+};
 use filament_eval::{
     Evaluation, ExecutionBackendChoice as Choice, FamilyOutcome, UnsupportedCause,
     UntranslatableConstruct,
 };
-use filament_exact::{Cancel, Decimal, Integer, Outcome, Value, ValueLimits, ValueType};
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{CallLimits, EntrySelection, PreparedCall, PreparedEntries};
-use fsl_eval::value::CheckedPackageEvaluation;
+use filament_exact::{Integer, Outcome, Value, ValueLimits, ValueType};
+use fsl_eval::execution::{EntrySelection, PreparedEntries};
 use fsl_package::CheckedPackage;
-use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 #[trace("FR-560-AC-3", "TC-1381")]
@@ -69,40 +68,6 @@ fn jit_unsupported_callee_site() {
     }
 }
 
-#[trace("FR-295-AC-1")]
-#[test]
-fn real_jit_compares_the_inc_corpus_vector() {
-    // The inc fixture from fsl-conformance/tests/it/parity.rs, without generated units.
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("unit.native"),
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n").unwrap();
-    std::fs::write(
-        dir.path().join("call.json"),
-        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("complete-v1.json"),
-        r#"{"vectors":[{"id":"run-inc-0","applicability":{"consumer_types":["runtime"]},
-            "subject":{"consumer_type":"runtime","operation":"run"},
-            "input":{"files":[{"kind":"source","path":"unit.native"},{"kind":"call","path":"call.json"}]},
-            "expected":{"disposition":"value","value":null}}]}"#).unwrap();
-    let mut inputs = ParityInputs::new(dir.path());
-    inputs.count = 0;
-    let report = run_parity(
-        &[(Choice::Jit, &fsl_jit::Jit, Some(fsl_jit::coverage()))],
-        &inputs,
-        &ParityLimits::default(),
-        &Cancel::new(),
-    )
-    .unwrap();
-    assert_eq!(report.units, 1);
-    assert!(report.unbuildable.is_empty());
-    let backend = &report.backends[0];
-    assert_eq!(backend.compared, 1);
-    assert!(backend.unsupported.is_empty());
-    assert_eq!(report.exit_code(), 0, "{:?}", backend.findings);
-}
-
 fn compare(
     package: &CheckedPackage,
     prepared: &fsl_jit::PreparedJit<'_>,
@@ -110,28 +75,16 @@ fn compare(
     arguments: &[Value],
     limits: ValueLimits,
 ) -> Evaluation {
-    let entry = name(function);
-    let environment = ObjectEnvironment::default();
     let bounds = bounds(limits);
-    let run = || SuppliedRun::new(SuppliedLimits::default(), bounds.cancel().clone()).unwrap();
-    let expected = with_exec(package, &bounds, None, |exec| {
-        package.call_supplied(&entry, arguments.to_vec(), &environment, exec, &mut run())
-    })
-    .unwrap();
-    let got = with_exec(package, &bounds, None, |exec| {
-        prepared.call(
-            PreparedCall {
-                entry: &entry,
-                arguments,
-                environment: &environment,
-                limits: &CallLimits {
-                    session: Default::default(),
-                },
-                run: &mut run(),
-            },
-            exec,
-        )
-    })
+    let expected = interpreted_over(package, function, arguments, &bounds, None).unwrap();
+    let got = jitted_over(
+        prepared,
+        function,
+        arguments,
+        &bounds,
+        filament_eval::SessionLimits::default(),
+        None,
+    )
     .unwrap();
     let label = format!("{function} integer_bits {}", limits.integer_bits);
     assert_eq!(expected.location, got.location, "{label}");
@@ -143,10 +96,8 @@ fn compare(
     };
     match (a, b) {
         (Outcome::Completed(x), Outcome::Completed(y)) => {
-            assert_eq!(format!("{x:?}"), format!("{y:?}"), "{label}");
+            assert_eq!(value_text(x), value_text(y), "{label}");
         }
-        (Outcome::Undefined(x), Outcome::Undefined(y)) => assert_eq!(x, y),
-        (Outcome::Refused(x), Outcome::Refused(y)) => assert_eq!(x, y),
         (Outcome::Stopped(x), Outcome::Stopped(y)) => assert_eq!(x, y, "{label}"),
         _ => panic!("{label}: {got:?} vs {expected:?}"),
     }
@@ -203,7 +154,7 @@ fn public_jit_evaluation_parity() {
     );
     let third = evaluate("third", &[], roomy);
     assert!(
-        matches!(third.outcome,FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(d))) if d.numerically_equal(&Decimal::new(Integer::from(33_i64),2)))
+        matches!(third.outcome,FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(d))) if crate::common::same_decimal(&d, &crate::common::decimal(33, 2)))
     );
     assert!(!third.losses.is_empty());
 }

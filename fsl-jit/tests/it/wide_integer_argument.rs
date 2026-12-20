@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Valid unbounded Integer arguments wider than a machine word.
 
-use crate::common::{interpreted, jitted, package_of, prepare, ROOMY};
+use crate::common::{interpreted, jitted, package_of, prepare, wide, ROOMY};
 use filament_exact::{Integer, Value, ValueLimits};
 use ix_trace_rs::trace;
 
@@ -12,11 +12,7 @@ fn a_wide_unbounded_integer_argument_matches_the_interpreter() {
     let package = package_of("function echoValue using v(x: Integer): Integer pure { x }\n");
     let prepared = prepare(&package, &["echoValue"]);
     let expected = "9223372036854775808";
-    let arguments = vec![Value::Integer(
-        expected
-            .parse::<Integer>()
-            .expect("a valid unbounded Integer"),
-    )];
+    let arguments = vec![Value::Integer(wide(expected))];
 
     let reference = interpreted(&package, "echoValue", &arguments, ROOMY);
     let actual = jitted(&prepared, &package, "echoValue", &arguments, ROOMY);
@@ -46,8 +42,8 @@ fn unbounded_addition_calls_the_exact_kernel_with_full_operands() {
         ),
     ] {
         let (left_text, right_text) = (left, right);
-        let left = left_text.parse::<Integer>().expect("integer");
-        let right = right_text.parse::<Integer>().expect("integer");
+        let left = wide(left_text);
+        let right = wide(right_text);
         let arguments = [Value::Integer(left), Value::Integer(right)];
         fsl_jit::take_integer_arithmetic_calls_for_test();
         let reference = interpreted(&package, "add", &arguments, ROOMY);
@@ -176,7 +172,7 @@ fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
             let arguments = if name == "literal" {
                 vec![]
             } else {
-                vec![Value::Integer(value.parse().expect("integer"))]
+                vec![Value::Integer(wide(value))]
             };
             for integer_bits in [8, 100, 101, 102, 128, ROOMY.integer_bits] {
                 let limits = ValueLimits {

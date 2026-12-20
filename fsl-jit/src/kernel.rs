@@ -248,12 +248,22 @@ fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Ha
 }
 
 /// The decimal a kernel decimal operation completed with, copied under the
-/// execution's bounds. A result that rounded carries a loss record the kernel
-/// does not export an owned copy of, so it has none to report here.
-fn decimal_value(outcome: Outcome<DecimalResult>, exec: &EvalContext<'_>) -> Result<Value, Halt> {
+/// execution's bounds. A result that rounded has its loss record copied and
+/// pushed to `losses` at the operation's location.
+fn decimal_value(
+    outcome: Outcome<DecimalResult>,
+    exec: &EvalContext<'_>,
+    losses: &mut Vec<LocatedLoss>,
+    op: &Op<'_>,
+) -> Result<Value, Halt> {
     let result = completed(outcome)?;
-    if result.loss().is_some() {
-        return Err(Halt::Fault("jit-decimal-loss-not-recordable"));
+    if let Some(loss) = result.loss() {
+        losses.push(LocatedLoss {
+            location: op.location.clone(),
+            loss: filament_semantic_value::loss::ValueLoss::Decimal(
+                loss.checked_copy(exec.bounds(), exec.builder())?,
+            ),
+        });
     }
     Ok(Value::Decimal(
         result.value().checked_copy(exec.bounds(), exec.builder())?,
@@ -833,6 +843,8 @@ impl KernelState<'_, '_> {
                 let result = decimal_value(
                     evaluate_decimal(operation, target, bounds, exec.builder()),
                     exec,
+                    losses,
+                    op,
                 )?;
                 store(values, exec, &result)
             }
@@ -846,6 +858,8 @@ impl KernelState<'_, '_> {
                         exec.builder(),
                     ),
                     exec,
+                    losses,
+                    op,
                 )?;
                 store(values, exec, &result)
             }
@@ -860,6 +874,8 @@ impl KernelState<'_, '_> {
                             exec.builder(),
                         ),
                         exec,
+                        losses,
+                        op,
                     )?,
                     Value::Rational(source) => {
                         let numerator = decimal_of(source.numerator(), exec)?;
@@ -872,6 +888,8 @@ impl KernelState<'_, '_> {
                                 exec.builder(),
                             ),
                             exec,
+                            losses,
+                            op,
                         )?
                     }
                     _ => return Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
