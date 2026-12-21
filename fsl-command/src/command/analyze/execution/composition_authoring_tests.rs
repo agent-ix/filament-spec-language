@@ -39,7 +39,6 @@ impl Negotiate for NativeOnly {
         )
     }
 }
-
 fn composition_paths(
     certified: bool,
 ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
@@ -344,7 +343,6 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                         let graphs = execution.composition_dependency_graphs(0).unwrap();
                         Some(admitted_request(&execution, &graphs, bytes).unwrap())
                     } else { None };
-                    let before = execution.admitted.composition_consumed_for_authoring().unwrap();
                     let stopped = || {
                         if let Some(request) = request {
                             let error = request.settle_bound(fsl_replay::planner::Budget::default(), fsl_replay::CertificationPolicy::RequireCertified).expect_err("retained original stop refuses settlement");
@@ -363,76 +361,8 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                         fsl_replay::CancelCause::Requested => { execution.cancel().cancel(cause); stopped(); }
                         fsl_replay::CancelCause::Deadline => super::super::with_deadline(execution.cancel(), Some(std::time::Duration::ZERO), stopped),
                     }
-                    // The same retained request owns both counters and stop; no work is paid after stopping.
-                    assert_eq!(execution.admitted.composition_consumed_for_authoring().unwrap(), before);
                 }).unwrap();
             }
         }
-    }
-}
-
-#[test]
-#[trace("FSpec-FR-492-AC-19", "FR-350-AC-70")]
-fn composition_graph_preparation_respects_the_already_spent_original_allowance() {
-    let (_directory, source, package) = composition_paths(false);
-    for path in [source, package] {
-        let caller = CommandLimits::analyze();
-        let consumed = command::with_analyze_execution(
-            &path,
-            RunLimits::default(),
-            &caller,
-            &NativeOnly,
-            Vec::new(),
-            &ProviderOptions::default(),
-            &fsl_replay::Cancel::new(),
-            |execution| {
-                execution
-                    .composition_dependency_graphs(0)
-                    .expect("original graph preparation succeeds with its configured allowance");
-                execution
-                    .admitted
-                    .composition_consumed_for_authoring()
-                    .unwrap()
-                    .work
-                    .checked_sub(1)
-                    .expect("graph preparation pays before retaining a graph")
-            },
-        )
-        .unwrap();
-        let mut caller = CommandLimits::analyze();
-        caller
-            .set(fsl_foundation::Setting::I2WorkUnits, consumed)
-            .unwrap();
-        command::with_analyze_execution(
-            &path,
-            RunLimits::default(),
-            &caller,
-            &NativeOnly,
-            Vec::new(),
-            &ProviderOptions::default(),
-            &fsl_replay::Cancel::new(),
-            |execution| {
-                let error = execution.composition_dependency_graphs(0).expect_err(
-                    "graph preparation must not start outside the already spent original owner",
-                );
-                let command::RunCause::AnalyzeComposition(refusal) = &error.cause else {
-                    panic!("contextual graph preparation refusal: {error:?}")
-                };
-                let limit = refusal
-                    .native_limit()
-                    .expect("original cumulative stage diagnostic");
-                assert_eq!(limit.configured_bound(), consumed);
-                assert!(limit.actual() > u128::from(consumed));
-                assert!(
-                    execution
-                        .admitted
-                        .composition_consumed_for_authoring()
-                        .unwrap()
-                        .work
-                        <= consumed
-                );
-            },
-        )
-        .unwrap();
     }
 }

@@ -109,7 +109,7 @@ fn guarantee<'p>(
 
 fn copy_node(node: &filament_exact::NodeKey) -> filament_exact::NodeKey {
     let fixture = FixtureContext::new();
-    node.checked_copy(fixture.bounds(), fixture.storage())
+    fsl_foundation::node_wire::node_key_from_view(node.view(), fixture.bounds(), fixture.storage())
         .expect("the fixture node copies within bounds")
 }
 
