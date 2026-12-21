@@ -119,7 +119,7 @@ pub fn expand<'ctx, Funding: crate::exact_probabilistic::route::ProbabilityFundi
         // every actual position needs one held truth.
         return Err(BuildError::OutsideStage);
     }
-    let mut budget = Admission {
+    let mut budget = Admission::<_, 'ctx, Funding> {
         limits,
         funding,
         retained: 0,

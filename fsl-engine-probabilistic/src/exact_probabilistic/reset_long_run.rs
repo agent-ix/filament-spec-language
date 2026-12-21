@@ -130,9 +130,14 @@ pub struct Source {
     pub retained_bytes: u64,
 }
 
-struct Admission<'borrow, 'ctx> {
+struct Admission<
+    'borrow,
+    'ctx,
+    Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized =
+        dyn crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx>,
+> {
     limits: &'borrow ExactProbLimits,
-    funding: &'borrow mut dyn ProbabilityFundingCore<'ctx>,
+    funding: &'borrow mut Funding,
     retained: u64,
 }
 
@@ -140,7 +145,12 @@ fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> BuildError {
     ProductRefusal::Stopped(ProductStop::Record(record)).into()
 }
 
-impl<'borrow, 'ctx> Admission<'borrow, 'ctx> {
+impl<
+        'borrow,
+        'ctx,
+        Funding: crate::exact_probabilistic::route::ProbabilityFundingCore<'ctx> + ?Sized,
+    > Admission<'borrow, 'ctx, Funding>
+{
     fn item(&self) -> &ItemExec<'ctx> {
         self.funding.item()
     }
