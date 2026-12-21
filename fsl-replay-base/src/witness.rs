@@ -284,7 +284,7 @@ pub(crate) fn parameter_node(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<NodeKey>, filament_exact::Stop> {
-    let Some(json) = percent_decode(name) else {
+    let Some(json) = percent_decode(name, bounds)? else {
         return Ok(None);
     };
     match fsl_foundation::node_wire::node_key_from_text(&json, bounds, storage) {
@@ -294,27 +294,36 @@ pub(crate) fn parameter_node(
     }
 }
 
-fn percent_decode(text: &str) -> Option<String> {
+fn percent_decode(
+    text: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<String>, filament_exact::Stop> {
     let raw = text.as_bytes();
     let mut bytes = Vec::with_capacity(raw.len());
     let mut index = 0;
     while let Some(&byte) = raw.get(index) {
+        bounds.poll()?;
         if byte == b'%' {
-            let pair = text.get(index + 1..index + 3)?;
+            let Some(pair) = text.get(index + 1..index + 3) else {
+                return Ok(None);
+            };
             if !pair
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase())
             {
-                return None;
+                return Ok(None);
             }
-            bytes.push(u8::from_str_radix(pair, 16).ok()?);
+            let Ok(decoded) = u8::from_str_radix(pair, 16) else {
+                return Ok(None);
+            };
+            bytes.push(decoded);
             index += 3;
         } else {
             bytes.push(byte);
             index += 1;
         }
     }
-    String::from_utf8(bytes).ok()
+    Ok(String::from_utf8(bytes).ok())
 }
 
 /// The declared type of one harness argument (ADR-013 O-25): how its
