@@ -422,7 +422,7 @@ impl RunError {
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
                 let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
                 let locus = match limit.locus() {
-                    Some(locus) => match OutcomeLocus::of(locus, bounds, storage) {
+                    Some(locus) => match fsl_replay::OutcomeLocus::of(locus, bounds, storage) {
                         Ok(locus) => Some(locus),
                         Err(stop) => {
                             return RunError::unlocated(operation, super::bare_stop(stop))
