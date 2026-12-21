@@ -3084,6 +3084,22 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
+            Self::ValueKernelStop(stop) => {
+                use fsl_replay_base::shared_wire::diagnostic::{
+                    stop_allocation_bytes, stop_catalog,
+                };
+                if let Some(requested) = stop_allocation_bytes(stop) {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let (code, cause) = stop_catalog(stop);
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
             Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
             Self::HyperTerminalRetention(error) => match error {
                 fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => {
