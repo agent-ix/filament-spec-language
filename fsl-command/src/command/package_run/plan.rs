@@ -31,6 +31,14 @@ pub(super) fn prepare(
         plan_refusal,
         request::{read, Route},
     };
+    let route_bounds = super::super::route_bounds(
+        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+        cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let selected = read(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,
@@ -83,7 +91,7 @@ pub(super) fn prepare(
     let document = fsl_package::read_verification_plan(&core.package, &bytes).map_err(|error| {
         plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
             fsl_analyze::plan::PlanRefusal::Reader(error),
-        ))
+        ), &route_ctx)
     })?;
     super::super::plan::select(
         std::slice::from_ref(&document),
@@ -178,7 +186,7 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(super::super::plan::plan_refusal)?;
+    .map_err(|failure| super::super::plan::plan_refusal(failure, &route_ctx))?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,
@@ -210,5 +218,6 @@ pub(super) fn execute(
         &mut intake,
         &limits,
         settle,
+        &route,
     )
 }
