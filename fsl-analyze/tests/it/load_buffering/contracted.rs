@@ -72,16 +72,23 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         let mut ctx = root.exec();
         let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx).unwrap();
         let model = ModelSystem::new(simulation, &mut ctx).unwrap();
-        let ValueType::Reference(ty) = program
+        let mut over_type = program
             .over_type
             .checked_copy(ctx.bounds(), ctx.builder())
-            .expect("the fixture type fits")
+            .expect("the fixture type fits");
+        let ValueType::Reference(ty) = std::mem::replace(&mut over_type, ValueType::Boolean)
         else {
             panic!("reference over")
         };
         let over = Value::Reference(
             model
-                .written_reference(ty, &subject.over, ctx.bounds(), ctx.builder())
+                .written_reference(
+                    ty.checked_copy(ctx.bounds(), ctx.builder())
+                        .expect("the reference type fits the fixture"),
+                    &subject.over,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
                 .unwrap()
                 .unwrap(),
         );

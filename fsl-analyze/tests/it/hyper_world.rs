@@ -20,6 +20,8 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -442,8 +444,8 @@ fn field_of(state: &ModelSimState, vault: &str, field: &str) -> i64 {
 /// What this file holds next to the shared world.
 pub(crate) struct HyperExtra {
     pub(crate) text: String,
-    pub(crate) clause: HyperClauseHandle,
-    pub(crate) evaluator_clause: HyperClauseHandle,
+    pub(crate) clause: SharedCheckedHyperClause,
+    pub(crate) evaluator_clause: SharedCheckedHyperClause,
     pub(crate) max_candidates: u64,
     /// The search horizon of an HP-2, HP-3 or HP-6 run (`max_depth`).
     pub(crate) max_depth: Option<usize>,
@@ -460,20 +462,20 @@ pub(crate) struct HyperExtra {
         std::cell::OnceCell<Vec<Option<fsl_semantics::model::observation::DocumentProvision>>>,
 }
 
-/// Shared access to the package's checked clause, without copying its value.
-pub(crate) struct HyperClauseHandle(std::sync::Arc<CheckedPackage>);
+/// A checked clause kept alive by its owning package, with cheap shared
+/// ownership for the two consumers that need to read it.
+pub(crate) struct SharedCheckedHyperClause {
+    package: Arc<CheckedPackage>,
+    index: usize,
+}
 
-impl std::ops::Deref for HyperClauseHandle {
+impl Deref for SharedCheckedHyperClause {
     type Target = CheckedHyperClause;
 
     fn deref(&self) -> &Self::Target {
-        let [clause] = self.0.checked().hyper_clauses() else {
-            unreachable!("a hyper world holds one checked hyper clause");
-        };
-        clause
+        &self.package.checked().hyper_clauses()[self.index]
     }
 }
-
 /// A checked vault world with one hyper clause.
 pub(crate) type World = crate::shared_world::World<HyperExtra>;
 
@@ -815,11 +817,19 @@ impl World {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-        let package = CheckedPackage::link(graph);
-        let [_clause] = package.checked().hyper_clauses() else {
+        let package = Arc::new(CheckedPackage::link(graph));
+        let [clause] = package.checked().hyper_clauses() else {
             panic!("{declaration}: one checked hyper clause");
         };
-        let package = std::sync::Arc::new(package);
+        let _ = clause;
+        let clause = SharedCheckedHyperClause {
+            package: Arc::clone(&package),
+            index: 0,
+        };
+        let evaluator_clause = SharedCheckedHyperClause {
+            package: Arc::clone(&package),
+            index: 0,
+        };
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -838,7 +848,7 @@ impl World {
             })
             .collect();
         Self {
-            package: std::sync::Arc::clone(&package),
+            package,
             documents: ModelDocuments {
                 document: documents[0].to_vec(),
                 packages: {
@@ -854,8 +864,8 @@ impl World {
             initial,
             extra: HyperExtra {
                 text,
-                clause: HyperClauseHandle(std::sync::Arc::clone(&package)),
-                evaluator_clause: HyperClauseHandle(package),
+                clause,
+                evaluator_clause,
                 max_candidates: 1_000_000,
                 max_depth: None,
                 universe,

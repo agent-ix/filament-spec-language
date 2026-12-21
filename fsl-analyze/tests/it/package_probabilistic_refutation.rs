@@ -30,6 +30,31 @@ const TOO_LIKELY: &str =
     "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(99, 100) [ eventually holds(m.delivered) ] }";
 
+fn copy_reference(
+    reference: &filament_exact::ObjectReference,
+) -> filament_exact::ObjectReference {
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identity fits route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture object reference fits route bounds")
+}
+
 /// EN-5 refutes 99/100 because the exact probability is 391/400. Its
 /// independent negative-witness replay must reproduce without source files.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
@@ -703,7 +728,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             predicate,
             checked.checked().scope().types(),
             &objects,
-            Some(over.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")),
+            Some(copy_reference(over)),
             Vec::new(),
             &mut source_exec,
         )
@@ -714,22 +739,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             predicate: package_predicate,
             types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
             objects: &objects,
-            over: Some(
-                filament_exact::ObjectReference::construct(
-                    over.universe()
-                        .checked_copy(fixture_bounds(), fixture_storage())
-                        .expect("bounded universe"),
-                    over.object_type()
-                        .checked_copy(fixture_bounds(), fixture_storage())
-                        .expect("bounded object type"),
-                    over.object()
-                        .checked_copy(fixture_bounds(), fixture_storage())
-                        .expect("bounded object id"),
-                    fixture_bounds(),
-                    fixture_storage(),
-                )
-                .expect("bounded reference"),
-            ),
+            over: Some(copy_reference(over)),
             further: Vec::new(),
             ctx: &mut package_exec,
         })

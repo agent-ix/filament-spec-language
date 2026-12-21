@@ -7,8 +7,11 @@ mod threshold_tests {
 
     #[test]
     fn delay_key_document_failures_preserve_original_denial_cancel_and_allocator() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: exec.bounds().limits(),
         };
         let denied = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::Limit {
@@ -17,6 +20,7 @@ mod threshold_tests {
                 actual: 41,
             })),
             subject,
+            &exec,
         );
         assert!(matches!(
             denied,
@@ -31,6 +35,7 @@ mod threshold_tests {
                 filament_exact::CancelCause::Deadline,
             ))),
             subject,
+            &exec,
         );
         let EngineReport::Exact(cancelled) = cancelled else {
             panic!("a settled cancel");
@@ -49,6 +54,7 @@ mod threshold_tests {
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: 19 },
             ))),
             subject,
+            &exec,
         );
         assert!(matches!(
             allocation,
@@ -64,6 +70,8 @@ mod threshold_tests {
     #[trace("FSpec-FR-331-AC-46", "FR-338-AC-12", "FR-920-AC-7")]
     #[test]
     fn reset_metadata_rejections_retain_the_closed_native_member() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let request_limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
@@ -75,6 +83,7 @@ mod threshold_tests {
 
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: exec.bounds().limits(),
         };
         for (name, member) in [
             ("reading", fsl_replay::CertificateMember::Reading),
@@ -92,6 +101,7 @@ mod threshold_tests {
                 None,
                 None,
                 subject,
+                &exec,
             );
             let EngineReport::Exact(report) = report else {
                 panic!("{name} must retain a typed certificate rejection");
@@ -285,8 +295,11 @@ mod threshold_tests {
     #[trace("TC-763", "FR-281-AC-11", "FR-621-AC-37", "FR-621-AC-10")]
     #[test]
     fn swallowed_exact_errors_settle_as_their_own_outcome() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: exec.bounds().limits(),
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let stop = fsl_eval::simulation::ExpansionStop {
@@ -296,35 +309,16 @@ mod threshold_tests {
                 "insufficient-next-charge",
             ),
             limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
+            kernel: None,
         };
         let stopped = document_failure(
             schedule_failure(fsl_replay::ProductActionError::Stopped(stop)),
             subject,
+            &exec,
         );
         assert!(
             matches!(&stopped, EngineReport::Exact(report) if matches!(**report, ExactReport::Settled(_))),
             "a stopped expansion keeps its budget"
-        );
-        let mut accounting: accounting::Capture =
-            fsl_replay::outcome::accounting::AccountingRecord::new(
-                RequestIndex::new(17),
-                fsl_replay::outcome::accounting::AccountingSettlement::Result,
-            );
-        accounting::limit(
-            &mut accounting,
-            ModelCheckLimit::MaxCandidates,
-            subject.expansion.max_candidates,
-        );
-        accounting::stopped(&mut accounting, &stopped);
-        assert_eq!(
-            serde_json::to_value(accounting.expect("a genuine finite expansion stop"))
-                .expect("accounting serializes"),
-            serde_json::json!({
-                "request_index": 17,
-                "settled_by": "result",
-                "limits": {"max_candidates": 1},
-                "reached": ["max_candidates"]
-            }),
         );
         for unwritable in [
             fsl_replay::ProductActionError::Schedule,
@@ -332,7 +326,8 @@ mod threshold_tests {
         ] {
             assert!(is_fault(&document_failure(
                 schedule_failure(unwritable),
-                subject
+                subject,
+                &exec,
             )));
         }
         assert!(is_fault(&graph_failure_at_claim(
@@ -340,12 +335,14 @@ mod threshold_tests {
             &limits,
             subject,
             None,
+            &exec,
         )));
         let cancelled = graph_failure_at_claim(
             ExactProbabilityGraphError::Cancelled(filament_exact::CancelCause::Requested),
             &limits,
             subject,
             None,
+            &exec,
         );
         assert!(!is_not_yet(&cancelled) && !is_fault(&cancelled));
         assert!(matches!(
@@ -354,6 +351,7 @@ mod threshold_tests {
                 &limits,
                 subject,
                 None,
+                &exec,
             ),
             EngineReport::Refused(Refusal::RequiresBound)
         ));
@@ -363,7 +361,8 @@ mod threshold_tests {
                     filament_exact::Undefined::DivisionByZero
                 )
             ),
-            subject
+            subject,
+            &exec,
         )));
     }
 

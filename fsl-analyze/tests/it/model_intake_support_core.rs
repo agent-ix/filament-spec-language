@@ -58,6 +58,7 @@ where
         >,
 {
     let packages = packages_for_wire(&wire);
+    let cancel = filament_exact::Cancel::new();
     fsl_replay::replay_protocol_trace_with_temporal_selections(
         wire,
         fsl_replay::ProtocolReplayEvidence {
@@ -68,6 +69,6 @@ where
         reference_budget,
         &[],
         limits,
-        &filament_exact::Cancel::new(),
+        &cancel,
     )
 }
