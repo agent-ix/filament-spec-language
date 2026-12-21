@@ -37,11 +37,10 @@ fn each_clause_is_claimed_by_the_recorded_occurrence() {
         &[("a", json!({"value": {"integer": "0"}}))],
     );
     let subject = world.subject(&["a"]);
-    let claims = world
-        .extra
-        .clauses
+    let claims = world.package.checked().temporal_clauses()
         .iter()
-        .fold(String::new(), |mut text, clause| {
+        .fold(String::new(), |mut text, node| {
+            let clause = node.clause();
             let claim = ModelCheckRequest::clause_claim(&subject, clause);
             writeln!(text, "{}|{claim:?}", clause.name()).expect("writing to a string succeeds");
             text
@@ -65,13 +64,15 @@ fn twin_clauses_each_read_their_own_source_facts() {
         activation: "on origin",
         formula: "always[0,2] holds(c.value = 0)",
     };
-    let world = World::new(
+    let build = || World::new(
         model_world::counter(),
         "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
         BOUNDED,
         &[twin(), twin()],
         &[("a", json!({"value": {"integer": "0"}}))],
     );
+    let world = build();
+    let rebuilt = build();
     let graph = world.package.checker_record();
     let [first, second] = graph.checked().temporal_clauses() else {
         panic!("two clauses");
@@ -81,8 +82,11 @@ fn twin_clauses_each_read_their_own_source_facts() {
         panic!("two clauses' facts");
     };
     assert_ne!(first_facts.span(), second_facts.span());
-    for (node, own) in [(first, first_facts), (second, second_facts)] {
-        for held in [node, &node.clone()] {
+    let [rebuilt_first, rebuilt_second] = rebuilt.package.checked().temporal_clauses() else {
+        panic!("two independently checked clauses");
+    };
+    for (node, rebuilt, own) in [(first, rebuilt_first, first_facts), (second, rebuilt_second, second_facts)] {
+        for held in [node, rebuilt] {
             let found = graph.temporal_clause_facts_of(held).expect("its facts");
             assert_eq!(found.span(), own.span(), "{}", node.clause().name());
         }

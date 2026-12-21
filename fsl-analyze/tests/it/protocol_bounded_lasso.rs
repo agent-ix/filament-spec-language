@@ -34,7 +34,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
+    ClosureRule, ClosureStutter,
     CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep,
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSubject,
     ModelTraceValue, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
@@ -141,9 +141,7 @@ fn refutation(
         "P"
     };
     match case.check(protocol, letters) {
-        ModelCheckOutcome::Violated { counterexample, .. } => {
-            counterexample.as_ref().fixture_copy()
-        }
+        ModelCheckOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {:?}", other.stats()),
     }
 }
