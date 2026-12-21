@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::Cancel;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalysisSettlement,
     Engines,
@@ -181,10 +181,10 @@ pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Value {
 pub(super) fn with_item_exec<R>(
     cancel: &Cancel,
     max_state_edge_visits: u64,
-    body: impl FnOnce(&fsl_engine_probabilistic::exact_probabilistic::ItemExec<'_>) -> R,
+    body: impl FnOnce(&fsl_analyze::exact_probabilistic::ItemExec<'_>) -> R,
 ) -> R {
     with_route(cancel, |ctx| {
-        let execution = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        let execution = fsl_analyze::exact_probabilistic::ItemExec::new(
             fsl_replay_spine::route::route_ctx(
                 ctx.bounds(),
                 filament_eval::StorageLimits {
