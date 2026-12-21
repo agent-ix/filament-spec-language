@@ -990,8 +990,7 @@ fn two_runs_on_one_key_give_one_result() {
     let package = worked(PICK, CANCELLED, "");
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 1_000_000,
         },
     );
     assert_projection_result_fields(
