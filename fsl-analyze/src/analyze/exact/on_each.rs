@@ -48,6 +48,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
+use super::{copy_scheduled_identity, copy_values};
 use crate::engine_kernel::on_each_instancing::{instancing, not_simulated, OnEachInstances};
 use crate::exact_probabilistic::ItemExec;
 

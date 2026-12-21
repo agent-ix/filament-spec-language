@@ -40,6 +40,51 @@ pub(super) struct Refusal {
     pub(super) obligation: Option<String>,
 }
 
+/// A lowering refusal or a bounded package read that stopped.
+pub(super) enum LowerError {
+    Refused(Refusal),
+    Stopped(filament_exact::Stop),
+}
+
+impl From<Refusal> for LowerError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<filament_exact::Stop> for LowerError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+fn timed_model_error(failure: fsl_package::TimedModelReadFailure) -> LowerError {
+    use fsl_package::input_preparation::InputPreparationFailure;
+    use fsl_package::wire_id::{NativeWireGraphError, WireGraphPreparationError, WireIdError};
+    use fsl_package::TimedModelReadFailure;
+
+    match failure {
+        TimedModelReadFailure::Stopped(stop)
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Stop(stop))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Graph(
+            NativeWireGraphError::Funding(stop),
+        ))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Graph(
+            NativeWireGraphError::Wire(WireIdError::Stopped(stop)),
+        ))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Graph(
+            NativeWireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)),
+        ))
+        | TimedModelReadFailure::Preparation(InputPreparationFailure::Codec(
+            WireGraphPreparationError::Stopped(stop),
+        )) => LowerError::Stopped(stop),
+        failure => {
+            let detail = failure.to_string();
+            LowerError::Refused(refusal("checked package", &detail))
+        }
+    }
+}
+
 type Lower<T> = std::result::Result<T, Refusal>;
 
 fn refuse<T>(construct: &str, detail: impl Into<String>) -> Lower<T> {
@@ -182,7 +227,11 @@ struct EnumDecl {
 }
 
 #[implements("FSpec-FR-814")]
-fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
+fn enum_declarations(
+    graph: &Graph<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<BTreeMap<String, EnumDecl>, LowerError> {
     let nodes = &graph.package.resolved_graph().nodes;
     let mut declarations = BTreeMap::new();
     let mut by_node = BTreeMap::new();
@@ -217,7 +266,7 @@ fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
         let Some(identity) = by_node.get(&declaration_position) else {
             continue;
         };
-        let Some(read) = node.body.literal_read() else {
+        let Some(read) = node.body.literal_read(bounds, storage)? else {
             continue;
         };
         let (LiteralKind::Enum, CheckedLiteralValue::Enum(case)) = (read.kind, read.value) else {
@@ -229,7 +278,7 @@ fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
         let case = case.to_owned();
         declaration.case_nodes.insert(case, position);
     }
-    declarations
+    Ok(declarations)
 }
 
 #[implements("FSpec-FR-814")]
@@ -1577,25 +1626,37 @@ pub(super) fn lower(
     module: &str,
     wanted: &[(String, usize)],
     population_bounds: &[PopulationBound],
-) -> Lower<Lowered> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<Lowered, LowerError> {
     let clauses = state_clauses(graph)?;
-    let enums = enum_declarations(graph);
+    let enums = enum_declarations(graph, bounds, storage)?;
     let mut raw = read_models(models)?;
     let mut contexts: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut reads: Vec<ClauseRead> = Vec::new();
-    let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package)
-        .map_err(|message| refusal("checked package", message.invariant()))?;
+    let timed_models = fsl_package::TimedModelNodes::from_admitted(graph.package, bounds, storage)
+        .map_err(timed_model_error)?;
     for (name, position) in wanted {
         if filament_contract_model::CheckedNodeTag::from_wire(&graph.node(*position).node_tag)
             == Some(filament_contract_model::CheckedNodeTag::Temporal)
         {
-            let read = temporal::read(graph, name, *position, &timed_models, target).map_err(
-                |mut refusal| {
+            let read = temporal::read(
+                graph,
+                name,
+                *position,
+                &timed_models,
+                target,
+                bounds,
+                storage,
+            )
+            .map_err(|error| match error {
+                LowerError::Refused(mut refusal) => {
                     refusal.obligation = Some(name.clone());
                     refusal.node.get_or_insert(*position);
-                    refusal
-                },
-            )?;
+                    LowerError::Refused(refusal)
+                }
+                LowerError::Stopped(stop) => LowerError::Stopped(stop),
+            })?;
             contexts
                 .entry(read.context.clone())
                 .or_insert_with(|| (read.context_node, name.clone()));
@@ -1607,7 +1668,7 @@ pub(super) fn lower(
             .find(|clause| clause.position == *position)
             .ok_or_else(|| refusal("state/state_clause", "an obligation that is no clause"))?;
         if clause.kind != "invariant" {
-            return refuse("state/state_clause", "a clause that is not an invariant");
+            return Err(refusal("state/state_clause", "a clause that is not an invariant").into());
         }
         contexts
             .entry(clause.context.clone())
@@ -1638,7 +1699,7 @@ pub(super) fn lower(
             operations,
         } = object.body.map_err(attribute)?;
         if let Some(note) = object.population_note {
-            return Err(attribute(refusal("model/population", &note)));
+            return Err(attribute(refusal("model/population", &note)).into());
         }
         let population = object.populations.into_iter().next().ok_or_else(|| {
             attribute(refusal(
@@ -1658,7 +1719,7 @@ pub(super) fn lower(
     }
     let names: BTreeSet<&str> = objects.iter().map(|object| object.name.as_str()).collect();
     if names.len() != objects.len() {
-        return refuse("model/object_type", "two exported types share one name");
+        return Err(refusal("model/object_type", "two exported types share one name").into());
     }
     let mut lowerer = Lowerer {
         graph,
@@ -1698,7 +1759,8 @@ pub(super) fn lower(
                         return Err(attribute(refusal(
                             "state/state_clause",
                             &format!("a `{other}` operation clause"),
-                        )));
+                        ))
+                        .into());
                     }
                 }
             }
@@ -1749,7 +1811,8 @@ pub(super) fn lower(
                 return Err(attribute(refusal(
                     "temporal/temporal_clause",
                     "the `over` binder does not lower to a parameter",
-                )));
+                ))
+                .into());
             }
         };
         let binder = format!("o_{}", read.binder.trim_start_matches("p_"));
@@ -1793,7 +1856,8 @@ pub(super) fn lower(
                         "temporal/fairness-target",
                         "a fairness over an operation of another object type than the clause's subject",
                     )
-                    .map_err(attribute);
+                    .map_err(attribute)
+                    .map_err(Into::into);
                 }
             };
             fairness.push(FairLow {
@@ -1862,6 +1926,7 @@ pub(super) fn lower(
         &selected_enums,
         definitions,
     )
+    .map_err(Into::into)
 }
 
 #[implements("FSpec-FR-813-AC-24")]

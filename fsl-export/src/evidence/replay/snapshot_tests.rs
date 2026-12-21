@@ -7,16 +7,24 @@ use ix_trace_rs::trace;
 #[test]
 #[trace("FR-1022-AC-18")]
 fn reference_snapshot_values_reuse_the_source_population_identity() {
+    use filament_exact::{Cancel, StorageBudget, StorageClass, ValueLimits};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
         SubjectRunLimits,
     };
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-    let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(ValueLimits::default(), &cancel);
+    let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!(
+            "../../../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"
+        )
+        .as_slice()],
+        &bounds,
+        &storage,
     )
-    .as_slice()])
     .expect("the same counter model document admits");
     let source = b"language \"ix:native\" edition \"1-draft\";
 profile v = \"filament.value.complete/v1\";
@@ -40,6 +48,8 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let graph = fsl_semantics::PackageDeclarations::assemble(
@@ -48,6 +58,8 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         unit,
         models,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .unwrap()
     .check(
@@ -111,8 +123,10 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
         false,
         &system,
         &[],
+        &ctx,
     )
-    .unwrap();
+    .expect("the route admits reference decoding")
+    .expect("the reference decodes");
     assert_eq!(
         converted["present"]["reference"]["population"],
         original["populations"][0]["population"]
@@ -176,15 +190,22 @@ fn a_tlc_enum_with_foreign_or_unexported_token_is_not_decoded() {
 #[trace("FSpec-FR-814")]
 fn enum_export_name_map_binds_each_case_to_its_variant_type() {
     let fixture = enum_replay_fixture();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = test_ctx(&bounds);
     let type_node = fsl_semantics::model::key::model_declaration_key(
         "test/counter",
         "model",
         "variant_type",
         "ix://test/counter/State",
+        ctx.bounds(),
+        ctx.builder(),
     )
     .expect("the enum type has a model declaration key");
-    let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node)
-        .expect("the enum type node has wire text");
+    let type_node =
+        fsl_foundation::node_wire::node_key_to_text(&type_node, ctx.bounds(), ctx.builder())
+            .expect("the enum type node has wire text")
+            .as_str()
+            .to_owned();
     let actual = fixture.assembled.export()["name_map"]
         .as_array()
         .expect("the export has a name map")
@@ -266,7 +287,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
                 field.optional,
                 &system,
                 name_map,
-            ),
+                &ctx,
+            )
+            .expect("the route admits enum decoding"),
             Some(json!({"variant":{"type":enum_type,"case":case}})),
             "{enum_type}::{case} decodes from its exact emitted token and binding"
         );
@@ -278,7 +301,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
             value_field.optional,
             &system,
             name_map,
-        ),
+            &ctx,
+        )
+        .expect("the route admits enum decoding"),
         None,
         "e_B is foreign to State even though E_ exports it"
     );
@@ -289,7 +314,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
             value_field.optional,
             &system,
             name_map,
-        ),
+            &ctx,
+        )
+        .expect("the route admits enum decoding"),
         None,
         "a token the exporter did not emit is refused"
     );
@@ -307,7 +334,9 @@ fn enum_snapshot_values_require_exact_token_and_variant_type_binding() {
             value_field.optional,
             &system,
             &duplicate_name,
-        ),
+            &ctx,
+        )
+        .expect("the route admits enum decoding"),
         None,
         "duplicate exported bindings fail closed"
     );
@@ -326,12 +355,16 @@ fn enum_replay_fixture() -> EnumReplayFixture {
     };
     use std::collections::BTreeMap;
 
+    let source_identity = fsl_foundation::SourceIdentity::new("test", "enum-replay");
+    let cancel = filament_exact::Cancel::new();
+    let bounds =
+        fsl_replay_spine::route::route_bounds(filament_exact::ValueLimits::default(), &cancel);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 64 * 1024 * 1024);
     let source = "language \"ix:native\" edition \"1-draft\";\
 profile paths = \"filament.temporal.infinite-trace/v1\";\
 model Queue = \"test/counter\";\
 temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on origin { always holds(false) }\n";
-    let source_identity = fsl_foundation::SourceIdentity::new("test", "enum-replay");
-    let cancel = filament_exact::Cancel::new();
     let limits = SpineLimits::default();
 
     let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
@@ -400,7 +433,7 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         .unwrap()
         .extend([enum_under_field, enum_plain_field]);
     let model_bytes = serde_json::to_vec(&model).expect("modified model serializes");
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()], &bounds, &storage)
         .expect("the enum model document admits");
 
     let parsed = parse(
@@ -414,7 +447,7 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     )
     .expect("the temporal source parses")
     .into_value();
-    let selected = select(&parsed, &packages, limits.model, &cancel)
+    let selected = select(&parsed, &packages, limits.model, &bounds, &storage)
         .expect("the enum model is selected")
         .into_value();
     let checked = check(
@@ -424,7 +457,8 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .expect("the temporal source checks")
@@ -470,6 +504,8 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     .expect("the checked package admits");
     let obligation = ["Bounded".to_owned()];
     let protocols = [];
+    let map_bounds = fsl_replay_spine::route::test_bounds();
+    let map_context = test_ctx(&map_bounds);
     let mapped = crate::map_compiled_package(
         &checked,
         &admitted,
@@ -478,6 +514,8 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         Some(&initial_document),
         &crate::MapSelection::new(crate::Target::Tla, &obligation, &protocols, false),
         &crate::ExportRequestLimits::default().effective(),
+        &map_bounds,
+        map_context.builder(),
     )
     .expect("the real exporter maps the checked package");
     let crate::Mapped::Assembled {
@@ -507,10 +545,18 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         .first()
         .and_then(|population| population.member_types.first())
         .expect("the counter population has one object type");
-    let type_node = fsl_semantics::model::key::declaring_node_key(type_key, "test/counter")
-        .expect("the object type has a declaring node");
-    let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node)
-        .expect("the object type node has wire text");
+    let Some(type_node) = fsl_semantics::model::key::declaring_node_key(
+        type_key,
+        "test/counter",
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("the object type declaration lookup is admitted") else {
+        panic!("the object type has a declaring node");
+    };
+    let type_node =
+        fsl_foundation::node_wire::node_key_to_text(&type_node, ctx.bounds(), ctx.builder())
+            .expect("the object type node has wire text");
     let variable = name_map
         .iter()
         .find(|entry| {

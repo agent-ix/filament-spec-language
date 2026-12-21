@@ -7,6 +7,7 @@ use crate::{
     PopulationBound, Result,
 };
 use filament_contract_model::CheckedPackageV2;
+use filament_exact::{Bounds, StorageBudget};
 use fsl_replay::spine::CheckedUnit;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -23,6 +24,8 @@ pub fn map_compiled_package(
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Mapped> {
     let (source_text, source_authority, source_identity) = source;
     let graph = checked.package().checker_record();
@@ -77,7 +80,7 @@ pub fn map_compiled_package(
         // Hyperproperty claims come from the admitted package's name rows,
         // as on the package route, so both routes classify them alike.
         .chain(
-            package_clauses(admitted)?
+            package_clauses(admitted, bounds, storage)?
                 .into_iter()
                 .filter(ClauseFact::is_hyperproperty),
         )
@@ -90,6 +93,8 @@ pub fn map_compiled_package(
         initial,
         selection,
         limits,
+        bounds,
+        storage,
     )
 }
 
@@ -111,6 +116,8 @@ pub fn produce_compiled_source_export(
     models: &[Vec<u8>],
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(Mapped, ReplayDerivation)> {
     let mapped = map_compiled_package(
         &checked,
@@ -120,6 +127,8 @@ pub fn produce_compiled_source_export(
         initial.as_ref().map(InitialSnapshot::document),
         selection,
         limits,
+        bounds,
+        storage,
     )?;
     let derivation = ReplayDerivation::new(
         cancel,

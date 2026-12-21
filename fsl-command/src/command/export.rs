@@ -33,6 +33,7 @@ struct Program {
 
 fn producer_error(error: fsl_export::ExportError) -> RunCause {
     match error {
+        fsl_export::ExportError::Stopped(stop) => super::bare_stop(stop),
         fsl_export::ExportError::Mapper { construct, reason } => {
             RunCause::ExportMapper { construct, reason }
         }
@@ -211,7 +212,12 @@ fn run_document(
             cancel,
         )?;
         super::poll_cancel(cancel)?;
-        let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;
+        let clauses = fsl_export::package_clauses(
+            &admitted.package,
+            admitted.budget.bounds(),
+            admitted.budget.storage(),
+        )
+        .map_err(producer_error)?;
         let models = admitted
             .models
             .iter()
@@ -250,6 +256,8 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
+            admitted.budget.bounds(),
+            admitted.budget.storage(),
         )
         .map_err(producer_error)?;
         return finish(
@@ -620,6 +628,11 @@ fn compile_and_map(
                 &request.protocols,
                 !request.universes.is_empty(),
             );
+            let export_budget = spine_limits.imports.native_join_budget();
+            let export_bounds =
+                filament_exact::Bounds::new(*export_budget.bounds().limits(), cancel.clone());
+            let export_storage = export_budget.storage().clone();
+            let export_budget = export_budget.with_execution(&export_bounds, &export_storage);
             fsl_export::produce_compiled_source_export(
                 cancel.clone(),
                 checked,
@@ -633,6 +646,8 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
+                export_budget.bounds(),
+                export_budget.storage(),
             )
             .map_err(producer_error)
         },
