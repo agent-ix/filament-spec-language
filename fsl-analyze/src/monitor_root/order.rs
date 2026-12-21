@@ -55,6 +55,7 @@ impl ModelStepOrderRefusalCode {
             Self::MissingTimeSource,
             Self::MissingTickOperation,
             Self::Encoding,
+            Self::Stopped,
         ]
     }
 

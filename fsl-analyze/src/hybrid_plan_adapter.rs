@@ -587,6 +587,11 @@ pub fn validate_final_mode_candidate(
         cancel,
         remaining_deadline_ms,
     } = request;
+    let bounds = filament_exact::Bounds::new(read_limits.value_limits(), cancel.clone());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        read_limits.read_storage_bytes,
+    );
     admit_candidate(package_bytes, model_documents, read_limits)
         .map_err(|_| HybridCandidateValidationFailure::Admission)?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
