@@ -330,20 +330,28 @@ fn value_bounds_certificates_are_accepted() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("partial evidence settles with a terminal record: {settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
+    let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::ValueBounds {
-                upper: fsl_replay::ExactBound::Finite(value),
-                exploration: fsl_replay::BoundsExploration::Partial,
-                ..
-            },
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    upper: fsl_replay::ExactBound::Finite(value),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
             ..
-        } if match super::fixture_compare_rationals(value.value(), &super::fixture_rational(1, 1)) {
-            filament_exact::Outcome::Completed(order) => order.is_eq(),
-            filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-        }
-    ));
+        } => Some(super::fixture_compare_rationals(
+            value.value(),
+            &super::fixture_rational(1, 1),
+        )),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
+        ),
+        "the partial proof has the expected upper bound; comparison: {comparison:?}; record: {record:?}"
+    );
     let doc = document(&partial);
     assert_eq!(doc["kind"], "lower");
     let (code, output) = run(&partial);
@@ -373,20 +381,28 @@ fn value_bounds_certificates_are_accepted() {
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = shifted_settlement else {
         panic!("partial shifted proof settles: {shifted_settlement:?}");
     };
-    assert!(matches!(
-        record.value(),
+    let comparison = match record.value() {
         fsl_replay::TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::ValueBounds {
-                upper: fsl_replay::ExactBound::Finite(value),
-                exploration: fsl_replay::BoundsExploration::Partial,
-                ..
-            },
+            basis:
+                fsl_replay::ProofBasis::ValueBounds {
+                    upper: fsl_replay::ExactBound::Finite(value),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
             ..
-        } if match super::fixture_compare_rationals(value.value(), &super::fixture_rational(3, 5)) {
-            filament_exact::Outcome::Completed(order) => order.is_eq(),
-            filament_exact::Outcome::Stopped(stop) => panic!("fixture comparison stopped: {stop:?}"),
-        }
-    ));
+        } => Some(super::fixture_compare_rationals(
+            value.value(),
+            &super::fixture_rational(3, 5),
+        )),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
+        ),
+        "the shifted partial proof has the expected upper bound; comparison: {comparison:?}; record: {record:?}"
+    );
 }
 
 /// A finite-horizon quantile over every scheduler: its certificate is
