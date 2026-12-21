@@ -16,20 +16,21 @@ fn denominator(
     timed: &TimedSystem<'_, '_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget,
+    exec: &mut ItemExec<'_>,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
-    candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
+    candidate.reserve(exec, count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
     let mut terminal = std::iter::repeat_with(|| None)
         .take(count)
         .collect::<Vec<_>>();
-    let mut committed = filled_mask(count, false, candidate)?;
+    let mut committed = filled_mask(count, false, candidate, exec)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
-        candidate.poll()?;
+        candidate.poll(exec).map_err(|_| candidate.denied())?;
         let active = part.source.active(state(&part.source.product, original)?);
         if active || !part.can_activate[original] {
-            terminal[at] = Some(match if active { candidate.item().one() } else { candidate.item().zero() } {
+            terminal[at] = Some(match if active { exec.one() } else { exec.zero() } {
                 Ok(value) => value,
                 Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
                     return Err(Failure::Numerical(UnboundedError::Stopped(Stopped(record))))
@@ -45,8 +46,10 @@ fn denominator(
                 .certificate_state
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            candidate
-                .reserve(key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>())?;
+            candidate.reserve(
+                exec,
+                key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
+            )?;
             targets.push(key.clone());
         }
     }
@@ -58,7 +61,7 @@ fn denominator(
         &terminal,
         UnboundedObjective::Min,
         limits,
-        candidate.item(),
+        exec,
     );
     let solved = match solved {
         Ok(solved) => solved,
@@ -73,22 +76,24 @@ fn denominator(
         &committed,
         |state| part.can_activate[part.original[state.index()]],
         candidate,
+        exec,
     );
     part.post.decided = decided;
     let ranks = ranks?;
-    candidate.reserve(count.saturating_mul(
+    candidate.reserve(exec, count.saturating_mul(
         std::mem::size_of::<ExactProbabilityValue>()
             + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
     ))?;
     let mut values = Vec::with_capacity(count);
     let mut ranking = Vec::with_capacity(count);
     for at in part.post.ids() {
-        candidate.poll()?;
+        candidate.poll(exec).map_err(|_| candidate.denied())?;
         let ExtRational::Finite(value) = &solved.values[at.index()] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
-        let row = document::value_row(&part.post, at, value, candidate)?;
+        let row = document::value_row(&part.post, at, value, candidate, exec)?;
         candidate.reserve(
+            exec,
             row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, u64)>(),
         )?;
         ranking.push((
@@ -101,9 +106,9 @@ fn denominator(
         ));
         values.push(row);
     }
-    sort(&mut targets, |key| key, candidate.item().cancel())?;
-    sort(&mut values, |row| &row.state, candidate.item().cancel())?;
-    sort(&mut ranking, |(key, _)| key, candidate.item().cancel())?;
+    sort(&mut targets, |key| key, exec.cancel())?;
+    sort(&mut values, |row| &row.state, exec.cancel())?;
+    sort(&mut ranking, |(key, _)| key, exec.cancel())?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: true,
         identity,
@@ -140,7 +145,8 @@ pub(super) fn prepare(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget,
+    exec: &mut ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
@@ -166,17 +172,18 @@ pub(super) fn prepare(
             grid,
             limits,
             candidate,
+            exec,
             objective,
             accounting,
         )?;
-        let active = phase_mask(&source, candidate)?;
-        let can_activate = predecessors(&source.product, active, candidate)?;
+        let active = phase_mask(&source, candidate, exec)?;
+        let can_activate = predecessors(&source.product, active, candidate, exec)?;
         if source.residual_choice {
             return Err(Failure::Unavailable);
         }
-        let all = filled_mask(source.product.states.len(), true, candidate)?;
-        let (post, original, mapped) = project(&source.product, &all, candidate)?;
-        candidate.reserve(std::mem::size_of::<ConditionalPart>())?;
+        let all = filled_mask(source.product.states.len(), true, candidate, exec)?;
+        let (post, original, mapped) = project(&source.product, &all, candidate, exec)?;
+        candidate.reserve(exec, std::mem::size_of::<ConditionalPart>())?;
         let mut part = ConditionalPart {
             source,
             reference,
@@ -196,9 +203,10 @@ pub(super) fn prepare(
             grid,
             limits,
             candidate,
+            exec,
         )?;
         for (_, _, root) in &part.source.product.initial {
-            candidate.poll()?;
+            candidate.poll(exec).map_err(|_| candidate.denied())?;
             let original = part.mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
             let key = part.post.states[original]
                 .certificate_state
@@ -220,19 +228,20 @@ pub(super) fn prepare(
             else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
-            let quotient = candidate.item()
+            let quotient = exec
                 .div(numerator, &probability.value)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             if quotient.max_part_bits() > limits.max_rational_bits {
                 return Err(UnboundedError::MaxRationalBits.into());
             }
             candidate.reserve(
+                exec,
                 std::mem::size_of::<(ProbStateId, Rational)>()
                     + crate::analyze::exact::candidate::rational_bytes(&quotient),
             )?;
             part.roots.push((
                 *root,
-                crate::analyze::exact::arithmetic::owned_copy(candidate.item(), &quotient)?,
+                crate::analyze::exact::arithmetic::owned_copy(exec, &quotient)?,
             ));
         }
         if let Some(merged) = &mut denominator_document {
@@ -244,7 +253,7 @@ pub(super) fn prepare(
         }
         parts.push(part);
     }
-    let fairness = fairness_records::fair_records(system, claim, document_limits, candidate.item_mut())?;
+    let fairness = fairness_records::fair_records(system, claim, document_limits, exec)?;
     let subject = || document::Subject {
         identity: identity.clone(),
         claim,
@@ -257,7 +266,8 @@ pub(super) fn prepare(
         &[],
         fairness.clone(),
         candidate,
-        |_, _, _, _| Err(ProbabilityDocumentError::Malformed),
+        exec,
+        |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
     for part in &parts {
         for at in part.post.ids() {
@@ -266,8 +276,10 @@ pub(super) fn prepare(
                     .certificate_state
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                candidate
-                    .reserve(key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>())?;
+                candidate.reserve(
+                    exec,
+                    key.as_bytes().len() + std::mem::size_of::<ProbabilityProductKey>(),
+                )?;
                 outer.certificate.predicate_states.push(key.clone());
             }
         }
@@ -277,24 +289,25 @@ pub(super) fn prepare(
                 *root,
                 value,
                 candidate,
+                exec,
             )?);
         }
     }
     sort(
         &mut outer.certificate.predicate_states,
         |key| key,
-        candidate.item().cancel(),
+        exec.cancel(),
     )?;
     sort(
         &mut outer.certificate.values,
         |row| &row.state,
-        candidate.item().cancel(),
+        exec.cancel(),
     )?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
-    let mut borrowed = scalar_buffer(parts.len(), candidate)?;
+    let mut borrowed = scalar_buffer(parts.len(), candidate, exec)?;
     for part in &parts {
         borrowed.push((
             &part.post,
@@ -306,7 +319,8 @@ pub(super) fn prepare(
         &borrowed,
         fairness,
         candidate,
-        |part, state, choice, candidate| {
+        exec,
+        |part, state, choice, candidate, exec| {
             action(
                 system,
                 &parts[part].source,
@@ -316,23 +330,24 @@ pub(super) fn prepare(
                 )?,
                 choice,
                 candidate,
+                exec,
             )
         },
     )?;
     let mut denominator = denominator_document.ok_or(ProbabilityDocumentError::Malformed)?;
-    sort(&mut denominator.targets, |key| key, candidate.item().cancel())?;
-    sort(&mut denominator.values, |row| &row.state, candidate.item().cancel())?;
-    sort(&mut denominator.ranking, |(key, _)| key, candidate.item().cancel())?;
+    sort(&mut denominator.targets, |key| key, exec.cancel())?;
+    sort(&mut denominator.values, |row| &row.state, exec.cancel())?;
+    sort(&mut denominator.ranking, |(key, _)| key, exec.cancel())?;
     outer.conditional = Some(ProbabilityConditional::Ratio {
         numerator: write_general_long_run_probability_certificate(
             &numerator,
             document_limits,
-            candidate.item().cancel(),
+            exec.cancel(),
         )?,
         denominator: fsl_replay::write_general_activation_probability_certificate(
             &denominator,
             document_limits,
-            candidate.item().cancel(),
+            exec.cancel(),
         )?,
     });
     Ok((parts, outer))

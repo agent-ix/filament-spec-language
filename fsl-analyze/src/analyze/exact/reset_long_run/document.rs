@@ -16,7 +16,7 @@ pub(super) fn document(
     parts: &[Part],
     system: &ModelSystem<'_>,
     unit: filament_exact::NodeKey,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget,
     exec: &ItemExec<'_>,
 ) -> Result<ResetLongRunDocument, BuildError> {
     let mut values = Vec::new();
@@ -31,7 +31,7 @@ pub(super) fn document(
             return Err(ProbabilityDocumentError::Malformed.into());
         }
         for state in product.ids() {
-            candidate.poll()?;
+            candidate.poll(exec).map_err(|_| candidate.denied())?;
             let ExtRational::Finite(value) = &part.solution.values[state.index()] else {
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
@@ -39,7 +39,7 @@ pub(super) fn document(
                 state: wire_key(&product.states[state.index()])?.clone(),
                 value: super::arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
             };
-            candidate.retain_row(&row)?;
+            candidate.retain_row(exec, &row)?;
             if product.labels[state.index()][0] {
                 predicate_states.push(row.state.clone());
             }
@@ -78,7 +78,7 @@ pub(super) fn document(
                     .map_err(arithmetic_error)?;
                 row.value =
                     super::arithmetic::owned_copy(exec, &difference).map_err(arithmetic_error)?;
-                candidate.retain_row(row)?;
+                candidate.retain_row(exec, row)?;
             }
             let scope = ResetLongRunScope::Component(first_state);
             let commits = component.states.iter().all(|state| {
@@ -86,7 +86,7 @@ pub(super) fn document(
             });
             let mut component_policy = Vec::new();
             for state in &component.states {
-                candidate.poll()?;
+                candidate.poll(exec).map_err(|_| candidate.denied())?;
                 committed[state.index()] = commits;
                 let choice = policy_action(product, *state, selected, exec)
                     .map_err(witness_error)?
@@ -138,7 +138,7 @@ pub(super) fn document(
             {
                 continue;
             }
-            candidate.poll()?;
+            candidate.poll(exec).map_err(|_| candidate.denied())?;
             let choice = policy_action(product, state, selected, exec)
                 .map_err(witness_error)?
                 .ok_or(ProbabilityDocumentError::Malformed)?;

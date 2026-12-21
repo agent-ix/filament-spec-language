@@ -67,37 +67,41 @@ where
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks<'item, 'ctx>(
+fn complete_source_locks(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'ctx>,
+    candidate: &mut CandidateBudget,
+    route: &mut ItemExec<'_>,
 ) -> Result<(), Failure>
-where
-    'ctx: 'item,
 {
     let count = source.product.states.len();
     let mut observed = Vec::new();
-    kernel::reserve_source_capacity(candidate.admission(), &mut observed, count)?;
+    kernel::reserve_source_capacity(&mut candidate.admission(route), &mut observed, count)?;
     observed.resize(count, false);
     for component in accepting {
         for state in component {
-            candidate.poll()?;
+            candidate.poll(route).map_err(|_| candidate.denied())?;
             *observed
                 .get_mut(*state)
                 .ok_or(ProbabilityDocumentError::Malformed)? = true;
         }
     }
     let mut needed =
-        kernel::support_predecessors(&source.product, observed, |_| true, candidate.admission())?;
+        kernel::support_predecessors(
+            &source.product,
+            observed,
+            |_| true,
+            &mut candidate.admission(route),
+        )?;
     for reached in &mut needed {
-        candidate.poll()?;
+        candidate.poll(route).map_err(|_| candidate.denied())?;
         *reached = !*reached;
     }
-    refine_source_locks(source, timed, claim, grid, &needed, limits, candidate.item_mut())?;
+    refine_source_locks(source, timed, claim, grid, &needed, limits, route)?;
     Ok(())
 }
 
@@ -181,22 +185,21 @@ where
     }
     let limits = request.limits;
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-    let mut candidate =
-        CandidateBudget::new(accounting::candidate(accounting, document_limits), route);
-    let grid = match kernel::derive_grid(&timed, claim, &limits, candidate.admission()) {
+    let mut candidate = CandidateBudget::new(accounting::candidate(accounting, document_limits));
+    let grid = match kernel::derive_grid(&timed, claim, &limits, &mut candidate.admission(route)) {
         Ok(grid) => grid,
-        Err(error) => return reset_long_run::build_error(error, subject, candidate.item()),
+        Err(error) => return reset_long_run::build_error(error, subject, route),
     };
-    let bindings = match reset_long_run::bindings(&system, claim, candidate.item()) {
+    let bindings = match reset_long_run::bindings(&system, claim, route) {
         Ok(bindings) => bindings,
-        Err(error) => return build_refusal(error, subject, candidate.item()),
+        Err(error) => return build_refusal(error, subject, route),
     };
     if bindings.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInstance));
     }
     let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
-        Err(error) => return graph_failure(error, &limits, subject, candidate.item()),
+        Err(error) => return graph_failure(error, &limits, subject, route),
     };
     let objective = match bound {
         Bound::AtLeast(_) => UnboundedObjective::Min,
@@ -215,7 +218,7 @@ where
             },
             document_limits,
             cancel,
-            candidate.admission(),
+            &mut candidate.admission(route),
         ) {
             Ok(source) => source,
             Err(error)
@@ -230,19 +233,19 @@ where
                 return super::run(request, cancel, route, tamper, tamper_witness, accounting);
             }
             Err(kernel::SourceError::Document(error)) => {
-                return document_failure(error, subject, candidate.item())
+                return document_failure(error, subject, route)
             }
             Err(kernel::SourceError::Product(error)) => {
-                return build_refusal(*error, subject, candidate.item())
+                return build_refusal(*error, subject, route)
             }
             Err(kernel::SourceError::Kernel(error)) => {
-                return reset_long_run::build_error(*error, subject, candidate.item())
+                return reset_long_run::build_error(*error, subject, route)
             }
             Err(kernel::SourceError::Timed(error)) => {
                 return reset_long_run::build_error(
-                    crate::exact_probabilistic::reset_long_run::timed_error(error, candidate.item()),
+                    crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
-                    candidate.item(),
+                    route,
                 )
             }
         };
@@ -256,6 +259,7 @@ where
             &grid,
             &limits,
             &mut candidate,
+            route,
             objective,
             accounting,
         ) {
@@ -263,31 +267,31 @@ where
             Err(Failure::Unavailable) => return settled(
                 ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
                 subject,
-                candidate.item(),
+                route,
             ),
             Err(Failure::Document(error))
             | Err(Failure::Source(kernel::SourceError::Document(error))) => {
-                return document_failure(error, subject, candidate.item())
+                return document_failure(error, subject, route)
             }
             Err(Failure::Numerical(error)) => {
-                return unbounded_failure(error, &limits, subject, candidate.item())
+                return unbounded_failure(error, &limits, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Product(error))) => {
-                return build_refusal(*error, subject, candidate.item())
+                return build_refusal(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
-                return reset_long_run::build_error(*error, subject, candidate.item())
+                return reset_long_run::build_error(*error, subject, route)
             }
             Err(Failure::Source(kernel::SourceError::Timed(error))) => {
                 return reset_long_run::build_error(
-                    crate::exact_probabilistic::reset_long_run::timed_error(error, candidate.item()),
+                    crate::exact_probabilistic::reset_long_run::timed_error(error, route),
                     subject,
-                    candidate.item(),
+                    route,
                 )
             }
         };
-        if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
-            return document_failure(error, subject, candidate.item());
+        if let Err(error) = candidate.reserve(route, std::mem::size_of::<Part>()) {
+            return document_failure(error, subject, route);
         }
         parts.push(Part {
             source,
@@ -295,20 +299,20 @@ where
             reference,
         });
     }
-    if let Err(error) = candidate.reserve(
+    if let Err(error) = candidate.reserve(route,
         parts
             .len()
             .saturating_mul(std::mem::size_of::<(&ProbProduct, &LongRunResult)>()),
     ) {
-        return document_failure(error, subject, candidate.item());
+        return document_failure(error, subject, route);
     }
     let borrowed = parts
         .iter()
         .map(|part| (&part.source.product, &part.solution))
         .collect::<Vec<_>>();
-    let fairness = match fairness_records::fair_records(&system, claim, document_limits, candidate.item_mut()) {
+    let fairness = match fairness_records::fair_records(&system, claim, document_limits, route) {
         Ok(fairness) => fairness,
-        Err(error) => return document_failure(error, subject, candidate.item()),
+        Err(error) => return document_failure(error, subject, route),
     };
     let mut document = match document::document(
         document::Subject {
@@ -321,12 +325,13 @@ where
         &borrowed,
         fairness,
         &mut candidate,
-        |part, state, choice, candidate| {
-            action(&system, &parts[part].source, state, choice, candidate)
+        route,
+        |part, state, choice, candidate, exec| {
+            action(&system, &parts[part].source, state, choice, candidate, exec)
         },
     ) {
         Ok(document) => document,
-        Err(error) => return document_failure(error, subject, candidate.item()),
+        Err(error) => return document_failure(error, subject, route),
     };
     let mut failing = None;
     'parts: for (part, data) in parts.iter().enumerate() {
@@ -334,17 +339,17 @@ where
             let Some(ExtRational::Finite(value)) = data.solution.values.get(state.index()) else {
                 continue;
             };
-            match holds(bound, value, candidate.item()) {
+            match holds(bound, value, route) {
                 Ok(true) => {}
                 Ok(false) => {
                     failing = Some((part, *state));
                     break 'parts;
                 }
-                Err(error) => return document_failure(error, subject, candidate.item()),
+                Err(error) => return document_failure(error, subject, route),
             }
         }
     }
-    let checker = match check_subject(&simulation, candidate.item()) {
+    let checker = match check_subject(&simulation, route) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
@@ -356,7 +361,7 @@ where
             cancel,
         ) {
             Ok(bytes) => bytes,
-            Err(error) => return document_failure(error, subject, candidate.item()),
+            Err(error) => return document_failure(error, subject, route),
         };
         let subsystem = match subsystem_from_bytes(
             &bytes,
@@ -364,7 +369,7 @@ where
             cancel,
         ) {
             Ok(subsystem) => subsystem,
-            Err(error) => return document_failure(error, subject, candidate.item()),
+            Err(error) => return document_failure(error, subject, route),
         };
         let data = &parts[part];
         let Some(initial) = data.source.model_at(state) else {
@@ -406,7 +411,7 @@ where
             &limits,
             subject,
             cancel,
-            candidate.item(),
+            route,
         );
     }
     let mut certificate = ExactProbabilityCertificate {
@@ -422,7 +427,7 @@ where
         cancel,
     ) {
         Ok(bytes) => bytes,
-        Err(error) => return document_failure(error, subject, candidate.item()),
+        Err(error) => return document_failure(error, subject, route),
     };
     std::mem::swap(&mut document.certificate.values, &mut certificate.values);
     let claims = match simulation.input.source_probabilistic {
@@ -478,14 +483,17 @@ fn action(
     source: &kernel::Source,
     state: crate::exact_probabilistic::ProbStateId,
     choice: &ProductAction,
-    candidate: &mut CandidateBudget<'_, '_>,
+    candidate: &mut CandidateBudget,
+    exec: &mut ItemExec<'_>,
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     if matches!(choice, ProductAction::Identity(_)) {
         let schedule = source
             .schedule_for(state, choice)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        candidate
-            .reserve(std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len())?;
+        candidate.reserve(
+            exec,
+            std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len(),
+        )?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
     canonical_action(system, &source.product, choice, &|key| {
