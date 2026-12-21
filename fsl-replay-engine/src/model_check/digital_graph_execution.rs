@@ -580,7 +580,7 @@ fn model_state_key(
 fn expansion_refusal(stop: fsl_eval::simulation::ExpansionStop) -> DigitalGraphExecutionRefusal {
     match stop.into_kernel_stop() {
         Ok(stop) => DigitalGraphExecutionRefusal::Stopped(stop),
-        Err(_) => DigitalGraphExecutionRefusal::Invariant,
+        Err(stop) => DigitalGraphExecutionRefusal::Construction(stop),
     }
 }
 
