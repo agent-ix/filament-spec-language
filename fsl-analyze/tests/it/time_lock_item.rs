@@ -8,7 +8,7 @@ use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
-use fsl_replay_base::test_support::fixture_origin;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, timed_package, CONTRACT, PACKAGE};
@@ -28,7 +28,10 @@ fn of_kind<S: Clone>(
     derived
         .iter()
         .filter(|(item, _)| item.item_kind() == Some(kind))
-        .cloned()
+        .map(|(item, obligation)| (
+            item.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded request item"),
+            obligation.clone(),
+        ))
         .collect()
 }
 

@@ -135,11 +135,12 @@ fn counterexample(world: &crate::model_world::World) -> Box<fsl_replay::Temporal
         .expect("one engine");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output = output_admission_for_limits(&limits);
+    let root = crate::route::TestRoot::new();
     let mut records = analyze_items(
         &engines,
         vec![subject.item(RequestIndex::new(0))],
-        &Cancel::new(),
-        &crate::route::TestRoot::new().exec(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output,
     )
