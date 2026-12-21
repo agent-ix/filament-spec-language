@@ -2079,10 +2079,9 @@ mod shared_family_projection_tests {
             capable,
         }))
     }
-    fn owner(work_units: u64) -> OutputAdmission {
+    fn owner(projected_nodes: u64) -> OutputAdmission {
         OutputAdmission::new(OutputAdmissionLimits {
-            work_units,
-            output_bytes: 1_000_000,
+            projected_nodes,
         })
     }
 
@@ -2106,7 +2105,8 @@ mod shared_family_projection_tests {
         let mut owned_owner = owner(1_000_000);
         owned
             .project_fields(&bounds, &storage, &mut |bytes| {
-                owned_owner.admit_output_bytes(bytes)
+                let _ = bytes;
+                owned_owner.admit_projected_nodes(1)
             })
             .unwrap();
         let (owned_wire, _) = verdict_wire(
@@ -2117,7 +2117,14 @@ mod shared_family_projection_tests {
         )
         .unwrap();
         let shared_visits = Arc::new(AtomicUsize::new(0));
-        let original = Arc::new(source(&shared_visits, true));
+        let original = Arc::new(
+            fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                Box::new(source(&shared_visits, true)),
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
+        );
         let original_pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
         let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
         let mut shared_owner = owner(1_000_000);
@@ -2147,14 +2154,15 @@ mod shared_family_projection_tests {
         assert!(matches!(
             retained_family_wire(&original, Some(&mut denied), wire_limits),
             Err(CauseCodecError::IncompleteProjectionAdmission(
-                OutputAdmissionFailure::Work {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 2,
                     consumed: 2,
+                    requested: 1,
                     ..
                 }
             ))
         ));
-        assert_eq!(denied.work_units(), 2);
+        assert_eq!(denied.projected_nodes(), 2);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         let cached_visits = Arc::new(AtomicUsize::new(0));
         let mut cached = source(&cached_visits, true);
@@ -2243,14 +2251,15 @@ mod shared_family_projection_tests {
                 wire_limits,
             ),
             Err(NativeRunResultError::Witness(
-                CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::Work {
+                CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::ProjectedNodes {
                     limit: 2,
                     consumed: 2,
+                    requested: 1,
                     ..
                 })
             ))
         ));
-        assert_eq!(denied.work_units(), 2);
+        assert_eq!(denied.projected_nodes(), 2);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         assert_eq!(Arc::strong_count(&original), 1);
         let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
