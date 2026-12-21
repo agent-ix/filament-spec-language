@@ -8,9 +8,8 @@ use libfuzzer_sys::fuzz_target;
 
 #[trace("FR-100-AC-24")]
 fn eval_checked(data: &[u8]) {
-    let program = fsl_bench::eval_checked::from_bytes(data)
-        .unwrap_or_else(|stop| panic!("the bounded generator stopped: {stop:?}"));
-    if let Err(refusal) = fsl_bench::eval_checked::run(program) {
+    let program = fsl_bench::eval_checked::from_bytes(data);
+    if let Err(refusal) = fsl_bench::eval_checked::run(&program) {
         assert_ne!(
             refusal.code(),
             fsl_foundation::Code::RuntimeInvariant,
