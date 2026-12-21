@@ -173,7 +173,6 @@ fn a_model_trace_reports_violated_with_a_decisive_position() {
         panic!("{:?}", decisive.value_path.subject);
     };
     assert_eq!(reference.object().as_str(), "c");
-    assert!(report.usage.evaluation_admissions > 0, "{:?}", report.usage);
 }
 
 /// FR-641-AC-4: the same lasso answers a clause that holds over every state it

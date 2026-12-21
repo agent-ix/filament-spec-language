@@ -701,7 +701,6 @@ fn check_universal_atoms_and_certificate<'a>(
             reductions: fsl_route::reductions::Reductions::default(),
             retained: None,
         },
-        &Cancel::new(),
         &mut exec,
     )
     .expect("package product runs");

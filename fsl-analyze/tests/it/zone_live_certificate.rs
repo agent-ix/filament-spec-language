@@ -126,7 +126,8 @@ fn a_liveness_proof_carries_components_with_reasons() {
     assert!(certificate.divergence.is_none());
     assert!(numbered(&certificate));
     assert!(certificate.nodes.iter().all(|node| node.product.is_some()));
-    assert_eq!(certificate, proved(decide(&rpc)));
+    let repeated = proved(decide(&rpc));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
     assert!(matches!(
         verdict(&rpc, &certificate),
         ZoneCertificateVerdict::Accepted
@@ -175,7 +176,8 @@ fn a_time_lock_proof_carries_a_divergence_part() {
             "{witness:?}"
         );
     }
-    assert_eq!(certificate, proved(time_lock_item(&world)));
+    let repeated = proved(time_lock_item(&world));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
     assert!(matches!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted

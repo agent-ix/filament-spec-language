@@ -21,10 +21,7 @@ const PICK: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[path = "../../../fsl-semantics/tests/support/variant_fields.rs"]
 mod variant_model_fixture;
 
-fn run_under(
-    request: &Path,
-    bound: u64,
-) -> Result<command::RunResult, Box<command::RunError>> {
+fn run_under(request: &Path, bound: u64) -> Result<command::RunResult, Box<command::RunError>> {
     let limits = BTreeMap::from([(Setting::I2NativeJoinStorage, bound)]);
     command::run(&RunRequest {
         overrides: RequestOverrides {
@@ -111,7 +108,10 @@ fn synthesis_runs_when_its_native_supply_fits_live_storage() {
     assert!(
         matches!(
             short.stop(),
-            Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                bound: 0,
+                ..
+            }))
         ),
         "{short:?}"
     );
@@ -216,13 +216,18 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             )?;
         let union_node = identities.model_unions()[0].structural_node.clone();
         assert!(
-            bare.exact_type_projections().values().any(|projection| match projection {
-                Ok(projection) => projection.type_node() == &union_node,
-                Err(refusal) => {
-                    assert!(refusal.stop.is_none(), "type projection stopped: {refusal:?}");
-                    false
-                }
-            }),
+            bare.exact_type_projections()
+                .values()
+                .any(|projection| match projection {
+                    Ok(projection) => projection.type_node() == &union_node,
+                    Err(refusal) => {
+                        assert!(
+                            refusal.stop.is_none(),
+                            "type projection stopped: {refusal:?}"
+                        );
+                        false
+                    }
+                }),
             "the selected Shape node resolves through project_exact_type"
         );
         let selected = identities
@@ -258,7 +263,7 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
         assert!(matches!(
             &count.payload,
             filament_contract_model::SelectedModelUnionPayload::Data { original_type, .. }
-                if *original_type == filament_exact::ValueType::Integer
+                if original_type.as_ref() == &filament_exact::ValueType::Integer
         ));
         let empty = StorageBudget::new(StorageClass::Workspace, 0);
         let mut short = limits
@@ -275,7 +280,10 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
         assert!(
             matches!(
                 refusal.stop.as_ref(),
-                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+                Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    bound: 0,
+                    ..
+                }))
             ),
             "{refusal:?}"
         );

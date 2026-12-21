@@ -62,7 +62,7 @@ struct R1(fn(i64) -> bool);
 impl ModelLetters for R1 {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -1115,7 +1115,7 @@ struct UndefinedAtOne;
 impl ModelLetters for UndefinedAtOne {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 

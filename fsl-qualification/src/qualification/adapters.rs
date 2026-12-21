@@ -10,7 +10,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::Setting;
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
 use fsl_replay_base::limits::ValueLimitsExt;
@@ -899,18 +899,22 @@ fn execute(
                 fsl_model_intake::ReadFailure::Stopped(stop) => kernel_stop_failure(&exec, stop),
                 error => Failure::decode("/input/files", format!("{error:?}")),
             })?;
-            match fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-                fsl_replay::CompileUnit {
-                    source: fsl_foundation::SourceIdentity::new("agent-ix", &source.path),
-                    package_name: "qualification".to_owned(),
-                    path: &source.path,
-                    bytes,
-                },
-                &packages,
-                &spine::DependencyInput::default(),
-                fsl_replay::StageLimits::from_iter(limits.spine.bounds()),
-                limits.replay,
-            )) {
+            let route_exec = fsl_replay_spine::route::route_exec(&bounds);
+            match fsl_replay::compile_package(
+                fsl_replay::CompileRequest::new(
+                    fsl_replay::CompileUnit {
+                        source: fsl_foundation::SourceIdentity::new("agent-ix", &source.path),
+                        package_name: "qualification".to_owned(),
+                        path: &source.path,
+                        bytes,
+                    },
+                    &packages,
+                    &spine::DependencyInput::default(),
+                    fsl_replay::StageLimits::from_iter(limits.spine.bounds()),
+                    limits.replay,
+                ),
+                &route_exec,
+            ) {
                 Ok(compiled) => Ok(Execution {
                     actual: Deep::new(
                         serde_json::from_slice(compiled.package().bytes())
@@ -919,6 +923,12 @@ fn execute(
                     bytes: Some(compiled.package().bytes().to_vec()),
                     partition: Partition::Result,
                 }),
+                Err(fsl_replay::ReplayRefusal::Stopped(record)) => {
+                    Err(
+                        Failure::stopped(*record, &bounds, route_exec.storage().budget())
+                            .unwrap_or_else(Failure::unclassified_kernel_stop),
+                    )
+                }
                 Err(refusal) => compile_refusal(&refusal),
             }
         }
@@ -958,7 +968,7 @@ fn execute(
 fn diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Result<Execution, Failure> {
     Ok(Execution {
         actual: Deep::new(
-            json!({"code": diagnostic.code.as_str(), "cause": diagnostic.cause.as_str(), "locus": diagnostic.region.as_ref().map(|region| fsl_replay::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(region.clone()))), "message": diagnostic.message}),
+            json!({"code": diagnostic.code.as_str(), "cause": diagnostic.cause.as_str(), "locus": diagnostic.region.as_ref().map(|region| fsl_replay::OutcomeLocus::Region { source: region.source().clone(), start: region.start(), end: region.end() }), "message": diagnostic.message}),
         ),
         bytes: None,
         partition: partition(diagnostic.code.category()),
@@ -1144,7 +1154,9 @@ fn run(
                     )
                 })?;
             if let filament_exact::ValueType::Population(maximum) = parameter_type {
-                use fsl_semantics::model::population::BoundedAdmissionOutcome;
+                use fsl_semantics_model::model::population::{
+                    admit_binding_bounded, BoundedAdmissionOutcome,
+                };
                 let pointer = format!("/arguments/{index}");
                 let name = text(&value["name"], &pointer)?;
                 let provenance = objects
@@ -1180,7 +1192,7 @@ fn run(
                     Ok(document) => document,
                     Err(failure) => return admission_failure(failure, &exec),
                 };
-                let binding = match fsl_semantics::model::population::admit_binding_bounded(
+                let binding = match admit_binding_bounded(
                     &model.view,
                     &document,
                     key,

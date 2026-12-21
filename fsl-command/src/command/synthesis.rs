@@ -2182,6 +2182,7 @@ mod tests {
         let result = search(
             SearchLimits {
                 max_candidates: Some(3),
+                max_work: None,
                 cancel: None,
                 ..SearchLimits::default()
             },
@@ -2552,13 +2553,7 @@ mod tests {
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
         let outcome = SynthesisOutcomeDocument::new(
-            "pkg",
-            "Pick",
-            "candidate",
-            8,
-            10_000_000,
-            10_000_000,
-            100_000_000,
+            "pkg", "Pick", "candidate", 8, 12, 10_000_000, 20_000_000,
         )
             .with_candidate(
                 serde_json::json!({"type": "integer", "value": "7"}),
@@ -2595,10 +2590,13 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8, "work": 12}));
         assert_eq!(
             outcome["limits"],
-            serde_json::json!({"synthesis.max_candidates": 10_000_000})
+            serde_json::json!({
+                "synthesis.max_candidates": 10_000_000,
+                "synthesis.max_work": 20_000_000
+            })
         );
         assert_eq!(outcome["lineage"]["symmetry"], "identity");
         assert_eq!(outcome["lineage"]["index"], 7);

@@ -5,8 +5,8 @@ use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 
 fn graph() -> fsl_replay::WireGraph {
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    fsl_replay::WireGraph::new([], bounds, storage).unwrap()
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_replay::WireGraph::new([], fixture.bounds(), fixture.storage()).unwrap()
 }
 fn witness(raw: &[u8], limit: usize) -> Result<WitnessValue, ReplayLeafReadError> {
     read_corpus_witness_value(
@@ -165,17 +165,17 @@ fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
 }
 
 fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
-    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let key = filament_exact::NodeKey::construct(
         "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("shape".into())],
         0,
-        bounds,
-        storage,
+        fixture.bounds(),
+        fixture.storage(),
     )
-    .unwrap();
+    .expect("a bounded fixture node key");
     let id = fsl_package_base::wire_id::structural_id(&key);
-    let graph = fsl_replay::WireGraph::new([&id], bounds, storage).unwrap();
+    let graph = fsl_replay::WireGraph::new([&id], fixture.bounds(), fixture.storage()).unwrap();
     let wire = graph.wire_value(&key).unwrap();
     (graph, wire)
 }

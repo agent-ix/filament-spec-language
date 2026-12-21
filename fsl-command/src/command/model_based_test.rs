@@ -406,7 +406,7 @@ fn partition_record(
         },
         None => TypedValue::Integer {
             value: crate::bounded::integer_text(&partition.value, bounds, storage)
-                .map_err(super::bare_stop)?
+                .map_err(RunCause::NativeStop)?
                 .to_string(),
         },
     };
@@ -465,8 +465,9 @@ fn copy_node_key(
     storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::NodeKey> {
     let wire = fsl_foundation::node_wire::node_key_to_json(node, bounds, storage)
-        .map_err(super::bare_stop)?;
-    fsl_foundation::node_wire::node_key_from_json(&wire, bounds, storage).map_err(super::bare_stop)
+        .map_err(RunCause::NativeStop)?;
+    fsl_foundation::node_wire::node_key_from_json(&wire, bounds, storage)
+        .map_err(RunCause::NativeStop)
 }
 
 /// The `{node, occurrence}` locus of the occurrence of `node` at `origin`.

@@ -69,11 +69,15 @@ impl ModelLetters for Condition {
         })
     }
 
-    fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
-        self.atoms.reads(atom)
+    fn reads(
+        &self,
+        atom: filament_checked::model::temporal::FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.atoms.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 }

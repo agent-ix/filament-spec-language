@@ -145,18 +145,18 @@ fn objective(
     checked: &CheckedSynthesis,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-    stop: impl FnOnce(Stop) -> RunCause,
+    stop_cause: impl FnOnce(Stop) -> RunCause,
 ) -> Result<PlanObjective, RunCause> {
     fsl_analyze::plan_adapter::objective(package, package_name, checked, bounds, storage)
-        .map_err(|error| objective_failure(error, stop))
+        .map_err(|error| objective_failure(error, stop_cause))
 }
 
 fn objective_failure(
     error: fsl_analyze::plan_adapter::PlanObjectiveError,
-    stop: impl FnOnce(Stop) -> RunCause,
+    stop_cause: impl FnOnce(Stop) -> RunCause,
 ) -> RunCause {
     match error {
-        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(original) => stop(original),
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(original) => stop_cause(original),
         fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
             "/request/synthesis/declaration/objective",
             "invalid-value",
@@ -171,7 +171,6 @@ fn objective_failure(
                 reason: "the checked objective's quantity unit has no source name".to_owned(),
             }
         }
-        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(original) => stop(original),
     }
 }
 
@@ -1696,7 +1695,7 @@ mod tests {
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .unwrap()
+            .expect("a bounded plan node key")
         };
         let required = key("required");
         let supplied = key("supplied");
@@ -1712,11 +1711,15 @@ mod tests {
             fixture.storage(),
         )
         .expect("supplied node key renders within fixture bounds");
+        let required_universe =
+            UniverseId::construct(required.clone(), &fixture.bounds(), &fixture.storage())
+                .expect("the required universe is bounded");
+        let supplied_universe =
+            UniverseId::construct(supplied.clone(), &fixture.bounds(), &fixture.storage())
+                .expect("the supplied universe is bounded");
         let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
-            required: UniverseId::construct(required, fixture.bounds(), fixture.storage())
-                .unwrap(),
-            supplied: UniverseId::construct(supplied, fixture.bounds(), fixture.storage())
-                .unwrap(),
+            required: required_universe,
+            supplied: supplied_universe,
         }));
         let stopped = [
             PlanSearchError::RetainedNativeEvaluation(SharedClauseOutcome::from_shared(
@@ -1741,8 +1744,14 @@ mod tests {
             let legacy = error.value().unwrap();
             assert_eq!(legacy["code"], "foreign_reference", "{legacy}");
             assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
-            assert_eq!(legacy["details"]["required"].as_str(), Some(required_text.as_str()));
-            assert_eq!(legacy["details"]["supplied"].as_str(), Some(supplied_text.as_str()));
+            assert_eq!(
+                legacy["details"]["required"].as_str(),
+                Some(required_text.as_str())
+            );
+            assert_eq!(
+                legacy["details"]["supplied"].as_str(),
+                Some(supplied_text.as_str())
+            );
             let document =
                 crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             let diagnostic = &document["diagnostics"][0];
@@ -1797,7 +1806,7 @@ mod tests {
                 .expect_err("a reported argument must retain its typed value");
             assert!(matches!(
                 failure,
-                PlanRenderError::Run(RunCause::SynthesisRequest {
+                super::PlanRenderError::Run(RunCause::SynthesisRequest {
                     last_stage: None,
                     code: Code::RuntimeInvariant,
                     cause: "evaluation-fault",

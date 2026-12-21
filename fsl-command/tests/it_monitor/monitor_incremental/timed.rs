@@ -28,7 +28,7 @@ temporal Fraction using t over (r: Reading) clock "plant" on origin {
 "#;
 
 fn stamp(n: i64, d: i64) -> ExactRational {
-    fixture_rational(n, d)
+    ExactRational::new(n, d).expect("the test stamp is reduced with a positive denominator")
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[trace("TC-2320", "FR-820-AC-3")]
 fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
     use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
-    use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+    use fsl_replay_clause::spine::clause::ClauseOpen;
 
     let document = timed_world::document(&[], &[]);
     let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";
@@ -331,7 +331,7 @@ fn through_decides_a_deadline_and_resumes_with_the_same_counted_call() {
 #[trace("TC-2320", "FR-820-AC-3", "FR-194-AC-1")]
 fn a_timed_window_limited_snapshot_reads_back_from_its_checkpoint() {
     use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
-    use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+    use fsl_replay_clause::spine::clause::ClauseOpen;
 
     let document = timed_world::document(&[], &[]);
     let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";

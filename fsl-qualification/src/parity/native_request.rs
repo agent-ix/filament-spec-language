@@ -621,7 +621,7 @@ fn native_reference_value(
         bounds,
         storage,
     )
-    .map_err(UnbuildableCause::Stopped)?;
+    .map_err(|stop| UnbuildableCause::Stopped(std::sync::Arc::new(stop)))?;
     let object_type = compiled
         .wire_graph
         .wire_value(&key)

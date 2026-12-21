@@ -950,6 +950,7 @@ mod tests {
     #[test]
     fn a_limit_override_replaces_only_its_member() {
         let fixture = FixtureContext::new();
+        let ctx = route(&fixture);
         let request = PlanRequest::read(
             &json!({"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 500}}),
             "/request/synthesis",

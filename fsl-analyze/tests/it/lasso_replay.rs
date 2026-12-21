@@ -230,7 +230,6 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     )
     .expect("the engine reads the checked clause");
@@ -362,7 +361,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the production letters build");
     assert!(letters
-        .activation_reads()
+        .activation_reads(&crate::route::TestRoot::new().exec())
         .expect("the guard footprint is derived")
         .iter()
         .any(|read| matches!(
@@ -394,7 +393,6 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     )
     .expect("the liveness run completes");
@@ -1137,7 +1135,6 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     )
     .expect("checked");

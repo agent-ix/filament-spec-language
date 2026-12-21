@@ -95,6 +95,14 @@ pub(in crate::command) fn package_input_refusal(
     package: &str,
     stop_cause: impl Fn(filament_exact::Stop) -> RunCause,
 ) -> RunCause {
+    package_input_refusal_inner(refusal, package, &stop_cause)
+}
+
+fn package_input_refusal_inner(
+    refusal: fsl_eval::simulation::model::PendingPackageForm,
+    package: &str,
+    stop_cause: &dyn Fn(filament_exact::Stop) -> RunCause,
+) -> RunCause {
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = if pending_has_stop(&refusal) {
         "bounded package input stopped".to_owned()
@@ -111,7 +119,11 @@ pub(in crate::command) fn package_input_refusal(
                 Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(
                     original,
                 )) => {
-                    package_input_refusal(PendingPackageForm::Model(original), package, &stop_cause)
+                    package_input_refusal_inner(
+                        PendingPackageForm::Model(original),
+                        package,
+                        stop_cause,
+                    )
                 }
                 Plan::Shape(_) => RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidModelBinding,
@@ -122,13 +134,17 @@ pub(in crate::command) fn package_input_refusal(
                 Plan::Projection(Projection::Identity(original)) => preparation_cause(
                     fsl_package::input_preparation::InputPreparationFailure::Codec(original),
                 ),
-                Plan::Projection(Projection::Selection(original)) => package_input_refusal(
+                Plan::Projection(Projection::Selection(original)) => package_input_refusal_inner(
                     PendingPackageForm::World(Box::new(original)),
                     package,
-                    &stop_cause,
+                    stop_cause,
                 ),
                 Plan::Projection(Projection::ForeignWorld) => {
-                    package_input_refusal(PendingPackageForm::InvalidBinding, package, &stop_cause)
+                    package_input_refusal_inner(
+                        PendingPackageForm::InvalidBinding,
+                        package,
+                        stop_cause,
+                    )
                 }
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
@@ -407,7 +423,7 @@ pub(in crate::command) fn input_stop_cause(
                 location: None,
             }
         }
-        value_limit @ Stop::ValueLimit { .. } => crate::command::bare_stop(value_limit),
+        value_limit @ Stop::ValueLimit { .. } => RunCause::NativeStop(value_limit),
         Stop::Physical(PhysicalStop::WorkspaceLimit {
             class,
             bound,

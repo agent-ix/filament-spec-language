@@ -103,7 +103,7 @@ fn cell(system: &ProtocolSystem<'_, Sc>, name: &str) -> ObjectReference {
 /// (`object`, `field`).
 fn field(object: &ObjectReference, name: &str) -> Location {
     Location::Field {
-        object: object.checked_copy(fixture_bounds(), fixture_storage()).expect("the fixture object copies"),
+        object: object.clone(),
         field: key(&format!("Cell/{name}")),
     }
 }
@@ -112,7 +112,7 @@ fn field(object: &ObjectReference, name: &str) -> Location {
 fn member(object: &ObjectReference) -> Location {
     Location::Membership {
         population: key("cells"),
-        object: object.checked_copy(fixture_bounds(), fixture_storage()).expect("the fixture object copies"),
+        object: object.clone(),
     }
 }
 
@@ -435,7 +435,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             .expect("BCell receiver d"),
     );
     let model_field = |object: &ObjectReference, ty: &str, name: &str| Location::Field {
-        object: object.checked_copy(fixture_bounds(), fixture_storage()).expect("the fixture object copies"),
+        object: object.clone(),
         field: key(&format!("{ty}/{name}")),
     };
     let a_v = model_field(&c, "ACell", "v");
@@ -510,7 +510,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([Location::Membership {
             population: key("a_cells"),
-            object: c.checked_copy(fixture_bounds(), fixture_storage()).expect("the fixture object copies"),
+            object: c.clone(),
         }])
     );
     assert!(any_affects(&a.writes, &c_footprint.enabling));
@@ -532,6 +532,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             anchors: BTreeSet::new(),
         },
         &|_| true,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the production chooser forms an ample set");
     let identity_footprints = identities
@@ -565,6 +566,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             anchors: BTreeSet::from([AnchorName::Operation(a_operation)]),
         },
         &|_| true,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the production chooser handles mixed model and anchor reads");
     assert_eq!(

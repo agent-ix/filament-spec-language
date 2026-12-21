@@ -608,7 +608,7 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
                 replay: vec![data],
             },
             &mut owner,
-            &cancel,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
             None,
         )
         .expect("native denials settle without a competing authority");
@@ -802,7 +802,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                     reading: None,
                 },
                 no_samples(),
-                &cancel,
+                &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
                 &mut owner,
             );
             match case {
@@ -882,7 +882,8 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
     assert!(!p.state_constraint(), "p's request has no state constraint");
     assert!(q.state_constraint(), "q's request selects AllStates");
     assert_eq!(
-        combine_instance_records(&[p, q]),
+        combine_instance_records(&[p, q], fixture_bounds(), fixture_storage())
+            .expect("instance records combine within fixture bounds"),
         1,
         "FR-621-AC-25(k) selects q's state-constrained record"
     );
@@ -940,7 +941,12 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
         },
     );
     assert_eq!(
-        combine_instance_records(&[capped, original_record, trusted]),
+        combine_instance_records(
+            &[capped, original_record, trusted],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("instance records combine within fixture bounds"),
         2,
         "a capped proof is still a proof and the trusted premise is the weakest"
     );
@@ -1101,7 +1107,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
             ]],
         },
         &mut graph_output_owner,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
         None,
     )
     .unwrap_err();
@@ -1169,7 +1175,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         world.packages(),
         claim,
         &[],
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         EmitLimits::fixture(),
     )
     .expect("the retained graph supplies identity without clock admission");
@@ -1180,7 +1186,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         world.packages(),
         claim,
         &selections,
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         EmitLimits::fixture(),
     )
     .expect("explicit selections permit complete identity read-back");
@@ -1192,7 +1198,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         world.packages(),
         hyper,
         &[],
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         EmitLimits::fixture(),
     )
     .expect_err("the configured hyper clause still needs its own clock rows");
@@ -1206,7 +1212,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         world.packages(),
         hyper,
         &selections,
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         EmitLimits::fixture(),
     )
     .expect("explicit selections permit complete hyper identity read-back");
@@ -1287,7 +1293,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         world.packages(),
         temporal,
         &selections,
-        &cancel,
+        (fixture_bounds(), fixture_storage()),
         emit,
     )
     .expect("the temporal clause resolves");
@@ -1309,7 +1315,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
             world.packages(),
             claim,
             &selections,
-            &cancel,
+            (fixture_bounds(), fixture_storage()),
             emit,
         )
     );
@@ -1321,7 +1327,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
             world.packages(),
             hyper,
             &selections,
-            &cancel,
+            (fixture_bounds(), fixture_storage()),
             emit,
         )
     );
@@ -1343,19 +1349,20 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
 
     let mut subject = world.subject(&["a"]);
     subject.simulation.input.source_read = Some(held);
-    let resolve = |simulation: &_, cancel: &Cancel| {
+    let resolve = |simulation: &_| {
         ClauseIdentity::resolve_for_run(
             fsl_package::provide_package,
             simulation,
             package,
             temporal,
             &selections,
-            cancel,
+            fixture_bounds(),
+            fixture_storage(),
         )
     };
     subject.simulation.limits.emit = emit;
     let reads = fsl_package::test_support::strict_read_count();
-    assert_eq!(resolve(&subject.simulation, &cancel), Ok(clause_read_back));
+    assert_eq!(resolve(&subject.simulation), Ok(clause_read_back));
     assert_eq!(fsl_package::test_support::strict_read_count(), reads);
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
@@ -1366,7 +1373,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     ));
     subject.simulation.limits.emit = under;
     assert!(matches!(
-        resolve(&subject.simulation, &cancel),
+        resolve(&subject.simulation),
         Err(ClauseRootRefusal::Limit(limit))
             if limit.setting() == fsl_foundation::Setting::I2InputBytes
     ));

@@ -152,7 +152,12 @@ impl Fixture {
             .expect("snapshot identity");
         let documents = ModelDocuments {
             document: model.clone(),
-            packages: fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage()).expect("model admits"),
+            packages: fsl_model_intake::package_input(
+                [model.as_slice()],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("model admits"),
             snapshots: BTreeMap::from([(initial.clone(), bytes)]),
         };
         Self {
@@ -207,18 +212,10 @@ impl Fixture {
             other => panic!("strict package read: {other:?}"),
         };
         let mut budget = V2ReadLimits::fixture().native_join_budget();
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            &mut budget,
-        )
-        .expect("identities");
-        let equality = fsl_package::equality_witness(
-            &emission,
-            &admitted,
-            &mut budget,
-        )
-        .expect("equality");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -258,11 +255,7 @@ impl Fixture {
             let root = crate::route::TestRoot::new();
             let mut exec = root.exec();
             let native = ProtocolSystem::new_package(
-                ModelSystem::new(
-                    native.model.simulation.clone(),
-                    &mut exec,
-                )
-                .expect("native model"),
+                ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("native model"),
                 native,
                 Sc,
                 &mut exec,
@@ -423,11 +416,8 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
         let source_root = crate::route::TestRoot::new();
         let mut source_exec = source_root.exec();
         let source = ProtocolSystem::new(
-            ModelSystem::new(
-                source.model.simulation.clone(),
-                &mut source_exec,
-            )
-            .expect("source model"),
+            ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
+                .expect("source model"),
             source,
             memory.clone(),
             &mut source_exec,
@@ -436,11 +426,8 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
         let package_root = crate::route::TestRoot::new();
         let mut package_exec = package_root.exec();
         let package = ProtocolSystem::new_package(
-            ModelSystem::new(
-                package.model.simulation.clone(),
-                &mut package_exec,
-            )
-            .expect("package model"),
+            ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
+                .expect("package model"),
             package,
             memory,
             &mut package_exec,
@@ -764,11 +751,7 @@ fn sc_attempt_correlation_preserves_candidate_results_poststates_and_both_end_re
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let native = ProtocolSystem::new_package(
-            ModelSystem::new(
-                native.model.simulation.clone(),
-                &mut exec,
-            )
-            .expect("model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("model"),
             native,
             Sc,
             &mut exec,
@@ -928,11 +911,7 @@ fn false_send_and_receive_premises_disable_only_their_candidate() {
         let mut exec = root.exec();
         let source = fill::concrete_sc_system(source);
         let native = ProtocolSystem::new_package(
-            ModelSystem::new(
-                native.model.simulation.clone(),
-                &mut exec,
-            )
-            .expect("model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("model"),
             native,
             Sc,
             &mut exec,
@@ -1016,11 +995,7 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let system = ProtocolSystem::new_package(
-            ModelSystem::new(
-                native.model.simulation.clone(),
-                &mut exec,
-            )
-            .expect("model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("model"),
             native,
             Sc,
             &mut exec,
@@ -1042,11 +1017,7 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let system = ProtocolSystem::new_package(
-            ModelSystem::new(
-                native.model.simulation.clone(),
-                &mut exec,
-            )
-            .expect("model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("model"),
             native,
             Sc,
             &mut exec,
@@ -1166,13 +1137,15 @@ fn replay_both(
 ) {
     use fsl_replay::{ModelTraceObservation, ModelTraceRefusal, ReplayLimits, ReplayRefusal};
     let unit = fill::unit_text_with("", &fixture.body);
-    let wire = crate::model_settle_support::request(
-        &fixture.checked,
-        &[],
-        &fixture.model,
-        fixture.documents.snapshots.iter(),
-        unit.as_bytes(),
-    );
+    let make_wire = || {
+        crate::model_settle_support::request(
+            &fixture.checked,
+            &[],
+            &fixture.model,
+            fixture.documents.snapshots.iter(),
+            unit.as_bytes(),
+        )
+    };
     let (node, occurrence) = crate::model_settle_support::protocol_anchor(&fixture.checked, "P");
     let envelope = crate::model_settle_support::envelope_at(payload, node, occurrence);
     let subject = fixture.subject();
@@ -1221,7 +1194,7 @@ fn replay_both(
         (_, other) => panic!("replay result: {other:?}"),
     };
     check(crate::model_intake_support::replay_protocol_trace(
-        wire.fixture_copy(),
+        make_wire(),
         &trace,
         &envelope,
         None,
@@ -1249,7 +1222,7 @@ fn replay_both(
     .expect("equality rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())
     .expect("equality bytes");
-    let mut native = wire;
+    let mut native = make_wire();
     native.byte_provision.clear();
     let packages = crate::model_intake_support::packages_for_wire(&native);
     check(fsl_replay::replay_protocol_trace_from_package(
@@ -1296,7 +1269,11 @@ fn package_protocol_forms_weak_replay_retains_authored_alias_order_and_constrain
         );
         let valid = witness(&passing);
         assert_eq!(valid.prefix[0].transition.kind(), StepKind::Send);
-        replay_both(&passing, valid.fixture_copy(), ReplayExpectation::Reproduced);
+        replay_both(
+            &passing,
+            valid.fixture_copy(),
+            ReplayExpectation::Reproduced,
+        );
         for (premises, owns, alias) in [
             (
                 "related by owns (k, k) related by Owns (k, k) related by owns (k, k)",
@@ -1317,14 +1294,22 @@ fn package_protocol_forms_weak_replay_retains_authored_alias_order_and_constrain
             let fixture = Fixture::new("", &run(premises), owns);
             let mut forged = witness(&fixture);
             assert!(forged.prefix.is_empty());
-            forged.prefix.push(valid.prefix[0].copy_within(fixture_bounds(), fixture_storage()).expect("bounded step"));
+            forged.prefix.push(
+                valid.prefix[0]
+                    .copy_within(fixture_bounds(), fixture_storage())
+                    .expect("bounded step"),
+            );
             replay_both(&fixture, forged, ReplayExpectation::Related(alias));
         }
         let blocked = run("related by owns (k, k)").replace("{ tx }", "{ false }");
         let fixture = Fixture::new("", &blocked, false);
         let mut forged = witness(&fixture);
         assert!(forged.prefix.is_empty());
-        forged.prefix.push(valid.prefix[0].copy_within(fixture_bounds(), fixture_storage()).expect("bounded step"));
+        forged.prefix.push(
+            valid.prefix[0]
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("bounded step"),
+        );
         replay_both(&fixture, forged, ReplayExpectation::NotEnabled);
     }
 }
@@ -1350,7 +1335,11 @@ fn package_protocol_forms_recommendation_replay_refuses_altered_arguments() {
     assert_eq!(original_step.kind(), StepKind::Recommend);
     let original_record = original_step.recommendation().expect("recommendation");
     assert_eq!(original_record.arguments.len(), 1);
-    replay_both(&original, valid.fixture_copy(), ReplayExpectation::Reproduced);
+    replay_both(
+        &original,
+        valid.fixture_copy(),
+        ReplayExpectation::Reproduced,
+    );
 
     let foreign = fixture(1);
     let alternate = witness(&foreign);
@@ -1385,7 +1374,11 @@ fn sc_attempt_replay_preserves_authored_alias_order_and_failure_precedence() {
     let passing = attempt_fixture("", &run, true);
     let valid = witness(&passing);
     assert_eq!(valid.prefix[0].transition.kind(), StepKind::Attempt);
-    replay_both(&passing, valid.fixture_copy(), ReplayExpectation::Reproduced);
+    replay_both(
+        &passing,
+        valid.fixture_copy(),
+        ReplayExpectation::Reproduced,
+    );
     for (run, owns, expected) in [
         (run.clone(), false, ReplayExpectation::Related("owns")),
         (
@@ -1410,7 +1403,11 @@ fn sc_attempt_replay_preserves_authored_alias_order_and_failure_precedence() {
         let fixture = attempt_fixture("", &run, owns);
         let mut forged = witness(&fixture);
         assert!(forged.prefix.is_empty());
-        forged.prefix.push(valid.prefix[0].copy_within(fixture_bounds(), fixture_storage()).expect("bounded step"));
+        forged.prefix.push(
+            valid.prefix[0]
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("bounded step"),
+        );
         replay_both(&fixture, forged, expected);
     }
 }
@@ -1507,12 +1504,24 @@ fn replay_reports_first_authored_alias_including_repeated_canonical_premises() {
         .prefix
         .iter()
         .any(|step| step.transition.kind() == StepKind::Receive));
-    replay_both(&passing, valid.fixture_copy(), ReplayExpectation::Reproduced);
+    replay_both(
+        &passing,
+        valid.fixture_copy(),
+        ReplayExpectation::Reproduced,
+    );
     let failing = Fixture::new("", &run, false);
     let mut forged = witness(&failing);
     assert!(forged.prefix.is_empty());
-    replay_both(&failing, forged.fixture_copy(), ReplayExpectation::Reproduced);
-    forged.prefix.push(valid.prefix[0].copy_within(fixture_bounds(), fixture_storage()).expect("bounded step"));
+    replay_both(
+        &failing,
+        forged.fixture_copy(),
+        ReplayExpectation::Reproduced,
+    );
+    forged.prefix.push(
+        valid.prefix[0]
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded step"),
+    );
     replay_both(&failing, forged, ReplayExpectation::Related("owns"));
     for blocked in [
         run.replace("{ tx }", "{ false }"),
@@ -1521,7 +1530,11 @@ fn replay_reports_first_authored_alias_including_repeated_canonical_premises() {
         let fixture = Fixture::new("", &blocked, false);
         let mut forged = witness(&fixture);
         assert!(forged.prefix.is_empty());
-        forged.prefix.push(valid.prefix[0].copy_within(fixture_bounds(), fixture_storage()).expect("bounded step"));
+        forged.prefix.push(
+            valid.prefix[0]
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("bounded step"),
+        );
         replay_both(&fixture, forged, ReplayExpectation::NotEnabled);
     }
     let mixed = controls(
@@ -1565,7 +1578,11 @@ fn replay_reports_first_authored_alias_including_repeated_canonical_premises() {
     );
     let mut forged = witness(&fixture);
     assert!(forged.prefix.is_empty());
-    forged.prefix.push(valid.prefix[0].copy_within(fixture_bounds(), fixture_storage()).expect("bounded step"));
+    forged.prefix.push(
+        valid.prefix[0]
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded step"),
+    );
     replay_both(&fixture, forged, ReplayExpectation::Related("Other"));
     let swapped = controls(
         "related by Other (k, k) related by owns (k, k) related by owns (k, k)",
@@ -1641,8 +1658,13 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
             .path
             .push(CheckedNodePathSegment::Name("Absent".into()));
 
-        let program = PackageProtocolProgram::new(&native.model.simulation.input, "P", &[], &crate::route::TestRoot::new().exec())
-            .expect("the package program builds");
+        let program = PackageProtocolProgram::new(
+            &native.model.simulation.input,
+            "P",
+            &[],
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the package program builds");
         assert_eq!(
             program.protocol_node_of(&applied.node.node_id),
             Some(applied.id)
@@ -1655,11 +1677,7 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         let package = ProtocolSystem::new_package(
-            ModelSystem::new(
-                native.model.simulation.clone(),
-                &mut exec,
-            )
-            .expect("native model"),
+            ModelSystem::new(native.model.simulation.clone(), &mut exec).expect("native model"),
             native,
             Sc,
             &mut exec,
@@ -1786,7 +1804,8 @@ fn the_package_route_reports_message_and_delivery_reads_by_field() {
         )
         .expect("native model");
         assert_eq!(
-            model.package_clause_step_reads(key, &crate::route::TestRoot::new().exec())
+            model
+                .package_clause_step_reads(key, &crate::route::TestRoot::new().exec())
                 .expect("bounded step reads"),
             StepReads::Package {
                 message: BTreeSet::from([node("Tx")]),

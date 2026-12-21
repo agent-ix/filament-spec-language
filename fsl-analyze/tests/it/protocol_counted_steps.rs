@@ -530,6 +530,7 @@ impl Case {
             .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             engines: Default::default(),
+            value: crate::route::value_limits(),
             replay: Err(ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -804,7 +805,11 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
 impl ModelLetters for CellV {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -1501,7 +1506,12 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
     let (_, first_effect, _) = &effect_edges[0];
     let (repeated_source, _, repeated_target) = &effect_edges[1];
     let lifted = unread
-        .concrete_cycle_step(repeated_source, first_effect, repeated_target)
+        .concrete_cycle_step(
+            repeated_source,
+            first_effect,
+            repeated_target,
+            &mut TestRoot::new().exec(),
+        )
         .expect("the repeated effect edge lifts");
     let (lifted, _) = lifted.expect("the no-channel cycle helper returns a concrete edge");
     assert_eq!(
@@ -2269,7 +2279,11 @@ impl CellAtoms {
 impl ModelLetters for CellAtoms {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -4059,7 +4073,7 @@ fn a_step_reading_claim_sees_every_protocol_step() {
         fsl_analyze::model_check::every_protocol_step_is_visible_for_test(ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
-        })
+        }, &TestRoot::new().exec())
         .expect("the item prepares")
     };
     assert!(visible(READ_TAUTOLOGY));
@@ -4181,12 +4195,19 @@ impl ModelLetters for PositionSpy<'_> {
         self.inner.at_step(position);
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(
+        &self,
+        atom: FormulaNodeId,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 }
 

@@ -25,7 +25,7 @@ use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
-use fsl_replay_base::test_support::{fixture_bounds, prelude::*};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, prelude::*};
 use fsl_semantics::check::{CheckCause, ProbabilisticCause, TimeTypeMismatchReason};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -820,7 +820,6 @@ fn free_delays_under_a_workload_are_decided_by_minimum_and_maximum() {
 #[trace("TC-698", "FR-243-AC-2")]
 #[test]
 fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
-    use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_route::request::{items_with_evidence, EvidenceSelection};
     use fsl_semantics::check::{RequirementMap, RequirementRecord};
@@ -837,10 +836,10 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
         ),
     );
     let claims = world.package.checker_record();
+    let context = FixtureContext::new();
     let node = |fill: u8| crate::fixture_ids::node_key([fill]);
     let record = |name: &str, fill: u8| {
         let claim = crate::claims::claim_ref(claims, name);
-        let context = FixtureContext::new();
         RequirementRecord::model_claim(
             fsl_semantics::check::probabilistic_claim_requirements(claim.claim(), node(fill)),
             node(99),
@@ -852,18 +851,21 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     let exact = record("Deadline", 1);
     let sampled = record("Sampled", 2);
     assert!(!exact.requirements().timed() && !sampled.requirements().timed());
-    let records: RequirementMap = [
+    let records = RequirementMap::from_records(
+        [
         (
-            OccurrenceKey::new(node(1), Origin::new(Role::new("claim"), 0)),
+            OccurrenceKey::new(node(1), fixture_origin("claim", 0)),
             exact,
         ),
         (
-            OccurrenceKey::new(node(2), Origin::new(Role::new("claim"), 0)),
+            OccurrenceKey::new(node(2), fixture_origin("claim", 0)),
             sampled,
         ),
-    ]
-    .into_iter()
-    .collect();
+        ],
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("fixture requirement map fits");
     let registry = crate::probabilistic_request_support::registry();
     let items = items_with_evidence(&records, &registry, None, EvidenceSelection::Record);
     let routed: Vec<_> = items
@@ -2951,6 +2953,7 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
 #[trace("TC-520", "FR-125-AC-9")]
 #[test]
 fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
+    let item = item_exec(&ExactProbLimits::default());
     let identity = |population: &str, key: &str| {
         fsl_analyze::exact_probabilistic::ProbKey {
             binding: Some(fsl_eval::model_subject::ModelInstance {
@@ -2967,7 +2970,8 @@ fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
             pending: None,
             certificate_state: None,
         }
-        .digital_cycle_identity()
+        .digital_cycle_identity(&item)
+        .expect("fixture cycle identity fits")
     };
     assert_eq!(identity("first", "m"), identity("second", "m"));
     assert_ne!(identity("first", "m"), identity("first", "n"));
