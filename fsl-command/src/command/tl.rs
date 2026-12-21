@@ -310,6 +310,11 @@ pub(super) fn lower_over_package(
     use fsl_package::checked_views::temporal_subject;
 
     let fault = |message: &str| RunCause::TlFault(message.to_owned());
+    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     // The snapshot is read and its universes checked before the clause is
     // resolved, as the source route's request preparation orders them.
     let initial = package_observed::initial(lowering, run)?;
@@ -322,7 +327,8 @@ pub(super) fn lower_over_package(
         .ok_or_else(|| RunCause::TlClause {
             name: lowering.clause.clone(),
         })?;
-    let view = temporal_subject(package, &row.declaration)
+    let view = temporal_subject(package, &row.declaration, &bounds, context.builder())
+        .map_err(super::bare_stop)?
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
@@ -331,7 +337,8 @@ pub(super) fn lower_over_package(
         .find(|profile| profile.identity() == view.profile().definition.identity.as_ref())
         .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
     let key = view
-        .declaration_key()
+        .declaration_key(&bounds, context.builder())
+        .map_err(super::bare_stop)?
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
     // FR-931 "Cross-evaluation": the native valuation is read before the
     // lowering, as the source route reads it, and only a request that asks
@@ -357,6 +364,8 @@ pub(super) fn lower_over_package(
             named: lowering.correspondence,
             mapping: &AtomMapping::default(),
             form: trace_form(lowering),
+            bounds: &bounds,
+            storage: context.builder(),
         },
     )
     .map_err(tl_cause)

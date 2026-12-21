@@ -17,6 +17,7 @@ use fsl_eval::simulation::model::{
     ModelOperationCoverageEntry,
 };
 pub use fsl_foundation::node_wire::WireNodeId;
+use fsl_foundation::node_wire::node_key_from_json;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
@@ -175,7 +176,38 @@ pub enum Cause {
 #[serde(deny_unknown_fields)]
 pub struct UndefinedWhere {
     /// The innermost undefined expression.
+    #[serde(deserialize_with = "read_document_locus")]
     pub locus: DocumentLocus,
+}
+
+fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<WireNodeId, D::Error> {
+    let value = serde_json::Value::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    node_key_from_json(&value, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| serde::de::Error::custom(format!("{stop:?}")))
+}
+
+fn read_document_locus<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<DocumentLocus, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Wire {
+        node: serde_json::Value,
+        occurrence: fsl_replay::contract_check::DocumentOccurrence,
+    }
+    let wire = Wire::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let node = node_key_from_json(&wire.node, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| serde::de::Error::custom(format!("{stop:?}")))?;
+    Ok(DocumentLocus {
+        node,
+        occurrence: wire.occurrence,
+    })
 }
 
 /// A native-oracle consistency failure.
@@ -296,6 +328,7 @@ pub struct ModelBasedTestRequestLimits {
 #[serde(deny_unknown_fields)]
 pub struct Root {
     /// The declaration node the root is under.
+    #[serde(deserialize_with = "read_wire_node_id")]
     pub node: WireNodeId,
     /// The root's path.
     pub path: Vec<u32>,
@@ -531,6 +564,7 @@ pub enum AssignmentsTag {
 #[serde(deny_unknown_fields)]
 pub struct AssignedValue {
     /// The parameter's node.
+    #[serde(deserialize_with = "read_wire_node_id")]
     pub parameter: WireNodeId,
     /// The value in FR-181 typed form.
     pub value: serde_json::Value,
@@ -580,6 +614,7 @@ pub struct ModelBasedTestResultRecord {
     /// The package the run is over.
     pub package: String,
     /// The selected clause.
+    #[serde(deserialize_with = "read_wire_node_id")]
     pub clause: WireNodeId,
     /// The generator profile.
     pub profile: Profile,

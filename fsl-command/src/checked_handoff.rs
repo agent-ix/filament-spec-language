@@ -602,6 +602,7 @@ fn stage_compiled(
                 &dependency.package,
                 &mut budget,
                 request.native_join,
+                &exec,
             )?,
         )?;
         files.insert(
@@ -611,12 +612,13 @@ fn stage_compiled(
                 &dependency.package,
                 &mut budget,
                 request.native_join,
+                &exec,
             )?,
         )?;
     }
     files.insert(
         "identities.json",
-        identity_file(&compiled, &package, &mut budget, request.native_join)?,
+        identity_file(&compiled, &package, &mut budget, request.native_join, &exec)?,
     )?;
     poll_cancel(cancel)?;
     files.insert(
@@ -627,6 +629,7 @@ fn stage_compiled(
             &package,
             &mut budget,
             request.native_join,
+            &exec,
         )?,
     )?;
     if request.corpus == Corpus::Standard {
@@ -815,8 +818,7 @@ fn read_catalog_bound(
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let mut budget = limits
-        .native_join_budget()
-        .with_read_storage_limit(u64::MAX);
+        .native_join_budget();
     match fsl_package::read_checked_package_with_extensions(
         bytes,
         evidence,
@@ -860,8 +862,9 @@ fn identity_file(
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
-    emission_identity_file(compiled.emitted.emission(), package, budget, limits)
+    emission_identity_file(compiled.emitted.emission(), package, budget, limits, exec)
 }
 
 fn emission_identity_file(
@@ -869,6 +872,7 @@ fn emission_identity_file(
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
     fsl_package::identity_rows(emission, package, budget)
@@ -887,7 +891,7 @@ fn emission_identity_file(
             }
             other => unnameable(format!("identity file: {other}")),
         })?
-        .to_bytes(package)
+        .to_bytes(package, exec.bounds(), exec.storage().budget())
         .map_err(|refused| unnameable(format!("identity file: {refused}")))
 }
 
@@ -900,8 +904,9 @@ fn equality_file(
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
-    emission_equality_file(compiled.emitted.emission(), package, budget, limits)
+    emission_equality_file(compiled.emitted.emission(), package, budget, limits, exec)
 }
 
 fn emission_equality_file(
@@ -909,6 +914,7 @@ fn emission_equality_file(
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
     fsl_package::equality_witness(emission, package, budget)
@@ -916,7 +922,7 @@ fn emission_equality_file(
             Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
             None => unnameable("equality adapter refused without a resource denial".to_owned()),
         })?
-        .to_bytes(package)
+        .to_bytes(package, exec.bounds(), exec.storage().budget())
         .map_err(|refused| unnameable(format!("equality file: {refused}")))
 }
 

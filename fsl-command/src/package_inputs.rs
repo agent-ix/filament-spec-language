@@ -446,7 +446,9 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
 /// The refusal a failed stage becomes.
 fn refusal(failure: spine::FrontEndFailure) -> Error {
     if let fsl_foundation::diagnostic::StageFailure::Cancelled(cause) = failure {
-        return Error::Producer(Box::new(ReplayRefusal::Cancelled(cause)));
+        return Error::Producer(Box::new(ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Cancelled { cause },
+        )));
     }
     Error::Producer(Box::new(match spine::refusal_or_fault(failure) {
         Ok(refusal) => ReplayRefusal::Recompile {
@@ -612,14 +614,28 @@ fn compile_inputs_using(
         limits,
     } = inputs;
     let dependencies = DependencyInput::new(libraries.clone()).map_err(Error::Dependencies)?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let unit = source_identity.unwrap_or_else(|| identity("source", &source_path));
     let path = source_path.display().to_string();
     let package = LibraryName::new(package_name)
         .map_err(|invalid| Error::Producer(Box::new(ReplayRefusal::InvalidPackageName(invalid))))?;
-    let packages =
-        fsl_model_intake::package_input(models.iter().map(Vec::as_slice)).map_err(|refused| {
+    let packages = fsl_model_intake::package_input(
+        models.iter().map(Vec::as_slice),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|failure| match failure {
+        fsl_semantics::model::intake::ReadFailure::Refused(refused) => {
             Error::Producer(Box::new(ReplayRefusal::DomainPackages(Box::new(refused))))
-        })?;
+        }
+        fsl_semantics::model::intake::ReadFailure::Stopped(stop) => {
+            Error::Producer(Box::new(ReplayRefusal::ValueMaterialization(stop)))
+        }
+    })?;
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &unit,
@@ -632,9 +648,15 @@ fn compile_inputs_using(
     )
     .map_err(refusal)?
     .into_value();
-    let admitted = spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let admitted = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(refusal)?
+    .into_value();
     let outcome: Result<_, spine::FrontEndFailure> = spine::check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
@@ -647,7 +669,8 @@ fn compile_inputs_using(
                 &admitted,
                 &dependencies,
                 limits,
-                &cancel,
+                exec.bounds(),
+                exec.storage().budget(),
             )
         },
     );

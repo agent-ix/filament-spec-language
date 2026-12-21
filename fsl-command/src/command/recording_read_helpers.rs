@@ -173,13 +173,11 @@ pub(super) fn finish_recording_acquisition_headers(
                 };
                 use fsl_foundation::diagnostic::EncodingRefusal;
                 use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
-                if let Some((setting, amount, consumed, bound, locus)) =
+                if let Some((setting, amount, locus)) =
                     RecordingRefusal::native_prefix_limit(native)
                 {
                     valid &= header.set_static("kind", setting.kind().catalog_cause());
-                    valid &= header.set_u128("bound", bound);
                     valid &= header.set_u128("actual", amount);
-                    valid &= header.set_u128("consumed", consumed);
                     valid &= header.set_static("setting", setting.name());
                     if let Some(locus) = locus {
                         valid &= header.set_static("native_form", locus.form);
@@ -229,9 +227,16 @@ pub(super) fn finish_recording_acquisition_headers(
                                 _ => {}
                             }
                         }
-                        Prefix::Cancelled(source)
-                        | Prefix::Key(Key::Cancelled(source))
-                        | Prefix::Expansion(Expansion::Key(Key::Cancelled(source))) => {
+                        Prefix::Stopped {
+                            stop: filament_exact::Stop::Cancelled { cause: source },
+                            ..
+                        }
+                        | Prefix::Key(Key::Stopped(filament_exact::Stop::Cancelled {
+                            cause: source,
+                        }))
+                        | Prefix::Expansion(Expansion::Key(Key::Stopped(
+                            filament_exact::Stop::Cancelled { cause: source },
+                        ))) => {
                             valid &= header.set_str(
                                 "source",
                                 match source {

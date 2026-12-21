@@ -28,25 +28,30 @@ pub(in crate::command) struct PreparedAnalyzeDocument(std::rc::Rc<OriginalAnalyz
 /// The original produced JSON is immutable and shared only after its one move.
 /// Native evidence remains on the separate protected typed completion.
 #[derive(Debug)]
-pub(in crate::command) struct OriginalAnalyzeDocument(Value);
+pub(in crate::command) struct OriginalAnalyzeDocument {
+    value: Value,
+    _lease: filament_exact::StorageLease,
+}
 impl OriginalAnalyzeDocument {
     pub(in crate::command) fn value(&self) -> &Value {
-        &self.0
+        &self.value
     }
 }
 impl PreparedAnalyzeDocument {
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
+        exec: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        selection.admit_recording_read(
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            (std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>())
-                as u128,
-            locus,
-        )?;
+        let bytes = std::mem::size_of::<OriginalAnalyzeDocument>()
+            + 2 * std::mem::size_of::<usize>();
+        selection.admit_recording_read_work(exec, locus)?;
+        let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
-        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument(Value::Null))))
+        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument {
+            value: Value::Null,
+            _lease: lease,
+        })))
     }
 
     pub(in crate::command) fn finish(
@@ -56,13 +61,13 @@ impl PreparedAnalyzeDocument {
         // This preparation type exposes no handle or Clone implementation.
         std::rc::Rc::get_mut(&mut self.0)
             .expect("unshared private result preparation")
-            .0 = document;
+            .value = document;
         self.0
     }
 }
 impl Drop for OriginalAnalyzeDocument {
     fn drop(&mut self) {
-        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.value));
     }
 }
 
@@ -747,24 +752,18 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Request,
             types::Details::Object(super::package_read_limit_details(limit, None)),
         ),
-        RunCause::AnalyzeComposition(refusal) => match refusal.native_limit() {
-            Some(limit) => (
-                types::Stage::PackageRead,
-                types::Details::Object(super::package_read_limit_details(limit, None)),
-            ),
-            None => (
-                types::Stage::Request,
-                match refusal.as_ref() {
-                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        refusal,
-                    ) => types::Details::Object(serde_json::Map::from_iter([(
-                        "path".to_owned(),
-                        Value::String(refusal.pointer()),
-                    )])),
-                    _ => types::Details::Empty {},
-                },
-            ),
-        },
+        RunCause::AnalyzeComposition(refusal) => (
+            types::Stage::Request,
+            match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
+                    refusal,
+                ) => types::Details::Object(serde_json::Map::from_iter([(
+                    "path".to_owned(),
+                    Value::String(refusal.pointer()),
+                )])),
+                _ => types::Details::Empty {},
+            },
+        ),
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
@@ -838,10 +837,6 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    limit,
-                    ..
-                } => Some(limit.kind().catalog_cause()),
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Some(refusal.cause())
                 }
@@ -1029,7 +1024,7 @@ fn project_clause_incomplete(
         _ => None,
     };
     if let Some(cause) = cause {
-        let bounds = super::package_run::route_bounds(limits, cancel);
+        let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         cause
@@ -1437,6 +1432,7 @@ fn spine_locus(locus: fsl_replay::spine::CallLocus) -> types::SpineLocus {
 /// document and FR-301 exit status, from `fsl_replay::spine::run`'s result.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &FormalSource,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1445,6 +1441,7 @@ pub(super) fn spine_run_result(
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
+        exec,
         source.source(),
         function,
         outcome,
@@ -1502,6 +1499,7 @@ pub(super) fn cancelled_run_publication(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &fsl_foundation::Source,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1510,6 +1508,7 @@ pub(super) fn spine_run_result_for_source(
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
+        exec,
         RunEcho::Source(types::RunSource {
             identity: source.identity(),
             path: source.path(),
@@ -1529,12 +1528,14 @@ pub(super) fn spine_run_result_for_source(
 /// selection echoed where a source run names its program.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,
@@ -1546,6 +1547,7 @@ pub(super) fn spine_run_result_for_package(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package_with_items(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1553,6 +1555,7 @@ pub(super) fn spine_run_result_for_package_with_items(
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,

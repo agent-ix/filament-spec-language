@@ -41,7 +41,19 @@ pub(super) fn prepare(
             "model_based_test cannot be combined with another run selection",
         ));
     }
-    let selection = super::super::model_based_test::decode(member)?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let selection =
+        super::super::model_based_test::decode(member, exec.bounds(), exec.storage().budget())
+            .map_err(|error| match error {
+                super::super::model_based_test::DecodeError::Request(cause) => cause,
+                super::super::model_based_test::DecodeError::Stop(stop) => {
+                    super::super::stop_cause(stop, |stop| exec.stop_record(stop))
+                }
+            })?;
     let stage = overrides.spine_limits();
     let (admitted, budget, intake) = admit_core_cached(
         directory,
@@ -66,6 +78,8 @@ pub(super) fn prepare(
     Ok(PreparedPackageRun {
         package: admitted.package,
         package_bytes: admitted.package_bytes,
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         dependencies: admitted.dependencies,
         identities: admitted.identities,
         equality: admitted.equality,
@@ -73,7 +87,7 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: stage.model,
-        output_limits: super::super::overrides::output_limits(overrides),
+        read_limits: stage.imports,
         work: super::Work::ModelTest(Box::new(Work {
             selection,
             directory: directory.to_owned(),
@@ -108,6 +122,9 @@ pub(super) fn execute(
         &mut budget,
     )
     .map_err(|cause| super::super::analyze::package_input_refusal(cause, bare.package().name()))?;
+    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
+    let storage = budget.storage().clone();
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits {
@@ -131,29 +148,47 @@ pub(super) fn execute(
                 clause.name == *name && clause.identity.package() == bare.package().name()
             })
             .map(|clause| clause.identity.clone())
-            .or_else(|| {
-                bare.clause_names()
+            .map(Ok)
+            .unwrap_or_else(|| {
+                let key = match bare
+                    .clause_names()
                     .iter()
                     .find(|row| row.name.as_ref() == name)
-                    .and_then(|row| bare.node_key(&row.declaration))
-            })
-            .or_else(|| {
-                bare.value_function(name)
-                    .and_then(|function| bare.node_key(&function.node))
-            })
-            .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?,
+                {
+                    Some(row) => bare.node_key(&row.declaration, &bounds, &storage),
+                    None => match bare.value_function(name) {
+                        Some(function) => bare.node_key(&function.node, &bounds, &storage),
+                        None => {
+                            return Err(super::super::model_based_test::refuse(
+                                "clause",
+                                "unknown-member",
+                            ))
+                        }
+                    },
+                }
+                .map_err(|stop| super::route_stop(&ctx, stop))?;
+                key.ok_or_else(|| {
+                    super::super::model_based_test::refuse("clause", "unknown-member")
+                })
+            })?,
     };
-    let owner_node = std::iter::once(bare)
-        .chain(bare.dependency_views())
-        .find_map(|owner| {
-            owner
-                .package()
-                .resolved_graph()
-                .nodes
-                .iter()
-                .find(|node| owner.node_key(&node.node_id).as_ref() == Some(&identity))
-                .map(|node| (owner, node))
-        });
+    let mut owner_node = None;
+    for owner in std::iter::once(bare).chain(bare.dependency_views()) {
+        for node in &owner.package().resolved_graph().nodes {
+            if owner
+                .node_key(&node.node_id, &bounds, &storage)
+                .map_err(|stop| super::route_stop(&ctx, stop))?
+                .as_ref()
+                == Some(&identity)
+            {
+                owner_node = Some((owner, node));
+                break;
+            }
+        }
+        if owner_node.is_some() {
+            break;
+        }
+    }
     let (owner, node) = owner_node
         .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?;
     let is_value = matches!(
@@ -272,15 +307,16 @@ pub(super) fn execute(
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
-        .map_err(super::super::model_based_test::model_input_error)?;
+        .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(super::super::model_based_test::model_input_error)?;
-    let result = super::super::model_based_test::result_record(&record, bare.package().name())?;
+    .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+    let result =
+        super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
     Ok(RunResult {
         exit_code: record.exit_code(),
         value: super::super::NativeResult::model_based_test_document(

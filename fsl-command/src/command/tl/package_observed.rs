@@ -127,6 +127,7 @@ pub(in crate::command) fn initial(
 fn clause_selection(
     lowering: &TlLowering,
     initial: Option<&Initial>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<ClauseRunSelection> {
     let selection: wire::ClauseRun = serde_json::from_value(super::selection(lowering))?;
     let parts = selection
@@ -138,8 +139,10 @@ fn clause_selection(
             BTreeMap::from([(super::INITIAL_KEY.to_owned(), initial.observation.clone())])
         })
         .unwrap_or_default();
-    read_clause_selection(parts, &observations, None)
-        .map_err(|error| invalid(&error.at, error.reason))
+    read_clause_selection(parts, &observations, None, exec).map_err(|error| match error {
+        fsl_replay::spine::ClauseReadError::Invalid(error) => invalid(&error.at, error.reason),
+        fsl_replay::spine::ClauseReadError::Stopped(record) => super::super::stopped(record),
+    })
 }
 
 /// The native valuation `lowering`'s `cross_evaluate` asks of the clause
@@ -155,15 +158,23 @@ pub(super) fn observe(
     let Some(cross) = &lowering.cross else {
         return Ok(Observation::Valued(Observed::default()));
     };
-    let model = PackageModelInput::of(bare, run.packages, run.model_limits)
+    let mut join = filament_contract_model::NativeJoinBudget::new(
+        run.model_limits.work_units,
+        run.model_limits.intake.input_bytes,
+    );
+    let model = PackageModelInput::of(bare, run.packages, run.model_limits, &mut join)
         .map_err(|refusal| not_read(&refusal))?;
+    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (source_clause, _evaluator_clause) = model
         .temporal_run_clause_with_source(
             claim,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
+            exec.bounds(),
+            exec.storage().budget(),
         )
         .map_err(|refusal| clause_not_read(&refusal))?;
-    let selection = clause_selection(lowering, initial)?;
+    let selection = clause_selection(lowering, initial, &exec)?;
     match cross {
         CrossEvaluate::Trace { .. } => trace(bare, &model, (&source_clause, key), run, selection),
         CrossEvaluate::Initial { .. } => {

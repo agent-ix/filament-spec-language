@@ -36,6 +36,27 @@ pub(super) struct Request {
     pub(super) initial: Option<String>,
 }
 
+/// A decode refusal or a kernel stop while reading a node identity.
+#[derive(Debug)]
+pub(super) enum DecodeError {
+    /// The request member is malformed.
+    Request(RunCause),
+    /// Bounded identity reading stopped.
+    Stop(filament_exact::Stop),
+}
+
+impl From<RunCause> for DecodeError {
+    fn from(cause: RunCause) -> Self {
+        Self::Request(cause)
+    }
+}
+
+impl From<filament_exact::Stop> for DecodeError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
 /// A direct request names a local clause or carries its checked node identity.
 pub(super) enum ClauseSelector {
     Name(String),
@@ -75,9 +96,16 @@ fn scalar<'a, T>(
 
 /// Read the closed member and validate its scalar bounds before source intake.
 #[implements("FSpec-FR-190-AC-48")]
-pub(super) fn decode(value: &Value) -> Result<Request> {
+pub(super) fn decode(
+    value: &Value,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<Request, DecodeError> {
     let Value::Object(members) = value else {
-        return Err(invalid("model_based_test", "expected an object"));
+        return Err(DecodeError::Request(invalid(
+            "model_based_test",
+            "expected an object",
+        )));
     };
     if let Some(unknown) = members.keys().find(|key| {
         !matches!(
@@ -85,19 +113,18 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
             "clause" | "seed" | "max_cases" | "max_trace_length" | "max_value_bits" | "initial"
         )
     }) {
-        return Err(refuse(unknown, "unknown-member"));
+        return Err(DecodeError::Request(refuse(unknown, "unknown-member")));
     }
     let clause_value = members
         .get("clause")
         .ok_or_else(|| refuse("clause", "missing-member"))?;
     let clause = match clause_value {
         Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
-        Value::Object(_) => serde_json::from_value::<wire::model_based_test_result::WireNodeId>(
-            clause_value.clone(),
-        )
-        .map(|node| ClauseSelector::Identity(node.0))
-        .map_err(|_| refuse("clause", "invalid-value"))?,
-        _ => return Err(refuse("clause", "invalid-value")),
+        Value::Object(_) => ClauseSelector::Identity(
+            fsl_foundation::node_wire::node_key_from_json(clause_value, bounds, storage)
+                .map_err(DecodeError::Stop)?,
+        ),
+        _ => return Err(DecodeError::Request(refuse("clause", "invalid-value"))),
     };
     let seed = scalar(members, "seed", Value::as_u64)?;
     let max_cases = scalar(members, "max_cases", |value| {
@@ -257,6 +284,7 @@ pub(super) fn model_test_error(
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn model_input_error(
     original: fsl_eval::simulation::model::ModelBasedTestError,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_analyze::analyze::document::{
         AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily,
@@ -340,6 +368,9 @@ pub(super) fn model_input_error(
                 })),
                 node.package(),
             ),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
+                super::stop_cause(stop, |stop| exec.route().stop_record(stop))
+            }
         },
         _ => RunCause::AnalyzeFault,
     }
@@ -348,7 +379,9 @@ pub(super) fn model_input_error(
 #[implements("FSpec-FR-190-AC-38", "FSpec-FR-190-AC-41")]
 fn partition_record(
     partition: &fsl_eval::simulation::model::ModelBoundaryPartition,
-) -> wire::model_based_test_result::Partition {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<wire::model_based_test_result::Partition, filament_exact::Stop> {
     use fsl_eval::simulation::model::{ModelPartitionStatus, ModelPartitionUncoveredReason};
     use wire::model_based_test_result::{Partition, Root, TypedValue, UncoveredReason, WireNodeId};
     let root = Root {
@@ -361,10 +394,10 @@ fn partition_record(
             value: text.clone(),
         },
         None => TypedValue::Integer {
-            value: partition.value.to_string(),
+            value: partition.value.to_decimal_text(bounds, storage)?.as_str().to_owned(),
         },
     };
-    match partition.status.as_ref() {
+    Ok(match partition.status.as_ref() {
         Some(ModelPartitionStatus::Covered { first_case }) => Partition::Covered {
             root,
             kind,
@@ -410,7 +443,7 @@ fn partition_record(
             bounds: Vec::new(),
             stopped_by: None,
         },
-    }
+    })
 }
 
 /// The `{node, occurrence}` locus of the occurrence of `node` at `origin`.
@@ -635,6 +668,7 @@ fn cause_record(
 pub(super) fn result_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     package: &str,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
         Cases, Checks, Count, ModelBasedTestDiagnostic, ModelBasedTestRequestLimits, Profile,
@@ -726,7 +760,14 @@ pub(super) fn result_record(
                 None
             },
         },
-        partitions: result.partitions.iter().map(partition_record).collect(),
+        partitions: result
+            .partitions
+            .iter()
+            .map(|partition| {
+                partition_record(partition, exec.bounds(), exec.route().storage().budget())
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|stop| super::stop_cause(stop, |stop| exec.route().stop_record(stop)))?,
         partition_coverage: result.partition_coverage.clone(),
         operations: state_model.then(|| result.operations.clone()),
         coverage: state_model.then(|| result.coverage.clone()),
@@ -791,7 +832,10 @@ pub(super) fn prepare(
         overrides,
     )?;
     let limits = effective.spine;
-    let selection = decode(member)?;
+    let selection = decode(member, intake.bounds(), intake.storage()).map_err(|error| match error {
+        DecodeError::Request(cause) => cause,
+        DecodeError::Stop(stop) => intake.stop(stop),
+    })?;
     if request.package.is_some()
         || request.call.is_some()
         || request.clause.is_some()
@@ -1044,15 +1088,15 @@ pub(super) fn prepare(
         fsl_replay_spine::route::route_ctx(&run_bounds, filament_eval::StorageLimits::default());
     let record = fsl_eval::simulation::model::run_model_based_test(
         fsl_eval::simulation::model::ModelBasedTestInput::Source(
-            fsl_eval::simulation::model::ModelCheckInput::source(package),
+            Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
         ),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(model_input_error)?;
+    .map_err(|error| model_input_error(error, &ctx))?;
     let exit_code = record.exit_code();
-    let record = result_record(&record, &package_name(source.source().identity()))?;
+    let record = result_record(&record, &package_name(source.source().identity()), &ctx)?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(PreparedRun::ModelBasedTest(Box::new(
         PreparedModelBasedTestRun {
@@ -1162,7 +1206,16 @@ mod tests {
 
     /// The record written for `result`, after the strict reader accepts it.
     fn written(result: &ModelBasedTestResult) -> serde_json::Value {
-        let record = result_record(result, "app").expect("a record");
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let record = result_record(result, "app", &ctx).expect("a record");
         let record = serde_json::to_value(record).expect("a record is JSON");
         let document = json!({"format": "native-model-based-test-result/1",
             "model_based_test": record});

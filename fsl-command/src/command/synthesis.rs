@@ -912,7 +912,11 @@ struct Requested {
 }
 
 impl Requested {
-    fn read(member: Value) -> super::Result<Self> {
+    fn read(
+        member: Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> super::Result<Self> {
         let Some(object) = member.as_object() else {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
@@ -932,15 +936,26 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        let read = super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
-            |refusal| super::RunCause::SynthesisRequest {
-                last_stage: None,
-                reason: refusal.to_string(),
-                path: refusal.pointer,
-                code: Code::InvalidRuntimeInput,
-                cause: refusal.cause.name(),
-            },
-        )?;
+        let read = super::plan_request::PlanRequest::read(
+            &early,
+            "/request/synthesis",
+            bounds,
+            storage,
+        )
+        .map_err(|error| match error {
+            super::plan_request::PlanRequestReadError::Refused(refusal) => {
+                super::RunCause::SynthesisRequest {
+                    last_stage: None,
+                    reason: refusal.to_string(),
+                    path: refusal.pointer,
+                    code: Code::InvalidRuntimeInput,
+                    cause: refusal.cause.name(),
+                }
+            }
+            super::plan_request::PlanRequestReadError::Stopped(stop) => {
+                super::bare_stop(stop)
+            }
+        })?;
         requested.i2_work_units = read.i2_work_units;
         Ok(requested)
     }
@@ -1007,7 +1022,12 @@ pub(super) fn run_bytes(
     let Some(member) = body.remove("synthesis") else {
         return Ok(None);
     };
-    let requested = Requested::read(member)?;
+    let request_bounds = fsl_replay_spine::route::route_bounds(
+        overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
+        settle.cancel,
+    );
+    let request_context = route_ctx(&request_bounds);
+    let requested = Requested::read(member, &request_bounds, request_context.builder())?;
     let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
     // The synthesis member is removed above, so this reads the rest of the
     // request, refusing clocks given by both before any file is read.

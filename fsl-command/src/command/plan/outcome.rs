@@ -255,6 +255,7 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<StepDisposition>, Box<NativeRunResultError>> {
     let mut output_owner = outcome.output_admission;
     outcome
@@ -271,7 +272,7 @@ pub fn dispositions(
                 result: disposition
                     .result
                     .as_mut()
-                    .map(|result| result_value(result, package, &mut output_owner))
+                    .map(|result| result_value(result, package, &mut output_owner, exec))
                     .transpose()?,
             })
         })
@@ -308,13 +309,37 @@ fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
-        PlanResult::PackageRefused { request_index, failure: original } => {
-            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner")).map_err(NativeRunResultError::from)?;
-            let mut value = super::super::RunError::new(fsl_replay::Operation::Analyze, super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?;
-            let details = value.as_object_mut().expect("an owned run failure is an object").entry("details").or_insert_with(|| json!({}));
-            details.as_object_mut().expect("failure details are an object").insert("request_index".to_owned(), json!(request_index.get()));
+        PlanResult::PackageRefused {
+            request_index,
+            failure: original,
+        } => {
+            let failure = original
+                .take()
+                .ok_or_else(|| {
+                    <serde_json::Error as serde::ser::Error>::custom(
+                        "the package failure has one result owner",
+                    )
+                })
+                .map_err(NativeRunResultError::from)?;
+            let mut value = super::super::RunError::new(
+                fsl_replay::Operation::Analyze,
+                super::super::analyze::package_run_cause(*failure, package),
+                crate::Sources::default(),
+            )
+            .value()
+            .map_err(NativeRunResultError::from)?;
+            let details = value
+                .as_object_mut()
+                .expect("an owned run failure is an object")
+                .entry("details")
+                .or_insert_with(|| json!({}));
+            details
+                .as_object_mut()
+                .expect("failure details are an object")
+                .insert("request_index".to_owned(), json!(request_index.get()));
             value
         }
         PlanResult::Analysis(record) => {
@@ -349,7 +374,7 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package)
+            super::super::model_based_test::result_record(record, package, exec)
                 .map_err(|_| {
                     <serde_json::Error as serde::ser::Error>::custom(
                         "the run selected no clause node",

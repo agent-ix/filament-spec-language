@@ -225,7 +225,7 @@ fn run_document(
         let clauses = fsl_export::package_clauses(
             &admitted.package,
             exec.bounds(),
-            exec.builder(),
+            exec.storage().budget(),
         )
         .map_err(|failure| match failure {
             fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
@@ -272,7 +272,7 @@ fn run_document(
             ),
             &request.limits.effective(),
             exec.bounds(),
-            exec.builder(),
+            exec.storage().budget(),
         )
         .map_err(|failure| match failure {
             fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
@@ -650,6 +650,7 @@ fn compile_and_map(
             );
             fsl_export::produce_compiled_source_export(
                 cancel.clone(),
+                *_intake.bounds().limits(),
                 checked,
                 packages,
                 initial,
@@ -750,6 +751,11 @@ fn finish(
     cancel: &filament_exact::Cancel,
     deadline: Option<&RouteDeadline<'_>>,
 ) -> Result<Option<RunResult>> {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let application = fsl_replay::Application::BUILD;
     let composed = fsl_export::outcome::compose(
         mapped,
@@ -765,7 +771,7 @@ fn finish(
         observer,
         &request.obligations,
     )
-    .map_err(producer_error)?;
+    .map_err(|error| producer_error(error, &exec))?;
     written(request, Some(mapped), composed, output, cancel, deadline).map(Some)
 }
 

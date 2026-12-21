@@ -226,6 +226,9 @@ impl Transfer<'_> {
                                     cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
+                                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                    super::bare_stop(stop)
+                                }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
                                 stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
@@ -258,7 +261,13 @@ impl Transfer<'_> {
                                     ]),
                                 }
                             }
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                super::bare_stop(stop)
+                            }
                         }
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
+                        super::bare_stop(stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault

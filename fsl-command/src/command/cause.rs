@@ -233,9 +233,6 @@ impl RunCause {
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    ..
-                } => Code::StageLimitExceeded,
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
                 }
@@ -409,7 +406,12 @@ impl RunError {
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        limit.locus().map(OutcomeLocus::from),
+                        limit.locus().and_then(|locus| match locus {
+                            fsl_foundation::diagnostic::Locus::Region(region) => {
+                                Some(OutcomeLocus::of_region(region))
+                            }
+                            _ => None,
+                        }),
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),
