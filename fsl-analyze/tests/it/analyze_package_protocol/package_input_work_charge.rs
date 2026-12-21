@@ -36,10 +36,20 @@ fn with_protocol(
     )
     .expect("the original bytes strictly admit before input preparation");
     let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut supply_budget)
-        .expect("original identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut supply_budget)
-        .expect("original equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        supply_budget.bounds(),
+        supply_budget.storage(),
+    )
+    .expect("original identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        supply_budget.bounds(),
+        supply_budget.storage(),
+    )
+    .expect("original equality witness");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {

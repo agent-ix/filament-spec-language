@@ -60,6 +60,20 @@ fn object_reference(
         .expect("the object is referenced")
 }
 
+/// A field value retained under the fixture route's storage owner.
+fn stored(value: Value, ctx: &EvalContext<'_>) -> filament_exact::StorageBox<Value> {
+    filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+        .expect("the fixture state value fits")
+}
+
+/// A completed fixture construction; a Stop is a broken fixture.
+fn completed(outcome: filament_exact::Outcome<Value>) -> Value {
+    match outcome {
+        filament_exact::Outcome::Completed(value) => value,
+        other => panic!("the fixture value construction completes: {other:?}"),
+    }
+}
+
 /// Which ring model a [`RingWorld`] is.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Variant {

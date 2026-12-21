@@ -9,7 +9,7 @@ use fsl_replay::{
     InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
     ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
-use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 const PROGRAM: &str = "function positive using v(x: Int[0, 9]): Boolean pure { x > 0 }\nfunction compareInputs using v(left: Int[0, 9], right: Int[0, 9]): Boolean pure { left > right }\nfunction flag using v(x: Boolean): Boolean pure { not x }\nfunction foreign using v(y: Int[0, 9]): Boolean pure { y = 0 }";
@@ -21,6 +21,8 @@ fn qualified(name: &str) -> QualifiedName {
 fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
     let text = source(PROGRAM);
     let selected = qualified(function);
+    let fixture = FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_exec(fixture.bounds());
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
@@ -33,6 +35,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &selected,
+        &exec,
     )
     .unwrap();
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
@@ -194,6 +197,8 @@ fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
 #[trace("FR-098-AC-2")]
 fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let text = source(PROGRAM);
+    let fixture = FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_exec(fixture.bounds());
     let foreign = call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
@@ -206,6 +211,7 @@ fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &qualified("foreign"),
+        &exec,
     )
     .unwrap();
     let foreign_parameter = foreign.site.parameters[0].1.clone();

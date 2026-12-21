@@ -11,6 +11,7 @@ use fsl_replay::{
     ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -100,6 +101,8 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         bytes: LIBRARY_HEAD.as_bytes().to_vec(),
     }])
     .unwrap();
+    let fixture = FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_exec(fixture.bounds());
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
@@ -108,6 +111,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &selected,
+        &exec,
     )
     .expect("the program's call site resolves");
     let emitted: Value =
@@ -185,11 +189,18 @@ fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: 
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let refusal = replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
     .expect_err("the recorded clocks do not serve the library");
     let (refusal, actual_pointer) = match refusal {
@@ -226,11 +237,18 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let result = replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
     .expect("the library recompiles under the recorded clock");
     let ReplayResult::Input(input) = result else {
