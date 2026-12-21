@@ -56,7 +56,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::temporal::CheckedInterval;
-use filament_exact::{Cancel, ObjectReference, Rational, ValueLimits};
+use filament_exact::{Bounds, Cancel, ObjectReference, Rational, StorageBudget, ValueLimits};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
@@ -854,7 +854,7 @@ fn try_early_bounded_always_refutation(
                     ProbabilityDocumentError::Stopped(stop.0),
                     subject,
                     claim,
-                    exec,
+                    owner.item(),
                 ));
             }
             Err(crate::exact_probabilistic::FhError::RationalBits { bound, actual }) => {
@@ -866,7 +866,7 @@ fn try_early_bounded_always_refutation(
                     },
                     subject,
                     claim,
-                    exec,
+                    owner.item(),
                 ));
             }
             Err(crate::exact_probabilistic::FhError::MaxWorkingBytes) => {
@@ -3764,8 +3764,18 @@ fn run_product<'a, 'ctx>(
         interval,
         fair_policy,
     } = solution;
+    let context = SettlingCx {
+        claim: cx.claim,
+        claims: cx.claims,
+        limits: cx.limits,
+        cancel: cx.cancel,
+        simulation: cx.simulation.clone(),
+        meter: cx.item().ctx().bounds().limits().clone(),
+        tamper: cx.tamper,
+        tamper_witness: cx.tamper_witness,
+    };
     let at = Settling {
-        cx: &cx,
+        cx: &context,
         shape: &shape,
         prep: &prep,
         sys: &sys,
@@ -3775,15 +3785,10 @@ fn run_product<'a, 'ctx>(
         start,
         holds,
     };
-    if let Some(report) = settle_fair_proved(
-        &at,
-        interval.as_ref(),
-        &mut cx,
-        accounting,
-    ) {
+    if let Some(report) = settle_fair_proved(&at, interval.as_ref(), &mut cx, accounting) {
         return report;
     }
-    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), accounting) {
+    if let Some(report) = settle_partial_lower(&at, interval.as_ref(), &mut cx, accounting) {
         return report;
     }
     if shape.fair_eventual && interval.is_none() && holds {
@@ -5221,14 +5226,14 @@ fn verdict(
 /// The qualified bounded monitor of a formula claim, over the monitor its
 /// product kept (FR-1042), or the report of why the claim has none.
 fn qualified_monitor(
-    cx: &ProductCx<'_, '_>,
+    cx: &SettlingCx<'_>,
+    item: &ItemExec<'_>,
     formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
     monitor: PropertyMonitor,
     reference: Option<&ObjectReference>,
 ) -> Step<fsl_eval::automaton::QualifiedBoundedMonitor> {
     let claim = cx.claim;
-    let subject_meter = cx.item().ctx().bounds().limits().clone();
-    let subject = cx.subject(&subject_meter);
+    let subject = cx.subject();
     let context = match claim_subject::monitor_context(claim, reference) {
         Ok(context) => context,
         Err(error) => {
@@ -5237,7 +5242,7 @@ fn qualified_monitor(
                 &cx.limits,
                 subject,
                 Some(claim),
-                cx.item(),
+                item,
             ))
         }
     };
@@ -5256,14 +5261,15 @@ fn qualified_monitor(
 /// claim without one, and an engine fault for a formula whose product kept
 /// no monitor.
 fn optional_monitor(
-    cx: &ProductCx<'_, '_>,
+    cx: &SettlingCx<'_>,
+    item: &ItemExec<'_>,
     formula: Option<&filament_checked::model::probabilistic::CheckedTemporalFormula>,
     monitor: Option<PropertyMonitor>,
     reference: Option<&ObjectReference>,
 ) -> Step<Option<fsl_eval::automaton::QualifiedBoundedMonitor>> {
     match (formula, monitor) {
         (Some(formula), Some(monitor)) => {
-            qualified_monitor(cx, formula, monitor, reference).map(Some)
+            qualified_monitor(cx, item, formula, monitor, reference).map(Some)
         }
         (None, _) => Ok(None),
         (Some(_), None) => stop(broken()),
@@ -5378,7 +5384,7 @@ impl<'a> ClaimSystem<'a> {
 /// root. Every settlement stage below takes it whole.
 #[derive(Clone, Copy)]
 struct Settling<'s, 'a> {
-    cx: &'s ProductCx<'a, '_>,
+    cx: &'s SettlingCx<'a>,
     shape: &'s Shape<'a>,
     prep: &'s Prepared,
     sys: &'s ClaimSystem<'a>,
@@ -5389,6 +5395,26 @@ struct Settling<'s, 'a> {
     holds: bool,
 }
 
+struct SettlingCx<'a> {
+    claim: fsl_replay::ClaimRef<'a>,
+    claims: &'a [CheckedProbabilisticClaim],
+    limits: crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    simulation: ModelSimulationRequest<'a>,
+    meter: ValueLimits,
+    tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+}
+
+impl SettlingCx<'_> {
+    fn subject(&self) -> SubjectLimits<'_> {
+        SubjectLimits {
+            expansion: self.simulation.limits.expansion,
+            meter: &self.meter,
+        }
+    }
+}
+
 /// The proved settlement of a fair eventual claim whose bound holds over the
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
@@ -5396,8 +5422,7 @@ struct Settling<'s, 'a> {
 fn settle_fair_proved<'s, 'exec>(
     at: &'s Settling<'s, 'exec>,
     interval: Option<&Interval>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'_, 'exec>>,
-    exec: &'exec ItemExec<'exec>,
+    owner: &mut ProductCx<'_, 'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     let Settling {
@@ -5413,8 +5438,7 @@ fn settle_fair_proved<'s, 'exec>(
     let claims = cx.claims;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject_meter = cx.item().ctx().bounds().limits().clone();
-    let subject = cx.subject(&subject_meter);
+    let subject = cx.subject();
     let bound = shape.bound;
     let extremum = shape.extremum;
     let fair_eventual = shape.fair_eventual;
@@ -5427,13 +5451,13 @@ fn settle_fair_proved<'s, 'exec>(
     let bindings = &sys.bindings;
     if fair_eventual && holds && lower_product.is_none() {
         if let Some(interval) = interval {
-            let Some(candidate_budget) = candidate_budget.as_mut() else {
+            if owner.candidate_mut().is_none() {
                 return Some(broken());
-            };
+            }
             let mut make_document = |ends: &[crate::exact_probabilistic::Dyadic], side| {
                 let mut values = Vec::with_capacity(ends.len());
                 for end in ends {
-                    let value = match end.rational(exec) {
+                    let value = match end.rational(owner.item()) {
                         Ok(value) => value,
                         Err(FhError::Stopped(stop)) => {
                             return Err(ProbabilityDocumentError::Stopped(stop.0));
@@ -5449,15 +5473,19 @@ fn settle_fair_proved<'s, 'exec>(
                     };
                     values.push(ExtRational::Finite(value));
                 }
-                let certificate =
-                    candidate::values(product, bindings, &values, candidate_budget)?;
+                let certificate = {
+                    let Some(candidate_budget) = owner.candidate_mut() else {
+                        return Err(ProbabilityDocumentError::Malformed);
+                    };
+                    candidate::values(product, bindings, &values, candidate_budget)?
+                };
                 let document = proof_document::probability_proof_document(
                     system,
                     claim,
                     item,
                     &certificate,
                     accounting::document(accounting, document_limits),
-                    exec,
+                    owner.item(),
                 )?;
                 let bytes = fsl_replay::write_value_bounds_proof_document(
                     &document,
@@ -5494,7 +5522,7 @@ fn settle_fair_proved<'s, 'exec>(
                     subject,
                     system,
                     cancel,
-                    exec,
+                    owner.item(),
                 ) {
                     Ok(report) => report,
                     Err(report) => *report,
@@ -5503,13 +5531,15 @@ fn settle_fair_proved<'s, 'exec>(
         }
     }
     if fair_eventual && holds && lower_product.is_none() {
-        let Some(candidate_budget) = candidate_budget.as_mut() else {
+        let certificate_result = owner
+            .candidate_mut()
+            .map(|budget| candidate::values(product, bindings, values, budget));
+        let Some(certificate_result) = certificate_result else {
             return Some(broken());
         };
-        let certificate = match candidate::values(product, bindings, values, candidate_budget)
-        {
+        let certificate = match certificate_result {
             Ok(certificate) => certificate,
-            Err(error) => return Some(document_failure_at_claim(error, subject, claim, exec)),
+            Err(error) => return Some(document_failure_at_claim(error, subject, claim, owner.item())),
         };
         let checked = proof_document::probability_proof_document(
             system,
@@ -5517,7 +5547,7 @@ fn settle_fair_proved<'s, 'exec>(
             item,
             &certificate,
             accounting::document(accounting, document_limits),
-            exec,
+            owner.item(),
         )
         .and_then(|document| {
             write_probability_proof_document(
@@ -5544,10 +5574,10 @@ fn settle_fair_proved<'s, 'exec>(
                 extremum,
                 subject,
                 claim,
-                exec,
+                owner.item(),
             ),
             system,
-            exec,
+            owner.item(),
         ));
     }
     None
@@ -5582,7 +5612,7 @@ fn copy_probability_values(
 fn settle_partial_lower<'exec>(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
-    exec: &'exec ItemExec<'exec>,
+    owner: &mut ProductCx<'_, 'exec>,
     accounting: &mut accounting::Capture,
 ) -> Option<EngineReport> {
     let Settling {
@@ -5594,12 +5624,12 @@ fn settle_partial_lower<'exec>(
         holds,
         ..
     } = *at;
+    let exec = owner.item_mut();
     let claim = cx.claim;
     let claims = cx.claims;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject_meter = cx.item().ctx().bounds().limits().clone();
-    let subject = cx.subject(&subject_meter);
+    let subject = cx.subject();
     let bound = shape.bound;
     let extremum = shape.extremum;
     let expected_reward = shape.expected_reward;
@@ -5739,7 +5769,7 @@ fn settle_partial_lower<'exec>(
                 evidence,
             })),
             system,
-            exec,
+            owner.item(),
         ));
     }
     None
@@ -5748,12 +5778,51 @@ fn settle_partial_lower<'exec>(
 /// The refutation of a claim whose bound does not hold: the fair witness, the
 /// subsystem lower certificate, or the replayed path set, by the claim's form
 /// and the subject's shape.
+#[allow(clippy::too_many_arguments)]
+fn subsystem_refutation<'item, 'ctx>(
+    owner: &mut ProductCx<'item, 'ctx>,
+    system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    product: &ProbProduct,
+    policy: &[Option<usize>],
+    start: crate::exact_probabilistic::ProbStateId,
+    values: &[ExtRational],
+    binding: Option<&ObjectReference>,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+    subject: SubjectLimits<'_>,
+    document_limits: ProbabilityDocumentLimits,
+    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
+) -> EngineReport {
+    owner.fund_candidate(document_limits);
+    let budget = owner
+        .candidate_mut()
+        .expect("subsystem refutation is funded");
+    subsystem::refute(
+        system,
+        checker,
+        claim,
+        product,
+        policy,
+        start,
+        values,
+        binding,
+        limits,
+        cancel,
+        subject,
+        budget,
+        tamper,
+        accounting,
+    )
+}
+
 fn refute<'item, 'exec>(
     at: &Settling<'_, 'exec>,
     interval: Option<&Interval>,
     monitor: Option<PropertyMonitor>,
-    candidate_budget: &mut Option<candidate::CandidateBudget<'item, 'exec>>,
-    exec: &'item ItemExec<'exec>,
+    owner: &mut ProductCx<'item, 'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5770,8 +5839,7 @@ fn refute<'item, 'exec>(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject_meter = cx.item().ctx().bounds().limits().clone();
-    let subject = cx.subject(&subject_meter);
+    let subject = cx.subject();
     let bound = shape.bound;
     let bounded_formula = shape.bounded_formula;
     let expected_reward = shape.expected_reward;
@@ -5786,13 +5854,13 @@ fn refute<'item, 'exec>(
     let tamper_witness = cx.tamper_witness;
     let witness_reference = sys.witness_reference(product, start);
     if interval.is_some() && !fair_eventual {
-        return rational_bits_limit(&limits, subject, exec);
+        return rational_bits_limit(&limits, subject, owner.item());
     }
     if bounded_fair {
         return not_yet(NOT_YET);
     }
     if let Some(fair_policy) = fair_policy {
-        let bounded_monitor = match optional_monitor(cx, bounded_formula, monitor, reference) {
+        let bounded_monitor = match optional_monitor(cx, owner.item(), bounded_formula, monitor, reference) {
             Ok(monitor) => monitor,
             Err(report) => return *report,
         };
@@ -5817,17 +5885,12 @@ fn refute<'item, 'exec>(
                 tamper: tamper_witness,
                 accounting,
             },
-            exec,
+            owner.item_mut(),
         );
     }
-    let mut own_budget =
-        candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
-    let mut subsystem_refutation = || {
-        let budget = match candidate_budget.as_mut() {
-            Some(budget) => budget,
-            None => &mut own_budget,
-        };
-        subsystem::refute(
+    if expected_reward {
+        return subsystem_refutation(
+            owner,
             system,
             checker,
             claim,
@@ -5839,25 +5902,40 @@ fn refute<'item, 'exec>(
             &limits,
             cancel,
             subject,
-            budget,
+            document_limits,
             tamper_witness,
             accounting,
-        )
-    };
-    if expected_reward {
-        return subsystem_refutation();
+        );
     }
     // The path-set search never starts on a cyclic subject (FR-202): an
     // unwindowed `eventually`, `always` or `until` there is refuted by
     // the event-avoidance lower certificate for its violation.
     if let ProbForm::Reach { .. } = &claim.form() {
-        match acyclic_subject(cx.simulation.clone(), cx.item(), &limits, cancel, subject) {
+        match acyclic_subject(cx.simulation.clone(), owner.item(), &limits, cancel, subject) {
             Ok(true) => {}
-            Ok(false) => return subsystem_refutation(),
+            Ok(false) => {
+                return subsystem_refutation(
+                    owner,
+                    system,
+                    checker,
+                    claim,
+                    product,
+                    policy,
+                    start,
+                    values,
+                    witness_reference,
+                    &limits,
+                    cancel,
+                    subject,
+                    document_limits,
+                    tamper_witness,
+                    accounting,
+                )
+            }
             Err(report) => return *report,
         }
     }
-    let bounded_monitor = match optional_monitor(cx, bounded_formula, monitor, reference) {
+    let bounded_monitor = match optional_monitor(cx, owner.item(), bounded_formula, monitor, reference) {
         Ok(monitor) => monitor,
         Err(report) => return *report,
     };
@@ -5878,7 +5956,7 @@ fn refute<'item, 'exec>(
             tamper: tamper_witness,
             accounting,
         },
-        cx.item(),
+        owner.item_mut(),
     )
 }
 
@@ -5889,7 +5967,7 @@ fn settle_interval_claim<'exec>(
     at: &Settling<'_, 'exec>,
     interval: Interval,
     monitor: Option<PropertyMonitor>,
-    exec: &'exec ItemExec<'exec>,
+    owner: &mut ProductCx<'_, 'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let Settling {
@@ -5903,8 +5981,7 @@ fn settle_interval_claim<'exec>(
     let claims = cx.claims;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let subject_meter = cx.item().ctx().bounds().limits().clone();
-    let subject = cx.subject(&subject_meter);
+    let subject = cx.subject();
     let bound = shape.bound;
     let extremum = shape.extremum;
     let bounded_formula = shape.bounded_formula;
@@ -5917,7 +5994,7 @@ fn settle_interval_claim<'exec>(
     let tamper = cx.tamper;
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
-            match qualified_monitor(cx, formula, monitor, reference) {
+            match qualified_monitor(cx, owner.item(), formula, monitor, reference) {
                 Ok(monitor) => Some(monitor),
                 Err(report) => return *report,
             }
@@ -5945,7 +6022,7 @@ fn settle_interval_claim<'exec>(
             bound,
             &limits,
             cancel,
-            exec,
+            owner.item(),
             interval,
             |interval, accounting| {
                 settle_interval(
@@ -5955,7 +6032,7 @@ fn settle_interval_claim<'exec>(
                     cancel,
                     tamper,
                     subject,
-                    exec,
+                    owner.item(),
                     accounting,
                 )
             },
@@ -5969,7 +6046,7 @@ fn settle_interval_claim<'exec>(
         cancel,
         tamper,
         subject,
-        exec,
+        owner.item(),
         accounting,
     ) {
         Ok(report) => report,
@@ -5996,7 +6073,7 @@ fn settle_certificate<'exec>(
     let claim = cx.claim;
     let claims = cx.claims;
     let cancel = cx.cancel;
-    let subject_meter = cx.item().ctx().bounds().limits().clone();
+    let subject_meter = owner.item().ctx().bounds().limits().clone();
     let subject = cx.subject(&subject_meter);
     let extremum = shape.extremum;
     let bounded_formula = shape.bounded_formula;
@@ -6013,7 +6090,7 @@ fn settle_certificate<'exec>(
     let tamper = cx.tamper;
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
-            match qualified_monitor(cx, formula, monitor, reference) {
+            match qualified_monitor(cx, owner.item(), formula, monitor, reference) {
                 Ok(monitor) => Some(monitor),
                 Err(report) => return *report,
             }
@@ -8907,17 +8984,50 @@ fn replay_timed_paths(
                             // A clock-guarded operation is not enabled at the bare
                             // model state; take its step from the timed state the
                             // previous key names.
+                            let valuation = match walk.as_ref() {
+                                Some(walk) => walk.clocks.clone(),
+                                None => match crate::exact_probabilistic::digital_clock_valuation(
+                                    system,
+                                    claim,
+                                    &previous_key,
+                                    exec,
+                                ) {
+                                    Ok(Some(valuation)) => valuation,
+                                    Ok(None) => {
+                                        return timed_step_failure(
+                                            TimedStepFailure::Unbuilt,
+                                            cancel,
+                                            subject,
+                                            exec,
+                                        )
+                                    }
+                                    Err(Fail::Stopped(record)) => return stopped(&record),
+                                    Err(Fail::Kernel(stop)) => {
+                                        return timed_step_failure(
+                                            TimedStepFailure::Key(candidate::stop_error(
+                                                exec.ctx(),
+                                                *stop,
+                                            )),
+                                            cancel,
+                                            subject,
+                                            exec,
+                                        )
+                                    }
+                                },
+                            };
+                            let bounds = exec.bounds();
+                            let storage = exec.storage().clone();
                             let (transition, post, resume, clocks) = match timed_step_for(
                                 system,
                                 claim,
                                 &state,
-                                &previous_key,
-                                walk.as_ref().map(|walk| &walk.clocks),
+                                valuation,
                                 own.as_deref(),
                                 &step.elapsed,
                                 wanted.as_ref(),
                                 &mut charge,
-                                exec,
+                                bounds,
+                                &storage,
                                 exec.ctx_mut(),
                             ) {
                                 Ok(found) => found,
@@ -9159,8 +9269,7 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// takes it even when the discrete state is unchanged, so the returned clocks
 /// carry its resets.
 /// A region key names a region, not a valuation (D-001): the caller threads the
-/// valuation itself through `threaded`, recomputed from the stated delays. A
-/// previous digital key is read as before. A search that found no chain and
+/// valuation itself, recomputed from the stated delays. A search that found no chain and
 /// left one that would repeat a transition is [`TimedStepFailure::Unbuilt`];
 /// a step expansion or key encoding that stops names its stop; only a search
 /// that exhausted every chain without reaching the wanted state is a fault.
@@ -9173,13 +9282,13 @@ fn timed_step_for(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     state: &fsl_eval::simulation::model::ModelSimState,
-    previous: &ProbabilityProductKey,
-    threaded: Option<&fsl_eval::simulation::model::ClockValuation>,
+    valuation: fsl_eval::simulation::model::ClockValuation,
     runs: Option<&[filament_semantic_value::model_transition::ModelTransition]>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
     charge: &mut dyn FnMut(usize) -> Result<(), TimedStepFailure>,
-    item: &ItemExec<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     context: &mut EvalContext<'_>,
 ) -> Result<
     (
@@ -9191,28 +9300,10 @@ fn timed_step_for(
     TimedStepFailure,
 > {
     use fsl_eval::simulation::model::{TimedState, TimedSystem};
-    let valuation = match threaded {
-        Some(threaded) => threaded.clone(),
-        None => {
-            match crate::exact_probabilistic::digital_clock_valuation(system, claim, previous, item)
-            {
-                Ok(Some(valuation)) => valuation,
-                Ok(None) => return Err(TimedStepFailure::Unbuilt),
-                Err(Fail::Stopped(record)) => {
-                    return Err(TimedStepFailure::Key(ProbabilityDocumentError::Stopped(
-                        record,
-                    )))
-                }
-                Err(Fail::Kernel(stop)) => {
-                    return Err(TimedStepFailure::Key(candidate::stop_error(context, *stop)))
-                }
-            }
-        }
-    };
     let timed = TimedSystem::for_subject(system, claim.subject(), context)
         .map_err(TimedStepFailure::Subject)?;
     let delayed = valuation
-        .delayed(elapsed, item.bounds(), item.storage())
+        .delayed(elapsed, bounds, storage)
         .map_err(|stop| TimedStepFailure::Key(candidate::stop_error(context, stop)))?;
     type First = Option<(
         filament_semantic_value::model_transition::ModelTransition,
