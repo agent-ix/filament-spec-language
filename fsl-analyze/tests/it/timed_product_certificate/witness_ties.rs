@@ -4,9 +4,11 @@
 //! paths are pairwise prefix-free). Each order counts once.
 
 use filament_exact::Value;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ProbabilisticCounterexample, ProbabilityWitnessPath};
 use ix_trace_rs::trace;
 
+use super::witness_run::{copy_path, copy_witness};
 use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
 
@@ -54,7 +56,7 @@ fn both_orders(world: &World) -> ProbabilisticCounterexample {
         ratio(1, 1),
         "{record:#?}"
     );
-    let witness = reproduced.evidence().clone();
+    let witness = copy_witness(&world.system(), reproduced.evidence());
     let [left, right] = witness.paths.as_slice() else {
         panic!("one path per order: {witness:#?}");
     };
@@ -100,35 +102,35 @@ fn the_orders_of_a_tie_with_unequal_weights_replay() {
 #[trace("FR-202-AC-10")]
 #[test]
 fn a_duplicated_order_of_a_tie_is_refused() {
-    type Forge = fn(&mut Vec<ProbabilityWitnessPath>);
+    type Forge = fn(&ModelSystem<'_>, &mut Vec<ProbabilityWitnessPath>);
     let forgeries: [Forge; 6] = [
-        |paths| paths.push(paths[0].clone()),
-        |paths| {
-            let mut copy = paths[0].clone();
+        |system, paths| paths.push(copy_path(system, &paths[0])),
+        |system, paths| {
+            let mut copy = copy_path(system, &paths[0]);
             for step in &mut copy.steps {
                 step.draw = None;
             }
             paths.push(copy);
         },
-        |paths| paths[1] = paths[0].clone(),
-        |paths| {
-            let other = paths[1].clone();
-            let mut copy = paths[0].clone();
+        |system, paths| paths[1] = copy_path(system, &paths[0]),
+        |system, paths| {
+            let other = copy_path(system, &paths[1]);
+            let mut copy = copy_path(system, &paths[0]);
             for (step, from) in copy.steps.iter_mut().zip(other.steps) {
                 step.action = from.action;
             }
             paths[1] = copy;
         },
-        |paths| {
-            let other = paths[1].clone();
-            let mut copy = paths[0].clone();
+        |system, paths| {
+            let other = copy_path(system, &paths[1]);
+            let mut copy = copy_path(system, &paths[0]);
             for (step, from) in copy.steps.iter_mut().zip(other.steps) {
                 step.transition = from.transition;
             }
             paths[1] = copy;
         },
-        |paths| {
-            let mut copy = paths[0].clone();
+        |system, paths| {
+            let mut copy = copy_path(system, &paths[0]);
             for step in &mut copy.steps {
                 step.draw = Some(vec![Value::Boolean(true)]);
             }
@@ -137,9 +139,10 @@ fn a_duplicated_order_of_a_tie_is_refused() {
     ];
     let world = tied(1, 1, "0.6");
     both_orders(&world);
+    let system = world.system();
     for forge in forgeries {
         let record =
-            settle_witness_tampered(&world, "Both", move |witness| forge(&mut witness.paths));
+            settle_witness_tampered(&world, "Both", |witness| forge(&system, &mut witness.paths));
         assert!(!is_refuted(&record), "{record:#?}");
         assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
     }

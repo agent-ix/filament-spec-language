@@ -924,8 +924,8 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         instance: None,
         initial: system
             .try_initial(&mut crate::route::TestRoot::new().exec())
-            .expect("the fixture native initial domain constructs")[0]
-            .clone(),
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
         initial_key: initial,
         scheduler: Vec::new(),
         paths: Vec::new(),

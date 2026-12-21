@@ -94,8 +94,7 @@ pub(crate) fn model_subject_replay_route(
     };
     match package {
         Some(package) => {
-            super::clause_item::selected_model_subject_occurrence(input, &package, exec)
-                .map(Some)
+            super::clause_item::selected_model_subject_occurrence(input, &package, exec).map(Some)
         }
         None => Ok(Some(None)),
     }
@@ -533,16 +532,23 @@ pub(super) fn protocol_clause_item<'a>(
                 };
                 let replay =
                     shape.and_then(|shape| super::clause_item::source_replay_data(&inputs, shape));
-                let Some(certificate) = crate::model_check::protocol_certificate_request(
+                let certificate = match crate::model_check::protocol_certificate_request(
                     certificate_subject,
+                    &exec,
                     &[],
                     item(),
                     form.max_store_buffer,
                     form.max_messages,
                     form.max_live_instances,
                     Some(&claim),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                ) {
+                    Ok(Some(certificate)) => certificate,
+                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )));
+                    }
                 };
                 let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(

@@ -2,7 +2,6 @@
 //! Admitted timed inputs retain the source model's existing forms.
 
 use super::*;
-use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::test_support::prelude::*;
 use crate::route::TestRoot;
@@ -86,9 +85,10 @@ fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
                 .steps(&state, &mut exec)
                 .unwrap_or_else(|error| panic!("{model} at {delay}: {error:?}"));
             assert_eq!(!steps.is_empty(), enabled, "{model} at {delay}");
+            let zero = fixture_rational(0, 1);
             for (_, next) in steps {
                 assert!(
-                    next.clocks().values().iter().all(Rational::is_zero),
+                    next.clocks().values().iter().all(|value| value == &zero),
                     "both postconditions compose"
                 );
             }
