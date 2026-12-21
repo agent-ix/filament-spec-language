@@ -97,7 +97,7 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
                 .expect("equality rows admit")
         });
     let bare = BarePackage::new(&admitted)

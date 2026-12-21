@@ -3000,7 +3000,11 @@ fn a_source_enum_parameter_counterexample_is_spelled() {
         panic!("one parameter: {:?}", found.parameters);
     };
     let expected = serde_json::json!({"type": "assignments", "values": [{
-        "parameter": fsl_foundation::node_wire::node_key_to_json(parameter)
+        "parameter": fsl_foundation::node_wire::node_key_to_json(
+            parameter,
+            fixture_bounds(),
+            fixture_storage(),
+        )
             .expect("a parameter node"),
         "value": {"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": "red"},

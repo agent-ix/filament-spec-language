@@ -232,9 +232,15 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
             "both original optional-clock variants remain"
         );
         for origin in initial {
+            let refusal = system
+                .actions(origin.discrete(), &mut exec)
+                .expect_err("the bare model cannot authenticate the timed post-presence frame");
             assert!(
-                system.actions(origin.discrete(), &mut exec).is_err(),
-                "the bare model cannot authenticate the timed post-presence frame"
+                matches!(
+                    refusal.kernel.as_deref(),
+                    Some(filament_exact::Stop::Semantic(_))
+                ),
+                "the bare-model refusal retains its semantic stop: {refusal:?}"
             );
             let actions = timed
                 .actions(origin.discrete(), &mut exec)

@@ -783,10 +783,11 @@ fn realise_delay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::{fixture_add, fixture_rational};
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+        fixture_rational(numerator, denominator)
     }
 
     fn open(integer: u64, class: u32) -> ClockPlace {
@@ -811,7 +812,10 @@ mod tests {
             .expect("delay realisation stays within item bounds")
             .expect("a delay");
         assert_eq!(delay, rational(1, 5));
-        let moved: Vec<Rational> = values.iter().map(|value| value.add(&delay)).collect();
+        let moved: Vec<Rational> = values
+            .iter()
+            .map(|value| fixture_add(value, &delay))
+            .collect();
         assert_eq!(
             places_of(&exec, &moved, &caps).expect("the moved region calculation is bounded"),
             Some(target.to_vec())

@@ -2,12 +2,12 @@ language "ix:native" edition "1-draft";
 domain "example/identity";
 object Base {
   inherited: Integer;
-  field: Integer;
+  reading: Integer;
 }
 object Mid extends Base {
-  field: Integer redefines Base::field;
+  reading: Integer redefines Base::reading;
 }
 object Leaf extends Mid {
-  field: Integer redefines Base::field;
+  reading: Integer redefines Base::reading;
 }
 population leaves: Leaf;
