@@ -434,6 +434,8 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
+    let exec = root.exec();
 
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let limits = ModelCheckLimits {
@@ -539,12 +541,14 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         fsl_foundation::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-1"),
         Box::new(record),
-        &mut output_admission,
+        root.bounds(),
+        exec.storage(),
     )
     .expect("terminal record");
     let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
         &terminal,
         &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.storage()),
     )
     .expect("settled cause wire");
     let text = wire.to_string();
@@ -703,6 +707,8 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
+    let exec = root.exec();
     const NONDETERMINISTIC: &str =
         "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let true_text = "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { true }";
@@ -784,15 +790,12 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             record.value().native_value(),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { .. })
         ));
-        output_admission
-            .admit_work(1)
-            .and_then(|()| output_admission.admit_output_materialization(std::mem::size_of_val(&record)))
-            .expect("the original fixture owner admits the retained native record");
         let (terminal, _original) = fsl_replay::TerminalRecord::of_hyper(
             fsl_foundation::RequestIndex::new(0),
             fsl_foundation::BackendId::new("en-1"),
             Box::new(record),
-            &mut output_admission,
+            root.bounds(),
+            exec.storage(),
         ).expect("the checked rejection retains its original cause for the writer");
         let cause = written_cause(terminal.into_value(), &mut output_admission);
         assert_eq!(

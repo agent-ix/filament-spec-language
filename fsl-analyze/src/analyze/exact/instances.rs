@@ -998,7 +998,9 @@ mod tests {
             pending: None,
             certificate_state: None,
         };
-        let one = || filament_exact::Rational::from_integer(filament_exact::Integer::one());
+        let cancel = Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let mut product = ProbProduct {
             states: (0..6).map(key).collect(),
             kind: ProductKind::Mdp,
@@ -1017,18 +1019,24 @@ mod tests {
                 action: None,
                 draw: None,
                 to: ids[index + 1],
-                probability: one(),
-                elapsed: filament_exact::Rational::from_integer(filament_exact::Integer::zero()),
-                rewards: Vec::new(),
+                probability: match exec.integer(1) {
+                    Ok(value) => value,
+                    Err(stop) => std::panic::panic_any(stop),
+                },
+                elapsed: match exec.integer(0) {
+                    Ok(value) => value,
+                    Err(stop) => std::panic::panic_any(stop),
+                },
+                rewards: match exec.boxed(Vec::new()) {
+                    Ok(value) => value,
+                    Err(stop) => std::panic::panic_any(stop),
+                },
             })
             .collect();
-        let terminal = (0..6)
-            .map(|index| (index == 5).then(one))
-            .collect::<Vec<_>>();
+        let terminal = (0..6).map(|index| (index == 5).then_some(())).collect::<Vec<_>>();
         let choices = (0..6)
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
-        let cancel = Cancel::new();
         let ranks = super::reset_ranks(&product, &terminal, &choices, &cancel)
             .expect("the chain is ranked");
         assert_eq!(

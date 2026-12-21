@@ -1377,11 +1377,6 @@ const MAKE_UNIT: &str = "pre Disabled using v on M::Counter::inc { false }\n";
 #[trace("TC-3219", "FR-125-AC-20")]
 #[test]
 fn a_key_only_an_operation_creates_is_no_hyper_instance() {
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-
     let document = counter_with_make();
     let existential = "hyper H using t0 over behaviours (v: M::Counter) \
         exists trace a of M { always holds((v.value = 0) @ a) }\n";
@@ -2146,13 +2141,20 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     let original_certificates = certificates.as_ptr();
     let original_instance = certificates[0].instance.as_ptr();
     certificates[0].components = None;
-    let mut parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    parent_limits.subject.emit.output_bytes = 0;
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let limits = ModelCheckLimits::default();
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(*fixture_bounds().limits(), &cancel);
+    let mut exec = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: 0,
+            ..crate::route::storage()
+        },
+    );
     let selected = fsl_replay::HyperSettlementRequest {
         replay: fsl_replay::HyperReplayRequest {
             subject: request.subject,
@@ -2170,7 +2172,7 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
         outcome,
         &selected,
         &mut output_owner,
-        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        &mut exec,
     );
     let Err(failure) = result else {
         panic!("the original request cannot fund retention of the certificate rejection");
@@ -2185,17 +2187,14 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
         rejection.at,
         fsl_replay::CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Components)
     ));
-    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-        limit,
-        consumed,
-        requested,
-    } = failure
-    else {
-        panic!("retention must report the actual output-byte denial");
-    };
-    assert_eq!((limit, consumed), (0, 0));
-    assert!(requested > 0);
-    assert_eq!(output_owner.output_bytes(), 0);
+    assert!(matches!(
+        failure,
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: filament_exact::StorageClass::Builder,
+            bound: 0,
+            ..
+        })
+    ), "bounded retention stop: {failure:?}");
     assert_eq!(source.stats(), original_stats);
     let HyperOutcome::Holds { certificates, .. } = source else {
         panic!("retention denial returns the original holding variant");
