@@ -3361,7 +3361,11 @@ fn generate_admitted<E: GenerateExecutor>(
         }
     }
     let preparation = executor.prepare(&mut inputs, &request.items, cancel);
-    bounds.poll()?;
+    let stopped_after_preparation = match bounds.poll() {
+        Ok(()) => None,
+        Err(filament_exact::Stop::Cancelled { cause }) => Some(cancellation_settlement(cause)),
+        Err(stop) => return Err(stop.into()),
+    };
     let (mut prepared, mut selections, registry) = match preparation {
         Ok(prepared) => prepared,
         Err(settlement) => {
@@ -3402,10 +3406,18 @@ fn generate_admitted<E: GenerateExecutor>(
     let mut items = Vec::with_capacity(request.items.len());
     let mut output_files = Vec::new();
     let mut used_bytes = 0_u64;
-    let mut stopped: Option<GenerateSettlement> = None;
+    let mut stopped: Option<GenerateSettlement> = stopped_after_preparation;
     let mut incomplete_item = false;
     'items: for (index, (item, selection)) in request.items.iter().zip(selections).enumerate() {
-        bounds.poll()?;
+        if stopped.is_none() {
+            stopped = match bounds.poll() {
+                Ok(()) => None,
+                Err(filament_exact::Stop::Cancelled { cause }) => {
+                    Some(cancellation_settlement(cause))
+                }
+                Err(stop) => return Err(stop.into()),
+            };
+        }
         if let Some(settlement) = &stopped {
             items.push(outcome_item(index, item, settlement, &[]));
             continue;
@@ -3436,7 +3448,17 @@ fn generate_admitted<E: GenerateExecutor>(
                     .to_identity_text(bounds, storage)?;
                 let source_occurrence = claim.occurrence().render(bounds, storage)?;
                 let execution = executor.generate_item(&mut prepared, index, item, &backend, claim);
-                bounds.poll()?;
+                match bounds.poll() {
+                    Ok(()) => {}
+                    Err(filament_exact::Stop::Cancelled { cause }) => {
+                        let settlement = cancellation_settlement(cause);
+                        incomplete_item = true;
+                        stopped = Some(settlement.clone());
+                        items.push(outcome_item(index, item, &settlement, &[]));
+                        continue 'items;
+                    }
+                    Err(stop) => return Err(stop.into()),
+                }
                 incomplete_item |= execution.settlement.result() == GenerateItemResult::Incomplete;
                 let successful = execution.settlement.result() == GenerateItemResult::Generated;
                 if successful != !execution.artifacts.is_empty() {
@@ -3512,6 +3534,25 @@ fn generate_admitted<E: GenerateExecutor>(
         {
             if let Err(failure) = publish_artifacts(path, &output_files, bounds, deadline) {
                 match failure {
+                    PublishFailure::Stopped(filament_exact::Stop::Cancelled { cause }) => {
+                        let Some((index, item)) = request.items.iter().enumerate().last() else {
+                            return Err(filament_exact::Stop::Cancelled { cause }.into());
+                        };
+                        let cancelled = cancellation_settlement(cause);
+                        let settlement = GenerateSettlement {
+                            result: if result.exit_code == 21 {
+                                GenerateItemResult::Unsupported
+                            } else {
+                                cancelled.result
+                            },
+                            ..cancelled
+                        };
+                        let mut cancelled_items = items;
+                        if let Some(last) = cancelled_items.last_mut() {
+                            *last = outcome_item(index, item, &settlement, &[]);
+                        }
+                        return strict_result(cancelled_items, registry, Vec::new());
+                    }
                     PublishFailure::Stopped(stop) => return Err(stop.into()),
                     PublishFailure::Io(source)
                         if source.kind() == std::io::ErrorKind::AlreadyExists =>
@@ -3939,6 +3980,25 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
         diagnostics: vec![diagnostic],
         last_stage: None,
     }
+}
+
+#[implements("FSpec-FR-834-AC-13")]
+fn cancellation_settlement(cause: CancelCause) -> GenerateSettlement {
+    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some("cancelled"),
+        "cancelled",
+        None,
+        "generation stopped after the caller cancelled the request",
+    )
+    .with_details(Some(serde_json::Map::from_iter([(
+        "cause".to_owned(),
+        Value::String(match cause {
+            CancelCause::Requested => "requested",
+            CancelCause::Deadline => "deadline",
+        }
+        .to_owned()),
+    )])));
+    GenerateSettlement::from_diagnostic(GenerateTerminal::Incomplete, diagnostic)
 }
 
 #[cfg(test)]

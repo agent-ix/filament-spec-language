@@ -477,7 +477,7 @@ pub fn write_with(
     }
     let exec = request.execution();
     let compiled = package_inputs::compile(parser, &request.emit, &exec)?;
-    stage_compiled(request, directory, environment, compiled, None, &exec)?.publish(directory)
+    stage_compiled(request, directory, environment, compiled, None, None, &exec)?.publish(directory)
 }
 
 impl From<package_inputs::Error> for Error {
@@ -506,6 +506,7 @@ pub(crate) fn stage_compiled_from_command(
     compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
+    definition_catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
 ) -> Result<StagedTree, Error> {
     let exec = request.execution();
     poll_cancel(exec.bounds().cancel())?;
@@ -526,6 +527,7 @@ pub(crate) fn stage_compiled_from_command(
         &RealEnvironment,
         compiled,
         Some(source_file),
+        definition_catalog,
         &exec,
     )
 }
@@ -537,12 +539,16 @@ fn stage_compiled(
     environment: &dyn Environment,
     compiled: EmittedPackageInputs,
     command_source_file: Option<&str>,
+    definition_catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<StagedTree, Error> {
     let cancel = exec.bounds().cancel();
     poll_cancel(cancel)?;
     let bytes = compiled.emitted.package().bytes();
-    let (evidence, dependencies) = acquire_evidence(&compiled, exec)?;
+    let (mut evidence, dependencies) = acquire_evidence(&compiled, exec)?;
+    if let Some(catalog) = definition_catalog {
+        supply_extension_definitions(&mut evidence, catalog)?;
+    }
     poll_cancel(cancel)?;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
@@ -655,6 +661,38 @@ fn stage_compiled(
     }
     poll_cancel(cancel)?;
     tree::stage(directory, &files, environment, cancel)
+}
+
+#[implements("FR-660-AC-9")]
+fn supply_extension_definitions(
+    evidence: &mut CheckedPackageEvidence,
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+) -> Result<(), Error> {
+    let core = fsl_replay::spine::core_vocabulary();
+    for definition in catalog
+        .iter()
+        .filter(|definition| definition.is_extension())
+    {
+        let selection = definition.exact().clone();
+        let Ok(held) = catalog.hold_extensions(std::slice::from_ref(&selection), &core) else {
+            continue;
+        };
+        let Some(held) = held.get(&selection) else {
+            continue;
+        };
+        evidence
+            .insert_extension_definition(
+                filament_contract_model::CheckedArtifactRef {
+                    authority: selection.authority().into(),
+                    identity: selection.identity().into(),
+                },
+                held.checked_definition().clone(),
+            )
+            .map_err(|error| Error::ReadBackDiffers {
+                detail: format!("the extension definition could not be supplied: {error:?}"),
+            })?;
+    }
+    Ok(())
 }
 
 /// The admitted package of a read, or the reader's refusal.
