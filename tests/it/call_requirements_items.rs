@@ -20,6 +20,7 @@ use fsl_replay::{
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
@@ -40,7 +41,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         function: function.to_owned(),
         arguments: vec![CallArgument {
             parameter: "x".to_owned(),
-            value: Value::Integer(Integer::from(3_i64)),
+            value: Value::Integer(fixture_integer_value(3)),
         }],
         accounting: fsl_replay_base::limits::default_value_limits(),
         supplied: SuppliedLimits::default(),
@@ -1014,7 +1015,11 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
         filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap(),
+            filament_exact::IntegerInterval::new(
+                fixture_integer_value(0),
+                fixture_integer_value(9),
+            )
+            .unwrap(),
         ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
@@ -1153,7 +1158,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
                 assert_eq!(actual, expected, "{function}");
             }
             (filament_exact::Value::Integer(actual), ExpectedValue::Integer(expected)) => {
-                assert_eq!(actual, expected.into(), "{function}");
+                assert_eq!(actual.fixture_to_string(), expected.to_string(), "{function}");
             }
             (filament_exact::Value::Collection(actual), ExpectedValue::EmptySequence) => {
                 assert!(actual.elements().is_empty(), "{function}: {actual:?}")
@@ -1220,7 +1225,9 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
 
     let inner_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::Int(IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap()),
+        ValueType::Int(
+            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
+        ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let outer_type = CollectionType::new(
@@ -1234,12 +1241,12 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
             filament_exact::from_admitted(
                 inner_type.clone(),
                 vec![
-                    Value::Integer(Integer::from(1_i64)),
-                    Value::Integer(Integer::from(0_i64)),
-                    Value::Integer(Integer::from(2_i64)),
+                    Value::Integer(fixture_integer_value(1)),
+                    Value::Integer(fixture_integer_value(0)),
+                    Value::Integer(fixture_integer_value(2)),
                 ],
             ),
-            filament_exact::from_admitted(inner_type, vec![Value::Integer(Integer::from(3_i64))]),
+            filament_exact::from_admitted(inner_type, vec![Value::Integer(fixture_integer_value(3))]),
         ],
     );
     let original_input = format!("{input:?}");
@@ -1325,7 +1332,9 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     .expect("query input functions check")
     .into_value();
 
-    let int_type = ValueType::Int(IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap());
+    let int_type = ValueType::Int(
+        IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(9)).unwrap(),
+    );
     let sequence_type = CollectionType::new(
         CollectionKind::Sequence,
         int_type.clone(),
@@ -1335,7 +1344,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         sequence_type.clone(),
         [1_i64, 1, 2]
             .into_iter()
-            .map(|value| Value::Integer(Integer::from(value)))
+            .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
             .collect(),
     );
     let evaluate = |function: &str, value: Value| {
@@ -1384,14 +1393,16 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
 
     let wider_sequence_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::Int(IntegerInterval::new(0_i64.into(), 10_i64.into()).unwrap()),
+        ValueType::Int(
+            IntegerInterval::new(fixture_integer_value(0), fixture_integer_value(10)).unwrap(),
+        ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let invalid_last_value = filament_exact::from_admitted(
         wider_sequence_type,
         [1_i64, 1, 10]
             .into_iter()
-            .map(|value| Value::Integer(Integer::from(value)))
+            .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
             .collect(),
     );
     assert!(
@@ -1424,11 +1435,11 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             filament_exact::from_admitted(
                 inner_type.clone(),
                 vec![
-                    Value::Integer(Integer::from(1_i64)),
-                    Value::Integer(Integer::from(1_i64)),
+                    Value::Integer(fixture_integer_value(1)),
+                    Value::Integer(fixture_integer_value(1)),
                 ],
             ),
-            filament_exact::from_admitted(inner_type, vec![Value::Integer(Integer::from(2_i64))]),
+            filament_exact::from_admitted(inner_type, vec![Value::Integer(fixture_integer_value(2))]),
         ],
     );
     let outcome = evaluate("preserveNested", nested_input).expect("nested input admits");

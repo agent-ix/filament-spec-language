@@ -53,11 +53,11 @@ pub(super) fn run(
     let checker = check_subject(&simulation, exec);
     let system = match admit_in_scope(simulation, exec, cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, exec),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject, exec),
         None => return broken(),
     };
     let built = materialize(&system, claim, &path, monitor, limits, cancel, exec);
@@ -65,7 +65,7 @@ pub(super) fn run(
         Ok(built) => built,
         Err(ProducerFailure::Invariant) => return broken(),
         Err(ProducerFailure::Stopped(error)) => {
-            return failure(error, subject, limits, refusal_claim)
+            return failure(error, subject, limits, refusal_claim, exec)
         }
     };
     if let Some(tamper) = tamper {
@@ -81,14 +81,49 @@ pub(super) fn run(
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let bound = match &claim.form() {
                 ProbForm::MeanTime { bound, .. } => {
-                    fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(bound)
+                    match fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(
+                        bound,
+                        exec.bounds(),
+                        exec.storage(),
+                    ) {
+                        Ok(bound) => bound,
+                        Err(stop) => {
+                            return failure(
+                                ProbabilityWitnessError::from(model_graph::kernel_stop(
+                                    &exec.ctx(),
+                                    cancel,
+                                    stop,
+                                )),
+                                subject,
+                                limits,
+                                refusal_claim,
+                                exec,
+                            )
+                        }
+                    }
                 }
                 form => {
-                    let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(form)
-                    else {
-                        return not_yet(NOT_YET);
-                    };
-                    bound
+                    match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+                        form,
+                        exec.bounds(),
+                        exec.storage(),
+                    ) {
+                        Ok(Some(bound)) => bound,
+                        Ok(None) => return not_yet(NOT_YET),
+                        Err(stop) => {
+                            return failure(
+                                ProbabilityWitnessError::from(model_graph::kernel_stop(
+                                    &exec.ctx(),
+                                    cancel,
+                                    stop,
+                                )),
+                                subject,
+                                limits,
+                                refusal_claim,
+                                exec,
+                            )
+                        }
+                    }
                 }
             };
             let Some(occurrence) = claim.claim().occurrence() else {
@@ -116,7 +151,7 @@ pub(super) fn run(
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => failure(error, subject, limits, refusal_claim),
+        Err(error) => failure(error, subject, limits, refusal_claim, exec),
     }
 }
 
@@ -127,14 +162,15 @@ pub(super) fn failure(
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     claim: Option<fsl_replay::ClaimRef<'_>>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     match error {
         ProbabilityWitnessError::Subject(error) => {
-            build_refusal(ProductRefusal::Admission(*error), subject)
+            build_refusal(ProductRefusal::Admission(*error), subject, exec)
         }
-        ProbabilityWitnessError::Build(issue) => settled(*issue, subject),
+        ProbabilityWitnessError::Build(issue) => settled(*issue, subject, exec),
         ProbabilityWitnessError::Limit { limit, value } => {
-            settled(ExactProbBuildIssue::Limit { limit, value }, subject)
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
         }
         ProbabilityWitnessError::CertificateRejected(rejection) => checked_report(
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection)),
@@ -142,6 +178,7 @@ pub(super) fn failure(
             None,
             None,
             subject,
+            exec,
         ),
         ProbabilityWitnessError::Refused => {
             EngineReport::Exact(Box::new(ExactReport::ReplayRefused))
@@ -149,8 +186,8 @@ pub(super) fn failure(
         ProbabilityWitnessError::Stopped(record) => super::stopped(&record),
         ProbabilityWitnessError::Kernel(_) => broken(),
         ProbabilityWitnessError::Graph(error) => match claim {
-            Some(claim) => graph_failure_at_claim(error, limits, subject, Some(claim)),
-            None => graph_failure(error, limits, subject),
+            Some(claim) => graph_failure_at_claim(error, limits, subject, Some(claim), exec),
+            None => graph_failure(error, limits, subject, exec),
         },
     }
 }
@@ -213,7 +250,18 @@ fn materialize_inner(
     let binding = match (&claim.over(), &path.binding) {
         (None, None) => None,
         (Some(_), Some(selected)) => Some(
-            claim_subject::claim_bindings(system, claim)?
+            claim_subject::claim_bindings(system, claim, exec)
+                .map_err(|error| match error {
+                    claim_subject::ClaimSubjectError::Graph(error) => {
+                        ProbabilityWitnessError::Graph(error)
+                    }
+                    claim_subject::ClaimSubjectError::Stopped(record) => {
+                        ProbabilityWitnessError::from(ProbabilityDocumentError::Stopped(record))
+                    }
+                    claim_subject::ClaimSubjectError::Kernel(stop) => {
+                        ProbabilityWitnessError::from(ProbabilityDocumentError::Kernel(stop))
+                    }
+                })?
                 .into_iter()
                 .find(|binding| &binding.instance == selected)
                 .ok_or(ProbabilityWitnessError::Refused)?,
@@ -229,14 +277,15 @@ fn materialize_inner(
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system
-                .claim_instances(value_type)
+                .claim_instances(value_type, exec.bounds(), exec.storage())
                 .map_err(|_| ProbabilityWitnessError::Refused)?;
             if !instances.as_slice().contains(selected) {
                 return Err(ProbabilityWitnessError::Refused);
             }
             Some(
                 system
-                    .written_reference(object.clone(), selected)
+                    .written_reference(object.clone(), selected, exec.bounds(), exec.storage())
+                    .map_err(|stop| model_graph::kernel_stop(&exec.ctx(), cancel, stop))?
                     .map_err(|_| ProbabilityWitnessError::Refused)?,
             )
         }
@@ -329,9 +378,7 @@ fn materialize_inner(
                     None,
                     reward.as_ref(),
                     document_limits,
-                    cancel,
                     exec,
-                    &mut storage,
                 )
                 .map_err(ProbabilityWitnessError::from)
             }
@@ -422,7 +469,7 @@ fn materialize_inner(
         let (mut plan, predicates) = crate::exact_probabilistic::plan::Plan::of(
             claim,
             limits.model.max_automaton_states,
-            &exec.ctx(),
+            exec,
         )
         .map_err(plan_error)?;
         let inputs = predicates
@@ -430,7 +477,7 @@ fn materialize_inner(
             .map(|(_, predicate)| (*predicate, reference))
             .collect::<Vec<_>>();
         let truths = system
-            .state_predicates(initial, &inputs, &mut exec.ctx_mut())
+            .state_predicates(initial, &inputs, &mut *exec.ctx_mut())
             .map_err(|error| {
                 ProbabilityWitnessError::Build(Box::new(
                     fsl_replay::ExactProbBuildIssue::Expansion(error),
@@ -448,7 +495,7 @@ fn materialize_inner(
                 )),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let (control, sums) = plan.start(&truths, &exec.ctx()).map_err(plan_error)?;
+        let (control, sums) = plan.start(&truths, exec).map_err(plan_error)?;
         measure_source = Some((
             control.ok_or(ProbabilityWitnessError::Refused)?,
             sums.clone().ok_or(ProbabilityWitnessError::Refused)?,
@@ -460,7 +507,7 @@ fn materialize_inner(
                 &exec.ctx(),
             )
             .map_err(|error| model_key_failure(&exec.ctx(), error))?;
-        charge(&exec.ctx(), &mut storage, document_limits.storage_bytes, raw.len())?;
+        charge(exec, &mut storage, document_limits.storage_bytes, raw.len())?;
         super::measure_document::measure_product_key(
             reference,
             &raw,
@@ -469,9 +516,7 @@ fn materialize_inner(
             None,
             reward.as_ref(),
             document_limits,
-            cancel,
             exec,
-            &mut storage,
         )
         .map_err(ProbabilityWitnessError::from)?
     } else {
@@ -516,18 +561,19 @@ fn materialize_inner(
     let timed_time = if path.key.certificate_state.is_some()
         && TimedSystem::for_subject(system, claim.subject(), &exec.ctx()).is_ok()
     {
-        let mut total = super::arithmetic::from_integer(
-            exec,
-            &filament_exact::Integer::zero(),
-        )
-        .map_err(|error| ProbabilityWitnessError::from(super::candidate::arithmetic_error(error)))?;
+        let mut total = super::arithmetic::from_integer(exec, &filament_exact::Integer::zero())
+            .map_err(|error| {
+                ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
+            })?;
         for step in &path.steps {
-            total = super::arithmetic::add(exec, &total, &step.elapsed)
-                .map_err(|error| ProbabilityWitnessError::from(super::candidate::arithmetic_error(error)))?;
+            total = super::arithmetic::add(exec, &total, &step.elapsed).map_err(|error| {
+                ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
+            })?;
         }
         Some(
-            super::arithmetic::owned_copy(exec, &total)
-                .map_err(|error| ProbabilityWitnessError::from(super::candidate::arithmetic_error(error)))?,
+            super::arithmetic::owned_copy(exec, &total).map_err(|error| {
+                ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
+            })?,
         )
     } else {
         None
@@ -541,7 +587,7 @@ fn materialize_inner(
             ProbabilityDocumentError::KeySizeOverflow,
         ))?;
     charge(
-        &exec.ctx(),
+        exec,
         &mut measure_storage.borrow_mut(),
         document_limits.storage_bytes,
         step_bytes,
@@ -590,12 +636,14 @@ fn materialize_inner(
                 .map_err(|error| model_key_failure(&exec.ctx(), error))?;
             // The retained delay is charged as working storage.
             charge(
-                &exec.ctx(),
+                exec,
                 &mut measure_storage.borrow_mut(),
                 document_limits.storage_bytes,
                 super::candidate::rational_bytes(&step.elapsed),
             )?;
-            let elapsed = step.elapsed.clone();
+            let elapsed = super::arithmetic::copy_boxed(exec, &step.elapsed).map_err(|error| {
+                ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
+            })?;
             if let Some(choice_source) = step.choice_source.as_deref() {
                 retain_scheduler_choice(&mut scheduler, key(choice_source, exec)?, choice.clone())?;
             }
@@ -637,6 +685,16 @@ fn materialize_inner(
             }
             None => None,
         };
+        let action_for_scheduler =
+            fsl_replay_base::product_action::copy_identity(action, exec.bounds(), exec.storage())
+                .map_err(|stop| match exec.fail(stop) {
+                crate::exact_probabilistic::Fail::Stopped(record) => {
+                    ProbabilityWitnessError::Stopped(record)
+                }
+                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                    ProbabilityWitnessError::Kernel(stop)
+                }
+            })?;
         if let Some(scheduler_source) = scheduler_source {
             retain_scheduler_choice(&mut scheduler, scheduler_source.clone(), choice.clone())?;
             spelled.push((
@@ -646,15 +704,15 @@ fn materialize_inner(
                     )
                 } else {
                     system
-                .state_key(
+                        .state_key(
                             &state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &exec.ctx(),
+                            &exec.ctx(),
                         )
                         .map_err(|error| witness_key_failure(&exec.ctx(), error))?
                         .1
                 },
-                action.clone(),
+                action_for_scheduler,
             ));
         }
         let mut matched = None;
@@ -665,7 +723,7 @@ fn materialize_inner(
             })?
             .map_err(|_| ProbabilityWitnessError::Refused)?
         {
-            if candidate.identity != *action {
+            if &candidate.identity != &**action {
                 continue;
             }
             for candidate_draw in candidate.draws {
@@ -682,7 +740,23 @@ fn materialize_inner(
                             }
                             continue;
                         }
-                        matched = Some((transition, post, candidate_draw.random.clone()));
+                        let random = candidate_draw
+                            .random
+                            .iter()
+                            .map(|value| {
+                                value
+                                    .checked_copy(exec.bounds(), exec.storage())
+                                    .map_err(|stop| match exec.fail(stop) {
+                                        crate::exact_probabilistic::Fail::Stopped(record) => {
+                                            ProbabilityWitnessError::Stopped(record)
+                                        }
+                                        crate::exact_probabilistic::Fail::Kernel(stop) => {
+                                            ProbabilityWitnessError::Kernel(stop)
+                                        }
+                                    })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        matched = Some((transition, post, random));
                     }
                 }
             }
@@ -746,12 +820,12 @@ fn materialize_inner(
             let raw = system
                 .state_key_bytes_with_budget(&state, identity, &exec.ctx())
                 .map_err(|error| model_key_failure(&exec.ctx(), error))?;
-            charge(&exec.ctx(), &mut storage, document_limits.storage_bytes, raw.len())?;
+            charge(exec, &mut storage, document_limits.storage_bytes, raw.len())?;
             let pending = system
                 .pending_key_bytes_with_budget(action, &draw, identity, &exec.ctx())
                 .map_err(|error| model_key_failure(&exec.ctx(), error))?;
             charge(
-                &exec.ctx(),
+                exec,
                 &mut storage,
                 document_limits.storage_bytes,
                 pending.len(),
@@ -764,9 +838,7 @@ fn materialize_inner(
                 Some(&pending),
                 reward.as_ref(),
                 document_limits,
-                cancel,
                 exec,
-                &mut storage,
             )
             .map_err(ProbabilityWitnessError::from)?;
             scheduler.insert(
@@ -787,13 +859,29 @@ fn materialize_inner(
         }
         steps.push(ProbabilityWitnessStep {
             choice,
-            action: Some(action.clone()),
+            action: Some(
+                fsl_replay_base::product_action::copy_identity(
+                    action,
+                    exec.bounds(),
+                    exec.storage(),
+                )
+                .map_err(|stop| match exec.fail(stop) {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityWitnessError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityWitnessError::Kernel(stop)
+                    }
+                })?,
+            ),
             transition: Some(transition),
             draw: Some(draw),
             post: post.clone(),
             post_key: post_key.clone(),
             resolved,
-            elapsed: step.elapsed.clone(),
+            elapsed: super::arithmetic::copy_boxed(exec, &step.elapsed).map_err(|error| {
+                ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
+            })?,
         });
         source_key = post_key;
         state = post;
@@ -823,11 +911,47 @@ fn materialize_inner(
     } else {
         key(&path.key, exec)?
     };
+    let time = timed_time
+        .as_ref()
+        .map(
+            |stamp| -> Result<Option<Box<fsl_replay::TimedPoint>>, ProbabilityWitnessError> {
+                let (Some(timed), Some(state)) = (timed_system.as_ref(), timed_state.as_ref())
+                else {
+                    return Ok(None);
+                };
+                let mut clocks = Vec::new();
+                for (place, clock) in timed.places().iter().zip(state.clocks().values()) {
+                    let live =
+                        timed
+                            .live(place, state.discrete(), &exec.ctx())
+                            .map_err(|stop| {
+                                ProbabilityWitnessError::Build(Box::new(
+                                    ExactProbBuildIssue::Expansion(stop),
+                                ))
+                            })?;
+                    if live {
+                        clocks.push(super::arithmetic::owned_copy(exec, clock).map_err(
+                            |error| {
+                                ProbabilityWitnessError::from(super::candidate::arithmetic_error(
+                                    error,
+                                ))
+                            },
+                        )?);
+                    }
+                }
+                let stamp = super::arithmetic::owned_copy(exec, stamp).map_err(|error| {
+                    ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
+                })?;
+                Ok(Some(Box::new(fsl_replay::TimedPoint { stamp, clocks })))
+            },
+        )
+        .transpose()?
+        .flatten();
     Ok((
         ProbabilityUndefinedWitness {
             path: ProbabilisticCounterexample {
                 item,
-                binding: reference.cloned(),
+                binding: binding.map(|binding| binding.reference),
                 instance,
                 initial: initial.clone(),
                 initial_key,
@@ -849,18 +973,7 @@ fn materialize_inner(
                     state_key: path.state_key.clone(),
                     locus,
                     transition: guarded,
-                    time: timed_time.clone().and_then(|stamp| {
-                        let timed = timed_system.as_ref()?;
-                        let state = timed_state.as_ref()?;
-                        let clocks = timed
-                            .places()
-                            .iter()
-                            .zip(state.clocks().values())
-                            .filter(|(place, _)| timed.live(place, state.discrete()))
-                            .map(|(_, clock)| clock.clone())
-                            .collect();
-                        Some(Box::new(fsl_replay::TimedPoint { stamp, clocks }))
-                    }),
+                    time,
                 },
                 cause: path.cause.clone(),
             },
@@ -910,16 +1023,28 @@ fn model_key_failure(
 
 /// Charge `bytes` of retained witness storage against the document's bound.
 fn charge(
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
     storage: &mut u64,
     storage_bound: u64,
     bytes: usize,
 ) -> Result<(), ProbabilityWitnessError> {
-    let mut admission =
-        super::candidate::NativeProbabilityAdmission::new(exec, storage, storage_bound);
+    let mut admission = super::candidate::NativeProbabilityAdmission::new(exec);
+    let next = storage
+        .checked_add(u64::try_from(bytes).map_err(|_| {
+            ProbabilityWitnessError::from(ProbabilityDocumentError::KeySizeOverflow)
+        })?)
+        .ok_or_else(|| ProbabilityWitnessError::from(ProbabilityDocumentError::KeySizeOverflow))?;
+    if next > storage_bound {
+        return Err(ProbabilityWitnessError::Limit {
+            limit: fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes,
+            value: storage_bound,
+        });
+    }
     admission
         .reserve(bytes)
-        .map_err(|_| ProbabilityWitnessError::from(admission.denied()))
+        .map_err(|_| ProbabilityWitnessError::from(admission.denied()))?;
+    *storage = next;
+    Ok(())
 }
 
 #[implements("FR-203-AC-33")]
@@ -1181,9 +1306,6 @@ fn plan_fault_error(
         }
         PlanFault::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(cause)) => {
             ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(cause))
-        }
-        PlanFault::Automaton(fsl_eval::automaton::AutomatonError::Stopped(record)) => {
-            ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::Stopped(record))
         }
         PlanFault::Automaton(_) | PlanFault::TimedFormShape { .. } => {
             ProbabilityWitnessError::Refused

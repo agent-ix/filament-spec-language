@@ -6,6 +6,7 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -37,12 +38,12 @@ pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> Check
 /// The package of the whole `unit` text over the domain `document`, parsed
 /// and checked under limits raised to fit a `levels`-deep input.
 pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
-    let packages = fsl_model_intake::package_input([document]).expect("the domain admits");
+    let packages = fsl_model_intake::package_input([document], fixture_bounds(), fixture_storage())
+        .expect("the domain admits");
     let limits = fsl_cst::SyntaxLimits {
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),
         nodes: 64 * levels + unit.len(),
-        work_units: usize::MAX >> 8,
         ..fsl_cst::SyntaxLimits::default()
     };
     let context = fsl_cst::ParserContext::new();
@@ -60,6 +61,8 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -73,14 +76,15 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
     .expect("the operation clauses parse");
     let checking = CheckingLimits::new(u64::MAX)
         .with_nodes(u64::MAX >> 8)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX >> 8);
+        .with_input_bytes(u64::MAX);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "package".to_owned(),
         built,
         models,
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the unit assembles")
     .with_unwritten_refinements()

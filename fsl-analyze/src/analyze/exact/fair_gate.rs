@@ -36,6 +36,7 @@ pub(super) fn admit<'a>(
         Box::new(settled(
             ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
             subject,
+            exec,
         ))
     };
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
@@ -60,13 +61,13 @@ pub(super) fn admit<'a>(
     ) {
         Ok(source) => source,
         Err(BuildError::OutsideStage) => return Err(premise()),
-        Err(error) => return Err(Box::new(build_error(error, subject))),
+        Err(error) => return Err(Box::new(build_error(error, subject, exec))),
     };
     if single_initial(&source.initial).is_none() || !source.full_resets {
         return Err(premise());
     }
-    let bindings =
-        bindings(system, claim, exec).map_err(|error| Box::new(build_refusal(error, subject)))?;
+    let bindings = bindings(system, claim, exec)
+        .map_err(|error| Box::new(build_refusal(error, subject, exec)))?;
     // One shared allowance for this gate's retained vectors.
     let failure = std::cell::RefCell::new(None);
     let mut retained = source.retained_bytes;
@@ -90,10 +91,9 @@ pub(super) fn admit<'a>(
         Ok(())
     };
     let stopped = || {
-        failure
-            .borrow_mut()
-            .take()
-            .map_or_else(premise, |refusal| Box::new(build_refusal(refusal, subject)))
+        failure.borrow_mut().take().map_or_else(premise, |refusal| {
+            Box::new(build_refusal(refusal, subject, exec))
+        })
     };
     for (_, reference) in bindings {
         charge(
@@ -110,7 +110,13 @@ pub(super) fn admit<'a>(
                 let mut context = exec.ctx_mut();
                 system.state_predicates(&state.model, &[(until, reference.as_ref())], &mut *context)
             }
-            .map_err(|error| Box::new(build_refusal(ProductRefusal::Expansion(error), subject)))?;
+            .map_err(|error| {
+                Box::new(build_refusal(
+                    ProductRefusal::Expansion(error),
+                    subject,
+                    exec,
+                ))
+            })?;
             let target = match readings.first() {
                 Some(PredicateReading::True) => true,
                 Some(PredicateReading::False) => false,
@@ -118,6 +124,7 @@ pub(super) fn admit<'a>(
                     return Err(Box::new(build_refusal(
                         ProductRefusal::PredicateShared(outcome.clone()),
                         subject,
+                        exec,
                     )))
                 }
                 Some(PredicateReading::Undefined { .. }) | None => return Err(premise()),
@@ -157,6 +164,7 @@ pub(super) fn admit<'a>(
                         record,
                     )),
                     subject,
+                    exec,
                 )))
             }
             Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Err(Box::new(broken())),

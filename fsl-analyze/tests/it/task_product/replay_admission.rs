@@ -2,17 +2,18 @@
 //! Concrete task replay borrows original resources and checked bindings.
 
 use super::*;
-use filament_exact::CancelCause;
 use crate::route::TestRoot;
+use filament_exact::CancelCause;
 use fsl_replay::outcome::TaskProductTraceReplayRefusal as Refused;
 use fsl_replay::TaskReplayResources;
 
 fn finite_payload(
     product: &TaskProductSystem<'_, '_>,
     trace: &TaskProductTrace,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> TemporalCounterexample<TaskProductTransition> {
     let states = product
-        .replay_trace_states(trace)
+        .replay_trace_states(trace, ctx)
         .expect("native finite prefix");
     TemporalCounterexample {
         initial_state: trace.initial_state,
@@ -23,7 +24,7 @@ fn finite_payload(
             .map(|(step, state)| ModelStep {
                 transition: step.transition.clone(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state).unwrap(),
+                    product.state_key(state, ctx).unwrap(),
                 ),
                 delay: Some(step.delay.clone()),
             })
@@ -44,10 +45,10 @@ pub(super) fn replay_finite(
     product: &TaskProductSystem<'_, '_>,
     trace: &TaskProductTrace,
 ) {
-    let payload = finite_payload(product, trace);
-    let (subject, claim) = replay_inputs(world);
     let root = TestRoot::new();
     let mut exec = root.exec();
+    let payload = finite_payload(product, trace, &mut exec);
+    let (subject, claim) = replay_inputs(world);
     fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
@@ -80,10 +81,13 @@ fn task_mismatch_text_names_the_precise_original_diagnostic() {
              schedulable SFp on S under fixed_priority;\n"
         ),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
-    let group = product.source_steps(&initial).unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
+    let group = product.source_steps(&initial, &mut exec).unwrap().remove(0);
     let transitions = group.transitions();
     assert_eq!(transitions.len(), 2);
     let trace = TaskProductTrace {
@@ -97,7 +101,7 @@ fn task_mismatch_text_names_the_precise_original_diagnostic() {
             .collect(),
         lasso_entry: None,
     };
-    let honest = finite_payload(&product, &trace);
+    let honest = finite_payload(&product, &trace, &mut exec);
     let (subject, claim) = replay_inputs(&world);
     for case in 0..5 {
         let mut payload = honest.clone();
@@ -183,22 +187,28 @@ fn source_and_scheduler_mismatches_retain_their_native_literals() {
              schedulable SFp on S under fixed_priority;\n"
         ),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .unwrap();
     let sleep = product
-        .source_steps(&activation.state)
+        .source_steps(&activation.state, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| step.source.operation().contains("sleep"))
         .unwrap();
-    let dispatch = product.scheduler_steps(&activation.state).remove(0);
+    let dispatch = product
+        .scheduler_steps(&activation.state, &exec)
+        .unwrap()
+        .remove(0);
     assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
     let trace = TaskProductTrace {
         initial_state: 0,
@@ -214,7 +224,7 @@ fn source_and_scheduler_mismatches_retain_their_native_literals() {
         ],
         lasso_entry: None,
     };
-    let honest = finite_payload(&product, &trace);
+    let honest = finite_payload(&product, &trace, &mut exec);
     let (subject, claim) = replay_inputs(&world);
     for source_mismatch in [true, false] {
         let mut payload = honest.clone();
@@ -279,10 +289,12 @@ fn source_changes_and_reused_slots_keep_keys() {
          schedulable PairFp on Pair under fixed_priority;\n"
         ),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product =
-        TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
-    let mut state = product.initial().unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "PairFp", &exec).unwrap();
+    let mut state = product.initial(&mut exec).unwrap().remove(0);
     let mut trace = TaskProductTrace {
         initial_state: 0,
         steps: Vec::new(),
@@ -291,9 +303,9 @@ fn source_changes_and_reused_slots_keep_keys() {
     let mut releases = Vec::new();
     for cycle in 0..8 {
         let delay = crate::zone_support::exact(if cycle == 0 { 0 } else { 3 }, 1);
-        state = product.delay(&state, &delay).unwrap().unwrap();
+        state = product.delay(&state, &delay, &mut exec).unwrap().unwrap();
         let activation = product
-            .source_steps(&state)
+            .source_steps(&state, &mut exec)
             .unwrap()
             .into_iter()
             .find(|step| !step.activations.is_empty())
@@ -307,17 +319,21 @@ fn source_changes_and_reused_slots_keep_keys() {
             transition: activation.transitions().remove(0),
         });
         state = activation.state;
-        let dispatch = product.scheduler_steps(&state).remove(0);
+        let dispatch = product.scheduler_steps(&state, &exec).unwrap().remove(0);
         assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
         trace.steps.push(TaskProductTraceStep {
             delay: crate::zone_support::exact(0, 1),
             transition: dispatch.transition(),
         });
         state = product
-            .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+            .delay(
+                &dispatch.state,
+                &crate::zone_support::exact(1, 1),
+                &mut exec,
+            )
             .unwrap()
             .unwrap();
-        let complete = product.scheduler_steps(&state).remove(0);
+        let complete = product.scheduler_steps(&state, &exec).unwrap().remove(0);
         assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
         trace.steps.push(TaskProductTraceStep {
             delay: crate::zone_support::exact(1, 1),
@@ -350,11 +366,14 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
             release S.a on M::Call::fire;\n\
             schedulable SFp on S under fixed_priority;\n"),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -367,17 +386,24 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
         }],
         lasso_entry: None,
     };
-    let dispatch = product.scheduler_steps(&activation.state).remove(0);
+    let dispatch = product
+        .scheduler_steps(&activation.state, &exec)
+        .unwrap()
+        .remove(0);
     assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
     trace.steps.push(TaskProductTraceStep {
         delay: crate::zone_support::exact(0, 1),
         transition: dispatch.transition(),
     });
     let reached = product
-        .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(1, 1),
+            &mut exec,
+        )
         .unwrap()
         .unwrap();
-    let complete = product.scheduler_steps(&reached).remove(0);
+    let complete = product.scheduler_steps(&reached, &exec).unwrap().remove(0);
     assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
     trace.steps.push(TaskProductTraceStep {
         delay: crate::zone_support::exact(1, 1),
@@ -385,7 +411,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
     });
     let entry = trace.steps.len();
     let spin = product
-        .source_steps(&complete.state)
+        .source_steps(&complete.state, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| step.source.operation().contains("spin"))
@@ -394,7 +420,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
         delay: crate::zone_support::exact(0, 1),
         transition: spin.transitions()[0].clone(),
     });
-    let mut payload = finite_payload(&product, &trace);
+    let mut payload = finite_payload(&product, &trace, &mut exec);
     payload.lasso = Some(fsl_replay::Lasso {
         entry,
         terminal_stutter: false,
@@ -440,11 +466,13 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
         )
     };
     let control = make("");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = control.system();
-    let product =
-        TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
-    let candidates = product.source_steps(&initial).unwrap();
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "PairFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
+    let candidates = product.source_steps(&initial, &mut exec).unwrap();
     let first = candidates
         .iter()
         .position(|step| step.activations.iter().any(|task| task.task == "a"))
@@ -465,7 +493,7 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
             transition: candidates[first].transitions().remove(0),
         }],
     };
-    let payload = finite_payload(&product, &trace);
+    let payload = finite_payload(&product, &trace, &mut exec);
     replay_finite(&control, &product, &trace);
     // Only the other checked task's jitter changes. This genuine first-task
     // prefix remains selected, while a later candidate has a native refusal.
@@ -499,9 +527,11 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
 #[test]
 fn public_task_replay_uses_the_original_cancel_context() {
     let world = tick_world(&["a", "b"]);
+    let model_root = TestRoot::new();
+    let mut model_exec = model_root.exec();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").unwrap();
-    let product = TaskProductSystem::new(timed, "TwoFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+    let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
     for cancelled in [true, false] {
@@ -649,8 +679,11 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
 #[test]
 fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
     let original = tick_world(&["a", "b"]);
+    let model_root = TestRoot::new();
+    let model_exec = model_root.exec();
     let system = original.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "TwoFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+    let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     for selected_first in [true, false] {
         let world = colliding_alias_world(selected_first);
@@ -686,8 +719,11 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
 #[test]
 fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding() {
     let original = tick_world(&["a", "b"]);
+    let model_root = TestRoot::new();
+    let model_exec = model_root.exec();
     let system = original.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "TwoFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+    let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     // Only M declares time. Even the first release can name N, and no
     // release needs to use the clock owner's spelling.
@@ -730,9 +766,10 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
             // Observe the source plan separately. Replay above always uses
             // the original M-only counterexample, never this plan's output.
             let system = world.system();
-            let timed = TimedSystem::new(&system, "M").unwrap();
-            let plan = fsl_eval::simulation::model::TaskProductPlan::new(&timed, "TwoFp")
-                .expect("both checked aliases belong to M's timed model");
+            let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+            let plan =
+                fsl_eval::simulation::model::TaskProductPlan::new(&timed, "TwoFp", &model_exec)
+                    .expect("both checked aliases belong to M's timed model");
             assert_eq!(plan.releases.len(), 2);
             for (i, alias) in aliases.into_iter().enumerate() {
                 let retained = &plan.releases[i];

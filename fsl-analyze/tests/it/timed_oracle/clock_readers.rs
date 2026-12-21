@@ -12,9 +12,9 @@
 //! window start, the run end and the idle-tail rules are the ones that ship.
 //! The expected values are the step 2 design note's, derived by hand.
 
-use fsl_replay_base::test_support::prelude::*;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::timed::CheckedClockConstraint;
+use fsl_replay_base::test_support::prelude::*;
 
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
@@ -421,17 +421,22 @@ fn decided<'c>(
 /// The timed state just after `go`, the idle tail's first position.
 pub(super) fn after_go(world: &World) -> StateKey {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("the subject is timed");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ms(1))
+        .delay(&initial, &ms(1), &mut exec)
         .expect("the delay reads")
         .expect("the delay is admissible");
-    let (_, after) = timed.steps(&delayed).expect("the steps read").remove(0);
-    timed.state_key(&after).expect("the state encodes")
+    let (_, after) = timed
+        .steps(&delayed, &mut exec)
+        .expect("the steps read")
+        .remove(0);
+    timed.state_key(&after, &exec).expect("the state encodes")
 }
 
 fn assert_not_stochastic<'c>(
@@ -602,7 +607,8 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let (phase_zero, phase_one) = phases(&world);
     let copy = source_predicate;
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()

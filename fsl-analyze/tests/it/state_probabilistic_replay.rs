@@ -2,7 +2,7 @@
 //! Direct infinite-trace state-event witnesses use independent native replay.
 use crate::route::TestRoot;
 use crate::prob_world::{self, Operation, World};
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_eval::simulation::model::ModelSystem;
@@ -10,12 +10,82 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityWitnessError,
-    ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 fn ratio(a: i64, b: i64) -> Rational {
-    Rational::new(Integer::from(a), Integer::from(b)).unwrap()
+    fixture_rational(a, b)
+}
+
+fn copy_step(
+    system: &ModelSystem<'_>,
+    step: &ProbabilityWitnessStep,
+    fixture: &FixtureContext,
+) -> ProbabilityWitnessStep {
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
+    ProbabilityWitnessStep {
+        choice: step.choice.clone(),
+        action: step.action.as_ref().map(|action| {
+            system.clone_scheduled_identity_within(action, identity, bounds, storage)
+                .expect("the scheduled identity copies within fixture limits")
+        }),
+        transition: step.transition.as_ref().map(|transition| {
+            system.clone_transition_within(transition, identity, bounds, storage)
+                .expect("the transition copies within fixture limits")
+        }),
+        draw: step.draw.as_ref().map(|draw| {
+            draw.iter().map(|value| value.checked_copy(bounds, storage)
+                .expect("the drawn value copies within fixture limits")).collect()
+        }),
+        post: system.clone_state_within(&step.post, identity, bounds, storage).unwrap(),
+        post_key: step.post_key.clone(),
+        resolved: step.resolved.clone(),
+        elapsed: step.elapsed.fixture_copy(),
+    }
+}
+
+/// Copy evidence for independent mutations through the model's bounded copy operations.
+pub(crate) fn copy_witness(
+    world: &World,
+    witness: &ProbabilisticCounterexample,
+) -> ProbabilisticCounterexample {
+    use fsl_replay::ProbabilisticSchedulerChoice;
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec())
+        .expect("the witness's original subject admits");
+    let copy_reference = |reference: &filament_exact::ObjectReference| {
+        reference.checked_copy(bounds, storage).expect("the reference copies within fixture limits")
+    };
+    ProbabilisticCounterexample {
+        item: witness.item.clone(),
+        binding: witness.binding.as_ref().map(copy_reference),
+        instance: witness.instance.as_ref().map(copy_reference),
+        initial: system.clone_state_within(&witness.initial, Default::default(), bounds, storage).unwrap(),
+        initial_key: witness.initial_key.clone(),
+        scheduler: witness.scheduler.iter().map(|(state, choice)| {
+            let choice = match choice {
+                ProbabilisticSchedulerChoice::Deterministic(action) => {
+                    ProbabilisticSchedulerChoice::Deterministic(action.clone())
+                }
+                ProbabilisticSchedulerChoice::Randomized(distribution) => {
+                    ProbabilisticSchedulerChoice::Randomized(distribution.iter().map(
+                        |(action, weight)| (action.clone(), weight.fixture_copy()),
+                    ).collect())
+                }
+            };
+            (state.clone(), choice)
+        }).collect(),
+        paths: witness.paths.iter().map(|path| ProbabilityWitnessPath {
+            steps: path.steps.iter().map(|step| copy_step(&system, step, &fixture)).collect(),
+        }).collect(),
+        subsystem: witness.subsystem.clone(),
+    }
 }
 fn model(event: &str, scheduler: &str, operator: &str, threshold: &str) -> prob_world::Model {
     let claims = format!("probabilistic Claim using inf on M over (m: M::Msg) under {scheduler} on origin {{ probability {operator} {threshold} [ {event} ] }}");
@@ -72,11 +142,11 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
         "{record:?}"
     );
     assert!(record.exact_probabilistic.is_none());
-    record
+    let witness = record
         .probabilistic_counterexample
-        .unwrap()
-        .evidence()
-        .clone()
+        .as_ref()
+        .unwrap();
+    copy_witness(world, witness.evidence())
 }
 fn replay(
     world: &World,
@@ -92,7 +162,7 @@ fn replay(
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
         ProbabilityWitnessReplay::Reproduced(token) => {
-            token.mass().expect("replayed path-set mass").clone()
+            token.mass().expect("replayed path-set mass").fixture_copy()
         }
         ProbabilityWitnessReplay::Parity => panic!("direct state event must reproduce"),
     }
@@ -151,26 +221,26 @@ fn altered_semantics_prefixes_policy_and_duplicate_cylinders_have_no_token() {
     for event in [UNTIL, ALWAYS] {
         let world = world(event, "every scheduler", ">=", "0.5");
         let witness = evidence(&world);
-        let mut changed = witness.clone();
-        changed.paths.push(changed.paths[0].clone());
+        let mut changed = copy_witness(&world, &witness);
+        changed.paths.push(copy_witness(&world, &witness).paths.remove(0));
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.paths = vec![ProbabilityWitnessPath { steps: vec![] }];
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.paths[0].steps[0].post = witness.initial.clone();
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.paths[0].steps[0].post_key = witness.initial_key.clone();
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.paths[0].steps[0].draw =
-            Some(vec![filament_exact::Value::Integer(Integer::from(7_i64))]);
+            Some(vec![filament_exact::Value::Integer(fixture_integer_value(7))]);
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.binding = None;
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.paths[0].steps[0]
             .action
             .as_mut()
@@ -178,12 +248,12 @@ fn altered_semantics_prefixes_policy_and_duplicate_cylinders_have_no_token() {
             .operation
             .push_str("-invalid");
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.paths[0]
             .steps
-            .push(witness.paths[0].steps[0].clone());
+            .push(copy_witness(&world, &witness).paths.remove(0).steps.remove(0));
         no_token(&world, &changed);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         changed.scheduler.clear();
         no_token(&world, &changed);
     }
@@ -210,11 +280,14 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
 }
 
 fn empty(world: &World) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
-    let binding = claim_binding(&system, world.claim("Claim")).unwrap();
-    let reference = binding.as_ref().map(|binding| binding.reference.clone());
+    let root = TestRoot::new();
+    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
+    let system = ModelSystem::new(world.subject().simulation, &mut exec.ctx_mut()).unwrap();
+    let binding = claim_binding(&system, world.claim("Claim"), &exec)
+        .unwrap_or_else(|_| panic!("the claim binding admits"));
+    let reference = binding.map(|binding| binding.reference);
     let initial = system
-        .try_initial(&mut TestRoot::new().exec())
+        .try_initial(&mut exec.ctx_mut())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let bytes = system
@@ -225,9 +298,9 @@ fn empty(world: &World) -> ProbabilisticCounterexample {
         .0;
     ProbabilisticCounterexample {
         item: claim_identity(world.claim("Claim")).unwrap(),
-        binding: reference.clone(),
-        instance: None,
         initial_key: fsl_replay::model_state_product_key(reference.as_ref(), &bytes).unwrap(),
+        binding: reference,
+        instance: None,
         initial,
         scheduler: vec![],
         paths: vec![ProbabilityWitnessPath { steps: vec![] }],
@@ -265,7 +338,7 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
         let witness = evidence(&original);
         let equal = world(event, "every scheduler", ">=", "0.25");
         no_token(&equal, &witness);
-        let mut rebound = witness.clone();
+        let mut rebound = copy_witness(&original, &witness);
         rebound.item = claim_identity(equal.claim("Claim")).unwrap();
         assert!(matches!(
             replay(
@@ -282,7 +355,7 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
             "always holds(true)"
         };
         let changed_formula = world(changed_event, "every scheduler", ">=", "0.5");
-        let mut wrong_formula = witness.clone();
+        let mut wrong_formula = copy_witness(&original, &witness);
         wrong_formula.item = claim_identity(changed_formula.claim("Claim")).unwrap();
         no_token(&changed_formula, &wrong_formula);
         let opposite = world(event, "every scheduler", "<=", "0.5");
@@ -382,10 +455,10 @@ fn disjoint_actual_draws_to_one_post_state_count_once_each() {
             .zip(witness.paths[1].steps[0].draw.as_deref())
             .is_some_and(|(left, right)| !fsl_eval::simulation::model::same_values(left, right)));
         assert_eq!(mass(&world, &witness), ratio(1, 1));
-        let mut repeated = witness.clone();
-        repeated.paths.push(repeated.paths[0].clone());
+        let mut repeated = copy_witness(&world, &witness);
+        repeated.paths.push(copy_witness(&world, &witness).paths.remove(0));
         no_token(&world, &repeated);
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&world, &witness);
         let key: serde_json::Value =
             serde_json::from_slice(witness.initial_key.as_bytes()).unwrap();
         assert!(!key[1].is_null());
@@ -440,7 +513,7 @@ fn choices_at_one_complete_key_and_workload_policies_must_be_consistent() {
             })
             .unwrap();
         let (transition, post) = draw.successors.into_iter().next().unwrap();
-        let mut alternative = step.clone();
+        let mut alternative = copy_step(&system, step, &FixtureContext::new());
         alternative.choice = fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(&system, &other.identity).unwrap(),
         );
@@ -586,7 +659,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
                 &initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
             .unwrap();
-        let mut foreign_initial = witness.clone();
+        let mut foreign_initial = copy_witness(&world, witness);
         foreign_initial.initial_key =
             fsl_replay::model_state_product_key(witness.binding.as_ref(), &state_key.0).unwrap();
         let replayed = subject.replay_witness(
@@ -726,7 +799,7 @@ fn an_undefined_predicate_in_counterexample_replay_keeps_its_graph_refusal() {
         "function zero_mod using vc(n: Int[0, 0]): Boolean pure { 1 mod n = 0 }\n",
     );
     let undefined = World::new_with_mode(&undefined_model, CheckMode::Kernel);
-    let mut offered = witness.clone();
+    let mut offered = copy_witness(&defined, &witness);
     offered.item = claim_identity(undefined.claim("Claim")).unwrap();
     let result = replay(
         &undefined,

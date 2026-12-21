@@ -30,7 +30,8 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::{reference, subject, value, Letters, UNLIMITED};
+use crate::counter::{reference, subject, value, Letters};
+use fsl_replay_base::test_support::{fixture_key, fixture_rational, FixtureContext};
 use crate::lasso_support::{bounded_fixture, bounded_fixture_on, bounded_fixture_over_with_mode};
 use crate::liveness_support::Fixture;
 
@@ -175,7 +176,6 @@ impl Bounded {
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
-                UNLIMITED,
             ))
             .expect("the subject names its package"),
             item: fsl_analyze::model_check::ModelCheckRequest::check_item(
@@ -211,7 +211,6 @@ impl Bounded {
                     &fixture.documents,
                     fixture.initial.clone(),
                     &fixture.keys,
-                    UNLIMITED,
                 ),
                 item: self.item(),
                 max_depth,
@@ -220,20 +219,21 @@ impl Bounded {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("checked")
     }
 
     fn translation(&self) -> BoundedTranslation {
         let fixture = &self.fixture;
+        let context = FixtureContext::new();
         let identity = ClauseIdentity::resolve(
             fsl_package::provide_package,
             &fixture.package,
             &fixture.documents.packages,
             &fixture.clauses[0],
             &fixture.temporal_clock_selections,
-            &Cancel::new(),
+            (context.bounds(), context.storage()),
             fsl_package::EmitLimits::fixture(),
         )
         .expect("the package declares the clause");
@@ -352,7 +352,7 @@ fn check(
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
+        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         output_bytes: 16_777_216,
     })
 }
@@ -471,7 +471,6 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 clause.fixture.temporal_clock_selections.clone(),
             ),
@@ -484,6 +483,7 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
@@ -509,7 +509,6 @@ fn bounded_settlement_requires_the_original_configured_clock() {
             fsl_replay::ModelSettlementRequest {
                 certificate: &request,
                 limits: &ModelCheckLimits::default(),
-                cancel: &Cancel::new(),
                 clocks,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -520,6 +519,7 @@ fn bounded_settlement_requires_the_original_configured_clock() {
                 )),
             },
             &mut output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let original = &clause.fixture.temporal_clock_selections;
@@ -753,12 +753,11 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         timed: None,
         failures: Vec::new(),
         identity: fsl_package::ObligationIdentity::new(
-            filament_exact::NodeKey::new(
+            fixture_key(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("formula".to_owned())],
                 0,
-            )
-            .unwrap(),
+            ),
             None,
             0,
         ),
@@ -766,7 +765,7 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         targets: vec![key.clone()],
         values: vec![fsl_replay::ExactProbabilityValue {
             state: key.clone(),
-            value: filament_exact::Rational::from_integer(filament_exact::Integer::one()),
+            value: fixture_rational(1, 1),
         }],
         ranking: vec![(key, 0)],
         policy: None,
@@ -816,7 +815,6 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -827,6 +825,7 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
@@ -927,7 +926,6 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 clause.fixture.temporal_clock_selections.clone(),
             ),
@@ -940,6 +938,7 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
@@ -1394,7 +1393,6 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 clause.fixture.temporal_clock_selections.clone(),
             ),
@@ -1407,6 +1405,7 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);

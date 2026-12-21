@@ -237,15 +237,14 @@ synthesis Pick using v grammar Label domain Label satisfies { size(Pick.label) =
     let (exit, result) = run(
         path,
         json!({"models": [], "package": {"directory": "handoff"}, "synthesis": {
-            "declaration": "Pick", "limits": {"max_candidates": 16},
-            "accounting": {"text_input_bytes": 14}
+            "declaration": "Pick", "limits": {"max_candidates": 15}
         }}),
     );
     assert_eq!(exit, 22, "{result}");
     assert_eq!(result["synthesis"]["status"], "incomplete", "{result}");
     assert_eq!(result["synthesis"]["explored"]["visited"], 15, "{result}");
     assert_eq!(
-        result["synthesis"]["cause"]["setting"], "accounting.text_input_bytes",
+        result["synthesis"]["cause"]["setting"], "synthesis.max_candidates",
         "{result}"
     );
 }

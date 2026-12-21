@@ -19,6 +19,7 @@ use fsl_route::request::{
     items_from_requirements, BoundRefusal, ExtentClassification, RequirementItem,
 };
 use fsl_route::Registry;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::request_builder::package;
@@ -42,7 +43,10 @@ fn item(declarations: &str) -> RequirementItem {
 }
 
 fn range(lower: i64, upper: i64) -> FiniteBound {
-    FiniteBound::integer_range(Integer::from(lower), Integer::from(upper))
+    FiniteBound::integer_range(
+        fixture_integer_value(i128::from(lower)),
+        fixture_integer_value(i128::from(upper)),
+    )
         .expect("a non-empty range")
 }
 

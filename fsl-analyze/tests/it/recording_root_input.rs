@@ -5,6 +5,7 @@ use filament_checked::key::DeclarationKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{RuntimeValuePath, ValuePathSubject};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -17,16 +18,18 @@ pub(crate) fn caller_root(
     instance: &ModelInstance,
     observation: fsl_replay::ObservationIdentity,
 ) -> Value {
+    let fixture = FixtureContext::new();
     let declared = system
         .reference_model()
         .type_identity(object_type)
         .expect("the original checked model declares the selected object type");
     let object = system
-        .written_reference(declared, instance)
+        .written_reference(declared, instance, fixture.bounds(), fixture.storage())
+        .expect("the original reference fits fixture bounds")
         .expect("the original model admits the selected object");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: 16_777_216,
         },
     );
@@ -37,6 +40,7 @@ pub(crate) fn caller_root(
             steps: Vec::new(),
         },
         Some(&mut output_owner),
+        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage()),
     )
     .expect("the admitted fixture path has a wire representation");
     path.as_object_mut()

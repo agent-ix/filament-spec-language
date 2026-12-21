@@ -6,6 +6,7 @@
 //! EN-6.
 
 use filament_exact::Cancel;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_replay::CounterexampleKind;
 use ix_trace_rs::trace;
@@ -127,8 +128,9 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         behaviour
             .advance_where(
                 &timed,
-                &filament_exact::Rational::from_integer(filament_exact::Integer::from(3_i64)),
+                &fixture_rational(3, 1),
                 |step, _| step.operation().contains("Call/drop\""),
+                &mut exec,
             )
             .expect("the filtering step is admitted");
         let after = behaviour.last().state();
@@ -138,16 +140,17 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             .enumerate()
             .filter(|(_, place)| {
                 timed.model().clock(place.clock()).map(|clock| clock.name()) == Some("ts.[slot].x")
-                    && timed.live(place, after.discrete(), &exec)
+                    && timed
+                        .live(place, after.discrete(), &exec)
+                        .expect("the place is readable")
             })
-            .map(|(index, place)| (place.slots()[0], after.clocks().values()[index].clone()))
+            .map(|(index, place)| {
+                (place.slots()[0], after.clocks().values()[index].fixture_copy())
+            })
             .collect();
         assert_eq!(
             carried,
-            [(
-                0,
-                filament_exact::Rational::from_integer(filament_exact::Integer::from(3_i64))
-            )],
+            [(0, fixture_rational(3, 1))],
             "the former slot 1's clock is carried to slot 0 for {kind}"
         );
         let node = &world.package.checked().temporal_clauses()[0];

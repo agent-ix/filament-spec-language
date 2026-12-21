@@ -9,6 +9,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
     encode_refinement_query, RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::certificate::smt::{
     ProofFormat, RefinementSmtCertificate, RefinementSmtRequest, RefutedQuery,
 };
@@ -54,8 +55,11 @@ pub(crate) fn smt_request<'a>(
     request: &RefinementCertificateRequest<'a>,
 ) -> RefinementSmtRequest<'a> {
     let binding = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>| {
-        let subject = fsl_replay_certificate_check::certificate::subject::checked_subject(simulation, Vec::new())
-            .expect("the refinement subject names its package");
+        let subject = fsl_replay_certificate_check::certificate::subject::checked_subject(
+            simulation,
+            Vec::new(),
+        )
+        .expect("the refinement subject names its package");
         (subject.binding, subject.limits)
     };
     let (concrete, concrete_limits) = binding(&request.concrete.simulation);
@@ -86,8 +90,11 @@ pub(crate) fn encode(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
 ) -> Result<String, SmtEncodingRefusal> {
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     encode_refinement_query(request, kind, &mut ctx)
         .map(|bytes| String::from_utf8(bytes).expect("a script is UTF-8"))
 }
@@ -116,10 +123,15 @@ const RANGE: &str = "(and (<= 0 s0.c.value) (<= s0.c.value 2))";
 /// `s0.c.value` at 0, which `(not (= s0.c.value 0))` denies.
 pub(crate) fn initial_proof(query: &str) -> String {
     let asserted = assertions(query);
-    let initial = asserted.iter().find(|assertion| {
-        assertion.starts_with("(and ") && operands(assertion).contains(&"(= s0.c.value 0)")
-    }).expect("the native Base query retains its actual concrete initial predicate");
-    let negation = asserted.last().expect("the native Base query retains its negation");
+    let initial = asserted
+        .iter()
+        .find(|assertion| {
+            assertion.starts_with("(and ") && operands(assertion).contains(&"(= s0.c.value 0)")
+        })
+        .expect("the native Base query retains its actual concrete initial predicate");
+    let negation = asserted
+        .last()
+        .expect("the native Base query retains its negation");
     let t0 = and_step("t0", "(= s0.c.value 0)", "a0", initial);
     format!(
         "(assume a0 {initial})\n\

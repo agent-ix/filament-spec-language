@@ -2,18 +2,18 @@
 //! FR-356-AC-9 (TC-902): the exact probabilistic route decides a
 //! 100,000-deep input on a 512 KiB stack.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::exact_probabilistic::{
     decide_bounded_event, ExactProbLimits, FhResult, MonitorVerdict, ProbEdge, ProbKey,
     ProbProduct, ProductAction, ProductKind,
 };
+use fsl_replay_base::test_support::{fixture_boxed_rational, prelude::*};
 use ix_trace_rs::trace;
 
 const CHAIN: usize = 100_000;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero denominator")
+    fixture_rational(numerator, denominator)
 }
 
 fn key(id: usize) -> ProbKey {
@@ -47,14 +47,16 @@ fn deep_zero_time_chain() -> ProbProduct {
         fairness: Vec::new(),
     };
     let ids = product.ids().collect::<Vec<_>>();
+    let probability = fixture_boxed_rational(1, 1);
+    let elapsed = fixture_boxed_rational(0, 1);
     let edge = |from: usize, action: usize, to: usize| ProbEdge {
         from: ids[from],
         choice: ProductAction::PostState(Box::new(key(action))),
         action: None,
         draw: None,
         to: ids[to],
-        probability: ratio(1, 1),
-        elapsed: ratio(0, 1),
+        probability: probability.clone(),
+        elapsed: elapsed.clone(),
         rewards: Vec::new(),
     };
     let mut edges: Vec<ProbEdge> = (0..CHAIN)
@@ -94,5 +96,6 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
         .join()
         .expect("the decision does not overflow the stack");
     assert_eq!(values.len(), CHAIN + 2);
-    assert!(values.iter().all(|value| *value == ratio(1, 1)));
+    let one = ratio(1, 1);
+    assert!(values.iter().all(|value| value.as_ref() == &one));
 }

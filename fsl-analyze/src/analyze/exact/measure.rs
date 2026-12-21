@@ -26,10 +26,10 @@ use ix_trace_rs::implements;
 #[implements("FR-940-AC-39")]
 #[implements("FR-920-AC-13")]
 #[implements("FR-621-AC-37")]
-pub(super) fn run(
+pub(super) fn run<'item>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'item>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -43,11 +43,11 @@ pub(super) fn run(
     };
     let admitted = ModelSystem::new(simulation.clone(), &mut *exec.ctx_mut());
     if let Some(cause) = cancel.tripped() {
-        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject, exec),
     };
     let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet(NOT_YET);
@@ -55,11 +55,18 @@ pub(super) fn run(
     let claims = probabilistic.claims();
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim), exec),
     };
-    let binding = match claim_binding(&system, claim) {
+    let binding = match claim_binding(&system, claim, exec) {
         Ok(binding) => binding,
-        Err(error) => return document_failure_at_claim(error.into(), subject, claim),
+        Err(error) => {
+            return document_failure_at_claim(
+                reward_admission::claim_subject_error(error),
+                subject,
+                claim,
+                exec,
+            );
+        }
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let timed_product = if fsl_eval::simulation::model::TimedSystem::for_subject(
@@ -79,7 +86,7 @@ pub(super) fn run(
         };
         match build_retaining_monitor_in_scope(
             accounting::timed_product(accounting, timed_request),
-            &mut *exec,
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ) {
@@ -98,7 +105,7 @@ pub(super) fn run(
                 );
             }
             Ok(built) => Some(built),
-            Err(error) => return build_refusal(error, subject),
+            Err(error) => return build_refusal(error, subject, exec),
         }
     } else {
         None
@@ -122,13 +129,13 @@ pub(super) fn run(
             selected.objective.reward,
             selected.objective.optimization,
         ),
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let built = match timed_product {
         Some(built) => Ok(built),
         None => build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
-            &mut *exec,
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ),
@@ -148,7 +155,7 @@ pub(super) fn run(
             if matches!(claim.form(), ProbForm::MeanOfFraction { .. })
                 && matches!(claim.scheduler(), ProbScheduler::Workload(_))
             {
-                return max_states_limit(&limits, subject);
+                return max_states_limit(&limits, subject, exec);
             }
             (product, Some(lower_product))
         }
@@ -167,15 +174,15 @@ pub(super) fn run(
                 accounting,
             );
         }
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, exec),
     };
     let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
-        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject, exec),
         None => return broken(),
     };
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
@@ -221,7 +228,9 @@ pub(super) fn run(
                 cancel,
             )
         })();
-        return checked_report_in(checked, empty, binding, None, subject, &system, cancel);
+        return checked_report_in(
+            checked, empty, binding, None, subject, &system, cancel, exec,
+        );
     }
     let terminal = match product
         .states
@@ -239,7 +248,7 @@ pub(super) fn run(
         .collect::<Result<Vec<_>, _>>()
     {
         Ok(terminal) => terminal,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let objective = match optimization {
         ProbabilityObjective::Maximum => FhObjective::Max,
@@ -261,6 +270,7 @@ pub(super) fn run(
                 ProbabilityDocumentError::Stopped(record),
                 subject,
                 claim,
+                exec,
             )
         }
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -275,6 +285,7 @@ pub(super) fn run(
                             ProbabilityDocumentError::Stopped(record),
                             subject,
                             claim,
+                            exec,
                         )
                     }
                     Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -289,6 +300,7 @@ pub(super) fn run(
                         ProbabilityDocumentError::Stopped(record),
                         subject,
                         claim,
+                        exec,
                     )
                 }
                 Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -329,6 +341,7 @@ pub(super) fn run(
                         induction_failure(error, cancel),
                         subject,
                         claim,
+                        exec,
                     )
                 }
             };
@@ -356,6 +369,7 @@ pub(super) fn run(
                             ProbabilityDocumentError::Stopped(record),
                             subject,
                             claim,
+                            exec,
                         )
                     }
                     Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -368,6 +382,7 @@ pub(super) fn run(
                                 ProbabilityDocumentError::Stopped(record),
                                 subject,
                                 claim,
+                                exec,
                             )
                         }
                         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -402,6 +417,7 @@ pub(super) fn run(
                                 induction_failure(error, cancel),
                                 subject,
                                 claim,
+                                exec,
                             )
                         }
                     };
@@ -416,6 +432,7 @@ pub(super) fn run(
                             value: u64::from(limits.max_precision_bits),
                         },
                         subject,
+                        exec,
                     );
                 }
                 Err(error) => {
@@ -423,12 +440,18 @@ pub(super) fn run(
                         induction_failure(error, cancel),
                         subject,
                         claim,
+                        exec,
                     );
                 }
             }
         }
         Err(error) => {
-            return document_failure_at_claim(induction_failure(error, cancel), subject, claim);
+            return document_failure_at_claim(
+                induction_failure(error, cancel),
+                subject,
+                claim,
+                exec,
+            );
         }
         Ok(_other) => {
             return broken();
@@ -475,7 +498,7 @@ pub(super) fn run(
             .transpose();
         let pending = match pending {
             Ok(pending) => pending,
-            Err(error) => return document_failure_at_claim(error, subject, claim),
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         let key = match measure_product_key(
             reference,
@@ -485,12 +508,10 @@ pub(super) fn run(
             pending.as_deref(),
             reward.as_ref(),
             document_limits,
-            cancel,
             exec,
-            &mut storage,
         ) {
             Ok(key) => key,
-            Err(error) => return document_failure_at_claim(error, subject, claim),
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         state.certificate_state = Some(key);
     }
@@ -515,7 +536,7 @@ pub(super) fn run(
         };
     let mut certificate = match rows(&values) {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
@@ -528,7 +549,7 @@ pub(super) fn run(
             Ok(Some(bound)) => bound,
             Ok(None) => return not_yet(NOT_YET),
             Err(error) => {
-                return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
             }
         };
         return finish_measure_interval(FinishMeasureInterval {
@@ -559,11 +580,11 @@ pub(super) fn run(
         let side = match claim_side_bound(claim.form(), exec) {
             Ok(side) => side,
             Err(error) => {
-                return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
             }
         };
         if !matches!(side, Some(Bound::AtLeast(_))) {
-            return max_states_limit(&limits, subject);
+            return max_states_limit(&limits, subject, exec);
         }
         let checked = (|| {
             let document = measure_document(
@@ -577,10 +598,8 @@ pub(super) fn run(
                 cancel,
                 exec,
             )?;
-            let (document, members) = super::bound_members::measure_side(
-                &document,
-                fsl_replay::SubsystemBoundKind::Lower,
-            );
+            let (document, members) =
+                super::bound_members::measure_side(document, fsl_replay::SubsystemBoundKind::Lower);
             let bytes = fsl_replay::write_value_bounds_measure_certificate(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
@@ -599,13 +618,13 @@ pub(super) fn run(
         })();
         let check = match checked {
             Ok(check) => check,
-            Err(error) => return document_failure_at_claim(error, subject, claim),
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         // A prefix whose bound misses the threshold settles nothing (FR-196).
         if matches!(&check, ExactProbabilityCertificateCheck::Rejected(rejection)
             if rejection.rule == ProbabilityCertificateRule::ThresholdMissed)
         {
-            return max_states_limit(&limits, subject);
+            return max_states_limit(&limits, subject, exec);
         }
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
             return checked_report_in(
@@ -616,6 +635,7 @@ pub(super) fn run(
                 subject,
                 &system,
                 cancel,
+                exec,
             );
         };
         let upper = (|| -> Result<_, ProbabilityDocumentError> {
@@ -638,12 +658,12 @@ pub(super) fn run(
         })();
         let upper = match upper {
             Ok(upper) => upper,
-            Err(error) => return document_failure_at_claim(error, subject, claim),
+            Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
         let accepted_value = match super::arithmetic::owned_copy(exec, accepted.value()) {
             Ok(value) => value,
             Err(error) => {
-                return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
             }
         };
         let evidence = Box::new(ExactProbabilityEvidence {
@@ -820,6 +840,7 @@ pub(super) fn run(
         subject,
         &system,
         cancel,
+        exec,
     )
 }
 
@@ -880,7 +901,7 @@ struct FinishMeasureInterval<'a, 'model, 'e> {
     optimization: ProbabilityObjective,
     binding: Option<&'a fsl_replay::ClaimBinding>,
     subject: SubjectLimits<'model>,
-    exec: &'a ItemExec<'e>,
+    exec: &'e ItemExec<'e>,
     accounting: &'a mut accounting::Capture,
 }
 
@@ -933,11 +954,11 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_, '_>) -> Engine
     };
     let lower_certificate = match certificate(lower) {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let upper_certificate = match certificate(upper) {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let mut check = |certificate: &ExactProbabilityCertificate,
                      side: fsl_replay::SubsystemBoundKind| {
@@ -952,7 +973,7 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_, '_>) -> Engine
             cancel,
             exec,
         )?;
-        let (document, members) = super::bound_members::measure_side(&document, side);
+        let (document, members) = super::bound_members::measure_side(document, side);
         let bytes = fsl_replay::write_value_bounds_measure_certificate(
             &document,
             side,
@@ -976,7 +997,7 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_, '_>) -> Engine
     let (lower_check, upper_check) = match checked {
         (Ok(lower), Ok(upper)) => (lower, upper),
         (Err(error), _) | (_, Err(error)) => {
-            return document_failure_at_claim(error, subject, claim);
+            return document_failure_at_claim(error, subject, claim, exec);
         }
     };
     let claim_check = match bound {
@@ -994,6 +1015,7 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_, '_>) -> Engine
                 value: exact_limits.max_rational_bits,
             },
             subject,
+            exec,
         );
     }
     let extremum = match optimization {
@@ -1015,6 +1037,7 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_, '_>) -> Engine
         subject,
         system,
         cancel,
+        exec,
     )
     .unwrap_or_else(|rejected| *rejected)
 }
@@ -1031,13 +1054,13 @@ struct RefutationContext<'a> {
 }
 
 #[implements("FR-621-AC-37")]
-fn refute(
+fn refute<'item>(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     context: RefutationContext<'_>,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'item>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let RefutationContext {
@@ -1069,7 +1092,7 @@ fn refute(
         &mut storage,
     ) {
         Ok(selected) => selected.payoff,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let terminal = match product
         .states
@@ -1090,7 +1113,7 @@ fn refute(
         .collect::<Result<Vec<_>, _>>()
     {
         Ok(terminal) => terminal,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let scope = match claim.scheduler() {
         ProbScheduler::Every => WitnessScope::EveryScheduler,
@@ -1125,14 +1148,14 @@ fn refute(
             ) {
                 Ok(value) => value,
                 Err(error) => {
-                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
                 }
             };
             let zero = match super::arithmetic::from_integer(exec, &filament_exact::Integer::zero())
             {
                 Ok(value) => value,
                 Err(error) => {
-                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
                 }
             };
             let accepting = terminal
@@ -1155,7 +1178,7 @@ fn refute(
             let accepting = match accepting {
                 Ok(accepting) => accepting,
                 Err(error) => {
-                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
                 }
             };
             produce_quantile_witness(
@@ -1169,14 +1192,14 @@ fn refute(
             ) {
                 Ok(value) => value,
                 Err(error) => {
-                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
                 }
             };
             let zero = match super::arithmetic::from_integer(exec, &filament_exact::Integer::zero())
             {
                 Ok(value) => value,
                 Err(error) => {
-                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
                 }
             };
             let accepting = terminal
@@ -1196,7 +1219,7 @@ fn refute(
             let accepting = match accepting {
                 Ok(accepting) => accepting,
                 Err(error) => {
-                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
                 }
             };
             let past = match bound {
@@ -1211,6 +1234,7 @@ fn refute(
                                 ProbabilityDocumentError::Stopped(record),
                                 subject,
                                 claim,
+                                exec,
                             )
                         }
                         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -1222,6 +1246,7 @@ fn refute(
                                 ProbabilityDocumentError::Stopped(record),
                                 subject,
                                 claim,
+                                exec,
                             )
                         }
                         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -1234,6 +1259,7 @@ fn refute(
                             ProbabilityDocumentError::Stopped(record),
                             subject,
                             claim,
+                            exec,
                         )
                     }
                     Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
@@ -1248,7 +1274,7 @@ fn refute(
     let produced = match produced {
         Ok(produced) => produced,
         Err(WitnessError::Limit { limit, value }) => {
-            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec);
         }
         Err(_) => return broken(),
     };
@@ -1273,7 +1299,7 @@ fn refute(
             producer_storage: storage,
             accounting,
         },
-        &mut *exec.ctx_mut(),
+        exec,
     )
 }
 
@@ -1313,7 +1339,7 @@ fn induction_failure(error: FhError, cancel: &Cancel) -> ProbabilityDocumentErro
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
-fn refute_mean(
+fn refute_mean<'item>(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -1326,7 +1352,7 @@ fn refute_mean(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &ItemExec<'_>,
+    exec: &'item ItemExec<'item>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
@@ -1346,7 +1372,7 @@ fn refute_mean(
         exec,
     ) {
         Ok(document) => document,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let subsystem = match fsl_replay::subsystem_from_measure_document(
         &document,
@@ -1354,7 +1380,7 @@ fn refute_mean(
         cancel,
     ) {
         Ok(subsystem) => subsystem,
-        Err(error) => return document_failure_at_claim(error, subject, claim),
+        Err(error) => return document_failure_at_claim(error, subject, claim, exec),
     };
     let key_of = |state: &crate::exact_probabilistic::ProbKey| {
         state
@@ -1370,7 +1396,7 @@ fn refute_mean(
                     Ok(Some(action)) => action,
                     Ok(None) => continue,
                     Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-                        return settled(ExactProbBuildIssue::Limit { limit, value }, subject)
+                        return settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
                     }
                     Err(_) => return broken(),
                 };
@@ -1379,11 +1405,11 @@ fn refute_mean(
             };
             let key = match key_of(node) {
                 Ok(key) => key,
-                Err(error) => return document_failure_at_claim(error, subject, claim),
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };
             let action = match canonical_action(system, product, &action, &key_of) {
                 Ok(action) => action,
-                Err(error) => return document_failure_at_claim(error, subject, claim),
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
             };
             scheduler.push((key, action));
         }
@@ -1475,6 +1501,7 @@ fn refute_mean(
                             candidate::key_refusal(&exec.ctx(), error),
                             subject,
                             claim,
+                            exec,
                         )
                     }
                 };
@@ -1495,6 +1522,7 @@ fn refute_mean(
                         ProbabilityDocumentError::Kernel(Box::new(stop)),
                         subject,
                         claim,
+                        exec,
                     )
                 }
             };
@@ -1519,6 +1547,6 @@ fn refute_mean(
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => undefined::failure(error, subject, limits, Some(claim)),
+        Err(error) => undefined::failure(error, subject, limits, Some(claim), exec),
     }
 }

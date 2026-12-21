@@ -19,6 +19,7 @@ use fsl_replay_base::plan_certificate_transport::{
     CertificateKind, CertificateNodeKey, CertificateObjective, CertificateStep,
     PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
@@ -35,7 +36,8 @@ pub(crate) fn with_counter_subject(
     second_model: bool,
     test: impl FnOnce(&ModelSimulationRequest<'_>, &ModelSystem<'_>, ModelSimState),
 ) {
-    let bounds = fsl_replay_spine::route::test_bounds();
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
     let domain = filament_specification::published_file(
         "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
@@ -48,7 +50,7 @@ pub(crate) fn with_counter_subject(
     });
     let packages = fsl_model_intake::package_input(
         std::iter::once(domain).chain(other.as_deref().map(str::as_bytes)),
-        &bounds,
+        bounds,
         &storage,
     )
     .expect("the model packages admit");
@@ -76,7 +78,7 @@ pub(crate) fn with_counter_subject(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
-        &bounds,
+        bounds,
         &storage,
     )
     .expect("the model selection admits")
@@ -85,7 +87,7 @@ pub(crate) fn with_counter_subject(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
-            &filament_exact::Cancel::new(),
+            bounds.cancel(),
         )
     })
     .expect("the operation clauses parse");
@@ -95,7 +97,7 @@ pub(crate) fn with_counter_subject(
         built,
         models,
         Vec::new(),
-        &bounds,
+        bounds,
         &storage,
     )
     .expect("the unit assembles");
@@ -151,7 +153,7 @@ pub(crate) fn with_counter_subject(
             emit: fsl_package_base::EmitLimits::fixture(),
         },
     };
-    let mut ctx = test_ctx(&bounds);
+    let mut ctx = test_ctx(bounds);
     let system = if second_model {
         ModelSystem::over_model(request.clone(), "example/plan-counter", &mut ctx)
     } else {
@@ -174,8 +176,9 @@ pub(crate) fn entry(
     depth: u64,
     parent: Option<(usize, CertificateStep)>,
 ) -> PlanCertificateEntry {
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let ctx = test_ctx(&bounds);
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let ctx = test_ctx(bounds);
     let key = system
         .state_key(
             &state,
@@ -228,9 +231,10 @@ pub(crate) fn one_steps(
 
     let operations = increment_operations(system);
     let mut found = Vec::new();
-    let bounds = fsl_replay_spine::route::test_bounds();
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
-    let mut ctx = test_ctx(&bounds);
+    let mut ctx = test_ctx(bounds);
     system
         .visit_plan_candidates(
             initial,
@@ -251,7 +255,7 @@ pub(crate) fn one_steps(
                             delay: Rational::from_parts(
                                 &filament_exact::Integer::zero(),
                                 &filament_exact::Integer::one(),
-                                &bounds,
+                                bounds,
                                 &storage,
                             )
                             .expect("zero delay fits the route bounds"),
@@ -262,7 +266,7 @@ pub(crate) fn one_steps(
                                     .iter()
                                     .map(|value| {
                                         value
-                                            .checked_copy(&bounds, &storage)
+                                            .checked_copy(bounds, &storage)
                                             .expect("native arguments fit the route bounds")
                                     })
                                     .collect(),

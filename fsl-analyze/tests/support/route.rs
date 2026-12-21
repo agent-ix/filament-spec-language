@@ -42,7 +42,9 @@ pub(crate) struct TestRoot {
 impl TestRoot {
     /// Generous limits, never cancelled.
     pub(crate) fn new() -> Self {
-        Self::with_cancel(&Cancel::new())
+        Self {
+            fixture: FixtureContext::new(),
+        }
     }
 
     /// Generous limits observing `cancel`.

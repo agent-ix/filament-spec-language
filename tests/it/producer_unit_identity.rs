@@ -13,7 +13,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use filament_semantic_value::unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{AdmittedContext, CompileUnit, EmittedUnit, ReplayLimits, StageLimits};
-use fsl_replay_base::test_support::prelude::fixture_rational;
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, fixture_rational};
 use ix_trace_rs::trace;
 
 const ROOTS: usize = 32;
@@ -186,7 +186,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .map(|(index, key)| {
             (
                 key.clone(),
-                Integer::from(if index < ROOTS / 2 { 1_i64 } else { -1_i64 }),
+                fixture_integer_value(if index < ROOTS / 2 { 1 } else { -1 }),
             )
         })
         .collect();

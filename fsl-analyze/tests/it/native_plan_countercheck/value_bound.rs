@@ -636,35 +636,50 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
 #[trace("FSpec-FR-824-AC-7")]
 fn only_the_unbounded_string_consumes_a_value_bound() {
     use filament_exact::{
-        BoundedQuantityType, CollectionKind, CollectionType, Integer, Quantity, Rational, UnitId,
+        BoundedQuantityType, CollectionKind, CollectionType, Quantity, StorageBox, UnitId,
         ValueType,
     };
     use filament_semantic_value::declaration::TypeEnvironment;
     use fsl_eval::simulation::model::model_based_test_types_need_value_bits;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
 
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let unit = UnitId::compound(Vec::new());
-    let quantity = |integer| Quantity::new(Rational::from_integer(integer), unit.clone());
-    let finite_quantity = ValueType::BoundedQuantity(
-        BoundedQuantityType::new(
-            unit.clone(),
-            Some(quantity(Integer::one())),
-            Some(quantity(Integer::one())),
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    let types = TypeEnvironment::bounded([], [], Default::default(), bounds, storage)
+        .expect("an empty environment admits");
+    let unit = || {
+        UnitId::Compound(
+            StorageBox::admitted(Vec::new(), bounds, storage).expect("dimensionless unit fits"),
         )
-        .expect("singleton quantity bounds")
-        .into(),
-    );
-    let clocks = ValueType::Collection(
-        CollectionType::new(CollectionKind::Set, ValueType::ClockReference, None).into(),
-    );
-    assert!(
-        !model_based_test_types_need_value_bits(vec![finite_quantity, clocks], &types)
-            .expect("finite quantity and clock classification")
-    );
-    assert!(
-        model_based_test_types_need_value_bits(vec![ValueType::String], &types)
-            .expect("String is class S")
-    );
+    };
+    let quantity = || Quantity::new(fixture_rational(1, 1), unit());
+    let finite_quantity = ValueType::bounded_quantity(
+        BoundedQuantityType::construct(unit(), Some(quantity()), Some(quantity()), bounds, storage)
+            .expect("singleton quantity bounds"),
+        bounds,
+        storage,
+    )
+    .expect("finite quantity fits");
+    let clocks = ValueType::collection(
+        CollectionType::new(CollectionKind::Set, ValueType::ClockReference, None),
+        bounds,
+        storage,
+    )
+    .expect("clock collection fits");
+    assert!(!model_based_test_types_need_value_bits(
+        vec![finite_quantity, clocks],
+        &types,
+        bounds,
+        storage
+    )
+    .expect("finite quantity and clock classification"));
+    assert!(model_based_test_types_need_value_bits(
+        vec![ValueType::String],
+        &types,
+        bounds,
+        storage
+    )
+    .expect("String is class S"));
 }
 
 #[test]

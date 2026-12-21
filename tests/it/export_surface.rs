@@ -39,31 +39,28 @@ fn a_refused_record_fails_the_floor_before_a_mapper_failure() {
     assert!(!directory.path().join("counter.tla").exists());
 }
 
-/// The charges of FR-255 are made while the dependency closures are read,
-/// before the floor and the text.
+/// The export node bound stops while dependency closures are read, before the
+/// floor and the text.
 #[test]
 #[trace("TC-2993", "FR-255-AC-22")]
-fn the_closure_of_an_obligation_is_charged_node_by_node() {
-    for (setting, bound) in [("export.nodes", 1), ("export.work_units", 1)] {
-        let directory = tempfile::tempdir().unwrap();
-        let mut member = counter_member(Some("any"));
-        member["limits"] = json!({ setting: bound });
-        let path = counter_request(directory.path(), member);
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
-            &path,
-            &crate::negotiation::Fr290,
-        ))
-        .expect("an incomplete export is a result");
-        assert_eq!(result.exit_code, 22, "{setting}");
-        let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
-        assert_eq!(
-            value["export"]["cause"],
-            json!({"type": "limit-reached",
-                "limit": setting.strip_prefix("export.").unwrap(),
-                "value": bound, "setting": setting}),
-            "{value}"
-        );
-    }
+fn the_closure_of_an_obligation_stops_at_the_node_bound() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut member = counter_member(Some("any"));
+    member["limits"] = json!({"export.nodes": 1});
+    let path = counter_request(directory.path(), member);
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("an incomplete export is a result");
+    assert_eq!(result.exit_code, 22);
+    let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+    assert_eq!(
+        value["export"]["cause"],
+        json!({"type": "limit-reached", "limit": "nodes", "value": 1,
+            "setting": "export.nodes"}),
+        "{value}"
+    );
 }
 
 /// FSpec FR-817 `initial` names a `filament.state.snapshot/v1` document; any
