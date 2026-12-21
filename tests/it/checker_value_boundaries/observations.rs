@@ -292,13 +292,13 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
             declaration: operation
                 .declaration()
                 .checked_copy(fixture.bounds(), fixture.storage())
-                .expect("the operation declaration copies"),
+                .expect("the operation declaration fits fixture bounds"),
         }),
         operations: graph
             .scope()
             .operations()
             .checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the operation table copies"),
+            .expect("the operation table fits fixture bounds"),
         named_populations: vec![],
     };
     let reference = |name: &str| DocumentRef {

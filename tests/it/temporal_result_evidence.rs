@@ -4,6 +4,7 @@
 //! emitter produced and the reader admitted. Expected values are read from
 //! the package and the request, never from the evaluator's own output.
 
+use filament_eval::{CallAdmissionFailure, CallFailure};
 use fsl_eval::temporal::evidence::{
     CounterKind, EvidenceCounter, EvidenceIncomplete, EvidencePackage, EvidenceRef,
     EvidenceRequest, EvidenceResult, ResultSubject, TemporalEvidenceLimits, Truth,
@@ -113,9 +114,14 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
             let expected = expected_subject(read.admitted(), &clause, ordinal);
             let mut asked = request(&package, &clause, None, 3);
             asked.correspondence.authority_revision = "revision-7".to_owned();
-            let result = run(&package, &clause, &asked);
-            let Ok(result) = result else {
-                continue;
+            let result = match run(&package, &clause, &asked) {
+                Ok(result) => result,
+                Err(CallFailure::Admission(failure))
+                    if matches!(&*failure, CallAdmissionFailure::Refused(_)) =>
+                {
+                    continue;
+                }
+                Err(failure) => panic!("{kind}: unexpected evidence failure: {failure:?}"),
             };
             called += 1;
             assert_eq!(result.result().subject, expected, "{kind}");

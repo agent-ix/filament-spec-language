@@ -29,7 +29,6 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
@@ -55,7 +54,7 @@ fn emit_with_model_documents(
     source: &str,
     model_documents: &[&[u8]],
 ) -> Result<EmittedUnit, FrontEndFailure> {
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
     let packages = fsl_model_intake::package_input(
@@ -71,7 +70,7 @@ fn emit_with_model_documents(
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )?
     .into_value();
     let models = spine::select(
@@ -94,7 +93,7 @@ fn emit_with_model_documents(
         ),
     )?
     .into_value();
-    Ok(spine::package(&checked, PackageEmissionLimits::default(), &cancel)?.into_value())
+    Ok(spine::package(&checked, PackageEmissionLimits::default(), cancel)?.into_value())
 }
 
 fn protocol_source(members: &str) -> String {
@@ -364,7 +363,7 @@ fn reread(emitted: &EmittedUnit) -> Result<Box<CheckedPackageV2>, TestCaseError>
 #[trace("FR-110-AC-16", "TC-3217")]
 fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n";
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let identity = SourceIdentity::new("agent-ix", "fr-110-floor-law-reader");
     let limits = SpineLimits::default();
     let parsed = spine::parse(
@@ -374,7 +373,7 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
             bytes: SOURCE.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .expect("parse unit")
     .into_value();
@@ -408,7 +407,7 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     )
     .expect("check floor division")
     .into_value();
-    let emitted = spine::package(&checked, limits.package, &cancel)
+    let emitted = spine::package(&checked, limits.package, cancel)
         .expect("emit package")
         .into_value();
     let floor_identity = fsl_replay::DefinitionRole::IntegerDivisionFloor.identity();

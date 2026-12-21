@@ -55,7 +55,8 @@ fn node_key(package: &CheckedPackageV2, first: &str, last: &str) -> NodeKey {
                 })
         })
         .unwrap_or_else(|| panic!("{first} {last} is declared"));
-    ids.key(&node.node_id, fixture_bounds(), fixture_storage()).expect("key")
+    ids.key(&node.node_id, fixture.bounds(), fixture.storage())
+        .expect("key")
 }
 
 fn select(

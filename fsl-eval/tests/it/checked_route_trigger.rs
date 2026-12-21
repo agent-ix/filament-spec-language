@@ -62,7 +62,7 @@ fn assess(
 
 /// Asserts a typed admission refusal as TC-149 states it: catalog
 /// `invalid_runtime_input`/`invalid-value`, the `cause`, the offending member,
-/// the named fields, and an empty charge log (nothing was charged).
+/// and the named fields.
 pub(crate) fn refused(
     env: &Env,
     asked: &EvidenceRequest,

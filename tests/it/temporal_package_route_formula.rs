@@ -384,10 +384,11 @@ fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
     .expect("the emission");
     let ids = clause_ids(&package);
     assert_eq!(ids.len(), 2);
-    assert!(
-        ids.iter().all(|id| package.subject(id, None, &evidence_context).is_ok()),
-        "the view reads both aggregate clauses"
-    );
+    for id in &ids {
+        package
+            .subject(id, None, &evidence_context)
+            .expect("the bounded view reads each aggregate clause");
+    }
     let named = |wanted: &str| {
         let row = package
             .rows()

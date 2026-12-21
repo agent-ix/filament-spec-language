@@ -1517,7 +1517,8 @@ fn clock_reference_enumeration_on_the_source_route() {
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("actual bare model input");
         // The Bare route enumerates the same Clock-reference domain as the
@@ -1625,7 +1626,8 @@ fn with_bare_system<R>(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("actual bare model input");
         let request = ModelSimulationRequest {

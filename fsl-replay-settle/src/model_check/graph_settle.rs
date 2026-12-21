@@ -19,8 +19,8 @@ use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _
 use ix_trace_rs::implements;
 
 use crate::model_check::settle::{
-    row_failed, row_incomplete, stop_row, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
-    row_refuted, row_stopped_run, row_stopped_shared_run,
+    row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
+    row_refuted, row_stopped_run, row_stopped_shared_run, settlement_stop, stop_row,
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
@@ -45,6 +45,7 @@ use fsl_replay_certificate_check::certificate::state_graph::{
     check_state_graph, StateGraphCertificateRequest,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
@@ -65,6 +66,7 @@ pub type TimedGraphRefusal<'a> = Box<(CheckedGraph<'a>, ReplayRefusal)>;
 /// Retain the original timed check's holding result, replaying its concrete
 /// witnesses under that same checked request. The closed completion, rather
 /// than a supplied verdict or proof basis, owns the native decision.
+/// A replay that reaches a limit returns an incomplete record with that limit.
 ///
 /// # Errors
 /// Return the same completion with the original replay or retention refusal.
@@ -133,8 +135,12 @@ pub fn settle_timed_graph_completion<'a>(
                     ctx,
                     output,
                 )?;
-                if !matches!(replayed.settlement, GraphReplaySettlement::Reproduced) {
-                    return Ok(None);
+                match replayed.settlement {
+                    GraphReplaySettlement::Reproduced => {}
+                    GraphReplaySettlement::Inconclusive(_) => return Ok(None),
+                    GraphReplaySettlement::Stopped(reached) => {
+                        return Ok(Some(stopped_timed_replay(method, witness_samples, reached)));
+                    }
                 }
             }
             None if matches!(
@@ -216,6 +222,7 @@ pub struct GraphSettlementRequest<'a, 's, 'p> {
 /// Replay the original timed graph's candidate under its checked request.
 /// Only refuting candidate forms can issue a refuted native record; a
 /// caller's holding outcome or replay observation supplies no authority.
+/// A replay that reaches a limit returns an incomplete record with that limit.
 /// The original over-reference moves back to the adapter without copying.
 #[implements("FR-289-AC-3", "FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_graph_refutation(
@@ -255,8 +262,15 @@ pub fn settle_graph_refutation(
         ctx,
         output,
     )?;
-    if !matches!(result.settlement, GraphReplaySettlement::Reproduced) {
-        return Ok((None, instance.over));
+    match result.settlement {
+        GraphReplaySettlement::Reproduced => {}
+        GraphReplaySettlement::Inconclusive(_) => return Ok((None, instance.over)),
+        GraphReplaySettlement::Stopped(reached) => {
+            return Ok((
+                Some(stopped_timed_replay(method, witness_samples, reached)),
+                instance.over,
+            ));
+        }
     }
     let undefined = match instance.outcome {
         StateGraphOutcome::Trapped { .. } | StateGraphOutcome::PathPair { .. } => None,
@@ -294,6 +308,16 @@ pub fn settle_graph_refutation(
     record.witness_samples = witness_samples;
     retain_graph_context(&mut record, subject, claim, ctx)?;
     Ok((Some(record), instance.over))
+}
+
+fn stopped_timed_replay(
+    method: &StateGraphMethod,
+    witness_samples: u64,
+    reached: ReachedLimit,
+) -> StateGraphRecord {
+    let mut record = record_of(replay_limit_row(reached), 0, method, None, None);
+    record.witness_samples = witness_samples;
+    record
 }
 
 /// Retain the decisive row's original unqualified scope after the independent
@@ -510,7 +534,7 @@ fn settle_shared_state_graph(
                     ClauseRootRefusal::Cancelled(source) => {
                         row_incomplete(IncompleteCause::Cancelled { source }, None)
                     }
-                    ClauseRootRefusal::Stopped(stop) => stop_row(ctx, stop),
+                    ClauseRootRefusal::Stopped(stop) => graph_setup_stop(ctx, stop)?,
                     // The claim-root read reached a caller `i2.*` limit: the row
                     // names that setting and its bound (FR-255 Behavior 1).
                     ClauseRootRefusal::Limit(limit) => {
@@ -542,7 +566,7 @@ fn settle_shared_state_graph(
         Ok(copy) => copy,
         Err(stop) => {
             return Ok((
-                record_of(stop_row(ctx, stop), walks_stopped, method, None, None),
+                record_of(graph_setup_stop(ctx, stop)?, walks_stopped, method, None, None),
                 false,
             ))
         }
@@ -576,7 +600,7 @@ fn settle_shared_state_graph(
         } if !one_per_initial(paths, initial) => row_failed(),
         StateGraphOutcome::Witnessed { paths, certificate } => {
             check.row(certificate, output, ctx, |output, ctx| {
-                replayed(replay(instance, output, ctx), || {
+                replayed(replay(instance, output, ctx), ctx, || {
                     checked_decision = true;
                     row_proved(
                         ProofBasis::Witness {
@@ -602,7 +626,7 @@ fn settle_shared_state_graph(
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
-        } => replayed(replay(instance, output, ctx), || {
+        } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_proof(
                 ProofBasis::Reduced {
@@ -643,7 +667,7 @@ fn settle_shared_state_graph(
             ..
         } => {
             let replay_result = replay(instance, output, ctx);
-            replayed(replay_result, || {
+            replayed(replay_result, ctx, || {
                 let limit_reached = match &run_end {
                     RunEnd::StoppedShared { limit, .. } => *limit,
                     RunEnd::Completed => None,
@@ -662,17 +686,17 @@ fn settle_shared_state_graph(
                 }
             })?
         }
-        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), || {
+        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_refuted(SettlementBasis::ClosedScope)
         })?,
-        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output, ctx), || {
+        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
-        } => replayed(replay(instance, output, ctx), || {
+        } => replayed(replay(instance, output, ctx), ctx, || {
             checked_decision = true;
             undefined = Some(found.clone());
             row_refuted(SettlementBasis::DecisiveCounterexample)
@@ -720,6 +744,23 @@ fn settle_shared_state_graph(
         record_of(row, walks_stopped, method, end, undefined),
         checked_decision,
     ))
+}
+
+/// Keep portable setup stops in the incomplete row and carry the original failures
+/// that have no portable stop record through the settlement error.
+fn graph_setup_stop(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Result<Row, ModelCheckSettlementError> {
+    use filament_exact::{PhysicalStop, Stop};
+
+    match stop {
+        Stop::Semantic(_)
+        | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }) => {
+            Err(settlement_stop(ctx, stop))
+        }
+        _ => Ok(stop_row(ctx, stop)),
+    }
 }
 
 /// Forward only the handle of a run end normalized by the owned entry.
@@ -801,6 +842,7 @@ impl Certified<'_, '_> {
 #[implements("FSpec-FR-331-AC-87")]
 fn replayed(
     result: Result<GraphReplayResult, ReplayRefusal>,
+    ctx: &EvalContext<'_>,
     reproduced: impl FnOnce() -> Row,
 ) -> Result<Row, ModelCheckSettlementError> {
     Ok(match result {
@@ -809,17 +851,17 @@ fn replayed(
             GraphReplaySettlement::Inconclusive(cause) => {
                 row_inconclusive(InconclusiveCause::ReplayParity(cause))
             }
-            GraphReplaySettlement::Stopped(reached) => row_incomplete(
-                IncompleteCause::LimitReached {
-                    limit: reached.limit,
-                    value: reached.value,
-                    required: None,
-                },
-                Some(reached),
-            ),
+            GraphReplaySettlement::Stopped(reached) => replay_limit_row(reached),
         },
+        Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
+            graph_setup_stop(ctx, stop)?
+        }
         Err(refusal) => row_refused(refusal)?,
     })
+}
+
+fn replay_limit_row(reached: ReachedLimit) -> Row {
+    row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
 }
 
 /// Each witness's source, in initial-state order.
@@ -930,7 +972,19 @@ mod stop_custody_tests {
 mod replay_refusal_tests {
     use super::*;
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
+
+    fn context() -> EvalContext<'static> {
+        EvalContext::route_root(
+            fixture_bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
 
     #[test]
     #[trace("FR-169-AC-5", "FSpec-FR-331-AC-87")]
@@ -947,6 +1001,7 @@ mod replay_refusal_tests {
                 first_target: None,
                 unique_path: false,
             }),
+            &context(),
             || panic!("a stopped checker replay has no reproduced row"),
         )
         .expect("the private stopped-row map retains no witness");
@@ -966,6 +1021,7 @@ mod replay_refusal_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn replay_materialization_refusals_keep_the_original_typed_source() {
+        let ctx = context();
         let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let nodes = output.admit_projected_nodes(1).unwrap_err();
         for (refusal, admission, requested) in [
@@ -981,7 +1037,7 @@ mod replay_refusal_tests {
                 None,
             ),
         ] {
-            let Err(error) = replayed(Err(refusal), || {
+            let Err(error) = replayed(Err(refusal), &ctx, || {
                 panic!("a refused replay cannot reproduce evidence")
             }) else {
                 panic!("materialization refusal must not become a terminal verdict")

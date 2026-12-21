@@ -43,8 +43,9 @@ pub struct TaskCounterexample<'r, 's> {
 
 /// Independently replay the request data and seal its refutation immediately.
 /// An observation returned by a caller is never accepted as authority.
-/// The original replay meter, identity and cancellation are used unchanged;
-/// newly retained subject metadata is funded only after replay reproduces.
+/// The original bounded execution context, identity and cancellation are used
+/// unchanged; newly retained subject metadata is funded only after replay
+/// reproduces.
 #[implements("FR-289-AC-3", "FR-237-AC-16", "FR-1030-AC-13")]
 pub fn settle_task_counterexample(
     request_index: RequestIndex,

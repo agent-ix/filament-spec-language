@@ -23,7 +23,7 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"f
 #[trace("TC-2197", "FR-767-AC-11")]
 fn check_operation_takes_the_supplied_law() {
     let identity = SourceIdentity::new("agent-ix", "division-check");
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
@@ -32,7 +32,7 @@ fn check_operation_takes_the_supplied_law() {
             bytes: UNIT.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .unwrap()
     .into_value();
@@ -67,7 +67,7 @@ fn check_operation_takes_the_supplied_law() {
     )
     .unwrap()
     .into_value();
-    let emitted = spine::package(&checked, limits.package, &cancel)
+    let emitted = spine::package(&checked, limits.package, cancel)
         .unwrap()
         .into_value();
     let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
@@ -116,7 +116,7 @@ fn check_operation_takes_the_supplied_law() {
 #[test]
 #[trace("TC-2196", "FR-767-AC-8")]
 fn multi_unit_checker_takes_one_caller_selection() {
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let limits = SpineLimits::default();
     let dependencies = DependencyInput::default();
     let units = ["first", "second"]
@@ -133,7 +133,7 @@ fn multi_unit_checker_takes_one_caller_selection() {
                     bytes: text.as_bytes(),
                 },
                 limits.source,
-                &cancel,
+                cancel,
             )
             .unwrap()
             .into_value()
@@ -173,7 +173,7 @@ fn multi_unit_checker_takes_one_caller_selection() {
     .into_value();
     let mut laws = Vec::new();
     for unit in checked {
-        let emitted = spine::package(&unit, limits.package, &cancel)
+        let emitted = spine::package(&unit, limits.package, cancel)
             .unwrap()
             .into_value();
         let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes()).unwrap();

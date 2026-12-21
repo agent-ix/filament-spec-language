@@ -87,6 +87,41 @@ impl StageExec {
     pub(crate) fn rational_bounds(&self) -> Bounds {
         super::exact_ops::rational_bounds(&self.bounds, self.rational_bits)
     }
+
+    /// The refusal of a rational conversion under [`Self::rational_bounds`].
+    /// The stage setting controls only when it is tighter than the caller's
+    /// integer limit. Equal bounds retain the caller's value-limit stop.
+    pub(crate) fn rational_stop_refusal(
+        &self,
+        location: &ExpressionLocation,
+        stop: &Stop,
+    ) -> SemanticCheckRefusal {
+        match stop {
+            Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound,
+                needed,
+            } if *bound == self.rational_bits
+                && self.rational_bits < self.bounds.limits().integer_bits =>
+            {
+                SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+                        stage: CheckingStage::Typing,
+                        kind: CheckingLimitKind::RationalBits,
+                        limit: *bound,
+                        actual: match needed {
+                            Needed::Exact(size) | Needed::AtLeast(size) => u128::from(*size),
+                            Needed::Unrepresentable => u128::MAX,
+                        },
+                        region: None,
+                    }))),
+                }
+            }
+            _ => stop_refusal(location, stop),
+        }
+    }
+
     /// A context whose value limits no source literal reaches, observing
     /// `cancel`.
     pub(crate) fn observing(cancel: Cancel) -> Self {
@@ -115,33 +150,16 @@ impl StageExec {
 
 /// The refusal of a kernel operation the checker ran and the kernel stopped.
 ///
-/// An integer-size stop is the checker's `s3.rational_bits` limit; every
-/// other stop (a cancellation, a value limit the checker does not configure,
-/// a storage bound, a semantic stop) is reported as the stop it is.
+/// Preserve the caller's value, storage and cancellation stops. Rational
+/// conversion sites use [`StageExec::rational_stop_refusal`] to identify the
+/// stage's own tighter rational limit.
 pub(crate) fn stop_refusal(
     location: &ExpressionLocation,
     stop: &Stop,
 ) -> SemanticCheckRefusal {
-    let cause = match stop {
-        Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound,
-            needed,
-        } => CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-            stage: CheckingStage::Typing,
-            kind: CheckingLimitKind::RationalBits,
-            limit: *bound,
-            actual: match needed {
-                Needed::Exact(size) | Needed::AtLeast(size) => u128::from(*size),
-                Needed::Unrepresentable => u128::MAX,
-            },
-            region: None,
-        })),
-        _ => CheckCause::Stopped(stop.clone()),
-    };
     SemanticCheckRefusal {
         location: location.clone(),
-        cause: Box::new(cause),
+        cause: Box::new(CheckCause::Stopped(stop.clone())),
     }
 }
 
