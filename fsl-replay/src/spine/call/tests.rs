@@ -21,7 +21,11 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
          model Config = {PACKAGE:?};\n\
          function accepted using v(p: Population<Config::ConfigVersion>[2]): Boolean pure {{ true }}\n"
     );
-    let packages = fsl_model_intake::package_input([MODEL.as_bytes()])
+    let packages = fsl_model_intake::package_input(
+        [MODEL.as_bytes()],
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
         .expect("the config-version model admits");
     let population = format!("ix://{PACKAGE}/config_history");
     let snapshot = |members: &[(&str, i64)]| {
@@ -196,7 +200,10 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
         assert_eq!(document.category(), Category::Success);
         assert_eq!(
             serde_json::to_value(document.result_data()).expect("typed result serializes"),
-            serde_json::json!({"kind": "completed", "value": crate::spine::CallValue::Reference(expected.clone()).form()})
+            serde_json::json!({"kind": "completed", "value": crate::spine::CallValue::Reference(expected.clone()).form(
+                crate::test_support::fixture_bounds(),
+                crate::test_support::fixture_storage(),
+            ).expect("fixture reference form")})
         );
     };
 

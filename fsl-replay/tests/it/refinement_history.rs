@@ -18,7 +18,9 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
-use crate::refinement_aux::{int, register_history, Refused, Shape, Unit, World, INV, LAST, WRITES};
+use crate::refinement_aux::{
+    int, register_history, Refused, Shape, Unit, World, INV, LAST, WRITES,
+};
 
 /// The concrete transition `write(r, x)` takes `pre` to the state with
 /// `value` `x`, and the state it reaches, found in the concrete system's own
@@ -36,9 +38,7 @@ fn write(world: &World<'_>, pre: &ModelState, x: i64) -> (ModelTransition, Model
         .expect("the state expands")
         .successors
         .into_iter()
-        .find(|(_, reached)| {
-            system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted
-        })
+        .find(|(_, reached)| system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted)
         .unwrap_or_else(|| panic!("write(r, {x}) does not reach the state"))
 }
 
@@ -51,7 +51,9 @@ fn register(unit: &Unit) -> ObjectKey {
 
 fn integer(value: Option<&Value>) -> String {
     match value {
-        Some(Value::Integer(integer)) => integer.to_string(),
+        Some(Value::Integer(integer)) => {
+            fsl_replay_base::test_support::FixtureNumberExt::fixture_to_string(integer)
+        }
         other => panic!("an integer history value, got {other:?}"),
     }
 }
@@ -66,8 +68,8 @@ fn along(
     let bounds = test_bounds();
     let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let mut pre = world.concrete_state(&[("value", int(0))]);
-    let mut history = initial_history(&world.refinement(), system, &pre, &ctx)
-        .expect("the route is not stopped");
+    let mut history =
+        initial_history(&world.refinement(), system, &pre, &ctx).expect("the route is not stopped");
     let mut found = Vec::new();
     for x in writes {
         let (transition, reached) = write(world, &pre, *x);
@@ -82,7 +84,9 @@ fn along(
         )
         .expect("the route is not stopped");
         if let Ok(values) = &next {
-            history = values.clone();
+            history = values
+                .copy_within(ctx.bounds(), ctx.builder())
+                .expect("the fixture history copies");
         }
         found.push(next);
         pre = reached.state().clone();
@@ -127,7 +131,13 @@ fn a_register_with_a_history_row_checks_to_one_history_row() {
     assert_eq!(
         row.declared(),
         &filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 1_i64.into()).expect("a range")
+            filament_exact::IntegerInterval::construct(
+                0_i64.into(),
+                1_i64.into(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage()
+            )
+            .expect("a range")
         )
     );
     assert_eq!(integer(Some(row.initial())), "0");

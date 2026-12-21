@@ -10,7 +10,9 @@ use fsl_replay::{
     compile_admitted, AdmittedContext, AdmittedLookupRefusal, DependencyInput, EmittedUnit,
     Identifier, NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary, WireIdError,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_key, fixture_storage};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_identifier, fixture_key, fixture_storage,
+};
 use ix_trace_rs::trace;
 
 const HEADER: &str =
