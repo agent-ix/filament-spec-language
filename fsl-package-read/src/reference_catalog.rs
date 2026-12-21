@@ -738,11 +738,12 @@ impl<'a> ReferenceCatalog<'a> {
         for index in 0..self.declarations.items.len() {
             work(budget, 1)?;
             let declaration = &self.declarations.items[index];
-            let Some((effective, universe)) = model
-                .reference_components_with_work(declaration.key, &mut |units| {
-                    work(budget, units)
-                })?
-            else {
+            let components = model.reference_components(declaration.key);
+            budget
+                .bounds
+                .poll()
+                .map_err(ReferenceCatalogError::Denied)?;
+            let Some((effective, universe)) = components else {
                 // Shared preparation can retain siblings outside this runtime.
                 continue;
             };
@@ -1031,9 +1032,12 @@ impl<'a> ReferenceCatalog<'a> {
             let key = model
                 .declaration_key_with_work(effective, &mut |units| work(budget, units))?
                 .ok_or(ReferenceCatalogError::UnknownDeclaration)?;
-            let Some((actual, universe)) =
-                model.reference_components_with_work(key, &mut |units| work(budget, units))?
-            else {
+            let components = model.reference_components(key);
+            budget
+                .bounds
+                .poll()
+                .map_err(ReferenceCatalogError::Denied)?;
+            let Some((actual, universe)) = components else {
                 return Err(ReferenceCatalogError::UnknownDeclaration);
             };
             insert_declaration(&mut declarations, row, actual, key, universe, None, budget)?;

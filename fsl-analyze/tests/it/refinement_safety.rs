@@ -66,31 +66,34 @@ fn violated(outcome: SafetyOutcome) -> TemporalCounterexample<fsl_replay::Concre
 /// The operations of `counterexample`'s prefix, by name.
 fn operations(
     counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
-) -> Vec<String> {
+) -> Result<Vec<String>, fsl_eval::simulation::ExpansionStop> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
-    counterexample
+    let identities = names
+        .iter()
+        .map(|name| {
+            operation_identity_text(&key(CAS, &format!("Counter/{name}")))
+                .map(|identity| (*name, identity))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(counterexample
         .prefix
         .iter()
         .map(|step| {
-            names
+            identities
                 .iter()
-                .find(|name| {
-                    operation_identity_text(&key(CAS, &format!("Counter/{name}"))).is_ok_and(
-                        |text| {
-                            text == step
-                                .transition
-                                .application()
-                                .expect("model step")
-                                .operation()
-                        },
-                    )
+                .find(|(_, identity)| {
+                    identity.as_str() == step
+                        .transition
+                        .application()
+                        .expect("model step")
+                        .operation()
                 })
-                .map(|name| (*name).to_owned())
+                .map(|(name, _)| (*name).to_owned())
                 .expect("a step of the concrete model")
         })
-        .collect()
+        .collect())
 }
 
 /// FR-142-AC-1 (TC-547 step 1): `CasRefinesCounter` holds over 28 product
@@ -112,7 +115,8 @@ fn the_lost_update_is_refuted_at_its_first_failing_edge() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
     let counterexample = violated(run(&world));
     assert_eq!(
-        operations(&counterexample),
+        operations(&counterexample)
+            .unwrap_or_else(|stop| panic!("operation identity text stopped: {stop:?}")),
         ["beginA", "beginB", "commitA", "commitB"]
     );
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
@@ -170,7 +174,11 @@ fn a_wrong_initial_state_and_a_changing_stutter_are_refuted() {
         "step Impl::Counter::commitA -> stutter;",
     );
     let counterexample = violated(run(&World::new(&stutter)));
-    assert_eq!(operations(&counterexample), ["beginA", "commitA"]);
+    assert_eq!(
+        operations(&counterexample)
+            .unwrap_or_else(|stop| panic!("operation identity text stopped: {stop:?}")),
+        ["beginA", "commitA"]
+    );
     assert_eq!(
         counterexample.refinement,
         Some(RefinementFailure::StutterChanged { position: 2 })

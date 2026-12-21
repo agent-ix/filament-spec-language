@@ -934,7 +934,7 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             refusal.code(),
             filament_semantic_value::catalog::CatalogCode::new(
                 "stage_limit_exceeded",
-                "work-budget-exceeded"
+                "input-bytes-exceeded"
             )
         );
         assert_eq!(rows(&monitor.summary().assessment), empty);

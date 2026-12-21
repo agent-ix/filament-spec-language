@@ -60,7 +60,6 @@ pub(super) fn deep_world(
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),
         nodes: 64 * levels + unit.len(),
-        work_units: usize::MAX >> 8,
         ..fsl_cst::SyntaxLimits::default()
     };
     let context = fsl_cst::ParserContext::new();
@@ -140,7 +139,6 @@ pub(super) fn limits_for(levels: usize, text: &str) -> fsl_cst::SyntaxLimits {
         source_bytes: text.len() + 1,
         tokens: 16 * levels + text.len(),
         nodes: 64 * levels + text.len(),
-        work_units: usize::MAX >> 8,
         ..fsl_cst::SyntaxLimits::default()
     }
 }

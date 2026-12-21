@@ -4,7 +4,6 @@ use super::*;
 use crate::route::TestRoot;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_analyze::analyze::claim_identity;
-use fsl_foundation::stop_record::StopCause;
 use fsl_replay::ExactProbabilityCertificate;
 use serde_json::{json, Value};
 
@@ -710,8 +709,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     assert!(
         matches!(
             actual,
-            Err(fsl_replay::ProbabilityDocumentError::Stopped(ref record))
-                if record.cause == StopCause::Deadline
+            Err(fsl_replay::ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
         ),
         "{actual:?}"
     );

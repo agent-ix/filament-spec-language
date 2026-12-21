@@ -264,7 +264,9 @@ fn from_source(
 pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
     let emission = fsl_package::original_source_operation(&world.package)
         .and_then(|mut operation| {
-            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+            operation.emit(&fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture(),
+            ))
         })
         .expect("the package emits");
     let simulation = world.request();
@@ -274,24 +276,16 @@ pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("identity rows")
-        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-        .expect("identities.json");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("equality rows")
-        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-        .expect("equality.json");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identity rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("identities.json");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("equality.json");
     (identities, equality)
 }
 
@@ -465,7 +459,9 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
     let world = guarded("self.x >= 1 ms");
     let size = fsl_package::original_source_operation(&world.package)
         .and_then(|mut operation| {
-            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+            operation.emit(&fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture(),
+            ))
         })
         .expect("the package emits")
         .package()

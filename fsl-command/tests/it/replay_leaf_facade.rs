@@ -10,7 +10,9 @@ use ix_trace_rs::trace;
 #[test]
 fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    let graph = WireGraph::new([], bounds, storage).unwrap();
+    let graph = WireGraph::new([], bounds, storage).unwrap_or_else(|stop| {
+        std::panic::panic_any(stop)
+    });
     let raw = br#"{"kind":"boolean","value":true}"#;
     let value = read_corpus_witness_value(
         raw,
@@ -21,7 +23,7 @@ fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
         },
         &Cancel::new(),
     )
-    .unwrap();
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(matches!(value, WitnessValue::Boolean(true)));
     match read_corpus_declared_domain(
         b"null",

@@ -295,3 +295,155 @@ fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
         "the model-only settlement has no protocol diagnostic producer"
     );
 }
+
+#[trace("FR-1051-AC-42", "FR-1051-AC-43")]
+#[test]
+fn warning_precheck_stop_returns_original_holds_source_and_typed_stop() {
+    use fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest;
+    use fsl_replay_base::certificate::subject::vocabulary::{
+        CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
+    };
+    use fsl_replay_base::model_check::item::OwnedCheckItem;
+    use fsl_replay_base::proof_result::proof_certificate::{
+        ClosureCertificate, ProofCertificate,
+    };
+    use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
+    use filament_exact::{Cancel, CancelCause};
+
+    let package_fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        package_fixture.bounds(),
+        package_fixture.storage(),
+    )
+    .expect("empty domain package input");
+    let source = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "warning-stop"),
+        "warning-stop.native",
+        b"language \"ix:native\" edition \"1-draft\";\n\
+          profile v = \"filament.value.complete/v1\";\n\
+          function noop using v(): Boolean pure { true }",
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("fixture parses");
+    let unit = fsl_forms::build_unit(&source).expect("fixture builds");
+    let subject_limits = fsl_eval::simulation::model::SubjectRunLimits {
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        observation: fsl_semantics::model::observation::ObservationLimits::default(),
+        expansion: fsl_eval::simulation::model::ExpansionLimits {
+            max_candidates: 100,
+        },
+        emit: fsl_package::EmitLimits::fixture(),
+    };
+    let models = fsl_semantics::model::intake::admit_unit(
+        &unit.selections().models,
+        &packages,
+        subject_limits.normalization,
+        package_fixture.bounds(),
+        package_fixture.storage(),
+    )
+    .expect("fixture has no model imports");
+    let graph = fsl_semantics::check::PackageDeclarations::assemble(
+        source.source().reference().clone(),
+        "warning-stop".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+        package_fixture.bounds(),
+        package_fixture.storage(),
+    )
+    .expect("fixture assembles")
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        filament_semantic_value::checking::CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("fixture checks");
+    let package = fsl_package::CheckedPackage::link(graph);
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let subject = ProtocolCheckSubject {
+        model: CheckedSubject {
+            package: SubjectPackage::Source {
+                package: &package,
+                read: None,
+            },
+            binding: SubjectBinding {
+                packages: &packages,
+                snapshots: &snapshots,
+                initial: Vec::new(),
+                universe_selectors: Vec::new(),
+                universes: Vec::new(),
+            },
+            limits: subject_limits,
+            proof_bounds: Vec::new(),
+            reference_budget: None,
+        },
+        protocol: "unused".to_owned(),
+        over: fsl_eval::model_subject::ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: "warning-stop".to_owned(),
+                node: "unused".to_owned(),
+            },
+            key: "unused".to_owned(),
+        },
+        roles: Vec::new(),
+        capacities: Vec::new(),
+        memory: Default::default(),
+    };
+    let certificate = ProtocolCertificateRequest {
+        subject,
+        package_provision: Ok(None),
+        temporal_clock_selections: &[],
+        item: OwnedCheckItem::DeadlockFreedom,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let limits = ModelCheckLimits::default();
+    let outcome = ModelCheckOutcome::Holds {
+        certificate: ProofCertificate::Closure(ClosureCertificate { states: Vec::new() }),
+        stats: RunStats {
+            product_states: 7,
+            ..RunStats::default()
+        },
+    };
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let mut ctx = EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    let mut output_owner = unlimited_test_output_owner();
+    let failure = settle_protocol_check_product(
+        outcome,
+        ProtocolSettlementEvidence {
+            limits: &limits,
+            certificate: &certificate,
+            clocks: None,
+        },
+        &mut output_owner,
+        &mut ctx,
+        |_, _, _| panic!("a holding outcome has no replay payload"),
+        true,
+        Certification::Certified,
+    )
+    .expect_err("the warning precheck stop must preserve the source outcome");
+    let (original, error) = *failure;
+    let ModelCheckOutcome::Holds { certificate, stats } = original else {
+        panic!("the original holding outcome is returned intact");
+    };
+    assert!(matches!(certificate, ProofCertificate::Closure(ClosureCertificate { states }) if states.is_empty()));
+    assert_eq!(stats.product_states, 7);
+    assert!(matches!(
+        error,
+        ModelCheckSettlementError::ReplayMaterialization(refusal)
+            if matches!(refusal.as_ref(), ReplayRefusal::Stopped(stop) if stop.cause == StopCause::Cancelled)
+    ));
+}

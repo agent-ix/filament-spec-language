@@ -78,7 +78,7 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         },
     );
     let cancel = Cancel::new();
-    let record = super::bounded::with_route(&cancel, |ctx| {
+    let mut record = super::bounded::with_route(&cancel, |ctx| {
         analyze_items(
             &Engines::fsl().expect("the exact engine registers"),
             vec![exact_probabilistic_item(
@@ -106,11 +106,18 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         terminal.value().native_value(),
         fsl_replay::TerminalValue::Refuted
     ));
-    let expected_counterexample = record
+    let expected_counterexample = match record
         .probabilistic_counterexample
-        .as_ref()
-        .and_then(|counterexample| counterexample.wire.clone().ok())
-        .expect("the analyzer emits a reproduced undefined witness");
+        .take()
+        .expect("the analyzer emits a reproduced undefined witness")
+        .wire
+    {
+        Ok(wire) => wire,
+        Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(error) => panic!("the analyzer spells the reproduced undefined witness: {error:?}"),
+    };
     let request = json!({
         "source": {"authority":"test", "identity":name, "content":source},
         "package_name":"bounded-fixture",

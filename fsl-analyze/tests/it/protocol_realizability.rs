@@ -194,6 +194,53 @@ impl Fixture {
         }
     }
 
+    /// Compile the authored protocol body through the ordinary fixture unit
+    /// wrapper while selecting the published domain model. The vector owns
+    /// only the protocol body; its standard language/profile/model header is
+    /// supplied by the fixture wrapper.
+    pub(crate) fn from_published_body(
+        package_name: &str,
+        body: &str,
+        model: &[u8],
+        snapshot: &[u8],
+    ) -> Self {
+        let model_document = fsl_model_intake::parse_document(
+            model,
+            fsl_foundation::IntakeLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the published domain package reads");
+        let domain = model_document.tree()["package"]["identity"]
+            .as_str()
+            .expect("the domain package names itself");
+        let source = crate::fill::unit_text_with("", body).replace(
+            &format!("model M = \"{PACKAGE}\";"),
+            &format!("model M = \"{domain}\";"),
+        );
+        let checked = crate::fill::package_source_over_local(
+            model.to_vec(),
+            package_name,
+            &source,
+            filament_semantic_value::checking::CheckMode::Linked,
+        );
+        let admitted = admitted(&checked, domain, model);
+        let initial = fsl_semantics::model::observation::document_reference(snapshot)
+            .expect("the authored snapshot names itself");
+        let documents = ModelDocuments {
+            document: model.to_vec(),
+            packages: fsl_model_intake::package_input([model], fixture_bounds(), fixture_storage())
+                .expect("the authored model provisions"),
+            snapshots: [(initial.clone(), snapshot.to_vec())].into_iter().collect(),
+        };
+        Self {
+            checked,
+            admitted,
+            documents,
+            initial: vec![initial],
+        }
+    }
+
     /// Bind the supplied protocol settings over this fixture's actual inputs.
     pub(crate) fn subject_with(
         &self,
