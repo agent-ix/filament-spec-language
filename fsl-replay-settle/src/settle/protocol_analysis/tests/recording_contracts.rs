@@ -157,7 +157,7 @@ fn check_publication(mode: Publication) {
                         calls.set(calls.get() + 1);
                         let output = raw(matches!(mode, Publication::Contradicts));
                         if calls.get() != 1 {
-                            return Ok(output);
+                            return Ok(Ok(output));
                         }
                         assert_eq!(
                             assessment.global().label,
