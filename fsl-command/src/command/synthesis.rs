@@ -1322,14 +1322,13 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits.native_join_budget();
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
         &definition_catalog,
         read_limits,
-        budget.bounds(),
-        budget.storage(),
+        intake.bounds(),
+        intake.storage(),
     )
     .map_err(|failure| {
         if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
@@ -1483,8 +1482,8 @@ pub(super) fn run_bytes(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )
         .map_err(|failure| match failure.into_stop() {
             Ok(stop) => super::RunCause::NativeStop(stop),

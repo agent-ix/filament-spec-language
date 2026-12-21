@@ -35,7 +35,7 @@ pub struct PreparedPackageRun {
     package_bytes: Vec<u8>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -224,7 +224,7 @@ pub(super) struct AdmittedCommandPackage {
     pub(super) package_bytes: Vec<u8>,
     pub(super) identities: Option<fsl_package::ReadIdentityRows>,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
-    pub(super) budget: filament_contract_model::NativeJoinBudget,
+    pub(super) budget: fsl_eval::simulation::model::ReferenceExecution,
     pub(super) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     pub(super) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(super) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -816,7 +816,7 @@ struct ClauseInputs<'packages, 'sources> {
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     work: ClauseWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
@@ -942,7 +942,7 @@ fn execute_clause(
 fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     value_limits: filament_exact::ValueLimits,
     work: StateWork,
     emit_output_bytes: u64,
@@ -1310,7 +1310,7 @@ fn admit_core_cached<'d>(
     cancel: &filament_exact::Cancel,
 ) -> Result<(
     AdmissionCore,
-    filament_contract_model::NativeJoinBudget,
+    fsl_eval::simulation::model::ReferenceExecution,
     super::Intake<'d>,
 )> {
     super::poll_cancel(cancel)?;
@@ -1353,7 +1353,7 @@ fn admit_core_cached<'d>(
 
 fn finish_admit_files(
     core: AdmissionCore,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     intake: &mut super::Intake<'_>,
     request: &wire::Request,
     files: &[&str],
@@ -1453,7 +1453,7 @@ fn admit_core<'d>(
     cancel: &filament_exact::Cancel,
 ) -> Result<(
     AdmissionCore,
-    filament_contract_model::NativeJoinBudget,
+    fsl_eval::simulation::model::ReferenceExecution,
     super::Intake<'d>,
 )> {
     #[cfg(feature = "test-support")]
@@ -2293,7 +2293,7 @@ struct ValueCall<'a> {
     settle: &'a super::settle::Settle<'a>,
     certification: CertificationPolicy,
     limits: fsl_analyze::analyze::AnalyzeLimits,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     read_limits: fsl_package_base::V2ReadLimits,
     definition_catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
     bounds: &'a filament_exact::Bounds,
@@ -2376,7 +2376,6 @@ fn settle_value_call(
             items: Some(&selections),
             engines: settle.engines,
             limits,
-            budget,
             certification,
             invocation: None,
             source_observation: None,
@@ -2397,7 +2396,7 @@ pub(super) struct PreparedValueInvariants {
     dependencies: Vec<fsl_package::DependencyArtifact>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
@@ -2802,18 +2801,16 @@ fn prepare_claim(
     })
 }
 
-/// The stage's native-join budget for one selection of the run: its read
-/// limits and live storage owner, observing the run's own cancellation
+/// The stage's bounds and storage for one selection of the run, observing
+/// the run's own cancellation.
 /// (R8). Every selection of an items request starts from the same limits a
 /// standalone run's read holds; the read keeps no storage live after it.
 fn run_join_budget(
     limits: &fsl_package_base::V2ReadLimits,
     cancel: &filament_exact::Cancel,
-) -> filament_contract_model::NativeJoinBudget {
-    let budget = limits.native_join_budget();
-    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
-    let storage = budget.storage().clone();
-    budget.with_execution(&bounds, &storage)
+) -> fsl_eval::simulation::model::ReferenceExecution {
+    let (bounds, storage) = limits.execution_resources(cancel);
+    fsl_eval::simulation::model::ReferenceExecution::new(&bounds, &storage)
 }
 
 #[cfg(test)]
@@ -2828,10 +2825,9 @@ mod run_join_budget_tests {
         let stage = fsl_replay::spine::SpineLimits::default();
         let cancel = filament_exact::Cancel::new();
         let budget = run_join_budget(&stage.imports, &cancel);
-        let fresh = stage.imports.native_join_budget();
-        assert_eq!(budget.visit_limit(), fresh.visit_limit());
-        assert_eq!(budget.storage().bound(), fresh.storage().bound());
-        assert_eq!(budget.bounds().limits(), fresh.bounds().limits());
+        let (bounds, storage) = stage.imports.execution_resources(&cancel);
+        assert_eq!(budget.storage().bound(), storage.bound());
+        assert_eq!(budget.bounds().limits(), bounds.limits());
         assert!(budget.bounds().poll().is_ok());
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert_eq!(

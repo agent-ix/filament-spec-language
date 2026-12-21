@@ -150,7 +150,7 @@ pub(super) fn execute(
     bytes: &[u8],
     supply: fsl_replay::HandoffSupply<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     certification: CertificationPolicy,
     work: Work,

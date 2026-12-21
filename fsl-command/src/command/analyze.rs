@@ -707,7 +707,6 @@ fn run_package_with<R>(
         items: items.as_deref(),
         engines: &engines,
         limits,
-        budget,
         certification: CertificationPolicy::for_assurance_selections(
             certification_override,
             &admitted.lock().profile_selections,
@@ -1537,7 +1536,6 @@ pub(super) fn admit_generate_inputs(
                     equality_rows: admitted.equality,
                     dependencies: admitted.dependencies,
                     package_input: admitted.supplied,
-                    native_join_budget: admitted.budget,
                     hybrid_read: None,
                     definition_catalog: admitted.definition_catalog,
                     models: admitted.model_sources,
@@ -2813,8 +2811,7 @@ pub(super) fn over_admitted_package<R>(
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let mut budget = routed.limits.read.native_join_budget();
-    let bare = match supply.bare(&read, budget.bounds(), budget.storage()) {
+    let bare = match supply.bare(&read, route_ctx.bounds(), route_ctx.builder()) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
     };
@@ -2842,7 +2839,6 @@ pub(super) fn over_admitted_package<R>(
             items: routed.items.as_deref(),
             engines: settle.engines,
             limits: routed.limits,
-            budget,
             certification: CertificationPolicy::for_profile_selected(
                 routed.certification,
                 package.checker_record().assurance_profile_selected(),
@@ -3332,7 +3328,7 @@ struct AdmittedHandoff {
     package: filament_contract_model::CheckedPackageV2,
     identities: fsl_package::ReadIdentityRows,
     equality: Option<fsl_package::ReadEqualityRows>,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     /// The request's domain packages, bound to the package's model
     /// selections.

@@ -622,14 +622,13 @@ fn compile_and_map<'a>(
             .map_err(admission_cause)?;
             super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = spine_limits.imports.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
                 &evidence,
                 definition_catalog,
                 overrides.spine_limits().imports,
-                budget.bounds(),
-                budget.storage(),
+                intake.bounds(),
+                intake.storage(),
             )
             .map_err(admission_cause)?;
             let selection = MapSelection::new(

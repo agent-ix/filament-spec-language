@@ -3189,10 +3189,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         emit,
     )
     .unwrap();
-    let budget = read_limits.native_join_budget();
-    let supply = fsl_package::source_supply(&read, budget.bounds(), budget.storage()).unwrap();
-    let bare = supply.bare(&read, budget.bounds(), budget.storage()).unwrap();
-    let equality = supply.equality_bytes(&read, budget.bounds(), budget.storage()).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let equality = supply
+        .equality_bytes(&read, fixture.bounds(), fixture.storage())
+        .unwrap();
     let admitted = settle_package_run(
         PackageRun {
             package: &bare,
@@ -3208,13 +3210,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             items: Some(&claim_selection),
             engines: &engines,
             limits,
-            budget,
             certification: Default::default(),
             invocation: None,
             source_observation: None,
         },
         &crate::negotiation::Fr290,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .unwrap();
     assert_eq!(

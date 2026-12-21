@@ -15,7 +15,7 @@ pub(super) struct Admitted {
     pub(super) package: CheckedPackageV2,
     pub(super) identities: fsl_package::ReadIdentityRows,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
-    pub(super) budget: filament_contract_model::NativeJoinBudget,
+    pub(super) budget: fsl_eval::simulation::model::ReferenceExecution,
     pub(super) bytes: Vec<u8>,
     pub(super) identity_bytes: Vec<u8>,
     pub(super) equality_bytes: Option<Vec<u8>>,
@@ -463,10 +463,9 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let budget = limits
-        .native_join_limits()
-        .budget()
-        .with_execution(intake.bounds(), intake.storage());
+    let budget = fsl_eval::simulation::model::ReferenceExecution::new(
+        intake.bounds(), intake.storage(),
+    );
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(

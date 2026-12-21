@@ -4800,26 +4800,30 @@ fn package_window_adapter_controls(
     body: &str,
     labels: &[&str],
 ) {
+    use std::sync::Arc;
+
     use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
     use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
+    use fsl_replay_base::test_support::FixtureContext;
     use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
     let limits = replay::SpineLimits::default();
-    let budget = limits.imports.native_join_budget();
+    let fixture = FixtureContext::new();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(directory.join("handoff/identities.json")).unwrap(),
         package,
-        budget.bounds(),
-        budget.storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the real handoff identity rows join");
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(directory.join("handoff/equality.json")).unwrap(),
         package,
-        budget.bounds(),
-        budget.storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the real equality rows read");
     let bare = fsl_package::BarePackage::new(package)
@@ -4828,25 +4832,25 @@ fn package_window_adapter_controls(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the one bounded join admits the caller's actual witnesses");
     let packages = fsl_semantics::model::intake::ModelPackageInput::default();
-    let model = fsl_eval::simulation::model::PackageModelInput::of_bounded(
-        &bare, &packages, limits.model, budget.bounds(), budget.storage(),
+    let model = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the admitted record package supplies its own type world");
-    let admitted_storage = budget.storage().clone();
-    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let reference = Arc::new(ReferenceExecution::new(fixture.bounds(), fixture.storage()));
     let model = model.with_reference_budget(
-        std::sync::Arc::clone(&native_join_budget),
+        Arc::clone(&reference),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    assert!(std::sync::Arc::ptr_eq(
-        model.input().reference_budget().unwrap().0,
-        &native_join_budget,
-    ));
+    assert!(Arc::ptr_eq(model.input().reference_budget().unwrap().0, &reference));
     let row = package
         .temporal_clause_names()
         .unwrap()
@@ -5013,7 +5017,7 @@ fn package_window_adapter_controls(
             types: model.input().types,
             trace: &trace,
             authenticated: Some(package),
-            native_join_budget: Some(std::sync::Arc::clone(&native_join_budget)),
+            native_join_budget: Some(Arc::clone(&reference)),
         }, &mut exec)
     };
     let full = run(
@@ -5027,7 +5031,7 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
-    let before_legacy = admitted_storage.live();
+    let before_legacy = fixture.storage().live();
     let legacy_fixture = fsl_replay_base::test_support::FixtureContext::new()
         .with_limits(accounting);
     let mut legacy_exec = fsl_replay_spine::route::route_ctx(
@@ -5052,7 +5056,7 @@ fn package_window_adapter_controls(
     )
     .expect("the legacy no-ledger entry keeps its supported native result");
     assert_eq!(
-        admitted_storage.live(),
+        fixture.storage().live(),
         before_legacy,
         "the run must leave unrelated admitted storage unchanged"
     );

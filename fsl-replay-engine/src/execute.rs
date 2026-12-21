@@ -121,19 +121,16 @@ pub use state_clause::{separate, settle_separation, stopped_reason, SeparationOu
 #[implements("FR-531-AC-61")]
 fn producer_handoff_identities_refusal(
     refusal: fsl_package::IdentityFileRefusal,
-    budget: &filament_contract_model::NativeJoinBudget,
     ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
     match refusal {
         fsl_package::IdentityFileRefusal::Native(error) => producer_native_join_refusal(
             fsl_package_base::NativeJoinFailure::from(error),
-            budget,
             ctx,
             "handoff-identities-admit",
         ),
         fsl_package::IdentityFileRefusal::Rows(error) => producer_native_join_refusal(
             fsl_package_base::NativeJoinFailure::Rows(error),
-            budget,
             ctx,
             "handoff-identities-admit",
         ),
@@ -145,7 +142,6 @@ fn producer_handoff_identities_refusal(
 #[implements("FR-531-AC-61")]
 fn producer_handoff_join_refusal(
     refusal: fsl_package_base::DependencyJoinRefusal,
-    budget: &filament_contract_model::NativeJoinBudget,
     ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
     match refusal {
@@ -153,21 +149,20 @@ fn producer_handoff_join_refusal(
             ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
         }
         fsl_package_base::DependencyJoinRefusal::Native(failure) => {
-            producer_native_join_refusal(failure, budget, ctx, "handoff-supply-joins")
+            producer_native_join_refusal(failure, ctx, "handoff-supply-joins")
         }
     }
 }
 
 fn producer_native_join_refusal(
     failure: fsl_package_base::NativeJoinFailure,
-    budget: &filament_contract_model::NativeJoinBudget,
     ctx: &EvalContext<'_>,
     invariant: &'static str,
 ) -> ReplayRefusal {
     if let Some(stop) = failure.stop() {
         return stop_refusal(ctx, stop.clone());
     }
-    match failure.with_budget(budget).limit() {
+    match failure.limit() {
         Some(limit) => ReplayRefusal::Recompile {
             refusal: Box::new(fsl_replay_spine::spine::CompileRefusal::Limit(
                 limit.clone(),
@@ -866,21 +861,18 @@ fn replay_from_checked_package(
     )?;
 
     let read_limits = caller.spine.imports;
-    let mut budget = read_limits
-        .native_join_limits()
-        .budget()
-        .with_execution(ctx.bounds(), ctx.builder());
     let (admitted, dependencies) =
         fsl_replay_certificate_check::model_check::replay::admit_handoff_package(
             supply,
             request.package().bytes(),
             packages,
             read_limits,
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )?;
     let root_identities =
-        fsl_package::ReadIdentityRows::read(supply.identities, &admitted, budget.bounds(), budget.storage())
-            .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget, ctx))?;
+        fsl_package::ReadIdentityRows::read(supply.identities, &admitted, ctx.bounds(), ctx.builder())
+            .map_err(|refusal| producer_handoff_identities_refusal(refusal, ctx))?;
     let root_equality = supply
         .equality
         .map(|bytes| {
@@ -938,27 +930,26 @@ fn replay_from_checked_package(
     };
     let bare = fsl_package::BarePackage::new(selected_package)
         .with_canonical_bytes(selected_bytes)
-        .with_dependency_artifacts(&selected_closure, budget.bounds(), budget.storage())
-        .map_err(|refusal| producer_handoff_join_refusal(refusal, &budget, ctx))?
+        .with_dependency_artifacts(&selected_closure, ctx.bounds(), ctx.builder())
+        .map_err(|refusal| producer_handoff_join_refusal(refusal, ctx))?
         .with_supply(
             fsl_package::BareSupply {
                 identities: selected_identities,
                 equality: selected_equality,
             },
-            budget.bounds(),
-            budget.storage(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .map_err(|failure| {
             producer_handoff_join_refusal(
                 fsl_package_base::DependencyJoinRefusal::from(failure),
-                &budget,
                 ctx,
             )
         })?;
 
     let projection = bare
         .project_function(&function_name.render_dotted(), ctx.bounds(), ctx.builder())
-        .map_err(|failure| strict_projection_refusal(failure, &budget, ctx, bare.package().name()))?
+        .map_err(|failure| strict_projection_refusal(failure, ctx, bare.package().name()))?
         .ok_or_else(|| ReplayRefusal::UnknownFunction {
             selection: function_name.clone(),
             package: LibraryName::of_package(bare.package()),
@@ -1023,7 +1014,7 @@ fn replay_from_checked_package(
         });
     }
     let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
-        strict_projection_refusal(failure, &budget, ctx, bare.package().name())
+        strict_projection_refusal(failure, ctx, bare.package().name())
     })?;
     if request.object_environment().is_some()
         && !object_environment::holds_reference(
@@ -1177,14 +1168,12 @@ fn strict_function_claim(
 
 fn strict_projection_refusal(
     failure: fsl_package::BareSelectionFailure,
-    budget: &filament_contract_model::NativeJoinBudget,
     ctx: &EvalContext<'_>,
     package: &str,
 ) -> ReplayRefusal {
     match failure {
         fsl_package::BareSelectionFailure::NativeJoin(failure) => producer_handoff_join_refusal(
             fsl_package_base::DependencyJoinRefusal::from(*failure),
-            budget,
             ctx,
         ),
         fsl_package::BareSelectionFailure::Identity(_)
@@ -1289,7 +1278,6 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
             &compiled,
             counterexample,
             job.hybrid,
-            caller.spine.imports,
             ctx,
         );
     }
@@ -1745,7 +1733,6 @@ fn replay_hybrid(
     compiled: &Recompiled,
     counterexample: &HybridCounterexample,
     limits: HybridLimits,
-    imports: fsl_package_base::V2ReadLimits,
     ctx: &EvalContext<'_>,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let refuse = |stop| stop_refusal(ctx, stop);
@@ -1832,7 +1819,6 @@ fn replay_hybrid(
                 claim_position,
                 model,
                 &found,
-                imports,
                 ctx,
             )?;
             (
@@ -1853,7 +1839,6 @@ fn replay_hybrid(
                 claim_position,
                 model,
                 counterexample,
-                imports,
                 ctx,
             )?;
             let counterexample = match copied(counterexample)? {
@@ -1929,7 +1914,6 @@ fn replay_hybrid(
                         claim_position,
                         model,
                         &found,
-                        imports,
                         ctx,
                     )?;
                     (
@@ -1944,7 +1928,6 @@ fn replay_hybrid(
                         claim_position,
                         model,
                         counterexample,
-                        imports,
                         ctx,
                     )?;
                     let counterexample = match copied(counterexample)? {
@@ -2013,14 +1996,13 @@ fn copy_hybrid_counterexample(
 }
 
 /// The counterexample's wire form. Its locus names a node of the emitted
-/// package, whose graph is read under the caller's import limits and bounds.
+/// package, whose graph is read under the caller's bounds and storage.
 fn hybrid_counterexample_wire(
     compiled: &Recompiled,
     graph: &fsl_semantics::check::SourceCheckedGraph,
     claim: usize,
     model: &fsl_semantics::check::CheckedHybridModel,
     counterexample: &HybridCounterexample,
-    imports: fsl_package_base::V2ReadLimits,
     ctx: &EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
     use fsl_package_base::wire_id::{
@@ -2030,13 +2012,12 @@ fn hybrid_counterexample_wire(
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let native = imports
-                .native_join_limits()
-                .budget()
-                .with_execution(ctx.bounds(), ctx.builder());
+            let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(
+                ctx.bounds(), ctx.builder(),
+            );
             let wire = WireGraph::read_package_bytes_accounted(
                 compiled.emitted.package().bytes(),
-                &native,
+                &traversal,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 ctx.bounds().cancel(),
             )

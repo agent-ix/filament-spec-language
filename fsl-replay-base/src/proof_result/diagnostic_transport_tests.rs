@@ -266,14 +266,20 @@ fn zero_grant_inline_stream() -> crate::RecordedDiagnosticStream {
 }
 
 #[cfg(test)]
-fn recording_reference_budget(storage: u64) -> fsl_eval::simulation::model::ReferenceBudget {
-    use std::sync::{Arc, Mutex};
+fn recording_reference_budget(
+    storage: u64,
+    cancel: &filament_exact::Cancel,
+) -> fsl_eval::simulation::model::ReferenceBudget {
+    use std::sync::Arc;
 
+    use filament_exact::{Bounds, StorageBudget, StorageClass};
+    use fsl_eval::simulation::model::ReferenceExecution;
+
+    let limits = *crate::test_support::fixture_bounds().limits();
+    let bounds = Bounds::new(limits, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Builder, storage);
     (
-        Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
-            u64::MAX,
-            storage,
-        ))),
+        Arc::new(ReferenceExecution::new(&bounds, &storage)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
 }
@@ -286,7 +292,7 @@ fn zero_grant_inline_recording_observation_refuses_without_diagnostic_reservatio
         source: filament_contract_model::NativeJoinLocusSource::Package,
         form: "recording_result_observation",
     };
-    let original = recording_reference_budget(u64::MAX);
+    let original = recording_reference_budget(u64::MAX, &cancel);
     let prepared = RecordingObservationStorage::prepare(&original, &cancel, None, locus)
         .expect("the original read owner funds terminal observation metadata");
     let mut terminal = TerminalRecord::from_value(
@@ -321,7 +327,7 @@ fn diagnostic_budget_reservation_funds_one_shared_recording_observation() {
         source: filament_contract_model::NativeJoinLocusSource::Package,
         form: "recording_result_observation",
     };
-    let reference_budget = recording_reference_budget(u64::MAX);
+    let reference_budget = recording_reference_budget(u64::MAX, &cancel);
     let prepared = RecordingObservationStorage::prepare(&reference_budget, &cancel, None, locus)
         .expect("the original read owner funds terminal observation metadata");
 

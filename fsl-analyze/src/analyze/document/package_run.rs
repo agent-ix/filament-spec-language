@@ -329,9 +329,6 @@ pub struct PackageRun<'a> {
     pub engines: &'a Engines,
     /// The shared limits.
     pub limits: AnalyzeLimits,
-    /// The invocation's cumulative native budget, which reading a
-    /// composition and its component packages continues (FR-531, FR-1044).
-    pub budget: filament_contract_model::NativeJoinBudget,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
     /// The caller-selected function invocation identity.
@@ -806,7 +803,6 @@ fn with_package_settlement<R>(
         items,
         engines,
         limits,
-        mut budget,
         certification,
         invocation,
         source_observation,

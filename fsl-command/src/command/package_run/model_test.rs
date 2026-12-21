@@ -106,7 +106,7 @@ pub(super) fn execute(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     work: Work,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {

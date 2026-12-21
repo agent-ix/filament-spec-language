@@ -467,7 +467,7 @@ pub(super) fn run_package(
     claim: &filament_contract_model::ClaimNameRow,
     member: &Json,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,

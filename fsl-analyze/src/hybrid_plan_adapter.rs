@@ -676,17 +676,26 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let native = read_limits.native_join_budget();
-    let storage = native.storage().clone();
-    let bounds = filament_exact::Bounds::new(read_limits.value_limits(), cancel.clone());
-    let native = native.with_execution(&bounds, &storage);
-    let Ok(wire) = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
+    let wire = match fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
         package_bytes,
-        &native,
+        &traversal,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         cancel,
-    ) else {
-        return Ok(FinalModeCandidateValidation::NotApplicable);
+    ) {
+        Ok(wire) => wire,
+        Err(fsl_package_base::wire_id::WireGraphError::Cancelled(cause)) =>
+            return Err(HybridCandidateValidationFailure::Stopped(Stop::Cancelled { cause })),
+        Err(fsl_package_base::wire_id::WireGraphError::Materialization(
+            fsl_package_base::wire_id::StructuralKeyMaterializationError::Stopped { stop, .. }
+            | fsl_package_base::wire_id::StructuralKeyMaterializationError::Wire(
+                fsl_package_base::wire_id::WireIdError::Stopped(stop),
+            ),
+        ))
+        | Err(fsl_package_base::wire_id::WireGraphError::Preparation(
+            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
+        )) => return Err(HybridCandidateValidationFailure::Stopped(stop)),
+        Err(_) => return Ok(FinalModeCandidateValidation::NotApplicable),
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {
         dwells,
