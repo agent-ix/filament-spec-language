@@ -5971,10 +5971,10 @@ fn with_settlement<'a, R>(
             checkpoint,
         },
         |emission, source_input, analyze| {
-            let failure_exec = &exec;
+            let mut execute_exec = &mut exec;
             let execute = Box::new(move || {
                 let mut outcome = analyze()
-                    .map_err(|failure| analysis_failure(failure_exec, failure))?
+                    .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
@@ -6043,16 +6043,18 @@ fn with_settlement<'a, R>(
                         proof_bounds: temporal
                             .proof_bounds
                             .iter()
-                            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                            .map(|bound| {
+                                bound.checked_copy(execute_exec.bounds(), execute_exec.builder())
+                            })
                             .collect::<Result<Vec<_>, _>>()
-                            .map_err(|stop| stopped(&exec, stop))?,
+                            .map_err(|stop| stopped(&*execute_exec, stop))?,
                     };
                     if fsl_replay::SubjectIdentity::of(
                         &subject,
-                        exec.bounds(),
-                        exec.builder(),
+                        execute_exec.bounds(),
+                        execute_exec.builder(),
                     )
-                    .map_err(|stop| stopped(&exec, stop))?
+                    .map_err(|stop| stopped(&*execute_exec, stop))?
                         != *evidence.subject()
                     {
                         return Err(AnalyzeDocumentError::Fault);
@@ -6107,9 +6109,11 @@ fn with_settlement<'a, R>(
                                             clause_node.clause(),
                                             fsl_replay::SmtQueryKind::Unrolling { depth: *depth },
                                             &encoding,
-                                            &mut exec,
+                                            &mut *execute_exec,
                                         )
-                                        .map_err(|refusal| smt_encoding_failure(&exec, refusal))?,
+                                        .map_err(|refusal| {
+                                            smt_encoding_failure(&*execute_exec, refusal)
+                                        })?,
                                     )]
                                 }
                                 TerminalValue::Proved {
@@ -6124,9 +6128,11 @@ fn with_settlement<'a, R>(
                                                 depth: *depth,
                                             },
                                             &encoding,
-                                            &mut exec,
+                                            &mut *execute_exec,
                                         )
-                                        .map_err(|refusal| smt_encoding_failure(&exec, refusal))?,
+                                        .map_err(|refusal| {
+                                            smt_encoding_failure(&*execute_exec, refusal)
+                                        })?,
                                     ),
                                     fsl_replay::smt_query_digest(
                                         &fsl_replay::encode_temporal_smt_query(
@@ -6136,9 +6142,11 @@ fn with_settlement<'a, R>(
                                                 depth: *depth,
                                             },
                                             &encoding,
-                                            &mut exec,
+                                            &mut *execute_exec,
                                         )
-                                        .map_err(|refusal| smt_encoding_failure(&exec, refusal))?,
+                                        .map_err(|refusal| {
+                                            smt_encoding_failure(&*execute_exec, refusal)
+                                        })?,
                                     ),
                                 ],
                                 _ => {
@@ -6352,7 +6360,7 @@ fn with_settlement<'a, R>(
                         .reference_budget()
                         .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
                         .as_ref(),
-                    Some(&exec),
+                    Some(&*execute_exec),
                 )
             });
             visit(
