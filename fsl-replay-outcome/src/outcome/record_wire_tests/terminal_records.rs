@@ -42,7 +42,7 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
         source: None,
     }))
     .try_share_family(limits.bounds, limits.storage)
-    .expect("one admitted temporal source");
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let TemporalOutcome::FamilyIncompleteShared(source) = &outcome else {
         panic!("the original temporal family cause is shared");
     };
@@ -68,7 +68,7 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
     assert!(terminal.value().measured_bytes() > 0);
     let wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
-            .expect("the same owner funds canonical output");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
     assert_eq!(wire["cause"]["code"], "semantic_incomplete");
     assert_eq!(wire["cause"]["cause"], "missing-value");
@@ -114,7 +114,7 @@ fn raw_kernel_stop_remains_incomplete_and_writes_no_limit_row() {
     });
     let wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
-            .expect("the incomplete terminal encodes");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(wire["result"], "incomplete");
     let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
     assert_eq!(wire["cause"]["code"], code.as_str());
@@ -167,8 +167,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     };
     let storage = StorageBudget::new(StorageClass::Retained, 65536);
     let limits = WireLimits::new(fixture_bounds(), &storage);
-    let original =
-        RetainedSemanticIncomplete::admit(Box::new(make()), limits.bounds, limits.storage).unwrap();
+    let original = RetainedSemanticIncomplete::admit(Box::new(make()), limits.bounds, limits.storage)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let original_pointer = std::ptr::from_ref(&**original);
     let original_code = original.code.as_ptr();
     let lifetime = Arc::downgrade(&original);
@@ -201,10 +201,11 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     });
     let wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
-            .unwrap();
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(
         wire,
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits).unwrap(),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits)
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
     );
     assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
     assert_eq!(wire["cause"]["code"], "semantic_incomplete");
@@ -249,7 +250,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         .clone();
     let value = match terminal.into_value() {
         TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(
-            RetainedOutput::admit(cause, limits.bounds, limits.storage).unwrap(),
+            RetainedOutput::admit(cause, limits.bounds, limits.storage)
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         ),
         _ => unreachable!(),
     };
@@ -258,7 +260,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     assert_eq!(lifetime.strong_count(), 1);
     assert_eq!(
         wire,
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&outer, &mut owner, &limits).unwrap()
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&outer, &mut owner, &limits)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
     );
     assert!(std::ptr::eq(
         outer
@@ -310,7 +313,7 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         limits.bounds,
         limits.storage,
     )
-    .unwrap();
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let RefinementTraceSettlement::Inconclusive(original_cause) = &**original else {
         unreachable!();
     };
@@ -382,10 +385,10 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         &mut owner,
         &limits,
     )
-    .expect("the caller funds projection of the retained native cause");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let owned_wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner, &limits)
-            .expect("the same caller funds the existing owned projection");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(retained_wire, owned_wire);
     assert_eq!(retained_wire["cause"]["kind"], "replay-parity");
     assert_eq!(retained_wire["cause"]["parity"]["reason"], "witness");
@@ -449,8 +452,9 @@ fn retained_family_cause_keeps_source_identity_and_funded_wire_parity() {
     let limits = WireLimits::new(fixture_bounds(), fixture_storage());
     assert_eq!(
         crate::outcome::OutcomeItem::wire_from_terminal_using(&retained, &mut owner, &limits)
-            .unwrap(),
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits).unwrap(),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner, &limits)
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
     );
     let other = Arc::new(fsl_eval::simulation::model::ClauseOutcome::NotBoolean);
     let returned = RetainedClauseSemanticIncomplete::new(Arc::clone(&other))
