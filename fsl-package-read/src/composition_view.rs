@@ -470,6 +470,26 @@ impl<'p> CompositionView<'p> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Vec<OwnedNodeRef<'p>>, CompositionViewRefusal> {
         let mut work = ProjectionWork::metered(&*budget)?;
+        self.supply_contexts_with_work(supply, &mut work)
+    }
+
+    /// Resolve every authenticated component package holding this scheduling
+    /// context under the caller's bounded execution context.
+    pub fn supply_contexts(
+        &self,
+        supply: &CheckedFairnessSupply,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<OwnedNodeRef<'p>>, CompositionViewRefusal> {
+        let mut work = ProjectionWork::unmetered(bounds, storage);
+        self.supply_contexts_with_work(supply, &mut work)
+    }
+
+    fn supply_contexts_with_work(
+        &self,
+        supply: &CheckedFairnessSupply,
+        work: &mut ProjectionWork<'_>,
+    ) -> Result<Vec<OwnedNodeRef<'p>>, CompositionViewRefusal> {
         let mut authentic = false;
         for candidate in self.supplies {
             work.visit()?;
