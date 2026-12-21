@@ -272,8 +272,7 @@ fn the_state_limit_refuses_the_view() {
 fn the_refinement_witness_is_the_protocol_family_record() {
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 1_000_000,
         },
     );
     let fixture = worked("exactly-once-premise", PICK, "");

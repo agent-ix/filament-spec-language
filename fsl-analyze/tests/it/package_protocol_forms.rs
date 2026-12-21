@@ -147,13 +147,15 @@ pub(crate) fn with_routes<'c>(
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("equality witness");
     let bare = BarePackage::new(&admitted)

@@ -212,10 +212,20 @@ impl Fixture {
             other => panic!("strict package read: {other:?}"),
         };
         let mut budget = V2ReadLimits::fixture().native_join_budget();
-        let identities =
-            fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
-        let equality =
-            fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            budget.bounds(),
+            budget.storage(),
+        )
+        .expect("identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            budget.bounds(),
+            budget.storage(),
+        )
+        .expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -1209,7 +1219,8 @@ fn replay_both(
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identity rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())
@@ -1217,7 +1228,8 @@ fn replay_both(
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality rows")
     .to_bytes(&admitted, fixture_bounds(), fixture_storage())
