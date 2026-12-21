@@ -183,12 +183,14 @@ fn invalid_target(reason: impl Into<String>) -> RunCause {
     }
 }
 
-fn exact_rational(value: fsl_package_base::number::ExactRational) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(value.numerator()),
-        filament_exact::Integer::from(value.denominator()),
-    )
-    .expect("the wire target admits a reduced rational with positive denominator")
+fn exact_rational(
+    value: fsl_package_base::number::ExactRational,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<filament_exact::Rational> {
+    let numerator = filament_exact::Integer::from(value.numerator());
+    let denominator = filament_exact::Integer::from(value.denominator());
+    filament_exact::Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.storage())
+        .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
 }
 
 /// The request-stage cause a session refusal stands for.
@@ -735,6 +737,7 @@ fn read_inputs(
     caller: &CommandLimits,
     package: &fsl_package::CheckedPackage,
     target_preparer: &mut Option<&mut TargetPreparer<'_>>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Inputs> {
     let trace = request
         .trace
@@ -785,8 +788,11 @@ fn read_inputs(
         counter: target.counter,
         unit: target.unit,
         width_bits: target.width_bits,
-        uncertainty: exact_rational(target.uncertainty),
-        max_event_rate: target.max_event_rate.map(exact_rational),
+        uncertainty: exact_rational(target.uncertainty, exec)?,
+        max_event_rate: target
+            .max_event_rate
+            .map(|value| exact_rational(value, exec))
+            .transpose()?,
         max_reading_gap: target.max_reading_gap,
         max_activations,
     });
@@ -925,6 +931,11 @@ fn drive(
         dependent_bytes,
     )?
     .with_cancel(cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
@@ -994,6 +1005,7 @@ fn drive(
                 caller,
                 checked.package(),
                 &mut target_preparer,
+                &exec,
             )?;
             let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                 Records::Batch => {
