@@ -162,7 +162,12 @@ fn item(
     record: &mut fsl_replay::TerminalRecord,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> fsl_replay::OutcomeItem {
-    fsl_replay::OutcomeItem::from_terminal_using(record, output_owner)
+    let fixture = run_context();
+    fsl_replay::OutcomeItem::from_terminal_using(
+        record,
+        output_owner,
+        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage()),
+    )
         .expect("the fixture's actual parent request admits its original terminal projection")
 }
 
@@ -240,8 +245,7 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{Operation, OutcomeDocument, OutcomeItem, RequestIndex};
     let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
 
@@ -323,8 +327,7 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
 #[test]
 fn an_undefined_sample_settles_measured_rejected() {
     let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
     let claim = claim(
@@ -390,8 +393,7 @@ fn an_undefined_sample_settles_measured_rejected() {
 #[test]
 fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
     let tests = one_test();

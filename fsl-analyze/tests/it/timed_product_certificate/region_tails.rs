@@ -67,6 +67,9 @@ fn world() -> World {
 /// refuses or builds no product.
 fn keys(world: &World, claim: &str) -> Option<Vec<String>> {
     let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
+    let limits = ExactProbLimits::default();
+    let root = crate::route::TestRoot::new();
+    let item = super::bounded_monitor_profile::fixture_item(&root, &limits);
     match build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -74,9 +77,9 @@ fn keys(world: &World, claim: &str) -> Option<Vec<String>> {
                 proof_bounds: Vec::new(),
             },
             claim,
-            limits: ExactProbLimits::default(),
+            limits,
         },
-        &super::bounded_monitor_profile::fixture_item(&ExactProbLimits::default()),
+        &item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {

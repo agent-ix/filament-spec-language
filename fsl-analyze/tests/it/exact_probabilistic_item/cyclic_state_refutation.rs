@@ -416,9 +416,6 @@ fn a_cyclic_workload_always_is_refuted_by_its_rejecting_union_without_a_path_sea
     let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
         panic!("the rejection must identify a probability product state");
     };
-    output_owner
-        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
-        .expect("the request output allowance funds the key comparison");
     assert_eq!(actual.as_bytes(), ok.as_bytes());
 
     let kept = health("x.phase >= 0", "");
@@ -744,9 +741,6 @@ fn a_cyclic_eventually_at_most_is_refuted_through_its_accepting_union() {
     let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
         panic!("the rejection must identify a probability product state");
     };
-    output_owner
-        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
-        .expect("the request output allowance funds the key comparison");
     assert_eq!(actual.as_bytes(), s.as_bytes());
     assert!(settled.probabilistic_counterexample.is_none());
 }

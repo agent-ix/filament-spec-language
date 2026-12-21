@@ -51,9 +51,11 @@ fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), N
     )
     .expect("the checked package admits");
     let identities =
-        fsl_package::identity_rows(emission, &admitted, &mut budget).expect("identity rows");
+        fsl_package::identity_rows(emission, &admitted, context.bounds(), context.storage())
+            .expect("identity rows");
     let equality =
-        fsl_package::equality_witness(emission, &admitted, &mut budget).expect("equality rows");
+        fsl_package::equality_witness(emission, &admitted, context.bounds(), context.storage())
+            .expect("equality rows");
     let storage = StorageBudget::new(StorageClass::Workspace, bound);
     let mut supply = limits
         .native_join_budget()
@@ -198,13 +200,15 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             &mut budget,
         )
         .expect("the checked package admits");
-        let identities = fsl_package::identity_rows(emission, &admitted, &mut budget)
-            .expect("tuple and union identity rows");
+        let identities =
+            fsl_package::identity_rows(emission, &admitted, context.bounds(), context.storage())
+                .expect("tuple and union identity rows");
         assert_eq!(identities.model_tuples().len(), 1);
         assert_eq!(identities.model_unions().len(), 1);
         assert_eq!(identities.model_unions()[0].cases.len(), 2);
         let equality =
-            fsl_package::equality_witness(emission, &admitted, &mut budget).expect("equality rows");
+            fsl_package::equality_witness(emission, &admitted, context.bounds(), context.storage())
+                .expect("equality rows");
         let bare = BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
             .with_supply(
