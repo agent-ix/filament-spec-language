@@ -3176,15 +3176,26 @@ fn sorted_json(mut values: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
 /// `BodyNames`/`Candidate::of` in `fsl-package`'s generic emitter compute
 /// them at emission time, never as an in-process `SourceCheckedGraph` API).
 fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_json::Value> {
+    let fixture = FixtureContext::new();
     let mut wire: serde_json::Value =
         serde_json::from_slice(compiled.emitted.bytes()).expect("emitted bytes are JSON");
-    fsl_package_base::wire_id::resolve_operand_slots(&mut wire)
+    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
+        .with_execution(fixture.bounds(), fixture.storage());
+    fsl_package_base::wire_id::resolve_operand_slots(
+        &mut wire,
+        &native,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        fixture.bounds().cancel(),
+    )
         .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic_graph.nodes is an array");
     let wire_graph =
-        fsl_package_base::wire_id::WireGraph::of_package_value(&wire).expect("the emitted graph");
+        fsl_package_base::wire_id::WireGraph::of_package_value(
+            &wire, fixture.bounds(), fixture.storage(),
+        )
+        .expect("the emitted graph");
     let at = wire_graph
         .index_of(&key)
         .unwrap_or_else(|| panic!("node {key:?} is in the emitted wire"));
@@ -3195,7 +3206,7 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
         .map(|dependency| {
             wire_node_id(
                 wire_graph
-                    .key_of_value(dependency)
+                    .key_of_value(dependency, fixture.bounds(), fixture.storage())
                     .expect("a dependency resolves in the emitted graph"),
             )
         })

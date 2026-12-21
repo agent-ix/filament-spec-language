@@ -31,6 +31,7 @@ fn value_invariant_input_keeps_storage_denial_and_cancellation_out_of_pending_fo
             preparation.storage(1, 1)
         }
         .unwrap_err();
+        let expected_stop = format!("{stop:?}");
         let refusal = ValueInvariantsBatchFailure::from_model_input(
             fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(stop.into())),
         );
@@ -39,7 +40,7 @@ fn value_invariant_input_keeps_storage_denial_and_cancellation_out_of_pending_fo
         else {
             panic!("native preparation must not become a pending form");
         };
-        assert_eq!(retained, stop);
+        assert_eq!(format!("{retained:?}"), expected_stop);
     }
 }
 
