@@ -6,7 +6,6 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use ix_trace_rs::trace;
@@ -95,9 +94,8 @@ fn outcome_with(
         CONTRACT,
         &[("C", "", "always holds(c.value < 2)")],
     );
-    let [clause] = clauses.as_slice() else {
-        panic!("one declared clause");
-    };
+    assert_eq!(clauses.len(), 1, "one declared clause");
+    let clause = &clauses[0];
     let letters = Letters {
         atom: |value| Some(value < 2),
     };
@@ -118,7 +116,7 @@ fn outcome_with(
             smt_run: Default::default(),
             reductions,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("checked")
 }

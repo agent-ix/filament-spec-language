@@ -1959,10 +1959,9 @@ pub struct ValueInvariantsBatchRequest {
 pub enum ProgramBatchItemResult {
     /// A clause-family result.
     Clause {
-        /// The clause-family result.
+        /// The clause run report.
         report: Box<ClauseRunReport>,
-        /// The original selection, retained for command-layer correction and
-        /// result writing after the request has been consumed.
+        /// The original selection needed to render the run result.
         selection: ClauseRunSelection,
     },
     /// A value-call result or its per-item refusal.
@@ -2303,9 +2302,9 @@ fn run_program_batch_with_compile(
         .into_iter()
         .map(|selection| match selection {
             ProgramBatchSelection::Clause(request) => {
-                let report = run_compiled_clause_selection(&compiled.program, &request, cancel);
+                let report = Box::new(run_compiled_clause_selection(&compiled.program, &request, cancel));
                 ProgramBatchItemResult::Clause {
-                    report: Box::new(report),
+                    report,
                     selection: request.selection,
                 }
             }

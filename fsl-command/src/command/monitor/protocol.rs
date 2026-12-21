@@ -302,6 +302,9 @@ pub(super) fn run(
     };
     let name = protocol.name.clone();
     let read = admitted_analysis_read(package, selections, packages, &routed.limits);
+    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let mut route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let attempt = over_admitted_package(
         package,
         packages,
@@ -320,11 +323,11 @@ pub(super) fn run(
                         admitted,
                         &protocol,
                         monitor_limits,
-                        value,
                         records,
                         sink,
                         cancel,
                         root,
+                        &mut route_ctx,
                     )
                 },
             );
@@ -352,17 +355,12 @@ fn stream_admitted(
     admitted: AdmittedProtocolMonitor<'_>,
     protocol: &wire::MonitorProtocolWire,
     limits: ProtocolMonitorLimits,
-    value: filament_exact::ValueLimits,
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     root: &RouteDeadline<'_>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<MonitorSummary> {
-    // The stream's route root: the clause value limits and the command's
-    // cancel handle, which the deadline also trips.
-    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let name = protocol.name.as_str();
     let input = admitted.input().ok_or_else(|| {
         invalid(
@@ -376,7 +374,7 @@ fn stream_admitted(
         limits,
     };
     // A cancellation during open returns its original cause without a stream.
-    let mut monitor = match ProtocolMonitor::open(input, request(), &mut ctx) {
+    let mut monitor = match ProtocolMonitor::open(input, request(), ctx) {
         Err(refusal) => {
             if let Some(cause) = prefix_cancelled(&refusal) {
                 return Err(super::cause_of(
@@ -396,7 +394,7 @@ fn stream_admitted(
         records,
         sink,
         cancel,
-        &mut ctx,
+        ctx,
         limits.observation_input_bytes,
         root,
     )?;

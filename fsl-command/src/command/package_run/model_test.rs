@@ -100,8 +100,7 @@ pub(super) fn execute(
     work: Work,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    let bounds = filament_exact::Bounds::new(*budget.bounds().limits(), cancel.clone());
-    let storage = budget.storage().clone();
+    let bounds = super::route_bounds(work.limits.value, cancel);
     let route =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
@@ -132,28 +131,23 @@ pub(super) fn execute(
     let identity = match &work.selection.clause {
         super::super::model_based_test::ClauseSelector::Identity(identity) => identity.clone(),
         super::super::model_based_test::ClauseSelector::Name(name) => {
-            if let Some(identity) = model
-                .state_clauses()
-                .iter()
-                .find(|clause| {
-                    clause.name == *name && clause.identity.package() == bare.package().name()
-                })
-                .map(|clause| clause.identity.clone())
-            {
-                identity
+            if let Some(clause) = model.state_clauses().iter().find(|clause| {
+                clause.name == *name && clause.identity.package() == bare.package().name()
+            }) {
+                clause.identity.clone()
             } else if let Some(row) = bare
                 .clause_names()
                 .iter()
                 .find(|row| row.name.as_ref() == name)
             {
-                bare.node_key(&row.declaration, &bounds, &storage)
-                    .map_err(super::super::bare_stop)?
+                bare.node_key(&row.declaration, route.bounds(), route.builder())
+                    .map_err(|stop| super::route_stop(&route, stop))?
                     .ok_or_else(|| {
                         super::super::model_based_test::refuse("clause", "unknown-member")
                     })?
             } else if let Some(function) = bare.value_function(name) {
-                bare.node_key(&function.node, &bounds, &storage)
-                    .map_err(super::super::bare_stop)?
+                bare.node_key(&function.node, route.bounds(), route.builder())
+                    .map_err(|stop| super::route_stop(&route, stop))?
                     .ok_or_else(|| {
                         super::super::model_based_test::refuse("clause", "unknown-member")
                     })?
@@ -169,8 +163,8 @@ pub(super) fn execute(
     for owner in std::iter::once(bare).chain(bare.dependency_views()) {
         for node in &owner.package().resolved_graph().nodes {
             if owner
-                .node_key(&node.node_id, &bounds, &storage)
-                .map_err(super::super::bare_stop)?
+                .node_key(&node.node_id, route.bounds(), route.builder())
+                .map_err(|stop| super::route_stop(&route, stop))?
                 .as_ref()
                 == Some(&identity)
             {
@@ -300,14 +294,14 @@ pub(super) fn execute(
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
-        .map_err(super::super::model_based_test::model_input_error)?;
+        .map_err(|failure| super::super::model_based_test::model_input_error(failure, &ctx))?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(super::super::model_based_test::model_input_error)?;
+    .map_err(|failure| super::super::model_based_test::model_input_error(failure, &ctx))?;
     let result = super::super::model_based_test::result_record(
         &record,
         bare.package().name(),

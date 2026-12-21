@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_hybrid_reference::{ReferenceProvider, MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
 use fsl_replay::{
     ExpressionSite, HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, SolverBudget,
@@ -25,7 +26,12 @@ fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the original checked fixture emits");
-    let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+    let fixture = FixtureContext::new();
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+        emission.package().bytes(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the emitted original package has wire identities");
     let graph = world.package.checker_record();
     let claim = &graph.hybrid_claims()[0];
@@ -195,7 +201,7 @@ fn reference_provider_substitutes_unused_arguments_and_lets_before_classifying()
             !matches!(answer.verdict, HybridVerdict::Unsupported(_)),
             "{answer:?}"
         );
-        assert_eq!(cancel.tripped(), None);
+        assert_eq!(cancel.cause(), None);
     }
     let retained = format!(
         "{}\nfunction retain using p(x: Rational[0, 20; 1, 2], d: Rational[2, 2; 1, 1]): Boolean pure {{ let held = x / d in held <= rational(0, 1) }}\n",
@@ -274,10 +280,17 @@ fn reference_provider_preserves_the_callers_cancel_cause() {
         "half(v, rational(2, 1)) <= 0",
     ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
-        let answer = solve(&world, &cancel);
-        assert_eq!(cancel.tripped(), Some(cause));
+        let fixture = match cause {
+            CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Requested);
+                FixtureContext::new().with_cancel(cancel)
+            }
+            CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
+        let cancel = fixture.bounds().cancel();
+        let answer = solve(&world, cancel);
+        assert_eq!(cancel.cause(), Some(cause));
         assert!(
             answer.certificate.is_none(),
             "no class or proof artifact may survive cancellation: {answer:?}"

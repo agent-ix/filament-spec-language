@@ -16,6 +16,7 @@ use fsl_eval::simulation::model::{
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
+use fsl_foundation::node_wire::node_key_to_json;
 pub use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
@@ -43,6 +44,284 @@ pub struct ModelBasedTestDocument {
     pub format: Label<ModelBasedTestMarker>,
     /// The result record of the selected clause.
     pub model_based_test: ModelBasedTestResultRecord,
+}
+
+/// A bounded result-document projection failure. Kernel Stops stay typed
+/// across the wire boundary; JSON encoding failures remain distinct.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedModelResultWriteError {
+    /// A node-key projection stopped under the supplied execution context.
+    #[error("bounded result projection stopped")]
+    Stopped(#[source] filament_exact::Stop),
+    /// A plain JSON member could not be encoded.
+    #[error("result member could not be encoded: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+impl ModelBasedTestDocument {
+    /// Build the result JSON while projecting every structural node key under
+    /// the caller's bounds and storage owner.
+    pub fn to_json_bounded(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+        let record = &self.model_based_test;
+        let mut root = serde_json::Map::new();
+        root.insert("format".to_owned(), json(&self.format)?);
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "package".to_owned(),
+            serde_json::Value::String(record.package.clone()),
+        );
+        body.insert(
+            "clause".to_owned(),
+            project_node(&record.clause, bounds, storage)?,
+        );
+        body.insert("profile".to_owned(), json(&record.profile)?);
+        body.insert("result".to_owned(), json(&record.result)?);
+        if let Some(cause) = &record.cause {
+            body.insert("cause".to_owned(), cause_json(cause, bounds, storage)?);
+        }
+        if let Some(diagnostic) = &record.diagnostic {
+            body.insert("diagnostic".to_owned(), json(diagnostic)?);
+        }
+        if let Some(counterexample) = &record.counterexample {
+            body.insert(
+                "counterexample".to_owned(),
+                counterexample_json(counterexample, bounds, storage)?,
+            );
+        }
+        if let Some(retained) = &record.retained {
+            body.insert("retained".to_owned(), json(retained)?);
+        }
+        body.insert("cases".to_owned(), json(&record.cases)?);
+        body.insert("checks".to_owned(), json(&record.checks)?);
+        body.insert("limits".to_owned(), json(&record.limits)?);
+        body.insert(
+            "provenance".to_owned(),
+            provenance_json(&record.provenance, bounds, storage)?,
+        );
+        body.insert(
+            "partitions".to_owned(),
+            serde_json::Value::Array(
+                record
+                    .partitions
+                    .iter()
+                    .map(|partition| partition_json(partition, bounds, storage))
+                    .collect::<Result<_, _>>()?,
+            ),
+        );
+        body.insert(
+            "partition_coverage".to_owned(),
+            json(&record.partition_coverage)?,
+        );
+        if let Some(operations) = &record.operations {
+            body.insert("operations".to_owned(), json(operations)?);
+        }
+        if let Some(coverage) = &record.coverage {
+            body.insert("coverage".to_owned(), json(coverage)?);
+        }
+        root.insert(
+            "model_based_test".to_owned(),
+            serde_json::Value::Object(body),
+        );
+        Ok(serde_json::Value::Object(root))
+    }
+}
+
+fn json<T: Serialize>(value: &T) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    serde_json::to_value(value).map_err(BoundedModelResultWriteError::Json)
+}
+
+fn project_node(
+    node: &WireNodeId,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    node_key_to_json(&node.0, bounds, storage).map_err(BoundedModelResultWriteError::Stopped)
+}
+
+fn cause_json(
+    cause: &Cause,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    match cause {
+        Cause::UndefinedEvaluation { at, cause } => Ok(serde_json::json!({
+            "type": "undefined-evaluation",
+            "where": { "locus": locus_json(&at.locus, bounds, storage)? },
+            "cause": cause,
+        })),
+        _ => json(cause),
+    }
+}
+
+fn locus_json(
+    locus: &DocumentLocus,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    Ok(serde_json::json!({
+        "node": node_key_to_json(&locus.node.0, bounds, storage)
+            .map_err(BoundedModelResultWriteError::Stopped)?,
+        "occurrence": json(&locus.occurrence)?,
+    }))
+}
+
+fn counterexample_json(
+    counterexample: &Counterexample,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    match counterexample {
+        Counterexample::Assignments(assignments) => {
+            let values = assignments
+                .values
+                .iter()
+                .map(|assigned| {
+                    Ok(serde_json::json!({
+                        "parameter": project_node(&assigned.parameter, bounds, storage)?,
+                        "value": assigned.value,
+                    }))
+                })
+                .collect::<Result<Vec<_>, BoundedModelResultWriteError>>()?;
+            Ok(serde_json::json!({ "type": assignments.kind, "values": values }))
+        }
+        Counterexample::Trace(trace) => Ok(trace.0.clone()),
+        Counterexample::Contract(document) => {
+            contract_counterexample_json(document, bounds, storage)
+        }
+    }
+}
+
+fn contract_counterexample_json(
+    document: &ContractCounterexampleDocument,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    let executions = document
+        .executions
+        .iter()
+        .map(|execution| {
+            let mut value = serde_json::Map::new();
+            value.insert(
+                "operation".to_owned(),
+                match &execution.operation {
+                    Some(node) => node_key_to_json(node, bounds, storage)
+                        .map_err(BoundedModelResultWriteError::Stopped)?,
+                    None => serde_json::Value::Null,
+                },
+            );
+            value.insert(
+                "context_object".to_owned(),
+                json(&execution.context_object)?,
+            );
+            value.insert("pre_state".to_owned(), json(&execution.pre_state)?);
+            value.insert("arguments".to_owned(), json(&execution.arguments)?);
+            value.insert("result".to_owned(), json(&execution.result)?);
+            value.insert("post_state".to_owned(), json(&execution.post_state)?);
+            if let Some(concrete) = &execution.concrete {
+                value.insert("concrete".to_owned(), json(concrete)?);
+            }
+            if let Some(arguments) = &execution.abstract_arguments {
+                value.insert("abstract_arguments".to_owned(), json(arguments)?);
+            }
+            Ok(serde_json::Value::Object(value))
+        })
+        .collect::<Result<Vec<_>, BoundedModelResultWriteError>>()?;
+    Ok(serde_json::json!({
+        "type": document.kind,
+        "obligation": document.obligation,
+        "violated": locus_json(&document.violated, bounds, storage)?,
+        "bound": document.bound,
+        "executions": executions,
+    }))
+}
+
+fn provenance_json(
+    provenance: &Provenance,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    let roots = provenance
+        .size_bounded
+        .iter()
+        .map(|entry| {
+            Ok(serde_json::json!({
+                "root": root_json(&entry.root, bounds, storage)?,
+                "measures": entry.measures,
+                "values": entry.values,
+            }))
+        })
+        .collect::<Result<Vec<_>, BoundedModelResultWriteError>>()?;
+    let mut value = serde_json::Map::new();
+    value.insert("seed".to_owned(), json(&provenance.seed)?);
+    value.insert(
+        "max_value_bits".to_owned(),
+        json(&provenance.max_value_bits)?,
+    );
+    value.insert("size_bounded".to_owned(), serde_json::Value::Array(roots));
+    if let Some(cuts) = &provenance.value_bound_cuts {
+        value.insert("value_bound_cuts".to_owned(), json(cuts)?);
+    }
+    Ok(serde_json::Value::Object(value))
+}
+
+fn root_json(
+    root: &Root,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    Ok(serde_json::json!({
+        "node": project_node(&root.node, bounds, storage)?,
+        "path": root.path,
+    }))
+}
+
+fn partition_json(
+    partition: &Partition,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+    let mut value = match partition {
+        Partition::Covered {
+            root,
+            kind,
+            value,
+            first_case,
+        } => serde_json::json!({
+            "status": "covered", "root": root_json(root, bounds, storage)?,
+            "kind": kind, "value": value, "first_case": first_case,
+        }),
+        Partition::Refused {
+            root,
+            kind,
+            value,
+            first_case,
+        } => serde_json::json!({
+            "status": "refused", "root": root_json(root, bounds, storage)?,
+            "kind": kind, "value": value, "first_case": first_case,
+        }),
+        Partition::Uncovered {
+            root,
+            kind,
+            value,
+            reason,
+            bounds: limits,
+            stopped_by,
+        } => {
+            serde_json::json!({
+                "status": "uncovered", "root": root_json(root, bounds, storage)?,
+                "kind": kind, "value": value, "reason": reason,
+                "bounds": limits, "stopped_by": stopped_by,
+            })
+        }
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.retain(|_, member| !member.is_null());
+    }
+    Ok(value)
 }
 
 impl Labelled for ModelBasedTestDocument {
@@ -994,13 +1273,13 @@ mod typed_error_tests {
             member: "operations",
             beside: None,
         };
+        assert_eq!(missing.to_string(), "missing member `operations`");
         assert_eq!(
-            missing.clone().beside(StateModelBeside::Present),
+            missing.beside(StateModelBeside::Present),
             PresenceError::Missing {
                 member: "operations",
                 beside: Some(StateModelBeside::Present),
             }
         );
-        assert_eq!(missing.to_string(), "missing member `operations`");
     }
 }

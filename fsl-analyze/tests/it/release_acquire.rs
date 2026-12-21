@@ -22,6 +22,7 @@ use fsl_replay::{
     MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckOutcome, ModelTraceObservation,
     ModelTraceRefusal, ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample,
 };
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureNumberExt};
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
@@ -61,7 +62,7 @@ fn cell_of(case: &Case, selection: &[MemorySelection], key: &str) -> Cell {
 
 fn integer(value: Option<&Value>) -> i64 {
     match value {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("small"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("small"),
         other => panic!("{other:?}"),
     }
 }
@@ -1036,7 +1037,13 @@ fn ra_steps_carry_message_and_view_footprints() {
     let footprint = |state: &RaState, node: &str, read: Option<u64>| {
         let (transition, _) = step(&system, state, node, read);
         (
-            system.footprint(state, &transition).expect("a footprint"),
+            system
+                .footprint(
+                    state,
+                    &transition,
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("a footprint"),
             transition,
         )
     };
@@ -1075,7 +1082,13 @@ fn ra_steps_carry_message_and_view_footprints() {
     let (_, both) = step(&system, &stored_x, "Both/right/R/Sy", None);
     let graph = |node: &str, read: Option<u64>| {
         let (transition, _) = step(&system, &both, node, read);
-        system.footprint(&both, &transition).expect("a footprint")
+        system
+            .footprint(
+                &both,
+                &transition,
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("a footprint")
     };
     assert!(!independent(
         &graph("Both/left/L/Ly", Some(0)),
@@ -1396,7 +1409,7 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
     );
     assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     let replayed = case
-        .replay(&ra, counterexample.as_ref().clone())
+        .replay(&ra, counterexample.as_ref().fixture_copy())
         .expect("replays");
     assert!(
         matches!(
@@ -1416,7 +1429,7 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
                 .is_some_and(|choice| choice.read_depth == Some(1))
         })
         .expect("a load of the old message");
-    let mut deeper = counterexample.as_ref().clone();
+    let mut deeper = counterexample.as_ref().fixture_copy();
     deeper.prefix[last_load].transition =
         deeper.prefix[last_load]
             .transition
@@ -1436,7 +1449,7 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
 
     // A carried component whose one message view differs from the
     // recomputed one is refused.
-    let mut forged = counterexample.as_ref().clone();
+    let mut forged = counterexample.as_ref().fixture_copy();
     let carried = forged.prefix[2]
         .transition
         .memory_component()
@@ -1479,7 +1492,7 @@ fn outcome_of(
     counterexample: &TemporalCounterexample<ProtocolTransition>,
 ) -> ModelCheckOutcome<ProtocolTransition> {
     ModelCheckOutcome::Violated {
-        counterexample: Box::new(counterexample.clone()),
+        counterexample: Box::new(counterexample.fixture_copy()),
         stats: Default::default(),
     }
 }
@@ -1589,7 +1602,10 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     let (_, after_second_branch_store) = step(&guarded_system, &at_fork, "Both/right/R/S1", None);
     assert_eq!(values(&after_second_branch_store, &x), [0, 1]);
     let successors = guarded_system
-        .successors(&after_second_branch_store, &mut crate::route::TestRoot::new().exec())
+        .successors(
+            &after_second_branch_store,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("guarded successors expand")
         .successors;
     let (guarded_store, after_guarded_store) = successors
@@ -1609,7 +1625,10 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         Some(1)
     );
     let (guarded_load, after_guarded_load) = guarded_system
-        .successors(&after_guarded_store, &mut crate::route::TestRoot::new().exec())
+        .successors(
+            &after_guarded_store,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("guarded load choices expand")
         .successors
         .into_iter()
@@ -1628,7 +1647,10 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     );
     assert_eq!(register(after_guarded_load.model(), "core", "r2"), 1);
     assert!(!guarded_system
-        .successors(&after_guarded_load, &mut crate::route::TestRoot::new().exec())
+        .successors(
+            &after_guarded_load,
+            &mut crate::route::TestRoot::new().exec()
+        )
         .expect("next guarded iteration expands")
         .successors
         .iter()
@@ -1644,7 +1666,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
 fn native_protocol_construction_retains_its_model_on_both_routes() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{ProtocolRefusal, ResolvedMemory};
-    use fsl_eval::simulation::{ExpansionLimit, SubjectSystem};
+    use fsl_eval::simulation::{ExpansionLimit, InitialStream, SubjectSystem};
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -1680,6 +1702,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
+        &mut admission,
     )
     .expect("the native package input");
     let mut package = case.subject(&selected);
@@ -1700,17 +1723,18 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
             Some(MemoryModelName::Ra)
         );
         for cap in [0, 1_000_000] {
+            let route = crate::route::TestRoot::new();
             let mut simulation = subject.model.simulation.clone();
             simulation.limits.expansion.max_candidates = cap;
-            let model = ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec())
+            let model = ModelSystem::new(simulation, &mut route.exec())
                 .expect("the original model admits before protocol classification");
             let root = model
                 .generated_initial()
-                .next()
+                .next_with(&mut route.exec())
                 .expect("the actual supplied native observation")
                 .expect("the original native observation constructs a state");
-            let (_, before) =
-                SubjectSystem::state_key(&model, &root).expect("the original native key");
+            let (_, before) = SubjectSystem::state_key(&model, &root, &route.exec())
+                .expect("the original native key");
             let types = model.input().types;
             let inspect = |retained: &ModelSystem<'_>| {
                 if package_route {
@@ -1727,7 +1751,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                 assert_eq!(retained.generated_initial_count(), 2,
                     "one explicit fixture root and the one original precheck root; source/package consumers do not regenerate it");
                 assert_eq!(
-                    SubjectSystem::state_key(retained, &root)
+                    SubjectSystem::state_key(retained, &root, &route.exec())
                         .expect("the retained model reads its own original state")
                         .1,
                     before
@@ -1755,6 +1779,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                     &package_input,
                                     "SB",
                                     &selected,
+                                    &route.exec(),
                                 )
                                 .expect("the same admitted package protocol");
                             let capacities =
@@ -1770,6 +1795,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                 &subject.over,
                                 fsl_eval::simulation::protocol::ClassificationMode::Contracted,
                                 &capacities,
+                                &mut route.exec(),
                             )
                             .expect("repeat the same native package classification")
                         } else {
@@ -1780,6 +1806,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                 &subject.over,
                                 &subject.capacities,
                                 fsl_eval::simulation::protocol::ClassificationMode::Contracted,
+                                &mut route.exec(),
                             )
                             .expect("repeat the same native source classification")
                         };
@@ -1807,6 +1834,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                     subject,
                     Ra::default(),
                     None,
+                    &mut route.exec(),
                     finish,
                 );
             } else {
@@ -1815,6 +1843,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                     subject,
                     Ra::default(),
                     None,
+                    &mut route.exec(),
                     finish,
                 );
             }

@@ -816,8 +816,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure_stutters: Vec::new(),
     };
     let (subject, claim) = replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let replay_root = crate::route::TestRoot::new();
     let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
@@ -1730,8 +1729,7 @@ fn a_coincident_miss_refutation_replays_independently() {
         .expect("checked task product");
     let counterexample = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let replay_root = crate::route::TestRoot::new();
     let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
@@ -1752,8 +1750,7 @@ fn refusal_pointer(
     counterexample: &TemporalCounterexample<TaskProductTransition>,
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let replay_root = crate::route::TestRoot::new();
     let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
@@ -1864,8 +1861,7 @@ fn tampered_task_steps_refuse_at_their_member() {
         .iter()
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let replay_root = crate::route::TestRoot::with_cancel(&replay_cancel);
+    let replay_root = crate::route::TestRoot::new();
     let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,

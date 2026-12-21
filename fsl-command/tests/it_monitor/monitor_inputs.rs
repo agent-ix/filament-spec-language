@@ -32,7 +32,7 @@ use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, Observati
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, UNLIMITED};
+use crate::counter::document;
 
 const PATH: &str = "monitor-inputs.native";
 
@@ -250,7 +250,6 @@ fn limits(max_window_values: u64) -> MonitorLimits {
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: ObservationLimits::default(),
             model: ModelNormalizationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -291,11 +290,13 @@ impl World {
         let ValueType::Composite(key) = &subject else {
             panic!("Reading is a record");
         };
+        let fixture = FixtureContext::new();
         let samples: Vec<Value> = levels
             .iter()
             .map(|level| {
                 filament_exact::from_admitted_slots(
-                    key.clone(),
+                    key.checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("the fixture node key copies within bounds"),
                     vec![FieldValue::Present(Value::Integer(
                         fsl_replay_base::test_support::fixture_integer_value(i128::from(*level)),
                     ))]
@@ -307,7 +308,9 @@ impl World {
             &self.event,
             clauses,
             MonitorTrace::Samples {
-                subject: subject.clone(),
+                subject: subject
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the fixture subject copies within bounds"),
                 samples: &samples,
             },
             &self.event.sources,
@@ -636,7 +639,6 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
             model_limits: ModelNormalizationLimits::default(),
             snapshots: &world.documents.snapshots,
             observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
             name,
             trace: &trace,
             over: Some(&object),
@@ -685,11 +687,14 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let ValueType::Composite(key) = &subject else {
         panic!("Reading is a record");
     };
-    let samples = vec![reading_sample(key, 1)];
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let samples = vec![reading_sample(key, 1, &fixture)];
     let request = MonitorRequest {
         clauses: vec![record_clause("Gate")],
         trace: MonitorTrace::Samples {
-            subject: subject.clone(),
+            subject: subject
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the fixture subject copies within bounds"),
             samples: &samples,
         },
         snapshots: &world.documents.snapshots,
@@ -708,9 +713,10 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     ));
 }
 
-fn reading_sample(key: &filament_exact::NodeKey, level: i64) -> Value {
+fn reading_sample(key: &filament_exact::NodeKey, level: i64, fixture: &FixtureContext) -> Value {
     filament_exact::from_admitted_slots(
-        key.clone(),
+        key.checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the fixture node key copies within bounds"),
         vec![FieldValue::Present(Value::Integer(
             fsl_replay_base::test_support::fixture_integer_value(i128::from(level)),
         ))]
@@ -728,12 +734,17 @@ fn a_pre_cancelled_samples_evaluation_stops_it() {
     let ValueType::Composite(key) = &subject else {
         panic!("Reading is a record");
     };
-    let samples: Vec<Value> = (0..20_000).map(|_| reading_sample(key, 1)).collect();
+    let fixture = FixtureContext::new();
+    let samples: Vec<Value> = (0..20_000)
+        .map(|_| reading_sample(key, 1, &fixture))
+        .collect();
     let run = |cancel: &Cancel| {
         let request = MonitorRequest {
             clauses: vec![record_clause("Long")],
             trace: MonitorTrace::Samples {
-                subject: subject.clone(),
+                subject: subject
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the fixture subject copies within bounds"),
                 samples: &samples,
             },
             snapshots: &world.documents.snapshots,

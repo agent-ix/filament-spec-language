@@ -23,8 +23,8 @@ pub(super) enum PlanInputError {
     /// The document does not have the fixture's closed shape.
     #[error(transparent)]
     Shape(#[from] serde_json::Error),
-    /// The fixture or its locus is another one.
-    #[error("expected the plan-authority fixture and its original authority-selection locus")]
+    /// The fixture is another one.
+    #[error("expected the plan-authority fixture")]
     Fixture,
     /// `events` is neither a path nor null.
     #[error("events must be a path or explicit null")]
@@ -43,7 +43,7 @@ pub(super) struct PlanInput {
     pub authority_limits: [usize; 13],
     pub read_limits: [u64; 6],
     pub order_bytes: u64,
-    pub locus: (usize, String),
+    pub storage_bytes: u64,
     pub program: String,
     pub models: Vec<String>,
     pub progress: String,
@@ -71,7 +71,7 @@ impl PlanInput {
         let _ = fsl_foundation::unique_json::read(bytes)?;
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         let input: Self = fsl_foundation::serde_object::from_object(&mut decoder)?;
-        if input.fixture != "plan-authority" || input.locus.1 != "fsl_authority_selection" {
+        if input.fixture != "plan-authority" {
             return Err(PlanInputError::Fixture);
         }
         Ok(input)
@@ -178,7 +178,7 @@ mod tests {
         json!({
             "fixture":"plan-authority", "authority_limits":[1048576,1048576,128,1048576,10000,10000,10000,10000,10000,10000,10000,10000,1000000],
             "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
-            "order_bytes":1048576, "locus":[37,"fsl_authority_selection"],
+            "order_bytes":1048576, "storage_bytes":100000000,
             "program":"monitor.native", "models":["model.json"],
             "progress":"progress.json", "events":null,
             "source":["original-authority","original-source"],

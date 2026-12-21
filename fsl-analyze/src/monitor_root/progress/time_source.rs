@@ -107,24 +107,17 @@ fn copy_period(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
     use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("TC-1081", "FR-251-AC-50")]
     fn exact_ir_period_copy_is_paid_before_both_owned_components() {
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "fsl_authority_selection",
-        };
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
         let copy = |bound: u64| {
             let owner = StorageBudget::new(StorageClass::Workspace, bound);
-            let mut budget =
-                NativeJoinBudget::new(u64::MAX, bound).with_execution(exec.bounds(), &owner);
-            let mut charge = Charge::new(&mut budget, locus);
+            let mut charge = Charge::new(exec.bounds(), &owner);
             let value = copy_period("3", "2", &mut charge);
             let live = owner.live();
             (value, live)
@@ -137,7 +130,7 @@ mod tests {
         let (short, live) = copy(1);
         assert!(matches!(
             short,
-            Err(PlanAuthorityRefusal::Stopped { locus: at, .. }) if at == locus
+            Err(PlanAuthorityRefusal::Stopped(_))
         ));
         assert_eq!(live, 0);
     }

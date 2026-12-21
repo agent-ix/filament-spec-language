@@ -18,7 +18,8 @@ use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::timed_refinement::{
-    analyzed, certificate_request, obligation, refinement, replay, replay_attempt, safety_request,
+    analyzed, certificate_request, obligation, refinement, refinement_provisions, replay,
+    replay_attempt, safety_request,
 };
 use crate::timed_world::{document, refining, renamed_package, Refining, DENSE};
 
@@ -927,8 +928,9 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     let TimedSafetyOutcome::Holds { certificate, .. } = &safety else {
         panic!("safety is proved: {safety:?}");
     };
+    let (provision, abstract_package) = refinement_provisions(&violated);
     let checked = fsl_replay::check_zone_certificate(
-        certificate_request(&violated),
+        certificate_request(&violated, &provision, abstract_package),
         &obligation(&violated),
         &fsl_replay::read_stored_certificate(certificate, &crate::route::TestRoot::new().exec())
             .expect("a stored zone matrix"),

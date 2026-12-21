@@ -330,13 +330,11 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
                   { always holds(c.value <= 1) }\n";
     let body = format!("{CONTRACT}{clause}");
     let unit = unit_text(&body).into_bytes();
-    let package = package_from_text(&document, std::str::from_utf8(&unit).expect("UTF-8 source"));
-    let clauses = package
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .map(|node| node.clause().clone())
-        .collect();
+    let package = std::sync::Arc::new(package_from_text(
+        &document,
+        std::str::from_utf8(&unit).expect("UTF-8 source"),
+    ));
+    let clauses = crate::counter::ClauseView::from_package(&package);
     let mut documents = ModelDocuments::new(document.clone());
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);

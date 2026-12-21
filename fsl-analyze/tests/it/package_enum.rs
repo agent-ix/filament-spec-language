@@ -308,7 +308,7 @@ fn route_free(mut document: Value) -> Value {
 
 /// FR-650-AC-12, FR-1039, FR-850 (QSL-2765): a function whose argument and
 /// result are an enumeration of the model runs from the checked package with
-/// the source route's whole document, outcome and charges included, and an
+/// the source route's whole result document, and an
 /// unknown case refuses with the source route's refusal.
 #[trace("TC-2373", "FR-650-AC-12")]
 #[trace("TC-3019", "FR-1039-AC-1")]
