@@ -85,6 +85,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
         SourceIdentity::new(AUTHORITY, SECOND_ID),
     ];
     let units = [FIRST.as_bytes(), SECOND.as_bytes()];
+    let cancel = Cancel::new();
     let parsed = identities
         .iter()
         .zip(units)
@@ -96,7 +97,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
                     bytes,
                 },
                 SourceLimits::default(),
-                &Cancel::new(),
+                &cancel,
             )
             .unwrap()
             .into_value()
@@ -110,7 +111,6 @@ fn positive_multi_unit_package() -> Vec<u8> {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .unwrap();
-    let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
         &admitted,
@@ -138,7 +138,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
     spine::package(
         &checked[0],
         spine::PackageEmissionLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .unwrap()
     .into_value()
@@ -315,10 +315,11 @@ fn d10_units(reverse: bool) -> D10Units {
             bytes: texts[*index].as_bytes(),
         })
         .collect::<Vec<_>>();
+    let cancel = Cancel::new();
     let parsed = requests
         .iter()
         .map(|request| {
-            spine::parse(request, SourceLimits::default(), &Cancel::new())
+            spine::parse(request, SourceLimits::default(), &cancel)
                 .expect("D10 unit parses")
                 .into_value()
         })
@@ -332,7 +333,6 @@ fn d10_units(reverse: bool) -> D10Units {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("D10 model inputs");
-    let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
         &admitted,
@@ -511,7 +511,8 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
             witness: None,
         }),
     };
-    let fixture = FixtureContext::new();
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let envelope = WitnessEnvelope::reconstruct(
         packet,
         ReplayLimits::default(),
@@ -566,7 +567,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         &packages,
         &envelope,
         ReplayLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
@@ -890,6 +891,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
         dependency_reference("library-u2"),
     ];
     let (wire, _) = multi_source_dependency_request(sources, Vec::new(), None);
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
     let library = spine::parse(
         &ParseRequest {
             source: &SourceIdentity::new("test", "library-u1"),
@@ -897,7 +899,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             bytes: LIBRARY_FIRST.as_bytes(),
         },
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .expect("the library unit parses")
     .into_value();
@@ -908,7 +910,6 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             sequence_authority: "none".into(),
         },
     );
-    let fixture = FixtureContext::new().with_limits(wire.value_limits);
     let mut ctx = fsl_replay_spine::route::route_ctx(
         fixture.bounds(),
         filament_eval::StorageLimits::default(),

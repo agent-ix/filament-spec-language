@@ -314,29 +314,22 @@ fn static_subject_after_recompile(wire: ReplayRequestWire) -> fsl_replay_spine::
     checked
 }
 
-/// TC-737: every S1/S3 setting is copied to its own compile limit and omitted
-/// settings retain their published defaults. This unit test is not allowed-path
-/// FR coverage.
+/// TC-737: every retained S1/S3 setting is copied to its own compile limit and
+/// omitted settings retain their published defaults. This unit test is not
+/// allowed-path FR coverage.
 #[trace("TC-737")]
 #[test]
-fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
+fn tc_737_replay_limits_map_each_stage_setting_independently() {
     let stage_cases = [
         (Setting::S1InputBytes, "s1.input_bytes", 900_001, 1_048_576),
         (Setting::S1Tokens, "s1.tokens", 90_002, 100_000),
         (Setting::S1Nodes, "s1.nodes", 45_003, 50_000),
-        (Setting::S1WorkUnits, "s1.work_units", 28_000_004, 288),
         (Setting::S1Diagnostics, "s1.diagnostics", 90_005, 100),
         (Setting::S3Nodes, "s3.nodes", 90_006, 100_000),
         (
             Setting::S3InputBytes,
             "s3.input_bytes",
             15_000_007,
-            16_777_216,
-        ),
-        (
-            Setting::S3WorkUnits,
-            "s3.work_units",
-            14_000_008,
             16_777_216,
         ),
         (Setting::S3RationalBits, "s3.rational_bits", 60_009, 65_536),
@@ -1427,8 +1420,8 @@ fn tc_444_arguments_follow_declared_parameter_order() {
 
 /// FR-098-AC-4: an `s1.input_bytes` entry above `replay.input_bytes`
 /// refuses before the recompile; one below the source's size stops the
-/// recompile at S1 with `stage_limit_exceeded`; so does an `s3.work_units`
-/// entry of 0 at S3.
+/// recompile at S1 with `stage_limit_exceeded`; so does an `s3.nodes` entry of
+/// 0 at S3.
 #[trace("TC-444", "FR-098-AC-4")]
 #[test]
 fn tc_444_stage_limits_bound_the_recompile() {
@@ -1463,9 +1456,9 @@ fn tc_444_stage_limits_bound_the_recompile() {
     assert_eq!(refusal.stage(), SpineStage::Source);
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
 
-    let mut no_work = small(7);
-    no_work.stage_limits.insert("s3.work_units".to_owned(), 0);
-    let refused = recompile_wire(no_work).unwrap_err();
+    let mut no_nodes = small(7);
+    no_nodes.stage_limits.insert("s3.nodes".to_owned(), 0);
+    let refused = recompile_wire(no_nodes).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -1474,9 +1467,9 @@ fn tc_444_stage_limits_bound_the_recompile() {
     let limit = refusal
         .limit()
         .expect("the stage refusal retains its limit");
-    assert_eq!(limit.setting().name(), "s3.work_units");
+    assert_eq!(limit.setting().name(), "s3.nodes");
     assert_eq!(limit.configured_bound(), 0);
-    assert_eq!(limit.actual(), 15);
+    assert_eq!(limit.actual(), 1);
     assert_eq!(refused.code(), Code::StageLimitExceeded);
 }
 
