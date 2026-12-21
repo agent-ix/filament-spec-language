@@ -129,7 +129,12 @@ fn compile(declarations: &str) -> CheckedUnit {
 }
 
 fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("model intake");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model intake");
     let source_text = source_text(declarations);
     let source = SourceIdentity::new("test", "dispatch");
     let cancel = Cancel::new();
@@ -357,9 +362,13 @@ fn evidence(wire: &Value) -> CheckedPackageEvidence {
         evidence.support_feature(feature.as_str().expect("feature name"));
     }
     let document = model();
-    for (identity, document) in fsl_model_intake::package_input([document.as_slice()])
-        .expect("model intake")
-        .iter()
+    for (identity, document) in fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model intake")
+    .iter()
     {
         evidence
             .insert_domain_package_document(

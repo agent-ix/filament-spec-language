@@ -149,8 +149,12 @@ fn key(artifact: &str) -> DeclarationKey {
 fn architecture_fixture_binds_references_through_spine_i2() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the lifted FCD package enters I2 intake");
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the lifted FCD package enters I2 intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile S = \"filament.value.complete/v1\";\n\
@@ -431,8 +435,12 @@ fn unit(declarations: &str) -> String {
 fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the lifted FCD package enters I2 intake");
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the lifted FCD package enters I2 intake");
     // A part, a Port and an allocation (kinds the type site cannot take) and
     // a name the package does not declare.
     for record in ["sys_pump", "pump_out", "pump_alloc", "drain_out"] {
@@ -478,8 +486,12 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
 fn missing_members_and_substituted_packages_refuse() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the lifted FCD package enters I2 intake");
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the lifted FCD package enters I2 intake");
     let read = |member: &str| {
         unit(&format!(
             "predicate Read using S (p: Reference<M::Pump>): Boolean \
@@ -504,8 +516,12 @@ fn missing_members_and_substituted_packages_refuse() {
         );
     });
     let other_bytes = lift(other.path());
-    let substitute = fsl_model_intake::package_input([other_bytes.as_slice()])
-        .expect("the same-shaped package under another identity enters intake");
+    let substitute = fsl_model_intake::package_input(
+        [other_bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the same-shaped package under another identity enters intake");
     let text = read("id");
     let refusal = spine_check(&text, &substitute).err().unwrap_or_else(|| {
         panic!("a same-shaped package under another identity is not the selection")

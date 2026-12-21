@@ -108,8 +108,12 @@ fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
             path: "diagnostics.native",
             bytes: text.as_bytes(),
         },
-        &fsl_model_intake::package_input(packages.iter().copied())
-            .expect("fixture model packages admit"),
+        &fsl_model_intake::package_input(
+            packages.iter().copied(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture model packages admit"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -202,9 +206,11 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
                 path: "diagnostics.native",
                 bytes: text.as_bytes(),
             },
-            &fsl_model_intake::package_input([
-                crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-            ])
+            &fsl_model_intake::package_input(
+                [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("fixture model packages admit"),
             &DependencyInput::default(),
             StageLimits::default(),
