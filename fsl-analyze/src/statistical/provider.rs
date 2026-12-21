@@ -14,7 +14,7 @@
 //! from `analyze` equals the one [`serve_items`] returns (FR-280-AC-5,
 //! TC-761 step 4).
 
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::settle::{
     settle_statistical, settle_statistical_refusal, statistical_terminal_record, UnsettledRefusal,
@@ -46,12 +46,18 @@ pub struct RoutedItem<'a> {
 #[implements("FR-280-AC-5")]
 pub fn serve_request(
     request: StatisticalRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     let simulation = &request.subject.simulation;
     let expansion = simulation.limits.expansion;
-    match check_statistical(request, cancel) {
-        Ok(outcome) => settle_statistical(outcome, SubjectLimits { expansion }),
+    match check_statistical(request, ctx) {
+        Ok(outcome) => settle_statistical(
+            outcome,
+            SubjectLimits {
+                expansion,
+                meter: ctx.exec_mut().bounds().limits(),
+            },
+        ),
         Err(refusal) => settle_statistical_refusal(refusal),
     }
 }
@@ -62,12 +68,12 @@ pub fn serve_request(
 #[implements("FR-280-AC-5")]
 pub fn serve_items(
     items: Vec<RoutedItem<'_>>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Vec<Result<TerminalRecord, UnsettledRefusal>> {
     items
         .into_iter()
         .map(|item| {
-            serve_request(item.request, cancel).map(|record| {
+            serve_request(item.request, ctx).map(|record| {
                 statistical_terminal_record(record, item.index, BackendId::new(BACKEND_ID))
             })
         })

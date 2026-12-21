@@ -76,11 +76,17 @@ pub(crate) fn prepare_graph_replay_data<'a>(
     let node = occurrence.node().clone();
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
     let stopped = |stop| Box::new(ReplayRefusal::ValueMaterialization(stop));
+    let proof_bounds = request
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(stopped)?;
     let subject_obligation = ItemObligation {
         subject: SubjectIdentity::of(
             &ModelSubject {
                 simulation: request.simulation(),
-                proof_bounds: request.proof_bounds.to_vec(),
+                proof_bounds,
             },
             exec.bounds(),
             exec.builder(),

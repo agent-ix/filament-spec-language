@@ -30,10 +30,10 @@ where
 {
     fsl_engine_plan::plan_search::search(
         system,
+        exec,
         rules,
         &crate::plan_source::NativePlanOperations,
         checker,
         request,
-        exec,
     )
 }

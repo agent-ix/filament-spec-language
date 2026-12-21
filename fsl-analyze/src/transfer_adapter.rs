@@ -464,7 +464,7 @@ pub fn transfer_analysis_limits(limits: &fsl_replay::CallerLimits) -> AnalyzeLim
             expansion: published.subject.expansion,
         },
         read: limits.spine.imports,
-        value: limits.accounting.0,
+        value: limits.value,
         ..published
     }
 }
@@ -806,6 +806,8 @@ pub fn execute_transfer(
     let supplied_claims = supplied_claims.unwrap_or(&empty_supplied_claims);
     let package = checked.package();
     let graph = package.checker_record();
+    let route = limits.route_root(cancel);
+    let mut exec = route.exec();
     let selected = select_transfer(
         graph,
         abstract_model,
@@ -838,6 +840,7 @@ pub fn execute_transfer(
             &refinement_node,
             [&concrete_binding, &abstract_binding],
             limits.subject,
+            &mut exec,
         )
         .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];
@@ -851,6 +854,7 @@ pub fn execute_transfer(
                 &units,
                 binding,
                 &limits,
+                &exec,
             )
             .into_iter()
             .map(|resolved| transfer_premise(resolved, subject))
@@ -911,6 +915,7 @@ pub fn execute_transfer(
                 &refinement_premise.key,
                 &refinement_premise.wire,
                 "/refinement_transfer/premises/refinement",
+                exec.exec_mut(),
             )
         })
         .transpose()
@@ -931,6 +936,7 @@ pub fn execute_transfer(
                             "/refinement_transfer/premises/claims/{}",
                             node.clause().name()
                         ),
+                        exec.exec_mut(),
                     )
                 })
                 .transpose()
@@ -1130,6 +1136,13 @@ fn transfer_subject_refusal(
                 })
             }
             AdmissionFailure::Fault(_) => TransferExecutionFailure::Fault,
+            source @ AdmissionFailure::Stopped(_) => {
+                TransferExecutionFailure::Settlement(TransferSettlementRefusal::Model {
+                    side,
+                    index,
+                    source,
+                })
+            }
         },
         TransferSettlementRefusal::SelectedUniverse { side, source } => {
             TransferExecutionFailure::Selection(TransferSelectionRefusal {
@@ -1230,6 +1243,7 @@ pub(crate) fn admit_supplied_premise(
     expected_key: &ItemKey,
     expected_wire: &Value,
     pointer: &str,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<SuppliedTransferPremise, SuppliedPremiseRefusal> {
     let refused = |member: String, message: &str| SuppliedPremiseRefusal {
         member,
@@ -1243,12 +1257,14 @@ pub(crate) fn admit_supplied_premise(
             "premise result is missing its request item",
         )
     })?;
-    let pair: SuppliedTransferPremise = fsl_replay::planner::read_supplied_transfer_premise(value)
-        .map_err(|fault| SuppliedPremiseRefusal {
-            member: format!("{pointer}{}", fault.pointer()),
-            code: fault.code(),
-            cause: fault.cause(),
-            message: fault.to_string(),
+    let pair: SuppliedTransferPremise =
+        fsl_replay::planner::read_supplied_transfer_premise(value, exec).map_err(|fault| {
+            SuppliedPremiseRefusal {
+                member: format!("{pointer}{}", fault.pointer()),
+                code: fault.code(),
+                cause: fault.cause(),
+                message: fault.to_string(),
+            }
         })?;
     let slot_key = |mut key: ItemKey| {
         if let Some(temporal) = key.temporal.as_mut() {

@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 use crate::hybrid_plan_adapter as adapter;
 
 /// One transition and exact dwell in a candidate hybrid schedule.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ScheduledTransition {
     /// Mode at the start of the transition.
     source_mode: usize,

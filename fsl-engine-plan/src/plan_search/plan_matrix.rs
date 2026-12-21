@@ -236,7 +236,10 @@ impl Matrix {
         }
         let reverse = self.bound(column, row)?;
         let cycle = bound.plus(owner, reverse)?;
-        if cycle.order(owner, &PlanClockBound::closed(Integer::zero()))?.is_lt() {
+        if cycle
+            .order(owner, &PlanClockBound::closed(Integer::zero()))?
+            .is_lt()
+        {
             return Ok(Restriction::Impossible);
         }
         Ok(Restriction::Tightens)

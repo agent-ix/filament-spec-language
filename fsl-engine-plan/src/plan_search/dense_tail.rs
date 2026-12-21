@@ -57,7 +57,12 @@ fn limit(
     value: Integer,
     strict: bool,
 ) -> Result<(), Stop> {
-    zone.narrow(owner, left, right, &PlanClockBound::Finite { value, strict })
+    zone.narrow(
+        owner,
+        left,
+        right,
+        &PlanClockBound::Finite { value, strict },
+    )
 }
 
 /// Carry exact constraints in both directions of the affine reset-origin map.
@@ -150,11 +155,7 @@ impl Bin<'_> {
 
 /// The producer uses the complete capped integer grid of clock differences.
 /// The grid classifies exact rational valuations. It supplies no tail delay.
-fn grid(
-    owner: &mut PlanZones<'_>,
-    original: Matrix,
-    max: &Integer,
-) -> Result<Vec<Matrix>, Stop> {
+fn grid(owner: &mut PlanZones<'_>, original: Matrix, max: &Integer) -> Result<Vec<Matrix>, Stop> {
     let dim = original.dim();
     let mut pieces = Vec::new();
     owner.reserve(&mut pieces, 1)?;
@@ -173,11 +174,15 @@ fn grid(
                 }
                 .include(owner, piece, left, right, &mut next)?;
                 let lower = match piece.intersection.bound(right, left)? {
-                    PlanClockBound::Finite { value, .. } => owner.difference(&Integer::zero(), value)?,
+                    PlanClockBound::Finite { value, .. } => {
+                        owner.difference(&Integer::zero(), value)?
+                    }
                     PlanClockBound::Infinite => owner.sum(&bottom, &Integer::zero())?,
                 };
                 let upper = match piece.intersection.bound(left, right)? {
-                    PlanClockBound::Finite { value, .. } if owner.order(value, max)?.is_lt() => value,
+                    PlanClockBound::Finite { value, .. } if owner.order(value, max)?.is_lt() => {
+                        value
+                    }
                     _ => max,
                 };
                 let mut point = if owner.order(&lower, &bottom)?.is_lt() {
@@ -423,7 +428,9 @@ pub(super) fn word_violations(
     schedules: &Matrix,
     maximum: Option<&Integer>,
 ) -> Result<Vec<Matrix>, Stop> {
-    if letters.is_empty() || schedules.dim() != owner.cut + 1 || letters.len() > schedules.dim()
+    if letters.is_empty()
+        || schedules.dim() != owner.cut + 1
+        || letters.len() > schedules.dim()
         || (maximum.is_some() && schedules.dim() != letters.len())
     {
         return Err(broken());

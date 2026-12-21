@@ -7,12 +7,12 @@ use crate::plan_search::{
 };
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::automaton::{Letter, TimedClaim};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, PlanRegionFailure, ScheduledIdentity,
     SharedClauseOutcome, TimedSystem,
 };
-use fsl_eval::automaton::{Letter, TimedClaim};
-use fsl_eval::context::EvalContext;
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
 use ix_trace_rs::implements;
 
@@ -45,16 +45,13 @@ pub trait PlanOperations<R> {
     /// Validated original semantic-incomplete conjunction handle.
     type Retained: std::fmt::Debug;
     /// Canonical operation and argument order.
-    type StepKey: Ord + Clone;
+    type StepKey;
     /// Make a route-bounded owned copy of one already admitted step.
     ///
     /// # Errors
     /// The caller's stop when the copy cannot fit its route bounds or storage.
-    fn copy_step(
-        &self,
-        ctx: &EvalContext<'_>,
-        step: &Self::Step,
-    ) -> Result<Self::Step, Self::Stop>;
+    fn copy_step(&self, ctx: &EvalContext<'_>, step: &Self::Step)
+        -> Result<Self::Step, Self::Stop>;
     /// Read the objective direction.
     fn direction(&self, rules: &R) -> Direction;
     /// Read the admitted objective classification.
@@ -67,6 +64,20 @@ pub trait PlanOperations<R> {
         rules: &mut R,
         ctx: &mut EvalContext<'_>,
         step: &Self::Step,
+    ) -> Result<Self::StepKey, Self::Stop>;
+    /// Compare two canonical step keys under the route's exact-value bounds.
+    fn compare_step_keys(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+    ) -> Result<std::cmp::Ordering, Self::Stop>;
+    /// Make a bounded copy of a canonical step key retained by the search.
+    fn copy_step_key(
+        &self,
+        ctx: &EvalContext<'_>,
+        key: &Self::StepKey,
     ) -> Result<Self::StepKey, Self::Stop>;
     /// Attach caller-specific data after expansion.
     fn prepare_step(
@@ -97,7 +108,11 @@ pub trait PlanOperations<R> {
         None
     }
     /// Exact comparisons that separate the goal's continuous truth cells.
-    fn timed_goal_bounds(&self, _rules: &R) -> Result<Vec<(bool, Rational)>, Self::Stop> {
+    fn timed_goal_bounds(
+        &self,
+        _rules: &mut R,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<(bool, Rational)>, Self::Stop> {
         Ok(Vec::new())
     }
     /// The original policy endpoints included in the producer's dense scale.
@@ -178,9 +193,10 @@ pub trait PlanOperations<R> {
     /// Read an exact objective bound and its attainment.
     fn objective_bound(
         &self,
-        rules: &R,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
-    ) -> Option<(Rational, bool)>;
+    ) -> Result<Option<(Rational, bool)>, Self::Stop>;
     /// Original operation order for the gated cursor.
     fn native_operations(
         &self,
