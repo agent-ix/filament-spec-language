@@ -40,6 +40,29 @@ use fsl_replay_engine::model_check::derivation::derive_separating_witness;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
+fn admitted_composite(
+    key: filament_exact::NodeKey,
+    slots: Box<[filament_exact::FieldValue]>,
+) -> Value {
+    match filament_exact::from_admitted_slots(
+        key,
+        slots,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture composite admits: {stop:?}"),
+    }
+}
+
+fn copied_node(node: &filament_exact::NodeKey) -> filament_exact::NodeKey {
+    node.checked_copy(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture node copies within its bounds")
+}
+
 /// A distinct fixture variant of a fixture declaration.
 fn variant(seed: u8) -> filament_exact::VariantId {
     use crate::fixture_ids::node;
@@ -319,7 +342,7 @@ fn tc_3121_run(
         ClauseRunSelection::Clause(selection),
     );
     request.snapshots = snapshots;
-    request.accounting = default_accounting(1_000_000);
+    request.accounting = fsl_replay_base::test_support::scalar_limits();
     let function_modes = BTreeMap::from([("z".to_owned(), CheckMode::Kernel)]);
     super::super::run_clause_with_function_modes(request, &[], &function_modes)
         .expect("a well-formed TC-3121 request always reports")
@@ -981,14 +1004,6 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
         read.admission_usage().0,
         report.usage.admission_consumed.document_bytes
     );
-    assert_eq!(
-        read.evaluation_admissions(),
-        report.usage.evaluation_admissions
-    );
-    assert_eq!(
-        read.evaluation_consumed().count(),
-        report.usage.evaluation_consumed.len()
-    );
 
     let members = [
         ("/format", "format"),
@@ -1008,10 +1023,6 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
         ("/usage/admission/document_bytes", "document_bytes"),
         ("/usage/admission/objects", "objects"),
         ("/usage/admission/values", "values"),
-        ("/usage/evaluation_admissions", "evaluation_admissions"),
-        ("/usage/evaluation_consumed", "evaluation_consumed"),
-        ("/usage/evaluation_consumed/0/kind", "kind"),
-        ("/usage/evaluation_consumed/0/consumed", "consumed"),
         ("/witness/quantifier", "quantifier"),
         ("/witness/deciding_element", "deciding_element"),
         ("/witness/index", "index"),
@@ -1033,11 +1044,7 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
         let mut null = valid.clone();
         *null.pointer_mut(pointer).unwrap() = serde_json::Value::Null;
         let mut wrong = valid.clone();
-        *wrong.pointer_mut(pointer).unwrap() = if pointer == "/usage/evaluation_consumed" {
-            json!({})
-        } else {
-            json!([])
-        };
+        *wrong.pointer_mut(pointer).unwrap() = json!([]);
         for (edit, value) in [("deleted", deleted), ("null", null), ("wrong", wrong)] {
             let error = fsl_replay_spine::spine::read_native_run_result(
                 &serde_json::to_vec(&value).unwrap(),
@@ -1592,17 +1599,39 @@ fn native_result_two_retains_compile_limit_fields() {
 }
 
 /// `clause` of `unit` admitted over `snapshot`, self `self_key`, and
-/// evaluated once by FR-107 under `work_units`: the observations, the
-/// evaluation and the meter.
+/// evaluated once by FR-107: the admitted observations and evaluation.
 fn evaluate(
     unit: &Unit,
     clause: &str,
     snapshot: Snapshot,
     self_key: &str,
-    work_units: u64,
-) -> (AdmittedObservations, ClauseEvaluation, Meter) {
+) -> (AdmittedObservations, ClauseEvaluation) {
+    evaluate_with_value_limits(
+        unit,
+        clause,
+        snapshot,
+        self_key,
+        fsl_replay_base::test_support::scalar_limits(),
+    )
+}
+
+fn evaluate_with_value_limits(
+    unit: &Unit,
+    clause: &str,
+    snapshot: Snapshot,
+    self_key: &str,
+    value_limits: filament_exact::ValueLimits,
+) -> (AdmittedObservations, ClauseEvaluation) {
     let (selection, snapshots) = selection(clause, snapshot, self_key);
-    let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()]).unwrap();
+    let admission = FixtureContext::new();
+    let mut admission_context =
+        fsl_replay_spine::route::route_ctx(admission.bounds(), Default::default());
+    let packages = fsl_model_intake::package_input(
+        [unit.domain_document.as_slice()],
+        admission_context.bounds(),
+        admission_context.builder(),
+    )
+    .expect("the model package admits");
     let graph = unit.compiled.package.checker_record();
     let declaration = graph
         .checked()
@@ -1612,27 +1641,30 @@ fn evaluate(
     let observations = admit_clause_observations(
         graph,
         declaration,
-        &packages,
-        ModelNormalizationLimits::default(),
-        &Provisions {
-            snapshots: &snapshots,
-            invocations: &invocations,
+        crate::spine::clause::ObservationSources {
+            packages: &packages,
+            model_limits: ModelNormalizationLimits::default(),
+            provisions: &Provisions { snapshots: &snapshots, invocations: &invocations },
+            observation_limits: ObservationLimits::default(),
         },
         &selection,
-        ObservationLimits::default(),
+        &admission_context,
     )
     .expect("the snapshot admits");
-    let mut meter = Meter::new(default_accounting(work_units));
+    let evaluation_bounds = FixtureContext::new().with_limits(value_limits);
+    let mut context =
+        fsl_replay_spine::route::route_ctx(evaluation_bounds.bounds(), Default::default());
     let evaluation = unit
         .compiled
         .package
         .evaluate_clause(
-            &QualifiedName::unqualified(clause).unwrap(),
+            &QualifiedName::unqualified(clause, context.bounds(), context.builder())
+                .expect("the clause name is unqualified"),
             &observations,
-            &mut meter,
+            &mut context,
         )
         .expect("the clause evaluates");
-    (observations, evaluation, meter)
+    (observations, evaluation)
 }
 
 /// FR-265's derivation of `clause` over `snapshot`, self `self_key`.
@@ -1642,7 +1674,7 @@ fn derive(
     snapshot: Snapshot,
     self_key: &str,
 ) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
-    let (_, evaluation, _) = evaluate(unit, clause, snapshot, self_key, 1_000_000);
+    let (_, evaluation) = evaluate(unit, clause, snapshot, self_key);
     let declaration = unit.state_clause(clause);
     let record = unit.compiled.package.checker_record();
     derive_separating_witness(record, declaration, &evaluation)
@@ -1745,11 +1777,10 @@ fn closed() -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
 /// TC-740 step 1 (FR-265-AC-1): `AllBelow` over `high` derives
 /// `decisive-counterexample` and the record naming the `forall`, 600 at
 /// index 1 and the built literal; the equal element after the stop is never
-/// visited (two `collection.visit` charges); over `low` it derives
-/// `closed-scope` and no record.
+/// selected; over `low` it derives `closed-scope` and no record.
 #[trace("TC-740", "FR-265-AC-1")]
 #[test]
-fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop() {
+fn tc_740_a_refuted_forall_derives_its_first_counterexample() {
     let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 1_000_000,
@@ -1766,13 +1797,6 @@ fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop(
         .as_ref(),
         &mut comparison_owner,
     );
-    let (_, _, meter) = evaluate(&unit, "AllBelow", Snapshot::High, "mid", 1_000_000);
-    let visits = meter
-        .admitted_charges()
-        .iter()
-        .filter(|charge| charge.point == ChargePoint::CollectionVisit)
-        .count();
-    assert_eq!(visits, 2, "elements 0 and 1 are visited, element 2 is not");
     assert_derived_fields(
         (derive(&unit, "AllBelow", Snapshot::Low, "child")).as_ref(),
         (closed()).as_ref(),
@@ -1833,7 +1857,7 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         (closed()).as_ref(),
         &mut comparison_owner,
     );
-    let (_, evaluation, _) = evaluate(&unit, "EqualsAll", Snapshot::High, "mid", 1_000_000);
+    let (_, evaluation) = evaluate(&unit, "EqualsAll", Snapshot::High, "mid");
     let forall = unit.state_clause("EqualsAll");
     let NodeKind::Equality(_, _, left, _) = forall.body().root().kind() else {
         panic!("EqualsAll's body is an equality");
@@ -1870,7 +1894,7 @@ fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
         },
     );
     let unit = witness_unit();
-    let (_, evaluation, _) = evaluate(&unit, clause, Snapshot::High, "mid", 1_000_000);
+    let (_, evaluation) = evaluate(&unit, clause, Snapshot::High, "mid");
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
         Value::Boolean(settled),
     )) = &evaluation.evaluation.outcome
@@ -1975,7 +1999,7 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
     else {
         panic!("GuardedAll over high with a parent is decisive");
     };
-    let (observations, _, _) = evaluate(&unit, "GuardedAll", Snapshot::High, "mid", 1_000_000);
+    let (observations, _) = evaluate(&unit, "GuardedAll", Snapshot::High, "mid");
     assert!(records_equal(
         Some(&(guarded)),
         Some(
@@ -2113,11 +2137,11 @@ fn tc_740_computed_domains_record_the_source_position() {
     );
 }
 
-/// TC-740 step 6 (FR-265-AC-6): an incomplete evaluation derives no basis;
-/// an empty filtered domain derives `closed-scope`.
+/// TC-740 step 6 (FR-265-AC-6): a value-limit stop derives no basis, while an
+/// empty filtered domain derives `closed-scope`.
 #[trace("TC-740", "FR-265-AC-6")]
 #[test]
-fn tc_740_no_boolean_derives_no_basis() {
+fn tc_740_a_value_limit_derives_no_basis_and_empty_domain_is_closed() {
     let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 1_000_000,
@@ -2125,10 +2149,18 @@ fn tc_740_no_boolean_derives_no_basis() {
         },
     );
     let unit = witness_unit();
-    let (_, evaluation, _) = evaluate(&unit, "AllBelow", Snapshot::High, "mid", 0);
+    let mut limits = fsl_replay_base::test_support::scalar_limits();
+    limits.value_occurrences = 2;
+    let (_, evaluation) = evaluate_with_value_limits(
+        &unit,
+        "AllBelow",
+        Snapshot::High,
+        "mid",
+        limits,
+    );
     assert!(matches!(
         evaluation.evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit { .. }))
     ));
     let declaration = unit.state_clause("AllBelow");
     let record = unit.compiled.package.checker_record();
@@ -2137,7 +2169,7 @@ fn tc_740_no_boolean_derives_no_basis() {
             .unwrap()
             .map(|derived| derived.into_parts())
             .as_ref(),
-        (None).as_ref(),
+        None.as_ref(),
         &mut comparison_owner,
     );
     assert_derived_fields(
@@ -2397,7 +2429,9 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
         unavailable
     );
     let mut exhausted = parent_order_request("healthy-parent", healthy(), true);
-    exhausted.accounting = default_accounting(0);
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    exhausted.cancel = cancel;
     assert_eq!(basis_of(exhausted), unavailable);
 
     let same_identity = |b: &str| {
@@ -3022,82 +3056,6 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
     assert_eq!(derived_right.fixture_to_string(), "0");
 }
 
-/// FR-269-AC-9: one unit below the combined evaluation/separation budget
-/// cannot settle the absent comparison record; the minimum successful
-/// budget reproduces it.
-#[trace("TC-3121", "FR-269-AC-9")]
-#[test]
-fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
-    let unit = tc_3121_unit();
-    let (base_wire, envelope) = replay_case(
-        &unit,
-        "MatchesParent",
-        Snapshot::High,
-        "mid",
-        None,
-        witness_source(),
-    );
-    let envelope = envelope.expect("the envelope reconstructs");
-    let is_reproduced = |work_units| {
-        let mut wire = base_wire.fixture_copy();
-        wire.accounting_limits = default_accounting(work_units);
-        let result = replay_state_clause(
-            wire,
-            &envelope,
-            fsl_replay_base::bounds::ReplayLimits::default(),
-        )
-        .expect("the limited replay settles");
-        matches!(
-            result.result(),
-            ReplayResult::Witness(arm)
-                if arm.settlement() == WitnessSettlement::ReproducedWithEvaluatedWitness
-        )
-    };
-
-    let mut low = 0_u64;
-    let mut high = 1_u64;
-    while !is_reproduced(high) {
-        low = high;
-        high = high.checked_mul(2).expect("the test budget stays bounded");
-        assert!(high <= 1_048_576, "the fixture's replay remains bounded");
-    }
-    while low + 1 < high {
-        let middle = low + (high - low) / 2;
-        if is_reproduced(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-
-    let mut one_short_wire = base_wire.fixture_copy();
-    one_short_wire.accounting_limits = default_accounting(low);
-    let one_short = replay_state_clause(
-        one_short_wire,
-        &envelope,
-        fsl_replay_base::bounds::ReplayLimits::default(),
-    )
-    .expect("the one-unit-short replay settles");
-    let arm = witness_arm(&one_short);
-    assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert!(disagreements_equal(
-        arm.disagreement(),
-        Some(&DisagreementCause::NoValue {
-            proved: ReplayResultVerdict::from_category(Category::Violation),
-            replayed: ReplayResultVerdict::from_category(Category::Violation),
-        }),
-        &mut comparison_owner
-    ));
-    assert!(arm.record().is_none());
-    assert!(is_reproduced(high));
-}
-
 /// FR-269-AC-7: a clause that holds is a typed NotRefuted refusal.
 #[trace("TC-3121", "FR-269-AC-7")]
 #[test]
@@ -3244,8 +3202,8 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     assert_eq!(first_stale.to_string(), second_stale.to_string());
 }
 
-/// FR-269-AC-7: evaluation refusals and an exhausted meter retain their
-/// catalog codes, causes and observation pointer at the public entry.
+/// FR-269-AC-7: evaluation refusals retain their catalog code, cause and
+/// observation pointer at the public entry.
 #[trace("TC-3121", "FR-269-AC-7")]
 #[test]
 fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
@@ -3281,7 +3239,10 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     );
     assert_eq!(refused.to_string(), repeated_refused.to_string());
 
-    let (mut wire, envelope) = replay_case(
+    // The evaluation step limit preserves a StopRecord and leaves the absent
+    // comparison with no value or partial witness record.
+    let unit = tc_3121_unit();
+    let (base_wire, envelope) = replay_case(
         &unit,
         "MatchesParent",
         Snapshot::High,
@@ -3289,50 +3250,42 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
         None,
         witness_source(),
     );
-    let evaluation = tc_3121_run("MatchesParent", Snapshot::High, "mid").usage;
-    let need = evaluation
-        .evaluation_consumed
-        .iter()
-        .find_map(|(kind, consumed)| {
-            (*kind == filament_exact::LimitKind::WorkUnits).then_some(*consumed)
-        })
-        .expect("evaluation reports its WorkUnits consumption");
-    wire.accounting_limits = default_accounting(need.saturating_sub(1));
-    let envelope = envelope.expect("the exhausted envelope reconstructs");
-    let derive_exhausted = || {
-        derive_state_clause_witness(
-            wire.fixture_copy(),
-            &envelope,
-            fsl_replay_base::bounds::ReplayLimits::default(),
-        )
-        .expect_err("the one-unit-short accounting budget exhausts evaluation")
-    };
-    let exhausted = derive_exhausted();
-    let repeated_exhausted = derive_exhausted();
+    let envelope = envelope.expect("the envelope reconstructs");
+    let mut stopped_wire = base_wire.fixture_copy();
+    stopped_wire
+        .stage_limits
+        .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
+    let stopped = replay_state_clause(
+        stopped_wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the bounded replay reports a result");
+    let arm = witness_arm(&stopped);
+    assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
+    let stop = arm.stop().expect("the evaluation-step limit is preserved");
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(
+        stop.setting,
+        Some("temporal_evidence.evaluation_steps")
+    );
+    assert_eq!(stop.bound, Some(0));
     assert!(matches!(
-        exhausted,
-        crate::spine::clause::DerivationRefusal::Exhausted
+        arm.disagreement(),
+        Some(DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(
-        exhausted.code(),
-        fsl_foundation::diagnostic::Code::ResourceExhausted.as_str()
-    );
-    assert_eq!(exhausted.cause(), Some("insufficient-next-charge"));
-    assert_eq!(
-        exhausted.pointer().as_deref(),
-        Some("/family_payload/observation")
-    );
-    assert_eq!(exhausted.to_string(), repeated_exhausted.to_string());
+    assert!(arm.value().is_none());
+    assert!(arm.record().is_none());
 
-    wire.accounting_limits = default_accounting(need);
-    assert!(
-        derive_state_clause_witness(
-            wire,
-            &envelope,
-            fsl_replay_base::bounds::ReplayLimits::default()
-        )
-        .is_ok(),
-        "the measured WorkUnits need itself completes"
+    let reproduced = replay_state_clause(
+        base_wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the unbounded fixture replay reports");
+    assert_eq!(
+        witness_arm(&reproduced).settlement(),
+        WitnessSettlement::ReproducedWithEvaluatedWitness
     );
 }
 
@@ -3600,12 +3553,11 @@ fn tc_743_a_differing_or_missing_record_settles_inconclusive() {
 }
 
 /// FR-268's separation check of `record` over `clause` and the admitted
-/// `high` observation (self `mid`), under `work_units`.
+/// `high` observation (self `mid`).
 fn check(
     unit: &Unit,
     clause: &str,
     record: &SeparatingWitnessRecord,
-    work_units: u64,
 ) -> SeparationOutcome {
     let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -3613,15 +3565,16 @@ fn check(
             output_bytes: 16_777_216,
         },
     );
-    let (observations, _, _) = evaluate(unit, clause, Snapshot::High, "mid", 1_000_000);
-    let mut meter = Meter::new(default_accounting(work_units));
+    let (observations, _) = evaluate(unit, clause, Snapshot::High, "mid");
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     separate(
         &unit.compiled.package,
         clause,
         &observations,
         record,
         std::slice::from_ref(&unit.compiled.source),
-        &mut meter,
+        &mut context,
         &mut comparison_owner,
     )
     .expect("the check settles")
@@ -3655,7 +3608,7 @@ fn a_protocol_record_or_a_quantifierless_record_fails_the_element_step() {
     };
     for record in [protocol, quantifierless, protocol_with_index] {
         assert_eq!(
-            check(&unit, "AllBelow", &record, 1_000_000),
+            check(&unit, "AllBelow", &record),
             unmet(SeparationStep::Element)
         );
     }
@@ -3669,7 +3622,7 @@ fn tc_743_the_separation_check_names_its_failing_step() {
     let unit = witness_unit();
     let record = all_below_record(&unit);
     assert_eq!(
-        check(&unit, "AllBelow", &record, 1_000_000),
+        check(&unit, "AllBelow", &record),
         SeparationOutcome::Holds
     );
     let outside = SeparatingWitnessRecord {
@@ -3714,14 +3667,10 @@ fn tc_743_the_separation_check_names_its_failing_step() {
         (&other_element, SeparationStep::Element),
         (&holding_element, SeparationStep::Body),
     ] {
-        assert_eq!(check(&unit, "AllBelow", failing, 1_000_000), unmet(step));
+        assert_eq!(check(&unit, "AllBelow", failing), unmet(step));
     }
 
     assert_count_refusal_fails_the_domain_step();
-    assert_eq!(
-        check(&unit, "AllBelow", &record, 0),
-        SeparationOutcome::Exhausted
-    );
 }
 
 /// A kernel function's refused count retains the separation domain failure.
@@ -3765,7 +3714,7 @@ fn assert_count_refusal_fails_the_domain_step() {
         Snapshot::High,
     );
     let SeparationOutcome::Failed(SeparationStep::Domain, SeparationReason::Refused(refusal)) =
-        check(&unit, "RefusedDomain", &refused, 1_000_000)
+        check(&unit, "RefusedDomain", &refused)
     else {
         panic!("a refused count must fail separation step 2 with its refusal record");
     };
@@ -4104,8 +4053,8 @@ fn record_key(unit: &Unit, fields: usize) -> filament_exact::NodeKey {
 fn text(payload: &str) -> Value {
     let text_type = filament_exact::TextType::new(0, 64, filament_exact::TextProfile::Nfc).unwrap();
     let payload = filament_exact::TextPayload::from_utf8(payload.as_bytes()).unwrap();
-    let mut meter = Meter::new(default_accounting(1_000_000));
-    match filament_exact::admit_text(&payload, &text_type, &mut meter) {
+    let fixture = FixtureContext::new();
+    match filament_exact::admit_text(&payload, &text_type, fixture.bounds(), fixture.storage()) {
         Outcome::Completed(text) => Value::Text(text),
         other => panic!("the text admits: {other:?}"),
     }
@@ -4149,13 +4098,13 @@ fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
                     filament_exact::ValueType::option(inner)
                 });
                 let deep_record = (0..DEEP).fold(
-                    filament_exact::from_admitted_slots(
-                        chain.clone(),
+                    admitted_composite(
+                        copied_node(&chain),
                         Box::new([filament_exact::FieldValue::Absent]),
                     ),
                     |next, _| {
-                        filament_exact::from_admitted_slots(
-                            chain.clone(),
+                        admitted_composite(
+                            copied_node(&chain),
                             Box::new([filament_exact::FieldValue::Present(next)]),
                         )
                     },
@@ -4178,7 +4127,7 @@ fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
                         replayed: violation,
                         given: Some(Box::new(SeparatingWitnessRecord {
                             deciding_element: DecidingElement::Value(element),
-                            ..template.clone()
+                            ..template.fixture_copy()
                         })),
                         derived: None,
                         failure: WitnessFailure::Mismatch,
@@ -4309,7 +4258,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         ),
         (
             "composite with an absent and a null slot",
-            filament_exact::from_admitted_slots(
+            admitted_composite(
                 gaps,
                 vec![
                     FieldValue::Absent,
@@ -4321,8 +4270,8 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         ),
         (
             "composite",
-            filament_exact::from_admitted_slots(
-                point.clone(),
+            admitted_composite(
+                copied_node(&point),
                 vec![FieldValue::Present(int(1)), FieldValue::Present(int(2))].into(),
             ),
         ),
@@ -4340,7 +4289,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             Value::Reference(ObjectReference::new(
                 crate::fixture_ids::universe(2),
                 object_type,
-                ObjectId::new("root".to_owned()).unwrap(),
+                crate::kernel_fixture::object_id("root"),
             )),
         ),
     ];
@@ -4391,7 +4340,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
     ] {
         let foreign = cause_deciding(
             &unit,
-            filament_exact::from_admitted_slots(point.clone(), slots.into()),
+            admitted_composite(copied_node(&point), slots.into()),
         )
         .to_json(None)
         .unwrap();
@@ -4404,7 +4353,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
     // The witness unit declares no `Point`: a well-shaped one refuses there.
     let composite = cause_deciding(
         &unit,
-        filament_exact::from_admitted_slots(
+        admitted_composite(
             point,
             vec![FieldValue::Present(int(1)), FieldValue::Present(int(2))].into(),
         ),
@@ -4652,8 +4601,8 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         )
         .unwrap();
         let payload = filament_exact::TextPayload::from_utf8(long.as_bytes()).unwrap();
-        let mut meter = Meter::new(default_accounting(u64::MAX));
-        match filament_exact::admit_text(&payload, &text_type, &mut meter) {
+        let fixture = FixtureContext::new();
+        match filament_exact::admit_text(&payload, &text_type, fixture.bounds(), fixture.storage()) {
             Outcome::Completed(text) => Value::Text(text),
             other => panic!("the text admits: {other:?}"),
         }
@@ -4862,8 +4811,8 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
 #[test]
 fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
     let unit = witness_unit();
-    let (mid, evaluation, _) = evaluate(&unit, "GuardedAll", Snapshot::High, "mid", 1_000_000);
-    let (root, _, _) = evaluate(&unit, "GuardedAll", Snapshot::High, "root", 1_000_000);
+    let (mid, evaluation) = evaluate(&unit, "GuardedAll", Snapshot::High, "mid");
+    let (root, _) = evaluate(&unit, "GuardedAll", Snapshot::High, "root");
     let list = occurrence(&unit, "GuardedAll", &[1, 0, 0], Operator::Collection);
     let path = |subject: ValuePathSubject, steps| {
         Some(RuntimeValuePath {
@@ -4968,7 +4917,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         ValuePathSubject::Object(reference) if reference.object().as_str() == "mid"
     ));
     let (_, comparison_evaluation, _) =
-        evaluate(&unit, "MatchesParent", Snapshot::High, "mid", 1_000_000);
+        evaluate(&unit, "MatchesParent", Snapshot::High, "mid");
     let comparison_reports = unit
         .compiled
         .package
@@ -4992,8 +4941,9 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         super::witness_member::comparison_report_count_current("MemberAll", &[0, 600, 700]),
         0
     );
-    let (observations, _, mut meter) =
-        evaluate(&unit, "MatchesParent", Snapshot::High, "mid", 1_000_000);
+    let (observations, _) = evaluate(&unit, "MatchesParent", Snapshot::High, "mid");
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     assert_eq!(
         separate(
             &unit.compiled.package,
@@ -5001,7 +4951,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &record,
             &[],
-            &mut meter,
+            &mut context,
             &mut comparison_owner
         )
         .unwrap(),
@@ -5016,7 +4966,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &missing_path,
             &[],
-            &mut meter,
+            &mut context,
             &mut comparison_owner
         )
         .unwrap(),
@@ -5032,7 +4982,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &outside_comparison,
             &[],
-            &mut meter,
+            &mut context,
             &mut comparison_owner
         )
         .unwrap(),
@@ -5047,7 +4997,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &wrong_operands,
             &[],
-            &mut meter,
+            &mut context,
             &mut comparison_owner
         )
         .unwrap(),
@@ -5062,7 +5012,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &observations,
             &wrong_result,
             &[],
-            &mut meter,
+            &mut context,
             &mut comparison_owner
         )
         .unwrap(),
@@ -5078,7 +5028,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         ClauseRunSelection::Clause(selection),
     );
     request.snapshots = snapshots;
-    request.accounting = default_accounting(1_000_000);
+    request.accounting = fsl_replay_base::test_support::scalar_limits();
     let report = run_clause(request).expect("the comparison clause runs");
     let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

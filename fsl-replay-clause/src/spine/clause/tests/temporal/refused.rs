@@ -122,14 +122,15 @@ fn a_false_activation_before_a_refused_condition_is_the_result() {
 fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
     let compiled = compiled();
     let evaluation = filament_eval::Evaluation {
-        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Refused(
-            filament_exact::Refusal::CheckedInvariant {
-                cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
-            },
+        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+                filament_exact::Refusal::CheckedInvariant {
+                    cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
+                },
+            )),
         )),
         location: None,
         losses: Vec::new(),
-        frame_depth: 0,
         peak_live_occurrences: 0,
     };
     let at = fsl_eval::temporal::TemporalPosition::new(1);
@@ -141,14 +142,15 @@ fn a_checked_invariant_refused_condition_reports_the_internal_failure() {
         decisive: None,
         captures: Vec::new(),
     };
-    let mut meter = filament_exact::Meter::new(fsl_replay_base::test_support::scalar_limits());
-    let (disposition, refused_at) = crate::spine::clause::temporal::observed_disposition(
-        observed.stopped,
-        observed.result,
-        compiled.package.checker_record(),
-        std::slice::from_ref(&compiled.source),
-        &mut meter,
-    );
+    let (disposition, refused_at) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        crate::spine::clause::temporal::observed_disposition(
+            observed.stopped,
+            observed.result,
+            compiled.package.checker_record(),
+            std::slice::from_ref(&compiled.source),
+            ctx,
+        )
+    });
     assert_eq!(refused_at, Some(1));
     let ClauseDisposition::EvaluateFault(fault) = &disposition else {
         panic!("expected the internal failure, got {disposition:?}");

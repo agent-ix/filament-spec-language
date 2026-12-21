@@ -6,15 +6,17 @@
 
 use super::frame_replay::{packet, request, unit_for, wire, Unit};
 use super::*;
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::witness::{ClaimedChange, FrameCounterexample, WitnessEnvelope};
-use fsl_replay_base::target::FrameOperation;
-use fsl_replay_base::result::{DisagreementCause, ReplayResult, ReplayResultVerdict, WitnessSettlement};
 use crate::spine::clause::FrameReplayResult;
 use filament_checked::key::DeclarationKey;
-use filament_exact::Identifier;
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::result::{
+    DisagreementCause, ReplayResult, ReplayResultVerdict, WitnessSettlement,
+};
+use fsl_replay_base::target::FrameOperation;
+use fsl_replay_base::witness::{ClaimedChange, FrameCounterexample, WitnessEnvelope};
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{FrameChange, LinkDifference, SelectedObject};
 
@@ -24,7 +26,7 @@ fn replay_frame(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<FrameReplayResult, fsl_replay_certificate_check::execute::refusal::ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_frame(wire, &packages, envelope, limits)
+    crate::replay_frame(wire, &packages, envelope, limits, &Cancel::new())
 }
 
 const PACKAGE: &str = "test/orders";
@@ -250,7 +252,7 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
     let unit = orders_unit(modifies);
     let (invocation, documents) = invocation_i();
     let graph = unit.compiled.package.checker_record();
-    let identifier = |text: &str| Identifier::new(text).expect("an identifier");
+    let identifier = fsl_replay_base::test_support::fixture_identifier;
     let selection = graph
         .resolve_operation(
             &identifier("Orders"),
@@ -258,13 +260,22 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
             &identifier("rehome"),
         )
         .expect("Orders::Pump::rehome resolves");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let (_, frame) = graph
-        .operation_frame(&selection)
+        .operation_frame(&selection, fixture.bounds(), fixture.storage())
+        .expect("operation frame lookup completes")
         .expect("RehomePost names the operation");
     let (anchor, frame_node) = (wire(frame.anchor()), wire(frame.frame()));
-    let occurrence = OccurrenceKey::new(frame_node.clone(), frame.frame_origin().clone());
+    let occurrence = OccurrenceKey::new(
+        frame_node.clone(),
+        frame.frame_origin().clone(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the fixture occurrence is bounded");
     let target = fsl_replay_base::target::ReplayTarget::FrameOperation(FrameOperation {
-        object: fsl_foundation::QualifiedName::new(vec![identifier("Orders"), identifier("Pump")]).unwrap(),
+        object: fsl_foundation::QualifiedName::new(vec![identifier("Orders"), identifier("Pump")])
+            .unwrap(),
         operation: identifier("rehome"),
     });
     let payload = FrameCounterexample {
@@ -288,10 +299,19 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
         payload,
         target,
     );
-    let envelope = WitnessEnvelope::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("a complete packet reconstructs");
-    replay_frame(wire_request, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the replay settles")
+    let envelope = WitnessEnvelope::reconstruct(
+        packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("a complete packet reconstructs");
+    replay_frame(
+        wire_request,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the replay settles")
 }
 
 fn found_link(result: &FrameReplayResult) -> &FrameChange {

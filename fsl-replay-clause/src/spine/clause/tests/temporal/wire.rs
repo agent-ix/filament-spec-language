@@ -42,17 +42,27 @@ fn round_trips(report: &ClauseRunReport) -> Value {
     let value = document(report);
     let record = read(&value).expect("the document reads");
     let temporal = record.temporal().expect("a temporal row");
+    let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
     match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_)) => {
-            assert!(temporal.verdict().is_none());
+            assert!(temporal
+                .verdict(context.bounds(), context.storage())
+                .expect("the verdict fits fixture bounds")
+                .is_none());
         }
         ClauseDisposition::Temporal(verdict) => {
-            let decoded = temporal.verdict().expect("the row restores its verdict");
+            let decoded = temporal
+                .verdict(context.bounds(), context.storage())
+                .expect("the row restores its verdict")
+                .expect("the row restores a verdict");
             assert_temporal_metadata(&decoded, verdict);
         }
         ClauseDisposition::TemporalRefusal(refusal) => {
             assert_eq!(temporal.trace_refusal().as_ref(), Some(refusal));
-            assert!(temporal.verdict().is_none());
+            assert!(temporal
+                .verdict(context.bounds(), context.storage())
+                .expect("the verdict fits fixture bounds")
+                .is_none());
         }
         ClauseDisposition::ProgressContradiction(refusal) => {
             assert_eq!(
@@ -136,80 +146,6 @@ fn bounded_counter_package() -> Vec<u8> {
     serde_json::to_vec(&package).expect("bounded Counter package")
 }
 
-/// The outcome of a run stopped by an accounting `work_units` bound of 0.
-fn zero_work_units() -> Value {
-    json!({
-        "kind": "incomplete",
-        "limit": "work_units",
-        "value": "0",
-        "setting": "accounting.work_units",
-    })
-}
-
-/// FR-267-AC-43: a temporal clause run and a state clause run stopped by
-/// `work_units` 0 each name the bound and the setting in their outcome, read
-/// back, and refuse without either member or with another setting or spelling.
-#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
-#[test]
-fn a_budget_stop_names_its_bound_and_setting() {
-    let mut temporal_run = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    temporal_run.accounting = default_accounting(0);
-    let temporal_run = document(&report(temporal_run));
-    let mut state_run = super::super::witness::parent_order_request(
-        "healthy-parent",
-        vec![
-            super::super::frame::object("root", 1, None),
-            super::super::frame::object("child", 2, Some("root")),
-        ],
-        true,
-    );
-    state_run.accounting = default_accounting(0);
-    let state_run = document(&report(state_run));
-
-    for stopped in [&temporal_run, &state_run] {
-        assert_eq!(stopped["disposition"]["outcome"], zero_work_units());
-        let record = read(stopped).expect("the written record reads back");
-        assert!(matches!(
-            record.outcome(),
-            Some(fsl_replay_spine::spine::NativeRunOutcome::Incomplete {
-                limit: "work_units",
-                value: Some("0"),
-                setting: Some("accounting.work_units"),
-            })
-        ));
-        for (member, path) in [
-            ("value", "disposition.outcome.value"),
-            ("setting", "disposition.outcome.setting"),
-        ] {
-            refuses(
-                &edited(stopped, |value| {
-                    value["disposition"]["outcome"]
-                        .as_object_mut()
-                        .expect("an object")
-                        .remove(member);
-                }),
-                path,
-            );
-        }
-        for (member, wrong, path) in [
-            (
-                "setting",
-                json!("accounting.integer_bits"),
-                "disposition.outcome.setting",
-            ),
-            ("value", json!("00"), "disposition.outcome.value"),
-            ("value", json!(0), "disposition.outcome"),
-        ] {
-            refuses(
-                &edited(stopped, |value| {
-                    value["disposition"]["outcome"][member] = wrong;
-                }),
-                path,
-            );
-        }
-    }
-}
-
 /// FR-267-AC-43 (FSpec FR-352-AC-30): a model-trace run stopped by
 /// `max_candidates` 1 writes `value` `"1"` and `setting`
 /// `expansion.max_candidates` and reads back; the reader refuses the record
@@ -255,7 +191,7 @@ fn a_candidate_bound_stop_names_its_bound_and_setting() {
     }
     refuses(
         &edited(&stopped, |value| {
-            value["disposition"]["outcome"]["setting"] = json!("accounting.work_units");
+            value["disposition"]["outcome"]["setting"] = json!("expansion.max_states");
         }),
         "disposition.outcome.setting",
     );
@@ -364,14 +300,6 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
         }),
         "disposition.temporal",
     );
-
-    let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
-    let starved = report(starved);
-    assert_eq!(starved.basis, SettlementBasis::Unavailable);
-    let incomplete = round_trips(&starved);
-    assert_eq!(temporal(&incomplete), &json!({"kind": "incomplete"}));
-    assert_eq!(incomplete["disposition"]["outcome"], zero_work_units());
 
     let undefined = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
     assert_eq!(undefined.basis, SettlementBasis::ClosedScope);
@@ -520,9 +448,14 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
 #[test]
 fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
     let package = bounded_counter_package();
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     let mut holds_request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 0]);
-    holds_request.packages = fsl_model_intake::package_input([package.as_slice()])
-        .expect("the replacement bounded model admits");
+    holds_request.packages = fsl_model_intake::package_input(
+        [package.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the replacement bounded model admits");
     let holds = report(holds_request);
     assert_eq!(
         holds.disposition.exit_code(),
@@ -536,8 +469,12 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
     assert_eq!(holds["disposition"]["truth"], true);
 
     let mut request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
-    request.packages = fsl_model_intake::package_input([package.as_slice()])
-        .expect("the replacement bounded model admits");
+    request.packages = fsl_model_intake::package_input(
+        [package.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the replacement bounded model admits");
     let source = match &request.source {
         ClauseRunSource::Program { bytes, .. } => {
             std::str::from_utf8(bytes).expect("the test unit is UTF-8")
@@ -614,61 +551,13 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
 /// limit `max_window_values` are read in their own rows only.
 #[trace("TC-1160", "FR-267-AC-16")]
 #[test]
-fn temporal_only_outcomes_refuse_outside_their_rows() {
+fn undefined_outcomes_refuse_outside_their_rows() {
     let undefined = document(&report(finite(Unit::Undefined, "Undefined", &[0, 1, 2])));
     refuses(
         &edited(&undefined, |value| {
             value["disposition"]["outcome"]["reason"] = json!("insufficient-data");
         }),
         "disposition.outcome",
-    );
-    let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
-    let incomplete = document(&report(starved));
-    refuses(
-        &edited(&incomplete, |value| {
-            value["disposition"]["outcome"]["limit"] = json!("max_window_values");
-        }),
-        "disposition.outcome",
-    );
-    // Without `temporal` the document is a non-temporal clause run.
-    refuses(
-        &edited(&incomplete, |value| {
-            value["disposition"]
-                .as_object_mut()
-                .expect("an object")
-                .remove("temporal");
-            value["disposition"]["outcome"] =
-                json!({"kind": "incomplete", "limit": "max_window_values"});
-        }),
-        "disposition.outcome.limit",
-    );
-
-    // FR-109-AC-3's exhausted-work report is a stage `evaluate` incomplete.
-    let mut exhausted = super::super::witness::parent_order_request(
-        "healthy-parent",
-        vec![
-            super::super::frame::object("root", 1, None),
-            super::super::frame::object("child", 2, Some("root")),
-        ],
-        true,
-    );
-    exhausted.accounting = default_accounting(0);
-    let exhausted = document(&run_clause(exhausted).expect("a well-formed request always reports"));
-    assert_eq!(exhausted["disposition"]["stage"], "evaluate");
-    assert_eq!(exhausted["disposition"]["outcome"]["kind"], "incomplete");
-    read(&exhausted).expect("the exhausted document reads");
-    refuses(
-        &edited(&exhausted, |value| {
-            value["disposition"]["temporal"] = json!({"kind": "holds"});
-        }),
-        "disposition.outcome",
-    );
-    refuses(
-        &edited(&exhausted, |value| {
-            value["disposition"]["outcome"]["limit"] = json!("max_window_values");
-        }),
-        "disposition.outcome.limit",
     );
     // An undefined outcome outside a temporal row, as FR-109-AC-7's
     // `precondition-false` report carries it.
