@@ -189,7 +189,7 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
 
     let subject = "treq";
     let initial = [world.abstract_initial.clone()];
-    let derived: Vec<_> = crate::derived_request_support::derived_items(
+    let derived: Vec<_> = crate::derived_request_support::derived_items_borrowed(
         &[],
         &[ModelRefinementItem {
             refinement,
@@ -203,7 +203,7 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
     )
     .into_iter()
     .map(|(item, obligation)| {
-        assert_eq!(obligation.subject, subject);
+        assert_eq!(*obligation.subject, subject);
         (
             item.item_kind(),
             crate::dense_route_support::ids(item.candidates().expect("its candidates")),

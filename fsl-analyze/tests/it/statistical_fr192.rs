@@ -3,7 +3,7 @@
 //! claim-bound validation at the serialized result boundary.
 
 use crate::route::TestRoot;
-use filament_exact::Rational;
+use filament_exact::{Rational, StorageBox};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, BehaviourSampler, ClaimBound, Comparison, Drawn, RegenerationWalk, Sample,
@@ -26,6 +26,11 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
+fn boxed(value: Rational) -> StorageBox<Rational> {
+    StorageBox::admitted(value, fixture_bounds(), fixture_storage())
+        .expect("bounded rational")
+}
+
 fn confidence() -> StatisticalConfidence {
     StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
         .expect("valid confidence")
@@ -36,7 +41,7 @@ fn claim() -> StatisticalClaim {
         ClaimForm::Probability,
         ClaimBound {
             comparison: Comparison::AtLeast,
-            threshold: ratio(1, 2),
+            threshold: boxed(ratio(1, 2)),
         },
         confidence(),
         &Numbers::under(fixture_bounds(), fixture_storage()),
@@ -145,7 +150,7 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             ClaimForm::Probability,
             ClaimBound {
                 comparison: Comparison::AtLeast,
-                threshold: ratio(999, 1000),
+                threshold: boxed(ratio(999, 1000)),
             },
             StatisticalConfidence::new(
                 error_probability.fixture_copy(),
@@ -216,7 +221,7 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             value: 1_000_000,
             required: Some(settled_required),
-        }) = record.value()
+        }) = record.value().native_value()
         else {
             panic!("preflight settlement keeps limit, value and required count");
         };
@@ -298,7 +303,7 @@ fn fr192_ac9_regenerative_limit_keeps_closed_cycle_and_draw_counts() {
         ClaimForm::LongRunFraction,
         ClaimBound {
             comparison: Comparison::AtLeast,
-            threshold: ratio(1, 2),
+            threshold: boxed(ratio(1, 2)),
         },
         confidence(),
         &Numbers::under(fixture_bounds(), fixture_storage()),
