@@ -3435,13 +3435,14 @@ impl CatalogCoded for ConformanceReplayRefusal {
 pub fn replay_counterexample(
     selection: ConformanceReplaySelection<'_, '_, '_, '_>,
     counterexample: &ConformanceCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match (selection, counterexample) {
         (
             ConformanceReplaySelection::Protocol(request),
             ConformanceCounterexample::Protocol(payload),
         ) => {
-            let result = fsl_replay::replay_global_conformance(request, payload)
+            let result = fsl_replay::replay_global_conformance(request, payload, ctx)
                 .map_err(ConformanceReplayRefusal::checker)?;
             match result.settlement() {
                 fsl_replay::ModelTraceObservation::Reproduced { .. } => {
