@@ -655,7 +655,10 @@ fn reader_view_over_with_limits(
         crate::SourceWitnessSupplier::new(&emission),
     )
     .expect("the I2 reader admits the edited package");
-    match read.evaluation_view() {
+    let (bounds, storage) = read
+        .effective_limits()
+        .execution_resources(&filament_exact::Cancel::new());
+    match read.evaluation_view(&bounds, &storage) {
         Ok(view) => check(Ok(view.reader_slots().expect("a reader-backed view"))),
         Err(failure) => check(Err(&failure)),
     }
@@ -1167,7 +1170,12 @@ fn deep_projection(
                 crate::SourceWitnessSupplier::new(&emission),
             )
             .expect("the I2 reader admits the deep package");
-            let view = read.evaluation_view().expect("the deep view is created");
+            let (bounds, storage) = read
+                .effective_limits()
+                .execution_resources(&filament_exact::Cancel::new());
+            let view = read
+                .evaluation_view(&bounds, &storage)
+                .expect("the deep view is created");
             let slots = view.reader_slots().expect("a reader-backed view");
             let Some(crate::ReaderSlot::Projected(projection)) =
                 slots.slot_named(&composed("Deep"))
@@ -1383,7 +1391,10 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
             ChosenIdentities(witnesses),
         )
         .expect("the I2 reader admits the package");
-        let Err(ViewFailure::Unsupported(view)) = read.evaluation_view() else {
+        let (bounds, storage) = read
+            .effective_limits()
+            .execution_resources(&filament_exact::Cancel::new());
+        let Err(ViewFailure::Unsupported(view)) = read.evaluation_view(&bounds, &storage) else {
             panic!("view creation refuses an invalid witness")
         };
         assert_eq!(view.locus(), &ViewLocus::Package);

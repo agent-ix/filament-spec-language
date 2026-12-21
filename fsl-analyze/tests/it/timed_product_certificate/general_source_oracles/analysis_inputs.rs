@@ -31,10 +31,11 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
         read_limits,
     )
     .expect("the original emitter's complete package strictly admits");
-    let mut native = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
-    let identities = fsl_package::identity_rows(&emission, &admitted, native.bounds(), native.storage())
+    let native_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, native_storage) = read_limits.execution_resources(native_bounds.cancel());
+    let identities = fsl_package::identity_rows(&emission, &admitted, native_bounds, &native_storage)
         .expect("the original identity rows admit");
-    let equality = fsl_package::equality_witness(&emission, &admitted, native.bounds(), native.storage())
+    let equality = fsl_package::equality_witness(&emission, &admitted, native_bounds, &native_storage)
         .expect("the original equality witness admits");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -42,7 +43,8 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut native,
+            native_bounds,
+            &native_storage,
         )
         .expect("the actual package supply joins");
     let owner = PackageModelInput::of_bounded(

@@ -925,19 +925,20 @@ impl World {
             limits,
         )
         .expect("the emitted bytes admit");
-        let mut budget = limits.native_join_limits().budget();
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
             .expect("the identity rows join the package");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
             .expect("the equality rows join the package");
         let bare = fsl_package::BarePackage::new(&admitted)
@@ -946,16 +947,16 @@ impl World {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                budget.bounds(),
-                budget.storage(),
+                witness_bounds,
+                &witness_storage,
             )
             .expect("the supply joins");
         let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
         let package = fsl_replay::ProbabilityCheckSubject::from_package(
@@ -977,8 +978,9 @@ impl World {
                     .expect("a package claim has its occurrence");
                 let form = {
                     let mut preparation =
-                        fsl_package::input_preparation::InputPreparation::of(
-                            &budget,
+                        fsl_package::input_preparation::InputPreparation::new(
+                            witness_bounds,
+                            &witness_storage,
                             filament_contract_model::NativeJoinLocus {
                                 source: filament_contract_model::NativeJoinLocusSource::Package,
                                 form: "timed-model-input",

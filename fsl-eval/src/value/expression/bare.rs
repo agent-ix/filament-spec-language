@@ -1814,13 +1814,17 @@ fn selection_evaluation(
     let Some(stop) = selection_stop(failure) else {
         return Err(fault);
     };
-    Ok(Evaluation {
+    Ok(stopped_evaluation(stop, ctx))
+}
+
+fn stopped_evaluation(stop: Stop, ctx: &EvalContext<'_>) -> Evaluation {
+    Evaluation {
         outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
         location: None,
         losses: Vec::new(),
         stop: Some(Box::new(ctx.stop_record(None))),
         peak_live_occurrences: 0,
-    })
+    }
 }
 
 /// A stop reading the package before any argument is admitted or any

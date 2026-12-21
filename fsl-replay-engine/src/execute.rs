@@ -2005,37 +2005,19 @@ fn hybrid_counterexample_wire(
     counterexample: &HybridCounterexample,
     ctx: &EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
-    use fsl_package_base::wire_id::{
-        StructuralKeyMaterializationError, WireGraph, WireGraphError, WireGraphPreparationError,
-        WireIdError,
-    };
+    use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(
-                ctx.bounds(), ctx.builder(),
-            );
-            let wire = WireGraph::read_package_bytes_accounted(
+            let wire = WireGraph::read_package_bytes_with_identity_bounds(
                 compiled.emitted.package().bytes(),
-                &traversal,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                ctx.bounds().cancel(),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .map_err(|error| match error {
-                WireGraphError::Cancelled(cause) => {
-                    stop_refusal(ctx, filament_exact::Stop::Cancelled { cause })
-                }
-                WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
-                    stop,
-                    ..
-                })
-                | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
-                    WireIdError::Stopped(stop),
-                ))
-                | WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)) => {
-                    stop_refusal(ctx, stop)
-                }
-                _ => ReplayRefusal::Fault(InternalFault::new(
+                BoundedWireGraphError::Stop(stop) => stop_refusal(ctx, stop),
+                BoundedWireGraphError::Graph(_) => ReplayRefusal::Fault(InternalFault::new(
                     "replay",
                     "hybrid-counterexample-wire-graph",
                 )),

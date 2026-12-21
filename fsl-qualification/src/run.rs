@@ -989,6 +989,8 @@ fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
 #[cfg(test)]
 mod case_error_source_tests {
     use super::{CaseError, CaseStage};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::{CauseCodecError, OutcomeItemError};
     use ix_trace_rs::trace;
 
     #[test]

@@ -459,21 +459,9 @@ pub fn read_limit_values(limits: &crate::V2ReadLimits) -> (usize, u64) {
     (limits.artifact_bytes, limits.storage)
 }
 
-/// Read the native-join work ceiling from the reader's limits.
-pub fn read_limit_work(limits: &crate::V2ReadLimits) -> u64 {
-    limits.work
-}
-
 /// Read the strict-read allocation ceiling from the reader's limits.
 pub fn read_limit_storage_bytes(limits: &crate::V2ReadLimits) -> u64 {
     limits.read_storage_bytes
-}
-
-/// Read the stage limit retained by a native-join refusal.
-pub fn native_join_limit_error_limit(
-    error: &crate::NativeJoinLimitError,
-) -> &fsl_foundation::diagnostic::LimitExceeded {
-    &error.limit
 }
 
 /// Set the reader's native-join storage ceiling without exposing limit fields.

@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm,
     ScalarTypeForm, StateForm,
 };
+use filament_exact::Bounds;
 use ix_trace_rs::implements;
 
 use super::{BarePackage, ReadIdentityRows};
@@ -37,21 +38,9 @@ impl BarePackage<'_> {
         if self.identities().is_none() || equality.is_foreign_to(self.package) {
             return Ok(false);
         }
-        let budget = &mut ledger;
-        let locus = native_row::start(budget, "refinement-supply")?;
-        let nodes = self.package.resolved_graph().nodes.len();
-        let operations = rows.source_operation_validation_work_bound(self.package);
-        let work = operations
-            .saturating_add(nodes as u128)
-            .saturating_add(equality.applications().len() as u128)
-            .saturating_add(
-                (equality.facts().len() as u128)
-                    .saturating_mul((equality.applications().len() as u128).saturating_add(1)),
-            );
-        native_row::work(budget, locus, work)?;
-        Ok(self.complete_source_rows(rows, operations, budget)?
-            && self.complete_declarations(rows, equality)
-            && self.complete_equalities(equality))
+        Ok(self.complete_source_rows(rows, &mut ledger)?
+            && self.complete_declarations(rows, equality, bounds)?
+            && self.complete_equalities(equality, bounds)?)
     }
 
     // The native operation index validates supplied rows, including uniqueness,
@@ -60,15 +49,20 @@ impl BarePackage<'_> {
     fn complete_source_rows(
         &self,
         rows: &ReadIdentityRows,
-        operations: u128,
         budget: &mut NativeLedger<'_>,
     ) -> Result<bool, NativeRowError> {
-        let Ok(objects) = rows.selected_source_objects(self.package) else {
+        let stopped = |stop| crate::row_ledger::stopped("refinement-source-rows")(stop);
+        budget.bounds().poll().map_err(stopped)?;
+        let objects = rows.selected_source_objects(self.package);
+        budget.bounds().poll().map_err(stopped)?;
+        let Ok(objects) = objects else {
             return Ok(false);
         };
-        let Ok(index) =
-            rows.selected_source_operations(self.package, u64::try_from(operations).unwrap_or(0))
-        else {
+        let work_limit = rows.source_operation_validation_work_limit(self.package)
+            .map_err(stopped)?;
+        let index = rows.selected_source_operations(self.package, work_limit);
+        budget.bounds().poll().map_err(stopped)?;
+        let Ok(index) = index else {
             return Ok(false);
         };
         if rows.source_object_member_facts().len() != objects.rows().len()
@@ -237,7 +231,13 @@ impl BarePackage<'_> {
     // The native joins check uniqueness, ownership and structural ids for
     // each supplied row. Also account for rows that are absent altogether.
     #[implements("FR-245-AC-16")]
-    fn complete_declarations(&self, rows: &ReadIdentityRows, equality: &ReadEqualityRows) -> bool {
+    fn complete_declarations(
+        &self,
+        rows: &ReadIdentityRows,
+        equality: &ReadEqualityRows,
+        bounds: &Bounds,
+    ) -> Result<bool, NativeRowError> {
+        let stopped = |stop| crate::row_ledger::stopped("refinement-declarations")(stop);
         let mut declarations = 0usize;
         let mut fields = 0usize;
         let mut tuples = 0usize;
@@ -247,6 +247,7 @@ impl BarePackage<'_> {
         let mut source_unions = 0usize;
         let mut units = 0usize;
         for node in &self.package.resolved_graph().nodes {
+            bounds.poll().map_err(stopped)?;
             let id = &node.node_id;
             let source = matches!(node.owner, Some(CheckedNodeOwner::Source { .. }));
             match self.package.node_kind(id) {
@@ -285,37 +286,59 @@ impl BarePackage<'_> {
                 _ => {}
             }
         }
-        declarations == rows.declarations().len()
+        Ok(declarations == rows.declarations().len()
             && fields == rows.fields().len()
             && tuples == rows.model_tuples().len()
             && unions == rows.model_unions().len()
             && source_records == rows.source_records().len()
             && source_tuples == rows.source_tuples().len()
             && source_unions == rows.source_unions().len()
-            && units == equality.source_units().len()
+            && units == equality.source_units().len())
     }
 
     #[implements("FR-245-AC-16")]
-    fn complete_equalities(&self, rows: &ReadEqualityRows) -> bool {
+    fn complete_equalities(
+        &self,
+        rows: &ReadEqualityRows,
+        bounds: &Bounds,
+    ) -> Result<bool, NativeRowError> {
+        let stopped = |stop| crate::row_ledger::stopped("refinement-equalities")(stop);
         let expected = self
             .package
             .checked_term_data()
             .map(|data| data.equality_decisions.as_slice())
             .unwrap_or_default();
-        expected.len() == rows.applications().len()
-            && expected.len() == self.equality.len()
-            && expected
-                .iter()
-                .all(|row| matches!(self.equality.get(&row.application), Some(Ok(_))))
-            // Native reads visit only facts for the requested occurrence.
-            // Refuse any additional facts outside those visits as well.
-            && rows.facts().iter().all(|fact| {
-                rows.applications().iter().any(|row| {
-                    row.application == fact.checked_application
-                        && row.occurrence == fact.occurrence
-                        && row.node_key == fact.application
-                        && row.source_map_entry == fact.source_map_entry
-                }) && self.package.node_kind(&fact.structural_node).is_some()
-            })
+        if expected.len() != rows.applications().len() || expected.len() != self.equality.len() {
+            return Ok(false);
+        }
+        for row in expected {
+            bounds.poll().map_err(stopped)?;
+            if !matches!(self.equality.get(&row.application), Some(Ok(_))) {
+                return Ok(false);
+            }
+        }
+        // Refuse facts outside the supplied applications as well.
+        for fact in rows.facts() {
+            bounds.poll().map_err(stopped)?;
+            if self.package.node_kind(&fact.structural_node).is_none() {
+                return Ok(false);
+            }
+            let mut found = false;
+            for row in rows.applications() {
+                bounds.poll().map_err(stopped)?;
+                if row.application == fact.checked_application
+                    && row.occurrence == fact.occurrence
+                    && row.node_key == fact.application
+                    && row.source_map_entry == fact.source_map_entry
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
