@@ -381,13 +381,32 @@ pub(crate) fn try_refusals(
     };
     let unit = unit_text(PACKAGE, profiles, body);
     let declarations = unit_declarations(&packages, &unit, true, "fr-239", "package");
-    match Prepared::check(declarations, CheckMode::Linked) {
+    let context = fixture_context();
+    match Prepared::check(declarations, CheckMode::Linked, &context) {
         Ok(_prepared) => Ok(()),
-        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals)) => {
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals)) => {
+            if let Some(index) = refusals.iter().position(|refusal| {
+                matches!(
+                    refusal.cause.as_ref(),
+                    fsl_semantics::check::CheckCause::Stopped(_)
+                )
+            }) {
+                let refusal = refusals.swap_remove(index);
+                let fsl_semantics::check::CheckCause::Stopped(stop) = *refusal.cause else {
+                    unreachable!("the selected refusal carries a Stop")
+                };
+                std::panic::panic_any(stop);
+            }
             Err(refusals)
         }
-        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal)) => {
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+            fsl_semantics::check::SourceUseRefusal::Budget(fsl_package::EmitRefusal::Stopped(stop)),
+        )) => std::panic::panic_any(*stop),
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal)) => {
             panic!("the fixture source capture is admitted: {refusal:?}")
+        }
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop)) => {
+            std::panic::panic_any(stop)
         }
     }
 }
@@ -1021,11 +1040,32 @@ fn refining_from_units(
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
-    let prepared = Prepared::check(declarations, CheckMode::Linked)
+    let context = fixture_context();
+    let prepared = Prepared::check(declarations, CheckMode::Linked, &context)
         .map_err(|failure| match failure {
-            fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
-            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals) => {
+                if let Some(index) = refusals.iter().position(|refusal| {
+                    matches!(
+                        refusal.cause.as_ref(),
+                        fsl_semantics::check::CheckCause::Stopped(_)
+                    )
+                }) {
+                    let refusal = refusals.swap_remove(index);
+                    let fsl_semantics::check::CheckCause::Stopped(stop) = *refusal.cause else {
+                        unreachable!("the selected refusal carries a Stop")
+                    };
+                    std::panic::panic_any(stop);
+                }
+                refusals
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                fsl_semantics::check::SourceUseRefusal::Budget(fsl_package::EmitRefusal::Stopped(stop)),
+            ) => std::panic::panic_any(*stop),
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
                 panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                std::panic::panic_any(stop)
             }
         })
         .map_err(|refusals| {
