@@ -1259,9 +1259,11 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         panic!("graph result");
     };
     assert!(
-        !matches!(
+        matches!(
             actual.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced
+            fsl_replay::GraphReplaySettlement::Inconclusive(
+                fsl_replay::DisagreementCause::Verdicts { .. }
+            )
         ),
         "the reachable phase-1 target defeats the forged trap"
     );
@@ -2680,11 +2682,16 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
     }
     let (_, replayed) = replay("Reach");
     assert!(
-        !matches!(
+        matches!(
             &replayed,
-            Err(ReplayRefusal::ModelTrace(refusal))
-                if matches!(**refusal, ModelTraceRefusal::NotDigitisable(_))
+            Ok(fsl_replay::ReplayResult::ModelGraph(result))
+                if matches!(
+                    &result.settlement,
+                    fsl_replay::GraphReplaySettlement::Inconclusive(
+                        fsl_replay::DisagreementCause::Verdicts { .. }
+                    )
+                )
         ),
-        "`possible` is read under digital timing: {replayed:?}"
+        "`possible` is checked under digital timing and the forged trap disagrees: {replayed:?}"
     );
 }

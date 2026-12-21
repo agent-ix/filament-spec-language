@@ -475,7 +475,7 @@ mod tests {
             {"node_id": {"package": package, "path": ["leaf"], "ordinal": 0}},
             {"node_id": {"package": package, "path": ["wrap"], "ordinal": 0}}
         ]}}), exec.bounds(), exec.builder())
-        .expect("graph")
+        .unwrap_or_else(std::panic::panic_any)
     }
 
     fn id(package: &str, operand_package: &str, leaf: &str) -> Value {
@@ -529,7 +529,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .expect("held");
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(
             held["request"]["premises"][0]["key"]["claim"]["node"]["path"][1],
             json!({"node": 1})
@@ -557,7 +557,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .expect("held");
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(
             held["request"]["claim"]["node"]["path"][1],
             json!({"node": 0})
@@ -585,29 +585,30 @@ mod tests {
         let context = fsl_replay_base::test_support::FixtureContext::new();
         let graph = graph("own");
         let unavailable = BTreeMap::from([(graph.keys()[0].clone(), GraphUnavailable::NotEmitted)]);
-        assert!(matches!(
-            ensure_available(
-                &id("own", "own", "leaf"),
-                &unavailable,
-                context.bounds(),
-                context.storage(),
-            ),
-            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
-        ));
+        match ensure_available(
+            &id("own", "own", "leaf"),
+            &unavailable,
+            context.bounds(),
+            context.storage(),
+        ) {
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(()) => panic!("the unavailable leaf requires its graph"),
+        }
         ensure_available(
             &id("own", "own", "wrap"),
             &unavailable,
             context.bounds(),
             context.storage(),
         )
-        .expect("independent operand remains available");
+        .unwrap_or_else(std::panic::panic_any);
         ensure_available(
             &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
             &unavailable,
             context.bounds(),
             context.storage(),
         )
-        .expect("certificate identities stay structural");
+        .unwrap_or_else(std::panic::panic_any);
     }
 
     /// Assumption slots are preserved without consulting a peer graph, and
@@ -634,7 +635,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .expect("held");
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(
             held["request"]["premises"][0]["key"]["assumptions"],
             json!([3, 7])
@@ -645,30 +646,36 @@ mod tests {
             graphs: &graphs,
             unavailable: None,
         };
-        assert!(hold(
+        match hold(
             &value,
             &graph("own"),
             Some(&other),
             None,
             context.bounds(),
             context.storage(),
-        )
-        .is_err());
+        ) {
+            Err(HeldIdentityError::NotInGraph(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a foreign assumption vector has no held form"),
+        }
         let none = ComponentScope {
             components: &components,
             assumptions: vec![vec![]],
             graphs: &graphs,
             unavailable: None,
         };
-        assert!(hold(
+        match hold(
             &value,
             &graph("own"),
             Some(&none),
             None,
             context.bounds(),
             context.storage(),
-        )
-        .is_err());
+        ) {
+            Err(HeldIdentityError::NotInGraph(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("an unlisted assumption slot has no held form"),
+        }
     }
 
     /// FR-621-AC-17: an `interface-mismatch` `interface` is held in the graph
@@ -696,7 +703,7 @@ mod tests {
             context.bounds(),
             context.storage(),
         )
-        .expect("held");
+        .unwrap_or_else(std::panic::panic_any);
         assert_eq!(
             held["counterexample"][0]["interface"]["path"][1],
             json!({"node": 0})
@@ -716,17 +723,18 @@ mod tests {
             graphs: &graphs,
             unavailable: None,
         };
-        assert!(matches!(
-            hold(
-                &item(),
-                &graph("own"),
-                Some(&scope),
-                None,
-                context.bounds(),
-                context.storage(),
-            ),
-            Err(HeldIdentityError::NotInGraph(_))
-        ));
+        match hold(
+            &item(),
+            &graph("own"),
+            Some(&scope),
+            None,
+            context.bounds(),
+            context.storage(),
+        ) {
+            Err(HeldIdentityError::NotInGraph(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a key of no component has no held form"),
+        }
         assert!(key_subject_package(&item()["request"]["premises"][0]["key"]).is_some());
     }
 }

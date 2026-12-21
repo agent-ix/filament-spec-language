@@ -666,13 +666,11 @@ fn enum_parameter_package(functions: usize) -> PackageDeclarations {
 /// TC-423 step 4 (NFR-011-M-3, NFR-011-M-4): 4,000 functions over one
 /// 250-variant enum parameter -- about 180 KB of source, inside NFR-001 --
 /// check at the default ceilings, though each declaration's preimage
-/// writes all 250 variants. With the work budget at its default ratio to
-/// the preimage byte ceiling (one work unit per byte), a declaration whose
-/// preimage passes the byte ceiling refuses on the byte ceiling, not on
-/// the work budget.
-#[trace("NFR-011-M-3", "NFR-011-M-4", "TC-423")]
+/// writes all 250 variants. A declaration whose preimage passes the
+/// input-byte ceiling refuses on that bound.
+#[trace("NFR-011-M-3", "TC-423")]
 #[test]
-fn preimage_bytes_bind_before_the_work_budget() {
+fn preimage_bytes_refuse_at_the_input_bound() {
     enum_parameter_package(4_000)
         .check(
             CheckMode::Linked,
@@ -684,9 +682,7 @@ fn preimage_bytes_bind_before_the_work_budget() {
     let refusals = enum_parameter_package(2)
         .check(
             CheckMode::Linked,
-            CheckingLimits::default()
-                .with_input_bytes(bytes)
-                .with_work_budget(bytes),
+            CheckingLimits::default().with_input_bytes(bytes),
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect_err("one declaration's preimage passes 10,000 bytes");

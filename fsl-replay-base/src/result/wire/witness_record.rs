@@ -511,7 +511,8 @@ impl ProtocolWitnessWire {
         };
         let universe = read_protocol_universe(path.universe, bounds, storage)?;
         bounds.poll().map_err(CauseCodecError::IdentityComparison)?;
-        let universe_equal = universe == *object.universe().root_type();
+        let root_type = object.universe().root_type();
+        let universe_equal = &universe == root_type;
         let effective = identity_document(path.object_type, false, bounds, storage)?;
         let effective_equal =
             effective_matches_node(effective.root(), object.object_type(), owner, bounds)?;

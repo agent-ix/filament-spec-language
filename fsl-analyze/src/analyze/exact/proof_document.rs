@@ -1650,7 +1650,7 @@ pub(super) mod pass_fixtures {
         let numerator = filament_exact::Integer::from(value);
         let denominator = filament_exact::Integer::from(1_i64);
         Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.storage())
-            .expect("small test rational is admissible")
+            .unwrap_or_else(std::panic::panic_any)
     }
 
     fn edge(target: &str) -> Edge {
@@ -1713,20 +1713,17 @@ pub(super) mod pass_fixtures {
     /// The pass completes on exactly `bytes` and stops one below.
     pub(in crate::analyze::exact) fn storage_limit(bytes: usize, pass: &Pass<'_>) {
         let bytes = u64::try_from(bytes).expect("a small byte count");
-        run(bytes, pass).unwrap_or_else(|failure| panic!("{bytes} bytes: {failure:?}"));
+        run(bytes, pass).unwrap_or_else(std::panic::panic_any);
         let short = run(bytes - 1, pass);
-        assert!(
-            matches!(
-                short,
-                Err(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound,
-                    ..
-                }) if bound == bytes - 1
-            ),
-            "{} bytes: {short:?}",
-            bytes - 1
-        );
+        match short {
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                ..
+            }) if bound == bytes - 1 => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(()) => panic!("{} bytes: expected the storage limit", bytes - 1),
+        }
     }
 
     /// A set of keys the zero states are compared with.
@@ -1769,7 +1766,7 @@ mod charge_tests {
             assert_eq!(found.states.len(), 3);
             Ok(())
         })
-        .expect("the pass completes");
+        .unwrap_or_else(std::panic::panic_any);
     }
 
     /// `a -> {b, c}`: `b` decided true, `c` an explicit failure.
@@ -1820,7 +1817,7 @@ mod charge_tests {
             &exec,
         );
         assert!(classify_pass(&mut cx, false)
-            .expect("the actual classification completes")
+            .unwrap_or_else(std::panic::panic_any)
             .is_empty());
     }
 
@@ -1835,7 +1832,7 @@ mod charge_tests {
             assert_eq!(found.states.len(), 3);
             Ok(())
         })
-        .expect("the walk completes");
+        .unwrap_or_else(std::panic::panic_any);
     }
 
     fn row(label: &str) -> ExactProbabilityValue {
@@ -1946,20 +1943,21 @@ mod charge_tests {
         };
         let (complete, polls) = decompose(u64::MAX, CancelCause::Requested);
         assert_eq!(
-            complete.expect("an uncancelled walk completes"),
+            complete.unwrap_or_else(std::panic::panic_any),
             vec![BTreeSet::from([0, 1, 2]), BTreeSet::from([3])]
         );
         assert!(polls > 1, "the walk polls between its steps");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             for at in [0, polls / 2] {
                 let (result, _) = decompose(at, cause);
-                assert!(
-                    matches!(
-                        result,
-                        Err(ProbabilityDocumentError::Cancelled(found)) if found == cause
-                    ),
-                    "{at}"
-                );
+                match result {
+                    Err(ProbabilityDocumentError::Cancelled(found)) if found == cause => {}
+                    Ok(_) => panic!("{at}: expected cancellation with {cause:?}"),
+                    Err(error @ ProbabilityDocumentError::Cancelled(_)) => {
+                        std::panic::panic_any(error)
+                    }
+                    Err(other) => std::panic::panic_any(other),
+                }
             }
         }
     }
