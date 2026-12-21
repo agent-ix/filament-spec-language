@@ -97,7 +97,7 @@ pub(super) fn prepare(
             fsl_foundation::diagnostic::StageFailure::Refused(
                 fsl_analyze::plan::PlanRefusal::Reader(error),
             ),
-            |stop| super::super::package_run::route_stop(&route_ctx, stop),
+            &route_ctx,
         )
     })?;
     super::super::plan::select(
@@ -190,11 +190,7 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(|failure| {
-        super::super::plan::plan_refusal(failure, |stop| {
-            super::super::package_run::route_stop(&route_ctx, stop)
-        })
-    })?;
+    .map_err(|failure| super::super::plan::plan_refusal(failure, &route_ctx))?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,

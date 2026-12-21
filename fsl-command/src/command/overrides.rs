@@ -458,7 +458,7 @@ pub(super) fn effective_value_limits(
     base: filament_exact::ValueLimits,
     overrides: &RequestOverrides<'_>,
 ) -> filament_exact::ValueLimits {
-    ValueLimitsExt::with_entries(
+    <filament_exact::ValueLimits as ValueLimitsExt>::with_entries(
         base,
         overrides
             .limits

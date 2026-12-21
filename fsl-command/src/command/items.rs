@@ -121,6 +121,25 @@ pub(super) fn run_bytes(
         .get("observations")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let observation_files = observations
+        .as_object()
+        .map(|observations| {
+            observations
+                .values()
+                .filter_map(Value::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        })
+        .unwrap_or(0);
+    let mut intake = super::intake_with_bytes(
+        directory,
+        super::FileCounts {
+            observations: observation_files,
+            ..super::FileCounts::default()
+        },
+        limits.dependent_bytes,
+    )?
+    .with_cancel(settle.cancel);
     let mut normalized = Vec::with_capacity(selections.len());
     for (index, selection) in selections.iter().enumerate() {
         let Some(selection) = selection.as_object() else {
@@ -256,7 +275,7 @@ pub(super) fn run_bytes(
                 .get(key)
                 .and_then(Value::as_str)
                 .ok_or_else(|| refused(key, "observation key is not present"))?;
-            let bytes = super::read_file(&directory.join(file), limits.dependent_bytes)?;
+            let bytes = super::handoff::read_file(&mut intake, "", file, false)?;
             let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Json)?;
             if document.get("format").and_then(Value::as_str) != Some(expected) {
                 return Err(refused(member, format!("expected a {expected} document")));
@@ -303,7 +322,7 @@ pub(super) fn run_bytes(
                 .get(observation_key)
                 .and_then(Value::as_str)
                 .ok_or_else(|| refused(observation_key, "observation key is not present"))?;
-            let bytes = super::read_file(&directory.join(file), limits.dependent_bytes)?;
+            let bytes = super::handoff::read_file(&mut intake, "", file, false)?;
             let snapshot: Value = serde_json::from_slice(&bytes).map_err(RunCause::Json)?;
             let population_entry = snapshot
                 .get("populations")
