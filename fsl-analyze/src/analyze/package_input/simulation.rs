@@ -644,7 +644,7 @@ mod lift_tests {
     #[trace("FR-940-AC-54", "TC-902")]
     #[test]
     fn a_deep_option_type_lifts_on_a_small_stack() {
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
                 let lifting = lifting();
@@ -665,8 +665,10 @@ mod lift_tests {
                 };
                 assert_eq!(lifted, expected);
             })
-            .unwrap_or_else(|error| std::panic::panic_any(error))
-            .join()
-            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+        match handle.join() {
+            Ok(()) => {}
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
 }
