@@ -438,11 +438,12 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     let relation =
         ModelRelationDescriptor::of_package(&bare, &form, fixture_bounds(), fixture_storage())
             .expect("execution descriptor projects");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
     let subject = ModelSubject {

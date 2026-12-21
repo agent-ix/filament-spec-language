@@ -4364,8 +4364,16 @@ fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
 fn bound(result: &StateGraphRun, index: usize) -> Vec<Option<ObjectReference>> {
     result.items[index]
         .iter()
-        .map(|instance| instance.over.clone())
+        .map(|instance| copy_bound_reference(&instance.over))
         .collect()
+}
+
+pub(crate) fn copy_bound_reference(reference: &Option<ObjectReference>) -> Option<ObjectReference> {
+    reference.as_ref().map(|reference| {
+        reference
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture's bound reference fits")
+    })
 }
 
 /// FR-125's Instancing for state-graph claims, over ADR-018 section 6's

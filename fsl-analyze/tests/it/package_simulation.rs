@@ -236,11 +236,12 @@ fn assert_exploration_parity(
             &mut budget,
         )
         .expect("actual supply joins");
-    let package_input = PackageModelInput::of(
+    let package_input = PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         input.limits.subject.normalization,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
     let binding = input.subject.binding(compiled.packages(), &input.documents);

@@ -415,11 +415,12 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
             &mut budget,
         )
         .expect("the actual producer supply joins");
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("native package input admits")
     .with_reference_budget(

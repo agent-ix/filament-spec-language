@@ -331,11 +331,12 @@ fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
             .unwrap(),
         fixture_origin("claim", row.occurrence.ordinal),
     );
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         simulation.packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        root.bounds(),
+        exec.builder(),
     )
     .unwrap();
     let (clause, _) = input

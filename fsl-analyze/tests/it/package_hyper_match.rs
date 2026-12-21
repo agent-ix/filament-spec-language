@@ -554,11 +554,12 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
             .expect("claim key"),
         fixture_origin("claim", row.occurrence.ordinal),
     );
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         simulation.packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        root.bounds(),
+        exec.builder(),
     )
     .expect("package model");
     simulation.input = input.input();

@@ -943,11 +943,12 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
             &mut budget,
         )
         .expect("identity and equality rows join");
-    let input = fsl_eval::simulation::model::PackageModelInput::of(
+    let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
 
@@ -1257,11 +1258,12 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
             &mut budget,
         )
         .expect("identity and equality rows join");
-    let input = fsl_eval::simulation::model::PackageModelInput::of(
+    let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
     let refinement_node = admitted

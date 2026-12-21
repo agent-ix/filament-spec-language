@@ -291,12 +291,14 @@ fn package_release_backing_admits_task_product_candidates() {
             )
             .expect("one evidence package per identity");
     }
-    let checked = match filament_contract_model::CheckedPackageV2::read(
+    let checked = match filament_contract_model::read_checked_package_bounded(
         &bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
+        fixture.bounds(),
+        fixture.storage(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the emitted package is admitted: {other:?}"),
     };
     let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);

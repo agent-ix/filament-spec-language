@@ -17,8 +17,7 @@ use crate::analyze_cli_support::{analyze_with_unused_temporal, label, request_ov
 #[test]
 fn part_flow_untimed_compiles_and_admits_both_protocol_contracts() {
     use filament_contract_model::{
-        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-        CheckedPackageV2ReadResult,
+        CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
     };
     use fsl_command::command::{compile, CompileRequest};
 
@@ -50,8 +49,15 @@ fn part_flow_untimed_compiles_and_admits_both_protocol_contracts() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence);
-    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let read = filament_contract_model::read_checked_package_bounded(
+        bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+        fixture.bounds(),
+        fixture.storage(),
+    );
+    let CheckedPackageDispatchResult::AdmittedV2(package) = read else {
         panic!("PartFlow strictly admits: {read:?}");
     };
     for name in ["MachineFree", "MachineReleased"] {
