@@ -666,9 +666,9 @@ fn world_built_in_with_protocol_selection_and_source(
         checked_package,
     );
     let context = fixture_context();
-    let prepared = Prepared::check(declarations, mode)
+    let prepared = Prepared::check(declarations, mode, &context)
         .unwrap_or_else(|failure| match failure {
-            fsl_semantics::check::SourcePreparedCheckRefusal::Check(mut refusals) => {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals) => {
                 if let Some(index) = refusals.iter().position(|refusal| {
                     matches!(
                         refusal.cause.as_ref(),
@@ -683,15 +683,18 @@ fn world_built_in_with_protocol_selection_and_source(
                 }
                 panic!("the unit checks: {refusals:?}")
             }
-            fsl_semantics::check::SourcePreparedCheckRefusal::Source(
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
                 fsl_semantics::check::SourceUseRefusal::Budget(
                     fsl_package::EmitRefusal::Stopped(stop),
                 ),
             ) => {
                 std::panic::panic_any(*stop)
             }
-            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
                 panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                std::panic::panic_any(stop)
             }
         });
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
