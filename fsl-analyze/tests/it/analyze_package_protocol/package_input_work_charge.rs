@@ -18,7 +18,6 @@ fn with_protocol(
         &[u8],
     ),
 ) {
-    let fixture = FixtureContext::new();
     let documents = crate::litmus::Documents::new();
     let checked = crate::litmus::package_called(
         "analyze-unit",
@@ -57,7 +56,8 @@ fn with_protocol(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut supply_budget,
+            supply_budget.bounds(),
+            supply_budget.storage(),
         )
         .expect("the original supply admits before input preparation");
     check(
@@ -155,7 +155,8 @@ fn complete_input<'p>(
         &[],
         packages,
         Default::default(),
-        original,
+        original.bounds(),
+        original.storage(),
     )
 }
 
@@ -229,9 +230,13 @@ impl<'a> ProtocolBytes<'a> {
             &mut original,
         )
         .expect("the earlier original strict read is admitted");
-        let identities =
-            fsl_package::ReadIdentityRows::read(&self.identities, &admitted, &mut original)
-                .expect("the earlier original identity file is admitted");
+        let identities = fsl_package::ReadIdentityRows::read(
+            &self.identities,
+            &admitted,
+            original.bounds(),
+            original.storage(),
+        )
+        .expect("the earlier original identity file is admitted");
         let equality = fsl_package::ReadEqualityRows::read(
             &self.equality, &admitted, original.bounds(), original.storage(),
         )
@@ -242,7 +247,8 @@ impl<'a> ProtocolBytes<'a> {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut original,
+                original.bounds(),
+                original.storage(),
             )
             .expect("the earlier original supply join is admitted");
         check(&bare, &mut original)

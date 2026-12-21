@@ -112,13 +112,14 @@ pub(super) fn assert_tuple_evaluator_parity(
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identities admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
                 .expect("equality admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -127,7 +128,8 @@ pub(super) fn assert_tuple_evaluator_parity(
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("supply joins");
     let source = compiled.checked();
@@ -413,13 +415,14 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identity witness admits");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
                 .expect("equality witness admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -428,7 +431,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("supply joins");
     let selected = bare.claim_name("Det").expect("the admitted claim name");

@@ -302,11 +302,16 @@ fn package_release_backing_admits_task_product_candidates() {
         other => panic!("the emitted package is admitted: {other:?}"),
     };
     let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
-    let mut budget = filament_contract_model::NativeJoinBudget::new(1 << 40, 1 << 24)
+    let budget = filament_contract_model::NativeJoinBudget::new(1 << 40, 1 << 24)
         .with_execution(fixture.bounds(), &storage);
     let identity_bytes = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identity_rows = fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, &mut budget)
-        .expect("the package identity rows are admitted");
+    let identity_rows = fsl_package::ReadIdentityRows::read(
+        &identity_bytes,
+        &checked,
+        budget.bounds(),
+        budget.storage(),
+    )
+    .expect("the package identity rows are admitted");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
     let equality_rows = fsl_package::ReadEqualityRows::read(
         &equality_bytes,
@@ -322,7 +327,8 @@ fn package_release_backing_admits_task_product_candidates() {
                 identities: &identity_rows,
                 equality: Some(&equality_rows),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("the package supply joins");
     let admitted_claims = fsl_package::schedulability_roots(bare.package(), fixture.bounds(), &storage)
@@ -403,7 +409,6 @@ fn package_release_backing_admits_task_product_candidates() {
             limits: fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
             ),
-            budget,
             certification: Default::default(),
             invocation: None,
             source_observation: None,

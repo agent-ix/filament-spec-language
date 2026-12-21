@@ -91,7 +91,8 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .unwrap();
     let owner =

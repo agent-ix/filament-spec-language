@@ -160,7 +160,7 @@ pub(super) fn execute(
                 match Failure::stopped(
                     record.as_ref().clone(),
                     &output_bounds,
-                    &replay_storage,
+                    output_exec.builder(),
                 ) {
                     Ok(failure) => failure,
                     Err(stop) => Failure::unclassified_kernel_stop(stop),

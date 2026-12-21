@@ -432,7 +432,7 @@ pub(crate) fn native_prefix_step(
 
 pub(crate) fn native_fixture_bounds(system: &ProtocolSystem<'_, Sc>) -> filament_exact::Bounds {
     match system.model().input().reference_budget() {
-        Some((owner, _)) => owner.lock().expect("original native owner").bounds().clone(),
+        Some((owner, _)) => owner.bounds().clone(),
         None => FixtureContext::new().bounds().clone(),
     }
 }

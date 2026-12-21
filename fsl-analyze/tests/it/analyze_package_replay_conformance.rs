@@ -386,18 +386,19 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the genuine producer handoff compiles");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_budget();
+    let budget = limits.native_join_budget();
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("the producer identity rows join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
@@ -412,7 +413,8 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("the actual producer supply joins");
     let owner = PackageModelInput::of_bounded(
@@ -424,7 +426,10 @@ fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Va
     )
     .expect("native package input admits")
     .with_reference_budget(
-        Arc::new(Mutex::new(budget)),
+        Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            budget.bounds(),
+            budget.storage(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let input = owner.input();

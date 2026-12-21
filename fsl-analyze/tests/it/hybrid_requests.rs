@@ -484,7 +484,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     let (engine, seen) = answering("hybrid-fixture", |_| panic!("preparation must stop"));
     let mut engines = Engines::fsl().unwrap();
     engines.with(engine).unwrap();
-    let run = |budget, cancel: &Cancel| {
+    let run = |cancel: &Cancel| {
         let result = settle_package_run(
             PackageRun {
                 package: &bare,
@@ -507,7 +507,6 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
                 items: Some(&selections),
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget,
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
@@ -559,7 +558,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     cancelled.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        run(fsl_package_base::V2ReadLimits::fixture().native_join_budget(), fixture.bounds().cancel()),
+        run(fixture.bounds().cancel()),
         InputPreparationStop::Cancelled { cause: CancelCause::Requested }
     ));
 }
@@ -835,7 +834,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
         CheckedPackageEvidence, CheckedPackageReadLimits,
     };
-    use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageClass};
+    use filament_exact::{Cancel, CancelCause, Stop};
     use fsl_analyze::analyze::document::{
         settle_package_run, AnalyzeDocumentError, PackageRun, PackageRunError,
     };
@@ -903,7 +902,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let dep_file =
         |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
-    let mut setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    let setup = FixtureContext::new();
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let dependency = AdmittedDependencyPackage::read(
@@ -911,13 +910,19 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         &evidence,
         &catalog,
         fsl_package_base::V2ReadLimits::bounded(1 << 24),
-        &mut setup,
+        setup.bounds(),
+        setup.storage(),
     )
     .unwrap();
     let identity_bytes = dep_file("identities.json");
     let equality_bytes = dep_file("equality.json");
-    let identity_rows =
-        ReadIdentityRows::read(&identity_bytes, dependency.package(), &mut setup).unwrap();
+    let identity_rows = ReadIdentityRows::read(
+        &identity_bytes,
+        dependency.package(),
+        setup.bounds(),
+        setup.storage(),
+    )
+    .unwrap();
     let equality_rows = ReadEqualityRows::read(
         &equality_bytes,
         dependency.package(),
@@ -931,7 +936,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         (equality_bytes.into(), equality_rows),
     )];
     let bare = BarePackage::new(compiled.admitted())
-        .with_dependency_artifacts(&dependencies, &mut setup)
+        .with_dependency_artifacts(&dependencies, setup.bounds(), setup.storage())
         .unwrap();
     let identities = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
@@ -949,10 +954,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         }
         let fixture = FixtureContext::new().with_cancel(cancel);
         let cancel = fixture.bounds().cancel();
-        let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
-        let budget = fsl_package_base::V2ReadLimits::fixture()
-            .native_join_budget()
-            .with_execution(fixture.bounds(), &storage);
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.read = limits.read.with_storage(storage_bytes).with_read_storage_bytes(0);
         let descriptor = descriptor_of(&json!({
             "backend": BACKEND, "dynamics": ["hybrid"],
             "advertises": [
@@ -994,8 +997,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 },
                 items: Some(&selections),
                 engines: &engines,
-                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget,
+                limits,
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
@@ -1013,11 +1015,10 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         "frame bytes {frame_bytes}: {}",
         healthy.document,
     );
-    let fixture = FixtureContext::new();
-    let storage = StorageBudget::new(StorageClass::Builder, 0);
     let mut expected_budget = fsl_package_base::V2ReadLimits::fixture()
-        .native_join_budget()
-        .with_execution(fixture.bounds(), &storage);
+        .with_storage(0)
+        .with_read_storage_bytes(0)
+        .native_join_budget();
     let expected = match read_checked_package_with_budget(
         &dependencies[0].bytes,
         CheckedPackageReadLimits::bounded(),

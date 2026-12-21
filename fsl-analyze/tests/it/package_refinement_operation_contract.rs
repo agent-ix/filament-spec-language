@@ -918,12 +918,13 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
         .expect("the package bytes admit");
-    let mut budget = read_limits.native_join_budget();
+    let budget = read_limits.native_join_budget();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("identity rows are readable"),
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identity rows admit");
     let equality = fsl_package::ReadEqualityRows::read(
@@ -940,7 +941,8 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("identity and equality rows join");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
@@ -1260,12 +1262,13 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
         .expect("the package bytes admit");
-    let mut budget = read_limits.native_join_budget();
+    let budget = read_limits.native_join_budget();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
             .expect("identity rows are readable"),
         &admitted,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("identity rows admit");
     let equality = fsl_package::ReadEqualityRows::read(
@@ -1282,7 +1285,8 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("identity and equality rows join");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
