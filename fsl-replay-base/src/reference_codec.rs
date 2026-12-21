@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package-bound boundary between native and backend reference identities.
 
+use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
 use crate::shared_wire::{
     identity_digits, identity_octets, write_reference_identities, TransitionIdentity,
 };
 use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
-use crate::reference_budget::{CallerWork, NormalizationReferenceBudget, ReferenceResources};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{
     Bounds, EffectiveId, Integer, ObjectId, ObjectReference, Stop, StorageBudget, StorageLease,
@@ -747,7 +747,6 @@ struct Scope<'a, 'n> {
     storage: &'a StorageBudget,
     held: RefCell<Option<StorageLease>>,
     charge: Option<NormalizationReferenceBudget<'a>>,
-    work: Option<CallerWork<'a>>,
     path: String,
     max_depth: usize,
     normalization_owner: Option<&'n fsl_semantics::model::intake::NormalizedModel>,
@@ -883,11 +882,6 @@ impl Scope<'_, '_> {
                     pointer: std::mem::take(&mut self.path),
                 })?;
         }
-        if let Some(work) = self.work {
-            if !work(units) {
-                return Err(self.stopped(ModelKeyError::Unsupported(CALLER_WORK_REFUSED)));
-            }
-        }
         self.poll()
     }
 
@@ -901,8 +895,7 @@ impl Scope<'_, '_> {
             &self.held,
             self.normalization_owner,
             self.charge,
-        )
-        .with_work(self.work);
+        );
         let result = action(&admission);
         let normalization = admission.normalization_failure.borrow_mut().take();
         let result = admission.finish(result);
@@ -1165,7 +1158,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 storage: resources.storage,
                 held: RefCell::new(None),
                 charge: resources.charge,
-                work: resources.work,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1180,19 +1172,15 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         object: &str,
         scope: &mut Scope<'_, '_>,
     ) -> Result<ObjectReference, ReferenceCodecError> {
-        // Account the model-owned declaring/type lookup and its subsequent
-        // reference construction before invoking the allocating owner method.
+        // Validate the model-owned type and poll bounds before and after the
+        // lookup and the allocating reference constructor.
         if let ReferenceRuntime::Model(system) = &self.runtime {
+            scope.poll()?;
             system
                 .reference_model()
-                .reference_components_with_work(declaration.key(), &mut |units| {
-                    let units = usize::try_from(units)
-                        .ok()
-                        .and_then(|n| n.checked_mul(2))
-                        .ok_or_else(|| scope.stopped(ModelKeyError::SizeOverflow))?;
-                    scope.work(units)
-                })?
+                .reference_components(declaration.key())
                 .ok_or_else(|| scope.fail(ReferenceFailure::UnknownDeclaration))?;
+            scope.poll()?;
         }
         let owner_storage = size_of::<ObjectReference>()
             .checked_mul(16)
@@ -1227,9 +1215,9 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 .reference_model()
                 .object_reference(declaration.key(), object, scope.bounds, scope.storage)
                 .map_err(|cause| ReferenceCodecError::Native {
-                cause,
-                pointer: std::mem::take(&mut scope.path),
-            })?,
+                    cause,
+                    pointer: std::mem::take(&mut scope.path),
+                })?,
             ReferenceRuntime::Call(_) => {
                 let (bounds, storage) = (scope.bounds, scope.storage);
                 let copy_stop = |path: &mut String, cause| ReferenceCodecError::IdentityCopy {
@@ -1674,7 +1662,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 storage: resources.storage,
                 held: RefCell::new(None),
                 charge: resources.charge,
-                work: resources.work,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1699,7 +1686,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
-            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1734,7 +1720,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 storage: resources.storage,
                 held: RefCell::new(None),
                 charge: resources.charge,
-                work: resources.work,
                 normalization_owner: None,
                 path: String::new(),
                 max_depth,
@@ -1757,7 +1742,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
-            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1799,7 +1783,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
-            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1831,7 +1814,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
-            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -1943,7 +1925,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
-            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -2020,7 +2001,6 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             storage: resources.storage,
             held: RefCell::new(None),
             charge: resources.charge,
-            work: resources.work,
             normalization_owner: None,
             path: String::new(),
             max_depth,
@@ -2168,7 +2148,7 @@ fn integer_text(text: &str) -> bool {
         && text != "-0"
 }
 
-/// Read native typed-value bytes using the caller's existing work and
+/// Read native typed-value bytes using the caller's bounds and
 /// physical-reservation policy. Reference authentication remains the codec's.
 /// Its legacy parsed-number construction retains the historical unadmitted
 /// text parser. Strict bounded materialization uses original writer metadata
@@ -2186,7 +2166,6 @@ pub fn admit_native_value_bytes(
         storage: resources.storage,
         held: RefCell::new(None),
         charge: resources.charge,
-        work: resources.work,
         normalization_owner: None,
         path: String::new(),
         max_depth,
@@ -2274,7 +2253,6 @@ struct Admission<'a> {
     held: &'a RefCell<Option<StorageLease>>,
     failure: RefCell<Option<ModelKeyError>>,
     charge: Option<NormalizationReferenceBudget<'a>>,
-    work: Option<CallerWork<'a>>,
     normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
     normalization_failure:
         RefCell<Option<fsl_semantics::model::accounting::NormalizationIncomplete>>,
@@ -2285,10 +2263,6 @@ struct Admission<'a> {
 ///
 /// [`NormalizationIncomplete`]: fsl_semantics::model::accounting::NormalizationIncomplete
 const NORMALIZATION_STOPPED: &str = "reference normalization stopped";
-
-/// The marker a refused caller work hook leaves in the codec's error slot;
-/// the caller holds the stop its own run recorded and reports that instead.
-const CALLER_WORK_REFUSED: &str = "caller work refused";
 
 /// Reserve `bytes` more on `held`, creating the lease on `storage` first.
 fn hold(
@@ -2328,16 +2302,10 @@ impl<'a> Admission<'a> {
             storage,
             held,
             charge,
-            work: None,
             failure: RefCell::new(None),
             normalization_owner,
             normalization_failure: RefCell::new(None),
         }
-    }
-
-    fn with_work(mut self, work: Option<CallerWork<'a>>) -> Self {
-        self.work = work;
-        self
     }
 
     fn poll(&self) -> Result<(), ModelKeyError> {
@@ -2367,11 +2335,6 @@ impl<'a> Admission<'a> {
                 }
                 ModelKeyError::Unsupported(NORMALIZATION_STOPPED)
             })?;
-        }
-        if let Some(work) = self.work {
-            if !work(units) {
-                return Err(ModelKeyError::Unsupported(CALLER_WORK_REFUSED));
-            }
         }
         self.poll()
     }
@@ -2494,60 +2457,6 @@ impl filament_canonical::Sink for Output<'_, '_> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-/// Shared finite scalar budget fixtures and their unit controls.
-pub mod tests {
-    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
-    use std::cell::Cell;
-
-    /// The fixture's route bounds, byte owner and caller work allowance.
-    pub struct Budget {
-        /// Generous value limits over a handle nothing cancels.
-        pub bounds: Bounds,
-        /// The byte owner holding the storage allowance.
-        pub storage: StorageBudget,
-        /// Work still available to admit.
-        pub work_left: Cell<u64>,
-    }
-
-    impl Budget {
-        /// Start the fixture with these storage and work allowances.
-        pub fn new(storage_left: usize, work_left: u64) -> Self {
-            let limits = ValueLimits {
-                integer_bits: 1 << 16,
-                decimal_digits: 1 << 16,
-                scale_expansion: 1 << 16,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 10,
-                value_occurrences: 1 << 20,
-            };
-            Self {
-                bounds: Bounds::new(limits, Cancel::new()),
-                storage: StorageBudget::new(StorageClass::Builder, storage_left as u64),
-                work_left: Cell::new(work_left),
-            }
-        }
-
-        /// Admit `units` of caller work; `false` once the allowance is spent.
-        pub fn spend(&self, units: u64) -> bool {
-            match self.work_left.get().checked_sub(units) {
-                Some(left) => {
-                    self.work_left.set(left);
-                    true
-                }
-                None => false,
-            }
-        }
-
-        /// Bytes currently reserved on the storage owner.
-        pub fn storage_used(&self) -> u64 {
-            self.storage.live()
-        }
-    }
-}
-
 /// Materialize only bytes from the original sealed native/plain integer writer.
 /// The existing reader supplies parsed numeric metadata; no text-number parser
 /// runs on this strict route. Arbitrary input uses the legacy reader or original
@@ -2564,8 +2473,7 @@ pub fn written_native_json_with_budget(
         &held,
         None,
         resources.charge,
-    )
-    .with_work(resources.work);
+    );
     let result = admission.written_json_value(bytes);
     admission.finish(result)
 }
@@ -2586,8 +2494,7 @@ pub fn clone_recording_json_with_budget(
         &held,
         None,
         resources.charge,
-    )
-    .with_work(resources.work);
+    );
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
@@ -2609,8 +2516,7 @@ pub fn materialize_recording_document_with_budget(
         &held,
         None,
         resources.charge,
-    )
-    .with_work(resources.work);
+    );
     let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
@@ -2637,8 +2543,7 @@ pub fn materialize_recording_document_with_ordinary_items(
         &held,
         None,
         resources.charge,
-    )
-    .with_work(resources.work);
+    );
     let result = admission.recording_json_document_with_ordinary_items(
         document,
         original,
@@ -2675,22 +2580,41 @@ impl<'s, 'c, 'm, 'r> ReferenceScope<'s, 'c, 'm, 'r> {
 
 #[cfg(test)]
 mod identity_tests {
-    use super::tests::Budget;
     use super::{ReferenceCodecError, ReferenceFailure, Scope};
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use fsl_eval::simulation::model::ModelKeyError;
     use std::cell::RefCell;
 
-    fn scope<'a>(
-        budget: &'a Budget,
-        work: &'a dyn Fn(u64) -> bool,
-        path: &str,
-    ) -> Scope<'a, 'static> {
+    struct Budget {
+        bounds: Bounds,
+        storage: StorageBudget,
+    }
+
+    impl Budget {
+        fn new(storage: usize) -> Self {
+            let limits = ValueLimits {
+                integer_bits: 1 << 16,
+                decimal_digits: 1 << 16,
+                scale_expansion: 1 << 16,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 1 << 10,
+                value_occurrences: 1 << 20,
+            };
+            Self {
+                bounds: Bounds::new(limits, Cancel::new()),
+                storage: StorageBudget::new(StorageClass::Builder, storage as u64),
+            }
+        }
+    }
+
+    fn scope<'a>(budget: &'a Budget, path: &str) -> Scope<'a, 'static> {
         Scope {
             bounds: &budget.bounds,
             storage: &budget.storage,
             held: RefCell::new(None),
             charge: None,
-            work: Some(work),
             normalization_owner: None,
             path: path.to_owned(),
             max_depth: 64,
@@ -2700,9 +2624,8 @@ mod identity_tests {
     /// Trace: FSpec-FR-181
     #[test]
     fn reference_identity_preserves_unicode_and_hex_looking_text() {
-        let budget = Budget::new(4096, 4096);
-        let work = |units| budget.spend(units);
-        let mut scope = scope(&budget, &work, "");
+        let budget = Budget::new(4096);
+        let mut scope = scope(&budget, "");
         assert_eq!(scope.hex_encode("雪🙂ab").unwrap(), "e99baaf09f99826162");
         assert_eq!(scope.hex_decode("e99baaf09f99826162").unwrap(), "雪🙂ab");
         assert_eq!(scope.hex_encode("ab").unwrap(), "6162");
@@ -2713,9 +2636,8 @@ mod identity_tests {
     #[test]
     fn reference_identity_refuses_noncanonical_hex_and_non_utf8_octets() {
         for malformed in ["", "0", "0A", "gg", "ff", "c080", "eda080"] {
-            let budget = Budget::new(4096, 4096);
-            let work = |units| budget.spend(units);
-            let mut scope = scope(&budget, &work, "/identity");
+            let budget = Budget::new(4096);
+            let mut scope = scope(&budget, "/identity");
             assert!(
                 matches!(scope.hex_decode(malformed), Err(ReferenceCodecError::Refused { reason: ReferenceFailure::InvalidIdentity, pointer }) if pointer == "/identity"),
                 "{malformed}"
@@ -2725,34 +2647,28 @@ mod identity_tests {
 
     /// Trace: FSpec-FR-181
     #[test]
-    fn reference_identity_denies_storage_and_work_before_output_allocation() {
-        for (storage, work) in [(0, 4096), (4096, 0)] {
-            let budget = Budget::new(storage, work);
-            let spend = |units| budget.spend(units);
-            let mut scope = scope(&budget, &spend, "/identity");
-            let denied = scope.hex_encode("雪").unwrap_err();
-            assert!(
-                matches!(&denied, ReferenceCodecError::Key { source: ModelKeyError::Stopped(_) | ModelKeyError::Unsupported(_), pointer } if pointer == "/identity"),
-                "{denied:?}"
-            );
-            assert_eq!(budget.storage_used(), 0);
-        }
+    fn reference_identity_denies_storage_before_output_allocation() {
+        let budget = Budget::new(0);
+        let mut scope = scope(&budget, "/identity");
+        let denied = scope.hex_encode("雪").unwrap_err();
+        assert!(
+            matches!(&denied, ReferenceCodecError::Key { source: ModelKeyError::Stopped(_), pointer } if pointer == "/identity"),
+            "{denied:?}"
+        );
+        assert_eq!(budget.storage.live(), 0);
     }
 
     /// Trace: FSpec-FR-181
     #[test]
-    fn reference_closed_wire_charges_member_text_before_comparing_it() {
+    fn reference_closed_wire_respects_storage_before_comparison() {
         let mut map = serde_json::Map::new();
         map.insert("x".repeat(1024), serde_json::Value::Null);
         let value = serde_json::Value::Object(map);
-        let budget = Budget::new(0, 1);
-        let work = |units| budget.spend(units);
-        let mut scope = scope(&budget, &work, "/argument");
+        let budget = Budget::new(0);
+        let mut scope = scope(&budget, "/argument");
         assert!(
-            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Unsupported(_) | ModelKeyError::Stopped(_), pointer }) if pointer == "/argument")
+            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Stopped(_), pointer }) if pointer == "/argument")
         );
-        // The one-member count is charged; the 1024-byte comparison is refused unspent.
-        assert_eq!(budget.work_left.get(), 0);
-        assert_eq!(budget.storage_used(), 0);
+        assert_eq!(budget.storage.live(), 0);
     }
 }

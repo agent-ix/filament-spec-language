@@ -7,14 +7,9 @@ impl Forms<'_> {
         form: &Json,
         declared: &ValueType,
         path: &mut Path,
-        position: &mut Position,
+        conversion: &mut Conversion<'_>,
     ) -> Result<Json, ReadStop> {
-        let node = position.next;
-        position.preflight(form, node)?;
-        position.next = position
-            .next
-            .checked_add(1)
-            .ok_or(ReadStop::Fault("canonical-preorder-fits-u64"))?;
+        conversion.preflight(form)?;
         if matches!(declared, ValueType::Population(_)) {
             // A tagged canonical value or a non-object is another kind than the
             // Population selection (FR-650: a form of another kind, or a `type`
@@ -23,7 +18,7 @@ impl Forms<'_> {
                 return Err(wrong_kind(path));
             }
             identity_form::closed(form, &["population"], path)?;
-            return Ok(json!({"population": position.copied_selector(&form["population"], node)?}));
+            return Ok(json!({"population": conversion.copied_selector(&form["population"])?}));
         }
         let object = form.as_object().ok_or_else(|| wrong_kind(path))?;
         let tag = object
@@ -147,7 +142,7 @@ impl Forms<'_> {
                         payload,
                         path,
                         "value",
-                        position,
+                        conversion,
                     )?;
                     Ok(json!({"present": value}))
                 }
@@ -159,7 +154,7 @@ impl Forms<'_> {
                     collection.element(),
                     path,
                     "elements",
-                    position,
+                    conversion,
                 )?;
                 Ok(json!({wanted: values}))
             }
@@ -168,7 +163,7 @@ impl Forms<'_> {
                 let entries = object["entries"]
                     .as_array()
                     .ok_or_else(|| wrong_kind_at(path, "entries"))?;
-                let mut normalized = position.array(entries.len())?;
+                let mut normalized = conversion.array(entries.len())?;
                 path.push("entries");
                 for (index, entry) in entries.iter().enumerate() {
                     path.push(&index.to_string());
@@ -178,14 +173,14 @@ impl Forms<'_> {
                         map.key(),
                         path,
                         "key",
-                        position,
+                        conversion,
                     )?;
                     let value = self.oracle_canonical_child(
                         &entry["value"],
                         map.values(),
                         path,
                         "value",
-                        position,
+                        conversion,
                     )?;
                     normalized.push(json!({"key": key, "value": value}));
                     path.pop();
@@ -207,7 +202,7 @@ impl Forms<'_> {
                 Ok(json!({"variant": {"type": name, "case": object["member"]}}))
             }
             ValueType::Composite(key) => {
-                self.oracle_canonical_composite(object, key, path, position)
+                self.oracle_canonical_composite(object, key, path, conversion)
             }
             ValueType::Quantity(_)
             | ValueType::BoundedQuantity(_)
@@ -224,7 +219,9 @@ impl Forms<'_> {
                     let unit = match crate::id_text::unit_from_text(unit, &limits)
                         .map_err(|stop| self.read_stop(stop, path))?
                     {
-                        Some(crate::id_text::UnitSpelling::Declared(node)) => UnitId::Declared(node),
+                        Some(crate::id_text::UnitSpelling::Declared(node)) => {
+                            UnitId::Declared(node)
+                        }
                         Some(crate::id_text::UnitSpelling::Compound(unit)) => unit,
                         None => return Err(wrong_kind_at(path, "unit")),
                     };
@@ -237,10 +234,8 @@ impl Forms<'_> {
                 }
                 closed(object, &["type", "numerator", "denominator", "unit"], path)?;
                 let unit = string_member(object, "unit", path)?;
-                let limits = fsl_foundation::identity_text::WireLimits::new(
-                    self.bounds(),
-                    self.storage(),
-                );
+                let limits =
+                    fsl_foundation::identity_text::WireLimits::new(self.bounds(), self.storage());
                 let unit = match crate::id_text::unit_from_text(unit, &limits)
                     .map_err(|stop| self.read_stop(stop, path))?
                 {
@@ -255,17 +250,7 @@ impl Forms<'_> {
                 Ok(json!({"kind": "quantity", "unit": unit,
                     "magnitude": {"kind": "rational", "numerator": object["numerator"], "denominator": object["denominator"]}}))
             }
-            ValueType::Reference(_) => self.canonical_reference(
-                form,
-                object,
-                declared,
-                path,
-                &mut Position {
-                    argument: position.argument,
-                    next: node,
-                    run: position.run,
-                },
-            ),
+            ValueType::Reference(_) => self.canonical_reference(form, object, path),
             ValueType::ClockReference => Err(wrong_kind(path)),
             ValueType::Population(_) => Err(ReadStop::Fault("population-already-read")),
         }
@@ -277,10 +262,10 @@ impl Forms<'_> {
         declared: &ValueType,
         path: &mut Path,
         segment: &str,
-        position: &mut Position,
+        conversion: &mut Conversion<'_>,
     ) -> Result<Json, ReadStop> {
         path.push(segment);
-        let value = self.oracle_canonical_input(form, declared, path, position);
+        let value = self.oracle_canonical_input(form, declared, path, conversion);
         path.pop();
         value
     }
@@ -291,20 +276,20 @@ impl Forms<'_> {
         declared: &ValueType,
         path: &mut Path,
         segment: &str,
-        position: &mut Position,
+        conversion: &mut Conversion<'_>,
     ) -> Result<Vec<Json>, ReadStop> {
         let values = form
             .as_array()
             .ok_or_else(|| wrong_kind_at(path, segment))?;
         path.push(segment);
-        let mut normalized = position.array(values.len())?;
+        let mut normalized = conversion.array(values.len())?;
         for (index, value) in values.iter().enumerate() {
             normalized.push(self.oracle_canonical_child(
                 value,
                 declared,
                 path,
                 &index.to_string(),
-                position,
+                conversion,
             )?);
         }
         path.pop();
@@ -316,7 +301,7 @@ impl Forms<'_> {
         object: &Map<String, Json>,
         declared: &NodeKey,
         path: &mut Path,
-        position: &mut Position,
+        conversion: &mut Conversion<'_>,
     ) -> Result<Json, ReadStop> {
         let name = object.get("name").ok_or_else(|| {
             defect_below(Code::InvalidRuntimeInput, "missing-member", path, &["name"])
@@ -334,12 +319,7 @@ impl Forms<'_> {
                 true
             } else {
                 self.types
-                    .composite_conforms(
-                        &candidate.key(),
-                        declared,
-                        self.bounds(),
-                        self.storage(),
-                    )
+                    .composite_conforms(&candidate.key(), declared, self.bounds(), self.storage())
                     .map_err(|stop| self.read_stop(stop, path))?
             };
             if conforms {
@@ -364,23 +344,12 @@ impl Forms<'_> {
                     ));
                 }
                 let mut normalized = Map::new();
-                let parent = position.next.saturating_sub(1);
-                position.charge(
-                    parent,
-                    filament_semantic_value::supplied_stop::SuppliedEvent::ChildScheduling,
-                    entries.len(),
-                )?;
+                conversion.reserve_slots::<(String, Json)>(entries.len())?;
                 path.push("fields");
                 for (index, (entry, field)) in entries.iter().zip(fields).enumerate() {
                     path.push(&index.to_string());
                     let entry = identity_form::closed(entry, &["name", "value"], path)?;
-                    if let Some(name) = entry["name"].as_str() {
-                        position.charge(
-                            parent,
-                            filament_semantic_value::supplied_stop::SuppliedEvent::DescriptorQuery,
-                            name.len(),
-                        )?;
-                    }
+                    conversion.reserve(field.name().len())?;
                     if entry["name"].as_str() != Some(field.name()) {
                         return Err(defect_below(
                             Code::InvalidRuntimeInput,
@@ -397,7 +366,7 @@ impl Forms<'_> {
                                 field.value_type(),
                                 path,
                                 "value",
-                                position,
+                                conversion,
                             )?;
                             if presence == Presence::Optional {
                                 json!({"present": value})
@@ -418,7 +387,7 @@ impl Forms<'_> {
                     &object["components"],
                     positions,
                     path,
-                    position,
+                    conversion,
                 )?;
                 Ok(json!({"tuple": {"type": legacy_name, "components": values}}))
             }
@@ -440,7 +409,7 @@ impl Forms<'_> {
                     &object["components"],
                     member.positions(),
                     path,
-                    position,
+                    conversion,
                 )?;
                 if values.is_empty() {
                     Ok(json!({"variant": {"type": legacy_name, "case": name}}))
@@ -458,7 +427,7 @@ impl Forms<'_> {
         form: &Json,
         positions: &[ValueType],
         path: &mut Path,
-        position: &mut Position,
+        conversion: &mut Conversion<'_>,
     ) -> Result<Vec<Json>, ReadStop> {
         let values = form
             .as_array()
@@ -472,14 +441,14 @@ impl Forms<'_> {
             ));
         }
         path.push("components");
-        let mut normalized = position.array(values.len())?;
+        let mut normalized = conversion.array(values.len())?;
         for (index, (value, declared)) in values.iter().zip(positions).enumerate() {
             normalized.push(self.oracle_canonical_child(
                 value,
                 declared,
                 path,
                 &index.to_string(),
-                position,
+                conversion,
             )?);
         }
         path.pop();

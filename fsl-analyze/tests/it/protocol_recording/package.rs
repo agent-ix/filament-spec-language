@@ -363,7 +363,7 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
     )) if *actual == requested)
     );
 
-    let horizon = LimitExceeded::new(Setting::S3WorkUnits, u64::MAX, u128::from(u64::MAX) + 1);
+    let horizon = LimitExceeded::new(Setting::S3Nodes, 64, 65);
     let domain = LimitExceeded::new(Setting::S3Nodes, 64, 65);
     for (form, original) in [
         (PackageClauseRefusal::Horizon(horizon.clone()), horizon),

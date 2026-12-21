@@ -172,7 +172,7 @@ use witness::EnvelopeSource;
 #[cfg(test)]
 use fsl_package_base::{CheckedPackage, EmitLimits, V2ReadLimits};
 #[cfg(test)]
-use fsl_replay_spine::spine::timed_fixture;
+use fsl_replay_spine::spine::timed_fixture as spine_timed_fixture;
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/world/inputs.rs"]
 mod shared_world;
@@ -186,6 +186,52 @@ extern crate self as fsl_replay;
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/timed_world/inputs.rs"]
 mod timed_world;
+
+// The shared analyze timed-world fixture is also compiled here. Its bounded
+// source check needs the caller-owned route context, unlike the older spine
+// fixture helper. Keep this adapter test-only so the shared fixture can pass
+// its explicit bounds, storage and cancellation handle through unchanged.
+#[cfg(test)]
+mod timed_fixture {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_package::{CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
+    use fsl_semantics::check::{
+        ContextSourcePreparedCheckRefusal, PackageDeclarations, SourceCheckedGraph,
+    };
+
+    pub(crate) struct Prepared {
+        graph: SourceCheckedGraph,
+        owner: UseEmissionBudget,
+    }
+
+    impl Prepared {
+        pub(crate) fn check(
+            declarations: PackageDeclarations,
+            mode: CheckMode,
+            context: &fsl_eval::context::EvalContext<'_>,
+        ) -> Result<Self, ContextSourcePreparedCheckRefusal<EmitRefusal>> {
+            let mut owner = UseEmissionBudget::for_execution(
+                EmitLimits::fixture(),
+                context.bounds(),
+                context.builder(),
+            );
+            let graph = owner.check_source_with_execution(
+                declarations.with_unwritten_timed_members(),
+                mode,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                context.bounds(),
+                context.builder(),
+                false,
+            )?;
+            Ok(Self { graph, owner })
+        }
+
+        pub(crate) fn link(self) -> Result<CheckedPackage, EmitRefusal> {
+            fsl_package::link_prepared(self.graph, self.owner)
+        }
+    }
+}
 
 // ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
 // module that reads it.
@@ -283,7 +329,7 @@ use written_operation::OperationIdentities;
 
 #[cfg(test)]
 mod timed_fixture_tests {
-    use super::{shared_world, timed_fixture::Prepared, timed_hand_models, timed_world};
+    use super::{shared_world, spine_timed_fixture::Prepared, timed_hand_models, timed_world};
     use filament_semantic_value::checking::CheckMode;
     use fsl_semantics::check::{
         CheckCause, ExcludedClauseForm, SourcePreparedCheckRefusal, TemporalCause,
@@ -295,12 +341,19 @@ mod timed_fixture_tests {
     fn prepared_fixture_cannot_suppress_an_excluded_clock_guard() {
         let document = timed_world::document(&["x"], &[("read", &[])]);
         let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            fsl_model_intake::package_input(
+            match fsl_model_intake::package_input(
                 [document.as_slice()],
                 ctx.bounds(),
                 ctx.builder(),
-            )
-            .unwrap()
+            ) {
+                Ok(packages) => packages,
+                Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                    panic!("the timed fixture package admits: {refusal:?}")
+                }
+                Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+            }
         });
         let prepare = |lower| {
             let body = format!(
@@ -309,7 +362,7 @@ mod timed_fixture_tests {
             );
             let unit =
                 timed_world::unit_text(timed_world::PACKAGE, timed_hand_models::PROFILES, &body);
-            let mut declarations = shared_world::declarations(
+            let mut declarations = match shared_world::declarations(
                 &unit,
                 &shared_world::UnitSource {
                     authority: "test",
@@ -320,8 +373,13 @@ mod timed_fixture_tests {
                 &packages,
                 shared_world::OperationClauses::Parsed,
                 Vec::new(),
-            )
-            .expect("the timed guard assembles");
+            ) {
+                Ok(declarations) => declarations,
+                Err(shared_world::UnitFailure::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(failure) => panic!("the timed guard assembles: {failure:?}"),
+            };
             declarations.emit_unwritten_timed_members = true;
             declarations.emit_unwritten_protocols = true;
             declarations.emit_unwritten_refinements = true;

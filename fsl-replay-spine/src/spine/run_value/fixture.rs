@@ -16,12 +16,9 @@ pub(crate) fn fixture() -> Fixture {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    let packages = fsl_model_intake::package_input(
-        [domain::DOMAIN_PACKAGE.as_bytes()],
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input([domain::DOMAIN_PACKAGE.as_bytes()], &bounds, &storage)
+            .unwrap();
     let mut limits = crate::spine::SpineLimits::default();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",

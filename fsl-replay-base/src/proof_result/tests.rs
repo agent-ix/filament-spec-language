@@ -65,7 +65,7 @@ fn retained_raw_kernel_stop_keeps_its_exact_cause() {
     .expect("a raw stop fits in the retained incomplete cause");
 
     assert!(matches!(
-        retained.as_ref(),
+        retained.as_ref().as_ref(),
         IncompleteCause::KernelStopped(actual) if actual == &stop
     ));
     assert_eq!(retained.as_str(), "stopped");

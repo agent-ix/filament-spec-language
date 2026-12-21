@@ -85,12 +85,13 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         },
     )
     .expect("the package emits");
-    let packages = fsl_model_intake::package_input(
+    let package_root = crate::route::TestRoot::new();
+    let package_exec = package_root.exec();
+    let packages = crate::shared_world::package_input_or_panic(fsl_model_intake::package_input(
         [fixture.documents.document.as_slice()],
-        crate::route::TestRoot::new().exec().bounds(),
-        crate::route::TestRoot::new().exec().builder(),
-    )
-        .expect("the domain document admits");
+        package_root.bounds(),
+        package_exec.builder(),
+    ));
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &packages,

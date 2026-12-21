@@ -16,21 +16,21 @@ fn bounded_to_wire(
     request: &ReplayRequest,
 ) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    super::to_wire(request, bounds, storage).expect("wire conversion fits its test bounds")
+    super::to_wire(request, bounds, storage).unwrap_or_else(std::panic::panic_any)
 }
 
 fn identifier(text: &str) -> Identifier {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     Identifier::construct(text.to_owned(), bounds, storage)
-        .expect("fixture identifier fits its wire context")
+        .unwrap_or_else(std::panic::panic_any)
 }
 
 fn occurrence(node: filament_exact::NodeKey, role: &str, ordinal: u64) -> OccurrenceKeyForTest {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)
-        .expect("fixture role fits its wire context");
+        .unwrap_or_else(std::panic::panic_any);
     let origin = filament_exact::Origin::construct(role, ordinal, bounds, storage)
-        .expect("fixture occurrence fits its wire context");
+        .unwrap_or_else(std::panic::panic_any);
     OccurrenceKeyForTest::new(node, origin)
 }
 
@@ -40,7 +40,7 @@ fn measured_request_size_counts_both_observation_labels() {
     let mut without_observation = wire(1);
     without_observation.observation = None;
     let base = super::measured_encoded_bytes(&without_observation)
-        .expect("the bounded fixture request measures");
+        .unwrap_or_else(std::panic::panic_any);
 
     let authority = "observation-authority".to_owned();
     let identity = "observation-identity".to_owned();
@@ -51,7 +51,7 @@ fn measured_request_size_counts_both_observation_labels() {
     });
 
     let measured = super::measured_encoded_bytes(&with_observation)
-        .expect("the bounded fixture request measures");
+        .unwrap_or_else(std::panic::panic_any);
     assert_eq!(
         measured,
         base.saturating_add(authority.len())
@@ -499,8 +499,7 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         dependency_bytes,
     ));
     absent.dependencies.push(entry);
-    let baseline =
-        super::measured_encoded_bytes(&absent).expect("the bounded fixture request measures");
+    let baseline = super::measured_encoded_bytes(&absent).unwrap_or_else(std::panic::panic_any);
     let rows = vec![
         CheckedRefinementInternal {
             refinement: "r".repeat(DEFAULT_INPUT_BYTES + 1).into_boxed_str(),
