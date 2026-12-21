@@ -1573,7 +1573,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         )
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&subject.proof_bounds, ctx.bounds(), ctx.builder())
-        .map_err(native_construction)?;
+        .map_err(|stop| stop_refusal(ctx, stop))?;
         poll_cancel(ctx)?;
         let letters = clause
             .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key(), ctx))
