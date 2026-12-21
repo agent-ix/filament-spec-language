@@ -3,7 +3,7 @@
 use super::check;
 use fsl_foundation::Code;
 use fsl_replay::spine::DependencyInput;
-use fsl_replay_base::test_support::prelude::fixture_integer_value;
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
 use ix_trace_rs::trace;
 
 #[derive(Clone, Debug)]
@@ -113,14 +113,15 @@ fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
                             &[None]
                         };
                         for payload in payloads {
-                            let x = match payload {
-                                Some(value) => OptionValue::present(
-                                    ValueType::Integer,
-                                    Value::Integer(fixture_integer_value(i128::from(*value))),
-                                )
-                                .unwrap(),
-                                None => OptionValue::none(ValueType::Integer),
-                            };
+                            let fixture = FixtureContext::new();
+                            let value = payload.map(|value| Value::Integer(fixture_integer_value(i128::from(value))));
+                            let x = fsl_eval::value::stop::into_stop(OptionValue::construct(
+                                ValueType::Integer,
+                                value,
+                                fixture.bounds(),
+                                fixture.storage(),
+                            ))
+                            .expect("the option value admits");
                             let expected = !formula.holds(present, a, b)
                                 || payload.is_some_and(|value| value > 0);
                             let result = super::evaluation::call(

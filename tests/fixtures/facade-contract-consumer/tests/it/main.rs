@@ -750,15 +750,19 @@ function increment using v(x: Integer): Integer pure { x + 1 }\n";
         )
         .expect("library emits");
         let identity = fsl_replay::LibraryName::new("test/math").expect("library name");
-        let view = fsl_package::read_import_view(
-            &package,
-            &emission,
-            identity,
-            &models,
-            &mut fsl_package::AdmittedPackages::default(),
-            fsl_package::V2ReadLimits::bounded(1 << 20),
-            fsl_package::EmitLimits::new(1 << 20),
-        )
+        let view = with_route(|exec| {
+            fsl_package::read_import_view(
+                &package,
+                &emission,
+                identity,
+                &models,
+                &mut fsl_package::AdmittedPackages::default(),
+                fsl_package::V2ReadLimits::bounded(1 << 20),
+                fsl_package::EmitLimits::new(1 << 20),
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+        })
         .expect("import view admits");
         assert!(view.exports().any(|(name, _)| name == "increment"));
     }

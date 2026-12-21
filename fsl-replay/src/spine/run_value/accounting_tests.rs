@@ -6,7 +6,7 @@ use super::fixture::fixture;
 /// Review FND-001: unmigrated certificate consumers retain their original IO.
 #[test]
 fn review_fix_legacy_certificate_reference_roundtrip() {
-    let fixture = fixture(None);
+    let fixture = fixture();
     let [reference] = fixture.objects.references() else {
         panic!("one genuine object")
     };

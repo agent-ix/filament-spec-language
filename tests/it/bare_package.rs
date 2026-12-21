@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::checked_handoff::{admitted, request, tree, KINDS};
 use super::temporal_package_route::{
-    clause_ids, event_clauses, event_clauses_over, recipe, recipe_naming,
+    clause_ids, event_clauses, event_clauses_over, evidence_context, recipe, recipe_naming,
     request as evidence_request, run,
 };
 use fsl_command::checked_handoff::{evidence, write, Corpus};
@@ -68,7 +68,6 @@ fn matrix(
     unavailable.anchor = None;
     requests.push(("unavailable".to_owned(), unavailable));
     let usage = run(package, clause, &base)
-        .0
         .expect("the base request evaluates")
         .result()
         .usage;
@@ -92,7 +91,7 @@ fn matrix(
 #[trace("FR-532-AC-1", "FR-516-AC-18", "TC-1332", "FR-944-AC-10")]
 #[test]
 fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let mut clauses = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     for kind in KINDS {
@@ -102,30 +101,30 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("read");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("bare");
         assert_eq!(emitted.rows(), bytes.rows());
         for clause in clause_ids(&emitted) {
-            let subject = emitted.subject(&clause, None).expect("reads");
+            let subject = emitted.subject(&clause, None, &evidence_context).expect("reads");
             let name = subject.facts.name().to_owned();
             // FR-944-AC-10: the owner selects the package and its clock scale from
             // these members, so the bare route with its bytes selects what the
             // source route does.
-            let bare_subject = bytes.subject(&clause, None).expect("bare reads");
+            let bare_subject = bytes.subject(&clause, None, &evidence_context).expect("bare reads");
             assert_eq!(subject.package_identity, bare_subject.package_identity);
             assert_eq!(
                 subject.canonical_package_bytes,
@@ -186,9 +185,9 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
                 ));
             }
             // The facts the evaluator reads are one value on every route.
-            let one = emitted.subject(&clause, None).expect("reads");
-            let two = back.subject(&clause, None).expect("reads");
-            let three = bytes.subject(&clause, None).expect("reads");
+            let one = emitted.subject(&clause, None, &evidence_context).expect("reads");
+            let two = back.subject(&clause, None, &evidence_context).expect("reads");
+            let three = bytes.subject(&clause, None, &evidence_context).expect("reads");
             assert_eq!(one.facts, three.facts);
             assert_eq!(two.facts, three.facts);
             assert_eq!(one.instance_bound, three.instance_bound);
@@ -218,26 +217,26 @@ fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
 #[trace("FR-532-AC-5", "TC-1332")]
 #[test]
 fn the_progress_binding_names_the_package_and_no_source_label() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = recipe("event_position");
     let read = built.read(&built.emission);
     let emitted = EvidencePackage::from_emission(
         &built.emission,
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("emission");
     let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     let bytes = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     for clause in clause_ids(&bytes) {
-        let left = emitted.subject(&clause, None).expect("reads");
-        let right = bytes.subject(&clause, None).expect("reads");
+        let left = emitted.subject(&clause, None, &evidence_context).expect("reads");
+        let right = bytes.subject(&clause, None, &evidence_context).expect("reads");
         assert_eq!(right.progress.package, read.admitted().name());
         assert_eq!(left.progress, right.progress);
         assert_eq!(right.progress.clock, right.facts.clock());
@@ -249,7 +248,7 @@ fn the_progress_binding_names_the_package_and_no_source_label() {
 #[trace("FR-532-AC-10", "TC-1332")]
 #[test]
 fn a_shared_holds_node_is_one_atom_on_every_route() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let shared = event_clauses(
         "temporal Due using t over (c: Config::ConfigVersion) clock \"model-steps\" on origin { \
          always[0,3] (holds(c.versionNumber >= 1) and holds(c.versionNumber >= 1)) }",
@@ -266,26 +265,26 @@ fn a_shared_holds_node_is_one_atom_on_every_route() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("read");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("bare");
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
         let mut outcomes = Vec::new();
         for package in [&emitted, &back, &bytes] {
-            let subject = package.subject(&clause, None).expect("reads");
+            let subject = package.subject(&clause, None, &evidence_context).expect("reads");
             assert_eq!(subject.facts.formula().atom_count(), 1, "one atom");
             let asked = evidence_request(package, &clause, None, 4);
             let result = run(package, &clause, &asked);
@@ -353,20 +352,20 @@ fn directory(
 #[trace("FR-531-AC-8", "FR-517-AC-1", "TC-1331")]
 #[test]
 fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let (_holder, files, package) = directory("event_position");
     let bare = BarePackage::new(&package).with_canonical_bytes(&files["checked-package.json"]);
     let evaluation = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let due = clause_ids(&evaluation)
         .into_iter()
         .find(|clause| {
             evaluation
-                .subject(clause, None)
+                .subject(clause, None, &evidence_context)
                 .is_ok_and(|subject| subject.facts.name() == "Due")
         })
         .expect("Due");
@@ -514,7 +513,9 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
         .unwrap();
     let descriptor = |index| {
         fsl_package::ProtocolSlotDescriptor::new(
-            graph.key(&protocol.node_id).unwrap(),
+            graph
+                .key(&protocol.node_id, fixture_bounds(), fixture_storage())
+                .unwrap(),
             "captures",
             Some(index),
         )
@@ -1030,13 +1031,13 @@ fn the_consumer_entry_sections_name_the_bare_entry() {
 #[trace("FR-531-AC-4", "TC-1331")]
 #[test]
 fn a_node_that_is_no_temporal_clause_is_unresolved_over_the_bare_package() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let (_holder, files, package) = directory("event_position");
     let bare = BarePackage::new(&package).with_canonical_bytes(&files["checked-package.json"]);
     let evaluation = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let due = clause_ids(&evaluation)
@@ -1094,20 +1095,20 @@ fn record_capture() -> super::temporal_package_route::Built {
 /// identity rows and refuses `clause-unreadable` with reason `capture-type`.
 #[test]
 fn a_record_typed_capture_projects_with_the_source_identities() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = record_capture();
     let read = built.read(&built.emission);
     let emitted = EvidencePackage::from_emission(
         &built.emission,
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("emission");
     let back = EvidencePackage::from_read(
         &read,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("read");
     let [clause] = clause_ids(&emitted).try_into().expect("one clause");
@@ -1122,17 +1123,17 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
         .clause()
         .captures()
         .iter()
-        .map(|(name, ty)| (name.to_owned(), ty.clone()))
+        .map(|(name, ty)| (name.to_owned(), ty))
         .collect();
     assert_eq!(declared.len(), 1);
     for package in [&emitted, &back] {
         let subject = package
-            .subject(&clause, None)
+            .subject(&clause, None, &evidence_context)
             .expect("the capture projects");
         let held: Vec<_> = subject
             .facts
             .captures()
-            .map(|(name, ty)| (name.to_owned(), ty.clone()))
+            .map(|(name, ty)| (name.to_owned(), ty))
             .collect();
         assert_eq!(held, declared);
     }
@@ -1140,11 +1141,11 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
     let bytes = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let refused = bytes
-        .subject(&clause, None)
+        .subject(&clause, None, &evidence_context)
         .err()
         .expect("no identity rows");
     assert_eq!(
@@ -1158,14 +1159,15 @@ fn a_record_typed_capture_projects_with_the_source_identities() {
 fn forged(
     built: &super::temporal_package_route::Built,
     edit: impl Fn(&mut serde_json::Value),
-) -> fsl_package::Emission {
+) -> std::sync::Arc<fsl_package::Emission> {
     let mut wire: serde_json::Value =
         serde_json::from_slice(built.emission.package().bytes()).expect("JSON");
     edit(&mut wire);
-    built
-        .emission
-        .clone()
-        .with_package_bytes(serde_json::to_vec(&wire).expect("encodes"))
+    std::sync::Arc::new(
+        built
+            .emit_again()
+            .with_package_bytes(serde_json::to_vec(&wire).expect("encodes")),
+    )
 }
 
 /// FR-532-AC-12 (name half) and FR-531-AC-6 (profile half): the reasons
@@ -1202,14 +1204,14 @@ fn the_reader_refuses_the_packages_that_would_meet_the_defensive_reasons() {
 /// in-process clause declares.
 #[test]
 fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = record_capture();
     let read = built.read(&built.emission);
     let rows = fsl_package::identity_rows(
         &built.emission,
         read.admitted(),
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("final identity rows");
     let bare = BarePackage::new(read.admitted())
@@ -1220,23 +1222,23 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
                 equality: None,
             },
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("the fixture budget admits the supply");
     let package = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let subject = package
-        .subject(&clause, None)
+        .subject(&clause, None, &evidence_context)
         .expect("the capture projects");
     let held: Vec<_> = subject
         .facts
         .captures()
-        .map(|(name, ty)| (name.to_owned(), ty.clone()))
+        .map(|(name, ty)| (name.to_owned(), ty))
         .collect();
     let graph = read.source();
     let source = graph
@@ -1249,7 +1251,7 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
         .clause()
         .captures()
         .iter()
-        .map(|(name, ty)| (name.to_owned(), ty.clone()))
+        .map(|(name, ty)| (name.to_owned(), ty))
         .collect();
     assert_eq!(held, declared);
 }
@@ -1337,7 +1339,7 @@ const ONE_CLAUSE: &str =
 fn with_interval(
     built: &super::temporal_package_route::Built,
     interval: serde_json::Value,
-) -> fsl_package::Emission {
+) -> std::sync::Arc<fsl_package::Emission> {
     forged(built, |wire| {
         for node in wire["semantic_graph"]["nodes"]
             .as_array_mut()
@@ -1362,7 +1364,7 @@ fn with_interval(
 #[trace("FR-532-AC-2", "TC-1332")]
 #[test]
 fn bytes_that_differ_from_the_source_drive_the_bare_result() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     let built = event_clauses(ONE_CLAUSE, &[("Due", "authority")]);
     let genuine_read = built.read(&built.emission);
     let genuine_bare = BarePackage::new(genuine_read.admitted())
@@ -1370,7 +1372,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let genuine = EvidencePackage::from_package(
         &genuine_bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let [clause] = clause_ids(&genuine).try_into().expect("one clause");
@@ -1385,7 +1387,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let package = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let refused = run(&package, &clause, &asked);
@@ -1402,7 +1404,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         ),
         Err(fsl_eval::temporal::evidence::PackageMismatch::Bindings)
     ));
@@ -1415,7 +1417,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     let package = EvidencePackage::from_package(
         &bare,
         evidence_context.bounds(),
-        evidence_context.storage(),
+        evidence_context.builder(),
     )
     .expect("bare");
     let baseline = run(&genuine, &clause, &asked).expect("the genuine package evaluates");
@@ -1429,14 +1431,14 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("read"),
         EvidencePackage::from_emission(
             &longer,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("emission"),
     ] {
@@ -1487,7 +1489,7 @@ fn the_reader_refuses_absent_clock_rows_and_a_missing_profile_row() {
 #[trace("FR-532-AC-3", "TC-1332")]
 #[test]
 fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     use fsl_eval::temporal::evidence::EvidencePosition;
     use fsl_eval::temporal::Valuation;
     let p = "holds(c.versionNumber >= 1)";
@@ -1526,20 +1528,20 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("emission");
         let back = EvidencePackage::from_read(
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("read");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("bare");
         let [clause] = clause_ids(&bytes).try_into().expect("one clause");
@@ -1558,7 +1560,7 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
                         .filter(|(atom, _)| {
                             *atom
                                 < emitted
-                                    .subject(&clause, None)
+                                    .subject(&clause, None, &evidence_context)
                                     .expect("reads")
                                     .facts
                                     .formula()
@@ -1606,7 +1608,7 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
 #[trace("FR-532-AC-5", "TC-1332")]
 #[test]
 fn the_replay_binding_names_the_package_the_source_emits() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
@@ -1614,11 +1616,11 @@ fn the_replay_binding_names_the_package_the_source_emits() {
         let package = EvidencePackage::from_package(
             &bare,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("bare");
         for clause in clause_ids(&package) {
-            let subject = package.subject(&clause, None).expect("reads");
+            let subject = package.subject(&clause, None, &evidence_context).expect("reads");
             assert_eq!(
                 subject.progress.package,
                 built.replay_package_identity(),
@@ -1793,20 +1795,24 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
         &mut asked.storage,
         StorageBudget::new(StorageClass::Builder, 0),
     );
-    assert!(matches!(
-        write(&asked, &target),
-        Err(Error::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class: StorageClass::Builder,
-            bound: 0,
-            ..
-        })))
-    ));
+    let refusal = write(&asked, &target).expect_err("zero live builder storage refuses the handoff");
+    assert!(
+        matches!(
+            &refusal,
+            Error::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            }))
+        ),
+        "{refusal:?}",
+    );
     assert!(!target.exists());
 
     asked.storage = original_storage;
     let target = scratch.path().join("written");
     write(&asked, &target).expect("ample live storage writes the handoff");
-    let compare = |path, emission, package: &CheckedPackageV2| {
+    let compare = |path: &str, emission: &fsl_package::Emission, package: &CheckedPackageV2| {
         let identities = fsl_package::identity_rows(emission, package, fixture_bounds(), fixture_storage())
             .expect("identity row projection");
         let equality = fsl_package::equality_witness(emission, package, fixture_bounds(), fixture_storage())
@@ -1929,10 +1935,22 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
         .temporal_clause_names()
         .and_then(|rows| rows.first())
         .expect("one named clause");
-    let view = fsl_package::checked_views::temporal_subject(&package, &row.declaration).unwrap();
-    let key = view.declaration_key().expect("a keyed clause");
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    let view = fsl_package::checked_views::temporal_subject(
+        &package,
+        &row.declaration,
+        bounds,
+        storage,
+    )
+    .expect("the bounded view reads")
+    .expect("an admitted temporal clause");
+    let key = view
+        .declaration_key(bounds, storage)
+        .expect("the declaration key reads")
+        .expect("a keyed clause");
     let guard = bare
-        .project_guard(&key)
+        .project_guard(&key, bounds, storage)
         .unwrap_or_else(|failure| panic!("the guard projects: {failure:?}"))
         .expect("the clause writes a guard");
     assert!(
@@ -1945,7 +1963,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
         .iter()
         .position(|entry| entry.kind() == Some(fsl_package::checked_views::FormulaOperation::Holds))
         .expect("a holds atom");
-    bare.project_holds(&key, position)
+    bare.project_holds(&key, position, bounds, storage)
         .unwrap_or_else(|failure| panic!("the holds term projects: {failure:?}"));
 }
 
@@ -1955,7 +1973,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
 #[trace("FR-944-AC-13", "FR-944-AC-10", "TC-1332")]
 #[test]
 fn a_clock_naming_a_declared_non_time_unit_is_refused_on_both_routes() {
-    let evidence_context = fsl_replay_base::test_support::FixtureContext::new();
+    let evidence_context = evidence_context();
     for kind in ["fixed_sample", "timestamped_event"] {
         let built = recipe_naming(kind, Some("U"));
         let read = built.read(&built.emission);
@@ -1963,20 +1981,20 @@ fn a_clock_naming_a_declared_non_time_unit_is_refused_on_both_routes() {
             &built.emission,
             &read,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("emission");
         let bare = BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
         let bytes = EvidencePackage::from_package(
             &bare,
             evidence_context.bounds(),
-            evidence_context.storage(),
+            evidence_context.builder(),
         )
         .expect("bare");
         let mut causes = Vec::new();
         for package in [&emitted, &bytes] {
             let clause = clause_ids(package).into_iter().next().expect("a clause");
-            let subject = package.subject(&clause, None).expect("reads");
+            let subject = package.subject(&clause, None, &evidence_context).expect("reads");
             assert_eq!(
                 subject.time_unit_scale,
                 fsl_eval::temporal::evidence::ClockScale::Unreadable,

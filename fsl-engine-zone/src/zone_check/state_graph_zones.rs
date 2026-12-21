@@ -23,7 +23,6 @@
 //! reads or intersects count against `max_symbolic_transitions` with the
 //! graph's edges.
 
-use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::numbers::Numbers;
@@ -90,7 +89,7 @@ pub(super) struct Zones<'r, 's, 'a, 'b> {
     limits: ZoneCheckLimits,
     /// The route context every subject read runs under, borrowed for one
     /// read at a time.
-    ctx: RefCell<&'r mut EvalContext<'b>>,
+    ctx: &'r mut EvalContext<'b>,
     bounds: &'b Bounds,
     builder: StorageBudget,
     cancel: &'b Cancel,
@@ -181,7 +180,7 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
             cancel: ctx.bounds().cancel(),
             bounds: ctx.bounds(),
             builder: ctx.builder().clone(),
-            ctx: RefCell::new(ctx),
+            ctx,
             dim: timed.places().len() + 1,
             states,
             of_node,
@@ -258,9 +257,8 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
         let mut ef_nodes = Vec::new();
         let mut trapped = None;
         let mut unwritten = None;
-        let graph = self.graph;
         for (node, from) in q.iter().enumerate() {
-            let outside = self.outside(&graph.nodes[node].zone, &ef[self.of_node[node]])?;
+            let outside = self.outside(&self.graph.nodes[node].zone, &ef[self.of_node[node]])?;
             if outside.is_empty() {
                 ef_nodes.push(node);
             } else if trapped.is_none() && *from {
@@ -297,10 +295,9 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
         let y = self.per_state(y);
         // A valuation with no sequence.
         let ef = self.eventually(&y)?;
-        let graph = self.graph;
         let mut unwritten = None;
         for &node in &sources {
-            let outside = self.outside(&graph.nodes[node].zone, &ef[self.of_node[node]])?;
+            let outside = self.outside(&self.graph.nodes[node].zone, &ef[self.of_node[node]])?;
             if outside.is_empty() {
                 continue;
             }
@@ -454,8 +451,13 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
     }
 
     /// The route context, borrowed for one read of the subject.
-    pub(super) fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
-        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    pub(super) fn ctx(&self) -> &EvalContext<'b> {
+        &*self.ctx
+    }
+
+    /// The route context for a subject operation that may update request state.
+    pub(super) fn ctx_mut(&mut self) -> &mut EvalContext<'b> {
+        &mut *self.ctx
     }
 
     /// Exact arithmetic under the run's bounds and builder storage.
@@ -767,14 +769,14 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
 
     /// The moves from an initial node to `node` along the nodes that created
     /// one another, whose zones are exact, and the initial state's index.
-    fn tree_path(&self, node: usize) -> Result<(u32, Vec<usize>), ZoneCheckRefusal> {
+    fn tree_path(&mut self, node: usize) -> Result<(u32, Vec<usize>), ZoneCheckRefusal> {
         let mut at = node;
         let mut moves = Vec::new();
         while let Some((parent, step_index, part)) = self.graph.parents.get(at).copied().flatten() {
             let source = self.of_node[parent];
             let steps = self
                 .timed
-                .guarded_steps(&self.states[source].state, &mut self.ctx())
+                .guarded_steps(&self.states[source].state, &mut *self.ctx)
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-guarded-steps"))?;
             let step = steps
                 .get(step_index)
@@ -853,7 +855,7 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
     /// target may still be reached from.
     #[implements("FR-852-AC-34")]
     fn trap_stem(
-        &self,
+        &mut self,
         node: usize,
         trapped: &[Dbm],
     ) -> Result<Option<ModelPath>, ZoneCheckRefusal> {
@@ -863,7 +865,7 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
     /// The first of `zones` the tree path to `node` can end in: the path and
     /// the clock values at its end.
     fn path_into(
-        &self,
+        &mut self,
         node: usize,
         zones: &[Dbm],
     ) -> Result<Option<(ModelPath, Vec<Rational>)>, ZoneCheckRefusal> {

@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
-    TextPayload, TextProfile, TextType, UniverseId, Value,
+    text_from_str, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
+    TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -106,12 +106,12 @@ fn checked() -> CheckedUnit {
 /// A `Text[0, 128; nfc]` value holding `payload`.
 fn text(payload: &str) -> Value {
     let admitted = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        admit_text(
-            &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
+        fsl_eval::value::stop::into_stop(text_from_str(
+            payload,
             &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
             ctx.bounds(),
             ctx.builder(),
-        )
+        ))
     })
     .expect("the text admits");
     Value::Text(admitted)
@@ -123,7 +123,8 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let package = unit.package();
     let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         package.call(
-            &QualifiedName::unqualified("twoAndThree").expect("an identifier"),
+            &QualifiedName::unqualified("twoAndThree", ctx.bounds(), ctx.builder())
+                .expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             ctx,
@@ -228,7 +229,8 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     };
     let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         package.evaluate_clause(
-            &QualifiedName::unqualified("Healthy").expect("an identifier"),
+            &QualifiedName::unqualified("Healthy", ctx.bounds(), ctx.builder())
+                .expect("an identifier"),
             &observations,
             ctx,
         )
@@ -267,7 +269,8 @@ fn unit_queries_over_duplicate_items_evaluate_on_the_checked_route() {
     {
         let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
             unit.package().call(
-                &QualifiedName::unqualified(format!("query{index}")).expect("an identifier"),
+                &QualifiedName::unqualified(format!("query{index}"), ctx.bounds(), ctx.builder())
+                    .expect("an identifier"),
                 Vec::new(),
                 &ObjectEnvironment::default(),
                 ctx,

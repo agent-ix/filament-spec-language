@@ -256,7 +256,12 @@ fn value_record_views_and_observed_applications_equal_the_source() {
             vec![Value::Integer(fixture_integer_value(3)), Value::Boolean(true)],
         ),
         ("Other", vec![Value::Integer(fixture_integer_value(3))]),
-        ("Ready", vec![enums[0].fixture_copy()]),
+        (
+            "Ready",
+            vec![enums[0]
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the enum fixture value copies within its bounds")],
+        ),
     ] {
         let name = QualifiedName::unqualified(name).unwrap();
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
@@ -265,7 +270,14 @@ fn value_record_views_and_observed_applications_equal_the_source() {
         };
         let left = source.call_observing_applications(
             &name,
-            arguments.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+            arguments
+                .iter()
+                .map(|value| {
+                    value
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("the fixture argument copies within its bounds")
+                })
+                .collect(),
             &objects,
             &mut root.exec(),
             options,

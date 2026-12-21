@@ -205,7 +205,9 @@ impl Run<'_, '_, '_, '_> {
                     // No reachable valuation takes the step.
                     continue;
                 };
-                let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
+                let timed = self.timed;
+                let read = timed.invariants(step.post(), self.ctx_mut());
+                let target = self.timed(read)?;
                 for part in step.parts() {
                     let mut resets = Vec::with_capacity(step.resets().len());
                     for (place, value) in step.resets() {
@@ -220,10 +222,17 @@ impl Run<'_, '_, '_, '_> {
                     });
                 }
             }
+            let timed = self.timed;
+            let read = timed.invariants(state, self.ctx_mut());
+            let invariants = self.timed(read)?;
+            let elapses = self.elapses(state)?;
+            let timed = self.timed;
+            let read = timed.is_quiescent(state, self.ctx_mut());
+            let quiescent = self.timed(read)?;
             places.push(Place {
-                invariants: self.timed(self.timed.invariants(state, &mut self.ctx()))?,
-                elapses: self.elapses(state)?,
-                quiescent: self.timed(self.timed.is_quiescent(state, &mut self.ctx()))?,
+                invariants,
+                elapses,
+                quiescent,
                 moves,
             });
         }
@@ -373,7 +382,9 @@ impl Run<'_, '_, '_, '_> {
             // of the time invariants holds strictly: a lower bound holds of
             // the zone and of every later instant.
             let mut delaying = Dbm::universe(dim);
-            for invariant in self.timed(self.timed.invariants(&state, &mut self.ctx()))? {
+            let timed = self.timed;
+            let read = timed.invariants(&state, self.ctx_mut());
+            for invariant in self.timed(read)? {
                 if matches!(
                     invariant.op(),
                     ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
@@ -393,7 +404,9 @@ impl Run<'_, '_, '_, '_> {
     fn lock_path(&mut self, node: usize, target: &Target) -> Result<Option<LockPath>, Halt> {
         let (initial, mut stages, _) = self.stages_to(node)?;
         let state = self.nodes[node].state.clone();
-        let invariants = self.timed(self.timed.invariants(&state, &mut self.ctx()))?;
+        let timed = self.timed;
+        let read = timed.invariants(&state, self.ctx_mut());
+        let invariants = self.timed(read)?;
         stages.push(Stage {
             invariants: self.copy_constraints(&invariants)?,
             elapses: self.elapses(&state)?,

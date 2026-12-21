@@ -10,6 +10,7 @@ use fsl_command::package_inputs;
 use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, Support, Target, Unmatched,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use super::checked_handoff::{admitted, request, tree, KINDS};
@@ -31,7 +32,9 @@ fn classified(package: &CheckedPackageV2) -> Vec<(Closure, Classification)> {
     clauses(package)
         .iter()
         .flat_map(|id| {
-            let view = temporal_subject(package, id).expect("the clause reads");
+            let view = temporal_subject(package, id, fixture_bounds(), fixture_storage())
+                .expect("the bounded clause read finishes")
+                .expect("the clause reads");
             [Closure::Complete, Closure::Open].map(|closure| {
                 (
                     closure,

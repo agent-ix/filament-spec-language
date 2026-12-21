@@ -372,21 +372,20 @@ pub fn read_evaluation_emission<'package>(
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     let mut reader = ClosureReader {
         held,
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
         emissions: &emissions,
+        bounds: &bounds,
+        storage: &storage,
     };
     let read = reader.read_emitted(package, emission, identity.clone())?;
     let mut closure = reader.admitted;
     emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
-    // The keys are built under the read's own effective limits.
-    let (bounds, storage) = read
-        .effective_limits
-        .execution_resources(&filament_exact::Cancel::new());
     let reader_nodes = reader_node_keys(&read.admitted, &bounds, &storage)
         .map_err(|error| ImportViewRefusal::Read {
             package: identity,
@@ -775,12 +774,15 @@ pub fn supply_closure(
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     ClosureReader {
         held,
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
         emissions,
+        bounds: &bounds,
+        storage: &storage,
     }
     .supply(package, evidence)
 }
@@ -810,6 +812,8 @@ struct ClosureReader<'p> {
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
     emissions: &'p BTreeMap<LibraryName, Arc<Emission>>,
+    bounds: &'p filament_exact::Bounds,
+    storage: &'p filament_exact::StorageBudget,
 }
 
 impl ClosureReader<'_> {
@@ -843,6 +847,8 @@ impl ClosureReader<'_> {
             package.checker_record().source().clone(),
             self.limits,
             &evidence,
+            self.bounds,
+            self.storage,
         )
         .map(Staged::into_value)
         .map_err(|refusal| ImportViewRefusal::Read {
