@@ -130,11 +130,16 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         assert!(count > 0);
         let mask_bytes = u64::try_from(count).unwrap();
         let available = mask_bytes - u64::from(case == 0);
-        let storage = candidate.item().storage();
-        let _fill = storage
-            .reserve(storage.bound() - storage.live() - available)
+        let (storage_bound, storage_live) = {
+            let storage = candidate.item().storage();
+            (storage.bound(), storage.live())
+        };
+        let _fill = candidate
+            .item()
+            .storage()
+            .reserve(storage_bound - storage_live - available)
             .unwrap();
-        let before = storage.live();
+        let before = candidate.item().storage().live();
         if case == 2 {
             cancel.cancel(CancelCause::Deadline);
         }
@@ -148,25 +153,24 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             &grid,
             &limits,
             &mut candidate,
-            &item,
         );
         match (case, result) {
             (0, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
-                let stopped = storage.reserve(mask_bytes).unwrap_err();
-                assert_eq!(record, item.stop_record(stopped).unwrap());
+                let stopped = candidate.item().storage().reserve(mask_bytes).unwrap_err();
+                assert_eq!(record, candidate.item().stop_record(stopped).unwrap());
             }
             (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => {}
             (2, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
                 assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::Deadline);
-                assert_eq!(record, item.poll().unwrap_err());
+                assert_eq!(record, candidate.item().poll().unwrap_err());
             }
             (_, result) => {
                 panic!("the cover mask preserves its original document cause: {result:?}")
             }
         }
         assert_eq!(
-            storage.live(),
-            if case == 1 { storage.bound() } else { before }
+            candidate.item().storage().live(),
+            if case == 1 { candidate.item().storage().bound() } else { before }
         );
         assert_eq!(source.product.edges.len(), edges);
         assert_eq!(source.product.decided.len(), decisions);

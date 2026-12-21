@@ -64,15 +64,14 @@ fn refine_source_locks<'item: 'exec, 'exec>(
     reason = "Borrow the existing original source, cover and candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
-fn complete_source_locks<'item: 'exec, 'exec>(
+fn complete_source_locks(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'exec>,
-    route: &'item mut ItemExec<'exec>,
+    candidate: &mut CandidateBudget<'_, '_>,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
@@ -92,7 +91,7 @@ fn complete_source_locks<'item: 'exec, 'exec>(
         candidate.poll()?;
         *reached = !*reached;
     }
-    refine_source_locks(source, timed, claim, grid, &needed, limits, route)?;
+    refine_source_locks(source, timed, claim, grid, &needed, limits, candidate.item_mut())?;
     Ok(())
 }
 

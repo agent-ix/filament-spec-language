@@ -38,7 +38,7 @@ pub(super) fn original(
             _ => Failure::Unavailable,
         })?;
     complete_source_locks(
-        source, &accepting, timed, claim, grid, limits, candidate, candidate.item_mut(),
+        source, &accepting, timed, claim, grid, limits, candidate,
     )?;
     candidate.reserve(source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
