@@ -28,18 +28,13 @@ fn package_item(
     let bytes = read("checked-package");
     let identity_bytes = read("identities");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).ok();
-    let budget = fsl_package::V2ReadLimits::bounded(1 << 24).native_join_budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = fsl_package::V2ReadLimits::bounded(1 << 24).execution_resources(witness_bounds.cancel());
     let checked = compiled.admitted();
-    let identities = ReadIdentityRows::read(
-        &identity_bytes,
-        checked,
-        budget.bounds(),
-        budget.storage(),
-    )
-    .unwrap();
+    let identities = ReadIdentityRows::read(&identity_bytes, checked, witness_bounds, &witness_storage).unwrap();
     let equality = equality_bytes
         .as_deref()
-        .map(|rows| ReadEqualityRows::read(rows, checked, budget.bounds(), budget.storage()).unwrap());
+        .map(|rows| ReadEqualityRows::read(rows, checked, witness_bounds, &witness_storage).unwrap());
     let bare = BarePackage::new(checked)
         .with_canonical_bytes(&bytes)
         .with_supply(
@@ -47,8 +42,8 @@ fn package_item(
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     let mut limits = input.limits;

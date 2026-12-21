@@ -14,7 +14,7 @@ use fsl_foundation::{
     wire_format::WireFormat,
     RequestIndex,
 };
-use filament_exact::StorageLease;
+use filament_exact::{StorageBudget, StorageClass};
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -388,7 +388,7 @@ mod tests {
             *accepted.actual,
             serde_json::from_slice::<Value>(wire).unwrap()
         );
-        let product_limits = fsl_replay::CallerLimits::from_operands(Vec::<String>::new())
+        let product_limits = fsl_replay::CallerLimits::from_operands([])
             .expect("empty fixture operands retain published defaults");
         let product_bounds = fsl_replay_spine::route::route_bounds(
             product_limits.value,

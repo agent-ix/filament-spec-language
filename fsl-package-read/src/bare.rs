@@ -21,7 +21,7 @@ use filament_contract_model::{
     SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
     SelectedSourceUnionRow,
 };
-use filament_exact::{Bounds, EffectiveId, MemberId, MemberOwner, NodeKey, StorageBudget, UnitId};
+use filament_exact::{Bounds, EffectiveId, MemberId, MemberOwner, NodeKey, Stop, StorageBudget, UnitId};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
@@ -2209,13 +2209,18 @@ enum IdentityRowsJoinError {
 }
 
 impl ReadIdentityRows {
-    pub(crate) fn source_operation_validation_work_bound(
+    /// The admitted row and effect counts bound the legacy IR traversal.
+    pub(crate) fn source_operation_validation_work_limit(
         &self,
         package: &CheckedPackageV2,
-    ) -> u128 {
+    ) -> Result<u64, Stop> {
         let effects = package.operation_effect_rows().map_or(0, <[_]>::len) as u128;
         let rows = self.source_operations.len() as u128;
-        rows.saturating_mul(effects.saturating_add(1))
+        u64::try_from(rows.saturating_mul(effects.saturating_add(1))).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })
     }
 
     /// Whether the selected model enumeration declared at `node` has its
@@ -2489,7 +2494,10 @@ impl ReadIdentityRows {
         storage: &StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
-        let file = parse_file(identities_json).map_err(|member| match member {
+        bounds.poll().map_err(identity_stopped("identity-file"))?;
+        let file = parse_file(identities_json);
+        bounds.poll().map_err(identity_stopped("identity-file"))?;
+        let file = file.map_err(|member| match member {
             IdentityMember::Version(format) => IdentityFileRefusal::Format(format),
             other => malformed(other),
         })?;
@@ -2506,19 +2514,26 @@ impl ReadIdentityRows {
         let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("identity-model-aliases"))?;
         rows.validate_model_aliases(package, &mut ledger)?;
-        rows.selected_source_objects(package)?;
-        let work_bound = rows.source_operation_validation_work_bound(package);
-        crate::native_row::work(
-            &mut ledger,
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::Package,
-                form: "read-source-operation-rows",
-            },
-            work_bound,
-        )?;
-        let work_limit = u64::try_from(work_bound).unwrap_or(0);
-        rows.selected_source_operations(package, work_limit)?;
+        rows.validate_source_inventory(package, bounds)?;
         Ok(rows)
+    }
+
+    fn validate_source_inventory(
+        &self,
+        package: &CheckedPackageV2,
+        bounds: &Bounds,
+    ) -> Result<(), IdentityFileRefusal> {
+        let poll = || bounds.poll().map_err(identity_stopped("identity-file-source-rows"));
+        poll()?;
+        let objects = self.selected_source_objects(package);
+        poll()?;
+        objects?;
+        let work_limit = self.source_operation_validation_work_limit(package)
+            .map_err(identity_stopped("identity-file-source-operations"))?;
+        let operations = self.selected_source_operations(package, work_limit);
+        poll()?;
+        operations?;
+        Ok(())
     }
 
     /// Decode the rows `file` spells under the caller's bounds and storage.
@@ -2843,10 +2858,7 @@ impl ReadIdentityRows {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<u8>, IdentityFileRefusal> {
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
-        self.selected_source_objects(package)?;
-        let work_bound = self.source_operation_validation_work_bound(package);
-        let work_limit = u64::try_from(work_bound).unwrap_or(0);
-        self.selected_source_operations(package, work_limit)?;
+        self.validate_source_inventory(package, bounds)?;
         let references = node_references(package, bounds, storage)
             .map_err(identity_stopped("identity-file-references"))?
             .ok_or_else(|| malformed(IdentityMember::File))?;

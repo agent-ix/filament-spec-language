@@ -309,7 +309,7 @@ fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() 
 
 #[test]
 #[trace("FSpec-FR-520-AC-23")]
-fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations() {
+fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations() -> Result<(), filament_exact::Stop> {
     use fsl_analyze::protocol_analysis::recording::recording_assessment_native_prefixes;
     use fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
     use fsl_eval::simulation::model::ModelSystem;
@@ -345,7 +345,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     let owner = crate::route::TestRoot::with_cancel(&cancel);
     let owner_exec = owner.exec();
     let native_budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget()
+        .native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(owner_exec.bounds(), owner_exec.builder());
     let budget = (
         Arc::new(Mutex::new(native_budget)),
@@ -361,21 +361,51 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .with_reference_budget(Arc::clone(&budget.0), budget.1);
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
-        .expect("genuine selected model");
-    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
-        .expect("genuine on-each protocol")
-        .with_identity_limits(budget.1);
-    let (initial_selector, initial) = system
-        .try_initial(&mut exec)
-        .unwrap()
+    let model = match ModelSystem::new(subject.model.simulation.clone(), &mut exec) {
+        Ok(model) => model,
+        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+            return Err(stop);
+        }
+        Err(refusal) => panic!("genuine selected model refusal: {refusal:?}"),
+    };
+    let system = match ProtocolSystem::new(model, &subject, Sc, &mut exec) {
+        Ok(system) => system.with_identity_limits(budget.1),
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
+            let detail = format!("{failure:?}");
+            if let Some(stop) = failure.kernel {
+                return Err(*stop);
+            }
+            panic!("genuine on-each protocol refusal: {detail}");
+        }
+        Err(refusal) => panic!("genuine on-each protocol refusal: {refusal:?}"),
+    };
+    let initial_states = match system.try_initial(&mut exec) {
+        Ok(states) => states,
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
+            let detail = format!("{failure:?}");
+            if let Some(stop) = failure.kernel {
+                return Err(*stop);
+            }
+            panic!("genuine initial state refusal: {detail}");
+        }
+        Err(refusal) => panic!("genuine initial state refusal: {refusal:?}"),
+    };
+    let (initial_selector, initial) = initial_states
         .into_iter()
         .enumerate()
         .next()
-        .unwrap();
-    let (activation, mut state) = system
-        .successors(&initial, &mut exec)
-        .unwrap()
+        .expect("the genuine protocol has an initial state");
+    let initial_expansion = match system.successors(&initial, &mut exec) {
+        Ok(expansion) => expansion,
+        Err(failure) => {
+            let detail = format!("{failure:?}");
+            match failure.kernel {
+                Some(stop) => return Err(*stop),
+                None => panic!("the initial state expands: {detail}"),
+            }
+        }
+    };
+    let (activation, mut state) = initial_expansion
         .successors
         .into_iter()
         .find(|(step, _)| step.kind() == StepKind::Activate)
@@ -385,36 +415,63 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("actual started instance");
     let mut prefix = Vec::new();
     let activation_index = prefix.len();
-    prefix
-        .push(crate::recording_fixture::native_prefix_step(&system, &activation, &state).unwrap());
+    let activation_step = match crate::recording_fixture::native_prefix_step(
+        &system,
+        &activation,
+        &state,
+    ) {
+        Ok(Some(step)) => step,
+        Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
+            panic!("the real activation step has a wire form")
+        }
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => return Err(stop),
+    };
+    prefix.push(activation_step);
     let mut native_bindings = Vec::new();
     for (original, kind) in [(1, StepKind::Send), (0, StepKind::Receive)] {
         let observation = &run["observations"][original];
-        let (next, step) = system
-            .successors(&state, &mut exec)
-            .unwrap()
-            .successors
-            .into_iter()
-            .find_map(|(transition, next)| {
-                let step =
-                    crate::recording_fixture::native_prefix_step(&system, &transition, &next)?;
-                (transition
-                    .thread()
-                    .is_some_and(|thread| thread.instance == native_instance)
-                    && crate::recording_fixture::observation_matches(
-                        &transition,
-                        observation["node"].as_str().unwrap(),
-                        observation["role"].as_str().unwrap(),
-                        &[kind],
-                        None,
-                    )
-                    && crate::recording_fixture::record_agrees(
-                        &step,
-                        observation["kind"].as_str().unwrap(),
-                        observation,
-                    ))
-                .then_some((next, step))
-            })
+        let expansion = match system.successors(&state, &mut exec) {
+            Ok(expansion) => expansion,
+            Err(failure) => {
+                let detail = format!("{failure:?}");
+                match failure.kernel {
+                    Some(stop) => return Err(*stop),
+                    None => panic!("the current protocol state expands: {detail}"),
+                }
+            }
+        };
+        let mut selected = None;
+        for (transition, next) in expansion.successors {
+            let step = match crate::recording_fixture::native_prefix_step(
+                &system,
+                &transition,
+                &next,
+            ) {
+                Ok(Some(step)) => step,
+                Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => continue,
+                Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => return Err(stop),
+            };
+            if transition
+                .thread()
+                .is_some_and(|thread| thread.instance == native_instance)
+                && crate::recording_fixture::observation_matches(
+                    &transition,
+                    observation["node"].as_str().unwrap(),
+                    observation["role"].as_str().unwrap(),
+                    &[kind],
+                    None,
+                )
+                && crate::recording_fixture::record_agrees(
+                    &step,
+                    observation["kind"].as_str().unwrap(),
+                    observation,
+                )
+            {
+                selected = Some((next, step));
+                break;
+            }
+        }
+        let (next, step) = selected
             .expect("the authored row matches a real enabled action of the activated instance");
         native_bindings.push(json!({"observation":original,"transition":prefix.len()}));
         prefix.push(step);
@@ -489,6 +546,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         refusal.pointer(),
         Some("/workflow_bindings/entries/0/instance")
     );
+    Ok(())
 }
 
 #[test]

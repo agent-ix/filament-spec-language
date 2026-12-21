@@ -59,19 +59,20 @@ fn routes(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("strict package read");
-    let mut budget = limits.native_join_budget();
-    let supply = fsl_package::source_supply(&read, &mut budget).expect("original source witnesses");
-    let bare = supply.bare(&read, &mut budget).expect("witnesses join");
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
+    let supply = fsl_package::source_supply(&read, witness_bounds, &witness_storage).expect("original source witnesses");
+    let bare = supply.bare(&read, witness_bounds, &witness_storage).expect("witnesses join");
     let owner = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         source.simulation.limits.normalization,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input")
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1 << 24,
         },

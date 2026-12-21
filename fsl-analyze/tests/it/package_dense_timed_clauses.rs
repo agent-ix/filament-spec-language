@@ -14,6 +14,7 @@ const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M d
 #[trace("FR-1051-AC-43")]
 #[test]
 fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
+    use filament_contract_model::NativeJoinBudget;
     use filament_exact::Cancel;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_analyze::zone_check::{
@@ -30,7 +31,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     use fsl_route::reductions::{ObligationReductions, Reductions};
     use std::cell::Cell;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     let world = crate::timed_world::world(&crate::timed_world::document(&["x"], &[]), "", DENSE);
     let source = world.request();
@@ -57,15 +58,16 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         fixture_storage(),
     )
     .expect("equality");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("original admitted witnesses");
     let cancel = Cancel::new();
@@ -75,15 +77,12 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         &[],
         source.packages,
         source.limits.normalization,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("original dense package tables");
-    let reference = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-        budget.bounds(),
-        budget.storage(),
-    ));
-    let prepared = prepared.with_reference_budget(reference, IdentityLimits::default());
+    let prepared =
+        prepared.with_reference_budget(std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)), IdentityLimits::default());
     let PreparedTimedSource::Available(package_clock) = prepared
         .prepared_timed_source(
             crate::timed_world::PACKAGE,
@@ -249,9 +248,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         ..ItemSelection::default()
     }];
     let visits = Cell::new(0);
-    let run = |read_limits| {
-        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.read = read_limits;
+    let run = |budget| {
         with_admitted_package_analyze(
             PackageRun {
                 package: &bare,
@@ -266,7 +263,8 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
                 binding: fsl_analyze::analyze::subject_binding(&source),
                 items: Some(&items),
                 engines: &engines,
-                limits,
+                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+                budget,
                 certification: fsl_replay::CertificationPolicy::default(),
                 invocation: None,
                 source_observation: None,
@@ -277,9 +275,9 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         )
     };
 
-    run(V2ReadLimits::fixture()).expect("funded package admission");
+    run(V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())).expect("funded package admission");
     assert_eq!(visits.replace(0), 1);
-    let refusal = run(V2ReadLimits::bounded(0).with_read_storage_bytes(0));
+    let refusal = run(NativeJoinBudget::new(1_000_000_000, 0));
     assert_eq!(
         visits.get(),
         0,
@@ -419,30 +417,28 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             fixture_storage(),
         )
         .expect("equality");
-        let mut budget = V2ReadLimits::fixture().native_join_budget();
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                budget.bounds(),
-                budget.storage(),
+                witness_bounds,
+                &witness_storage,
             )
             .expect("authentic supply");
         let input = PackageModelInput::of_bounded(
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("input")
         .with_reference_budget(
-            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                budget.bounds(),
-                budget.storage(),
-            )),
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let selected = bare.claim_name("Claim").expect("clause");

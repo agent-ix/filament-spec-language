@@ -118,9 +118,9 @@ pub struct CheckedHandoffRequest {
     pub emit: package_inputs::Request,
     /// The corpus to add.
     pub corpus: Corpus,
-    /// The caller's storage ceiling for handoff admission and witness
+    /// The caller-owned storage budget for handoff admission and witness
     /// materialization (FR-531, FR-358).
-    pub native_join: fsl_package_base::NativeJoinLimits,
+    pub native_join_storage: filament_exact::StorageBudget,
 }
 
 /// A stable code for an [`Error`].
@@ -150,8 +150,6 @@ pub enum ErrorCode {
     Encode,
     /// The checked unit holds a value the sidecar cannot name.
     Unnameable,
-    /// The caller's native join work or storage ceiling was consumed.
-    NativeJoinExhausted,
     /// A file of a handoff directory could not be read.
     Read,
     /// A handoff directory's `selection.json` is not a sidecar of this format.
@@ -248,11 +246,6 @@ pub enum Error {
         /// The missing value.
         what: String,
     },
-    /// The request's native join work or storage ceiling was consumed while
-    /// joining the selected identities (FR-358). The stage diagnostic keeps
-    /// IR's native refusal; it is not an unnameable value.
-    #[error("the native join budget was consumed: {0}")]
-    NativeJoinExhausted(Box<fsl_package_base::NativeJoinLimitError>),
     /// A file of the handoff directory could not be read, or is over its
     /// byte ceiling.
     #[error("cannot read {path}: {source}")]
@@ -324,7 +317,6 @@ impl Error {
             Self::Io { .. } => ErrorCode::Io,
             Self::Encode { .. } => ErrorCode::Encode,
             Self::Unnameable { .. } => ErrorCode::Unnameable,
-            Self::NativeJoinExhausted(_) => ErrorCode::NativeJoinExhausted,
             Self::Read { .. } => ErrorCode::Read,
             Self::Sidecar(_) => ErrorCode::Sidecar,
             Self::SourceDigestDiffers { .. } => ErrorCode::SourceDigestDiffers,
@@ -348,7 +340,6 @@ impl Error {
             ErrorCode::Io => "handoff-io",
             ErrorCode::Encode => "handoff-encode",
             ErrorCode::Unnameable => "handoff-unnameable",
-            ErrorCode::NativeJoinExhausted => "handoff-native-join-exhausted",
             ErrorCode::Read => "handoff-read",
             ErrorCode::Sidecar => "handoff-sidecar",
             ErrorCode::SourceDigestDiffers => "handoff-source-digest-differs",
@@ -539,10 +530,7 @@ fn stage_compiled(
     let exec = fsl_foundation::exec::Exec::route_root(
         &bounds,
         fsl_foundation::exec::StorageOwner::new(
-            filament_exact::StorageBudget::new(
-                filament_exact::StorageClass::Builder,
-                request.native_join.storage,
-            ),
+            request.native_join_storage.clone(),
             fsl_replay_spine::route::BUILDER_BYTES_SETTING,
         ),
     );
@@ -1099,7 +1087,10 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 28),
+            native_join_storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         };
         let handoff = directory.path().join("handoff");
         checked_handoff::write(&request, &handoff)
@@ -1117,7 +1108,10 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
             fsl_package::SourceWitnessSupplier::new(emission),
         )
         .expect("the same admitted closure supplies the source evaluation view");
-        let view = read.evaluation_view().expect(
+        let (bounds, storage) = read
+            .effective_limits()
+            .execution_resources(&filament_exact::Cancel::new());
+        let view = read.evaluation_view(&bounds, &storage).expect(
             "imported predicates in event and finish slots project through their own package",
         );
         assert!(view.is_reader_backed());

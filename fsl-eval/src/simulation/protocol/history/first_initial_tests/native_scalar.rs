@@ -128,6 +128,11 @@ protocol Flow using p over (input: Boolean) on origin {
                 fsl_package::EmitLimits::fixture(),
             )
             .expect("checked package emits and strictly reads");
+            let input_bounds = crate::simulation::test_route::bounds();
+            let input_storage = StorageBudget::new(
+                StorageClass::Builder,
+                crate::simulation::test_route::storage().builder_bytes,
+            );
             let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
                 .execution_resources(&filament_exact::Cancel::new());
             let identities = fsl_package::identity_rows(
@@ -154,11 +159,6 @@ protocol Flow using p over (input: Boolean) on origin {
                     &witness_storage,
                 )
                 .expect("strict Bare supply");
-            let input_bounds = crate::simulation::test_route::bounds();
-            let input_storage = StorageBudget::new(
-                StorageClass::Builder,
-                crate::simulation::test_route::storage().builder_bytes,
-            );
             let input = PackageModelInput::of_bounded(
                 &bare,
                 &packages,

@@ -20,6 +20,44 @@ pub(super) mod private {
         fn checked_occurrence(
             origin: &filament_exact::Origin,
         ) -> Option<filament_contract_model::CheckedOccurrence>;
+
+        fn begin_for_e4(
+            limits: fsl_package_base::EmitLimits,
+            cancel: &filament_exact::Cancel,
+        ) -> Option<Self>
+        where
+            Self: super::SourceWriter,
+        {
+            Some(<Self as super::SourceWriter>::begin(limits, cancel))
+        }
+
+        fn protocols_for_e4<'a>(
+            owner: Option<&'a mut Self>,
+            package: &'a fsl_package_base::CheckedPackage,
+            selections: &[fsl_package_base::TemporalClockSelection],
+            limits: fsl_package_base::EmitLimits,
+            cancel: &filament_exact::Cancel,
+            output: &std::sync::OnceLock<(
+                fsl_semantics::check::SourceUseIdentity,
+                fsl_package_base::EmittedPackage,
+            )>,
+        ) -> Result<
+            fsl_package_base::internal::source::ProtocolProvision<'a>,
+            fsl_package_base::EmitRefusal,
+        >
+        where
+            Self: super::SourceWriter,
+        {
+            let owner = owner.ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?;
+            <Self as super::SourceWriter>::protocols(
+                owner,
+                package,
+                selections,
+                limits,
+                cancel,
+                output,
+            )
+        }
     }
 }
 
@@ -68,7 +106,6 @@ pub(super) mod private {
 ///     ) -> Result<std::sync::Arc<Emission>, EmitRefusal> { unreachable!() }
 ///
 ///     fn protocols<'a>(
-///         &'a mut self,
 ///         package: &'a CheckedPackage,
 ///         selections: &[TemporalClockSelection],
 ///         limits: EmitLimits,
@@ -93,8 +130,9 @@ pub(super) mod private {
 /// ```
 ///
 /// Producer operations needed during source compilation. One value owns the
-/// original source-use allowance from preparation through linking. The caller
-/// supplies the model inputs, evaluator, checking mode, bounds and cancellation.
+/// original source-use allowance from preparation through linking. The E4
+/// lifecycle resumes that owner from the linked package. The caller supplies
+/// the model inputs, evaluator, checking mode, bounds and cancellation.
 pub trait SourceWriter: Sized + private::WriterBinding {
     /// Start one operation with the specified allowance.
     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self;
@@ -159,6 +197,41 @@ impl private::WriterBinding for fsl_package::UseEmissionBudget {
         origin: &filament_exact::Origin,
     ) -> Option<filament_contract_model::CheckedOccurrence> {
         fsl_package::checked_occurrence(origin)
+    }
+
+    fn begin_for_e4(_limits: EmitLimits, _cancel: &Cancel) -> Option<Self> {
+        None
+    }
+
+    fn protocols_for_e4<'a>(
+        owner: Option<&'a mut Self>,
+        package: &'a CheckedPackage,
+        selections: &[TemporalClockSelection],
+        limits: EmitLimits,
+        cancel: &Cancel,
+        output: &std::sync::OnceLock<(
+            fsl_semantics::check::SourceUseIdentity,
+            fsl_package_base::EmittedPackage,
+        )>,
+    ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
+        if owner.is_some() {
+            return Err(EmitRefusal::SourceUseContextChanged);
+        }
+        let produced = fsl_package::original_source_operation(package)?.emit(
+            &fsl_package::EmitRequest::new(limits)
+                .selections(selections)
+                .cancel(cancel)
+                .protocol_results(),
+        )?;
+        if let Some(emission) = produced.emission() {
+            output
+                .set((
+                    package.checker_record().source_use_identity(),
+                    emission.package().clone(),
+                ))
+                .map_err(|_| EmitRefusal::SourceUseContextChanged)?;
+        }
+        Ok(produced.into())
     }
 }
 

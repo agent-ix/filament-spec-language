@@ -78,7 +78,7 @@ fn over_package<T>(
     world: &RingWorld,
     name: &str,
     body: impl FnOnce(&RingWorld, &PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
-) -> T {
+) -> Result<T, fsl_replay::PackageRefinementRefusal> {
     with_admitted_package(world.package(), world.packages(), |bare| {
         let fixture = FixtureContext::new();
         let input = PackageModelInput::of_bounded(
@@ -90,26 +90,27 @@ fn over_package<T>(
         )
         .expect("the admitted package model input");
         let exec = fixture.exec();
-        let refinement = bare
+        let node = bare
             .package()
             .resolved_graph()
             .nodes
             .iter()
-            .filter(|node| node.semantic_form.as_ref() == "refinement")
-            .find_map(|node| {
-                let view = AnalysisView::refinement(bare, &node.node_id).ok()?;
-                fsl_replay::read_package_refinement(
-                    view,
-                    bare,
-                    &input,
-                    fsl_replay::OpenArgumentRows::Refuse,
-                    &exec,
-                )
-                .ok()
-                .filter(|read| read.name() == name)
+            .find(|node| {
+                node.semantic_form.as_ref() == "refinement"
+                    && AnalysisView::refinement(bare, &node.node_id)
+                        .is_ok_and(|view| view.name() == name)
             })
             .expect("the admitted refinement reads");
-        body(world, &input, &refinement)
+        let view = AnalysisView::refinement(bare, &node.node_id)
+            .expect("the selected admitted node is a model refinement");
+        let refinement = fsl_replay::read_package_refinement(
+            view,
+            bare,
+            &input,
+            fsl_replay::OpenArgumentRows::Refuse,
+            &exec,
+        )?;
+        Ok(body(world, &input, &refinement))
     })
 }
 
@@ -134,10 +135,11 @@ pub(super) fn with_admitted_package<T>(
     )
     .expect("the emitted package reads back");
     let admitted = read.admitted();
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emitted, admitted, budget.bounds(), budget.storage())
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+    let identities = fsl_package::identity_rows(&emitted, admitted, witness_bounds, &witness_storage)
         .expect("the package identity rows read");
-    let equality = fsl_package::equality_witness(&emitted, admitted, budget.bounds(), budget.storage())
+    let equality = fsl_package::equality_witness(&emitted, admitted, witness_bounds, &witness_storage)
         .expect("the package equality rows read");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -145,7 +147,8 @@ pub(super) fn with_admitted_package<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the emitted package identities join");
     body(&bare)
@@ -339,9 +342,11 @@ fn a_certificate_of_another_package_s_refinement_is_refused_on_the_package_route
                         "RingIsQueueOther",
                     );
                 },
-            );
+            )
+            .expect("the checked fixture refinement admits");
         },
-    );
+    )
+    .expect("the producer fixture refinement admits");
 }
 
 /// FR-149-AC-12 (FND-001): two refinements declared in ONE package. The valid
@@ -367,7 +372,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             "RingIsQueueTwin",
             "RingIsQueue",
         );
-    });
+    })
+    .expect("the twin fixture refinement admits");
 }
 
 /// FR-149-AC-12 (FND-004): the package route reads the refinement's body from
@@ -397,9 +403,11 @@ fn a_same_named_refinement_with_another_body_is_not_accepted_on_the_package_rout
                         "a refinement body the package does not declare was accepted: {outcome:?}"
                     );
                 },
-            );
+            )
+            .expect("the checked fixture refinement admits");
         },
-    );
+    )
+    .expect("the producer fixture refinement admits");
 }
 
 /// FR-149-AC-12 (FND-001): the source route of the two-refinement package.

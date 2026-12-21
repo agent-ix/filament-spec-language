@@ -591,10 +591,12 @@ fn completed_shapes(
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("the actual produced terminal writes");
     if applicable {
-        assert!(
-            fsl_replay::read_outcome_document(&bytes).is_err(),
-            "the diagnostic grant requires the original request context"
-        );
+        assert!(matches!(
+            fsl_replay::read_outcome_document(&bytes),
+            Err(fsl_replay::OutcomeReadError::Diagnostics(
+                fsl_replay::DiagnosticReadError::ContextRequired
+            ))
+        ));
     }
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
@@ -634,19 +636,20 @@ fn with_strict_package_input<Output>(
         V2ReadLimits::fixture(),
     )
     .expect("strict package admission");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity supply");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality supply");
     let bare = BarePackage::new(&admitted)
@@ -655,15 +658,16 @@ fn with_strict_package_input<Output>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("bare package supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     run(&input)
@@ -1831,10 +1835,12 @@ fn assert_scoped_native_incomplete<'scope>(
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("actual produced outcome writes");
-    assert!(
-        fsl_replay::read_outcome_document(&bytes).is_err(),
-        "contextless read cannot admit diagnostic grant authority"
-    );
+    assert!(matches!(
+        fsl_replay::read_outcome_document(&bytes),
+        Err(fsl_replay::OutcomeReadError::Diagnostics(
+            fsl_replay::DiagnosticReadError::ContextRequired
+        ))
+    ));
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
         ReplayLimits::default(),

@@ -648,29 +648,29 @@ pub struct ParseCounts {
 }
 
 /// What one [`replay`] reads and spends.
-pub struct ReplayJob<'a> {
+pub struct ReplayJob<'job, 'ctx> {
     /// The edge's route-specific request admission result. A refused request
     /// returns its refusal before the route starts.
     pub request: Result<ReplayRequest, ReplayRequestRefusal>,
     /// The admitted domain packages.
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    pub packages: &'job fsl_semantics::model::intake::ModelPackageInput,
     /// Which input the replay evaluates from.
-    pub route: ReplayRoute<'a>,
+    pub route: ReplayRoute<'job>,
     /// The caller's replay limits.
     pub limits: ReplayLimits,
     /// The request's bounded execution context. Its bounds carry the value
     /// limits and cancellation handle for the complete route.
-    pub ctx: &'a mut EvalContext<'a>,
+    pub ctx: &'job mut EvalContext<'ctx>,
     /// Storage used for copies of selected source observation documents.
-    pub storage: &'a filament_exact::StorageBudget,
+    pub storage: &'job filament_exact::StorageBudget,
     /// The counts a hybrid trace replay and its certificate check run under.
     pub hybrid: HybridLimits,
     /// The caller's projected-node admission.
-    pub output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+    pub output_owner: &'job mut fsl_foundation::budget::OutputAdmission,
     /// Caller-owned parser counters for the source route, with no
     /// process-global instrumentation.
     #[cfg(feature = "bench-counters")]
-    pub parse_counts: Option<&'a mut ParseCounts>,
+    pub parse_counts: Option<&'job mut ParseCounts>,
 }
 
 /// The counts of a hybrid trace replay (`hybrid.max_replay_steps`) and of its
@@ -706,16 +706,16 @@ pub const DEFAULT_HYBRID_COUNT: u64 = 1_000_000;
 /// measured value open.
 pub const DEFAULT_HYBRID_COEFFICIENT_BITS: u64 = 1 << 20;
 
-impl<'a> ReplayJob<'a> {
+impl<'job, 'ctx> ReplayJob<'job, 'ctx> {
     /// A source-route replay with no clock selections, under the caller's
     /// bounded context and the published storage and hybrid defaults.
     pub fn new(
         request: Result<ReplayRequest, ReplayRequestRefusal>,
-        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+        packages: &'job fsl_semantics::model::intake::ModelPackageInput,
         limits: ReplayLimits,
-        ctx: &'a mut EvalContext<'a>,
-        output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
-        storage: &'a filament_exact::StorageBudget,
+        ctx: &'job mut EvalContext<'ctx>,
+        output_owner: &'job mut fsl_foundation::budget::OutputAdmission,
+        storage: &'job filament_exact::StorageBudget,
     ) -> Self {
         Self {
             request,
@@ -747,7 +747,7 @@ impl<'a> ReplayJob<'a> {
 /// every argument. A pre-call limit (those two, or the occurrence count
 /// against `value_occurrences`) makes no call and settles
 /// `inconclusive`/`NoValue` carrying [`ReplayResult::pre_call_limit`].
-pub fn replay(job: ReplayJob<'_>) -> Result<ReplayResult, ReplayRefusal> {
+pub fn replay(job: ReplayJob<'_, '_>) -> Result<ReplayResult, ReplayRefusal> {
     let ReplayJob {
         request,
         packages,
@@ -2005,37 +2005,19 @@ fn hybrid_counterexample_wire(
     counterexample: &HybridCounterexample,
     ctx: &EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
-    use fsl_package_base::wire_id::{
-        StructuralKeyMaterializationError, WireGraph, WireGraphError, WireGraphPreparationError,
-        WireIdError,
-    };
+    use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
     let locus = match &counterexample.kind {
         HybridCounterexampleKind::Formula => None,
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(
-                ctx.bounds(), ctx.builder(),
-            );
-            let wire = WireGraph::read_package_bytes_accounted(
+            let wire = WireGraph::read_package_bytes_with_identity_bounds(
                 compiled.emitted.package().bytes(),
-                &traversal,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                ctx.bounds().cancel(),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .map_err(|error| match error {
-                WireGraphError::Cancelled(cause) => {
-                    stop_refusal(ctx, filament_exact::Stop::Cancelled { cause })
-                }
-                WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
-                    stop,
-                    ..
-                })
-                | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
-                    WireIdError::Stopped(stop),
-                ))
-                | WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop)) => {
-                    stop_refusal(ctx, stop)
-                }
-                _ => ReplayRefusal::Fault(InternalFault::new(
+                BoundedWireGraphError::Stop(stop) => stop_refusal(ctx, stop),
+                BoundedWireGraphError::Graph(_) => ReplayRefusal::Fault(InternalFault::new(
                     "replay",
                     "hybrid-counterexample-wire-graph",
                 )),

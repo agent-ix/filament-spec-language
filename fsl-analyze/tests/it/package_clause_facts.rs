@@ -77,12 +77,13 @@ fn clause_fact_inventory_step_interval() {
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
             .expect("strict package admission");
-    let budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity bytes"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        bounds,
+        storage,
     )
     .expect("identity rows");
     let equality = fsl_package::ReadEqualityRows::read(
@@ -98,8 +99,8 @@ fn clause_fact_inventory_step_interval() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )
         .expect("authentic supply");
     let row = bare.claim_name("Claim").expect("actual clause");
@@ -109,22 +110,22 @@ fn clause_fact_inventory_step_interval() {
             .expect("structural clause key"),
         fixture_origin("claim", row.occurrence.ordinal),
     );
-    let unmetered = bare.temporal_clause_form(&claim, fixture_bounds(), fixture_storage());
-    let metered = bare.temporal_clause_form_for_use(&claim, fixture_bounds(), fixture_storage());
+    let public = bare.temporal_clause_form(&claim, bounds, storage);
+    let bounded = bare.temporal_clause_form_for_use(&claim, bounds, storage);
     assert!(
-        unmetered.is_ok() && metered.is_ok(),
-        "source-supported interval: unmetered={unmetered:?}; original-ledger={metered:?}"
+        public.is_ok() && bounded.is_ok(),
+        "source-supported interval: public={public:?}; bounded={bounded:?}"
     );
-    let public = unmetered.expect("the public form retains intervals");
-    let metered = metered.expect("the consuming-use form retains intervals");
+    let public = public.expect("the public form retains intervals");
+    let bounded = bounded.expect("the consuming-use form retains intervals");
     let run = bare
         .temporal_clause_run_form(&claim, fixture_bounds(), fixture_storage())
         .expect("run form");
-    let metered_run = bare
-        .temporal_clause_run_form_for_use(&claim, fixture_bounds(), fixture_storage())
+    let bounded_run = bare
+        .temporal_clause_run_form_for_use(&claim, bounds, storage)
         .expect("consuming-use run form");
     assert_eq!(public.formula, run.formula);
-    assert_eq!(metered.formula, metered_run.formula);
+    assert_eq!(bounded.formula, bounded_run.formula);
     let Some(fsl_semantics::check::PackageFormulaNode::Unary {
         interval: Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)),
         ..
@@ -138,12 +139,9 @@ fn clause_fact_inventory_step_interval() {
         filament_semantic_value::bound::TemporalUpper::Finite(3)
     );
 
-    let denied_storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        0,
-    );
+    let denied_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
     let error = bare
-        .temporal_clause_form_for_use(&claim, fixture_bounds(), &denied_storage)
+        .temporal_clause_form_for_use(&claim, bounds, &denied_storage)
         .expect_err("the original zero-storage owner refuses the clause read");
     let fsl_package::BareClauseFormRefusal::Use(
         fsl_package::occurrence_source::UseSourceRefusal::Native(error),
@@ -162,7 +160,7 @@ fn clause_fact_inventory_step_interval() {
         "temporal_use_root"
     );
     let repeated = bare
-        .temporal_clause_run_form_for_use(&claim, fixture_bounds(), &denied_storage)
+        .temporal_clause_run_form_for_use(&claim, bounds, &denied_storage)
         .expect_err("the same original storage allowance refuses the run form");
     let fsl_package::BareClauseFormRefusal::Use(
         fsl_package::occurrence_source::UseSourceRefusal::Native(repeated),
@@ -540,12 +538,13 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
             .expect("strict package admission");
-    let budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        bounds,
+        storage,
     )
     .expect("authentic identity rows");
     let equality = fsl_package::ReadEqualityRows::read(
@@ -561,8 +560,8 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
         )
         .expect("original supplied witnesses");
     let row = bare.claim_name("Count").expect("actual clause");
@@ -576,7 +575,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         .world(fixture_bounds(), fixture_storage())
         .expect("package type environment");
     let (clause, _) = fsl_semantics::source::package_run_clause(
-        bare.temporal_clause_run_form_for_use(&claim, fixture_bounds(), fixture_storage())
+        bare.temporal_clause_run_form_for_use(&claim, bounds, storage)
             .expect("admitted aggregate form"),
         world.types(),
         filament_semantic_value::checking::CheckingLimits::default().nodes(),

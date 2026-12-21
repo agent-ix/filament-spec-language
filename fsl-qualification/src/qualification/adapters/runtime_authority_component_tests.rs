@@ -103,7 +103,11 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             &storage,
         )
         .unwrap();
-    let expected = super::super::runtime_authority_observation::observe(&Ok(direct))
+    let expected = super::super::runtime_authority_observation::observe(
+        &Ok(direct),
+        &bounds,
+        &storage,
+    )
         .unwrap_or_else(|failure| {
             panic!(
                 "fixture ingress: {}",

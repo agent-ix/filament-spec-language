@@ -1684,19 +1684,20 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
         V2ReadLimits::fixture(),
     )
     .expect("strict byte admission");
-    let mut admission = V2ReadLimits::fixture().native_join_budget();
+    let admission_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, admission_storage) = V2ReadLimits::fixture().execution_resources(admission_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        admission.bounds(),
-        admission.storage(),
+        admission_bounds,
+        &admission_storage,
     )
         .expect("native identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        admission.bounds(),
-        admission.storage(),
+        admission_bounds,
+        &admission_storage,
     )
         .expect("native equality witness");
     let bare = BarePackage::new(&admitted)
@@ -1705,15 +1706,16 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut admission,
+            admission_bounds,
+            &admission_storage,
         )
         .expect("the same admitted package owns the supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        admission.bounds(),
-        admission.storage(),
+        admission_bounds,
+        &admission_storage,
     )
     .expect("the native package input");
     let mut package = case.subject(&selected);

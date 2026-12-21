@@ -989,7 +989,57 @@ fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
 #[cfg(test)]
 mod case_error_source_tests {
     use super::{CaseError, CaseStage};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::{CauseCodecError, OutcomeItemError};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn case_error_retains_original_output_denial_and_concrete_source() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 0,
+        });
+        let failure = owner
+            .admit_projected_nodes(1)
+            .expect_err("the output owner denies the projected node");
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::ProjectedNodes {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            }
+        );
+
+        let error = CaseError::item(OutcomeItemError::CauseProjection(
+            CauseCodecError::OutputAdmission(failure),
+        ));
+        assert_eq!(error.stage, CaseStage::Document);
+        let original = core::error::Error::source(&error)
+            .expect("the original item projection is the immediate source")
+            .downcast_ref::<OutcomeItemError>()
+            .expect("the source retains its concrete item-error identity");
+        let OutcomeItemError::CauseProjection(CauseCodecError::OutputAdmission(actual)) = original
+        else {
+            panic!("the original projected-node denial is retained");
+        };
+        assert_eq!(
+            *actual,
+            OutputAdmissionFailure::ProjectedNodes {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "running the case failed at stage Document"
+        );
+        assert_eq!(
+            format!("{error:?}"),
+            "CaseError { stage: Document, cause: Some(CauseProjection(OutputAdmission(ProjectedNodes { limit: 0, consumed: 0, requested: 1 }))) }"
+        );
+    }
 
     #[test]
     #[trace("FR-565-AC-2")]

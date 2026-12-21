@@ -978,14 +978,16 @@ fn bare_terminal_keys(
         fixture_storage(),
     )
         .expect("the equality rows");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the package witnesses join");
     filament_checked::model::terminal::TerminalKeys::of(

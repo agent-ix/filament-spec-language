@@ -1814,13 +1814,17 @@ fn selection_evaluation(
     let Some(stop) = selection_stop(failure) else {
         return Err(fault);
     };
-    Ok(Evaluation {
+    Ok(stopped_evaluation(stop, ctx))
+}
+
+fn stopped_evaluation(stop: Stop, ctx: &EvalContext<'_>) -> Evaluation {
+    Evaluation {
         outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
         location: None,
         losses: Vec::new(),
         stop: Some(Box::new(ctx.stop_record(None))),
         peak_live_occurrences: 0,
-    })
+    }
 }
 
 /// A stop reading the package before any argument is admitted or any
@@ -4228,7 +4232,7 @@ mod tests {
         .expect("source package emits and is admitted");
         let mut wire = fsl_package_base::wire_id::resolved_package_value(
             original.emission().package().bytes(),
-            &limits.native_join_budget(),
+            &limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &filament_exact::Cancel::new(),
         )

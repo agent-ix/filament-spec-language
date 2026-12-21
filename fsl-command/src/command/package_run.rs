@@ -1329,7 +1329,7 @@ fn admit_core_cached<'d>(
             )?
             .with_cancel(cancel);
             intake.remaining = core.remaining;
-            let budget = run_join_budget(&stage.imports, cancel);
+            let budget = run_join_budget(intake.bounds(), intake.storage());
             (core, budget, intake)
         }
         None => {
@@ -1572,7 +1572,7 @@ fn admit_core<'d>(
             .map_err(package_refusal)?;
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = run_join_budget(&limits, cancel);
+            let budget = run_join_budget(intake.bounds(), intake.storage());
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
@@ -2710,24 +2710,47 @@ mod reader_failure_tests {
     #[test]
     fn file_route_keeps_each_typed_reader_failure_class() {
         for (kind, refusal, expected_code, expected_cause) in reader_failures() {
-            let cause = package_refusal(refusal);
-            let RunCause::AnalyzePackage {
-                code,
-                cause: actual_cause,
-                pointer,
-                message,
-            } = cause
-            else {
-                panic!("{kind} must remain a typed package outcome");
-            };
-            assert_eq!(code, expected_code, "{kind}");
-            assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
-            assert_eq!(
-                pointer.is_some(),
-                expected_code != Code::RuntimeInvariant,
-                "{kind}"
-            );
-            assert!(!message.is_empty(), "{kind}");
+            match (kind, package_refusal(refusal)) {
+                (
+                    "value limit stopped",
+                    RunCause::NativeStop(Stop::ValueLimit {
+                        limit: LimitKind::IntegerBits,
+                        bound: 0,
+                        needed: Needed::Exact(1),
+                    }),
+                )
+                | (
+                    "cancelled",
+                    RunCause::NativeStop(Stop::Cancelled {
+                        cause: CancelCause::Deadline,
+                    }),
+                )
+                | (
+                    "host allocation failed",
+                    RunCause::NativeStop(Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: 32,
+                    })),
+                ) => {}
+                (
+                    kind,
+                    RunCause::AnalyzePackage {
+                        code,
+                        cause: actual_cause,
+                        pointer,
+                        message,
+                    },
+                ) => {
+                    assert_eq!(code, expected_code, "{kind}");
+                    assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
+                    assert_eq!(
+                        pointer.is_some(),
+                        expected_code != Code::RuntimeInvariant,
+                        "{kind}"
+                    );
+                    assert!(!message.is_empty(), "{kind}");
+                }
+                (kind, cause) => panic!("{kind} returned the wrong typed outcome: {cause:?}"),
+            }
         }
     }
 }
@@ -2811,11 +2834,10 @@ fn prepare_claim(
 /// (R8). Every selection of an items request starts from the same limits a
 /// standalone run's read holds; the read keeps no storage live after it.
 fn run_join_budget(
-    limits: &fsl_package_base::V2ReadLimits,
-    cancel: &filament_exact::Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> fsl_eval::simulation::model::ReferenceExecution {
-    let (bounds, storage) = limits.execution_resources(cancel);
-    fsl_eval::simulation::model::ReferenceExecution::new(&bounds, &storage)
+    fsl_eval::simulation::model::ReferenceExecution::new(bounds, storage)
 }
 
 #[cfg(test)]
@@ -2829,8 +2851,8 @@ mod run_join_budget_tests {
     fn a_selection_budget_holds_the_read_limits_and_the_run_cancel() {
         let stage = fsl_replay::spine::SpineLimits::default();
         let cancel = filament_exact::Cancel::new();
-        let budget = run_join_budget(&stage.imports, &cancel);
         let (bounds, storage) = stage.imports.execution_resources(&cancel);
+        let budget = run_join_budget(&bounds, &storage);
         assert_eq!(budget.storage().bound(), storage.bound());
         assert_eq!(budget.bounds().limits(), bounds.limits());
         assert!(budget.bounds().poll().is_ok());

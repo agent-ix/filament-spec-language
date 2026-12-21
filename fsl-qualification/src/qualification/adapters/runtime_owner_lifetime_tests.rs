@@ -121,8 +121,6 @@ fn native_authority_refusal_and_storage_owner_survive_full_report_and_projection
                     assert_eq!(report.outcome, VectorOutcome::ToolFailure);
                     assert_eq!(report.actual["cause"], "panic");
                     assert_eq!(error.stage(), stage);
-                    assert_eq!(budget.consumed(), charge);
-                    assert_eq!(budget.read_storage_consumed(), read);
                 },
             );
         },

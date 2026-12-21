@@ -2533,23 +2533,49 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-823-AC-2")]
     fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
-        let fixture = FixtureContext::new();
+        let fixture = FixtureContext::new().with_limits(
+            <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+                fsl_replay_base::limits::default_value_limits(),
+                [(fsl_foundation::Setting::ValueIntegerBits, 5)],
+            ),
+        );
         let ctx = route_ctx(fixture.bounds());
         let bound = filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
             bound: 5,
             needed: filament_exact::Needed::Exact(6),
         };
-        assert!(matches!(
-            halt(&ctx, bound, None),
-            Halt::Stop(cause) if cause == value_bound_stop()
-        ));
+        let Halt::Refuse(cause) = halt(&ctx, bound, None) else {
+            panic!("a kernel bound stop remains on the refusal path");
+        };
+        let super::super::RunCause::SpineRun(refusal) = *cause else {
+            panic!("the kernel bound stop retains its spine refusal");
+        };
+        let fsl_replay::spine::RunRefusal::Stopped(record) = *refusal else {
+            panic!("the original kernel stop is retained as a stopped record");
+        };
+        assert_eq!(
+            (record.cause, record.setting, record.bound),
+            (
+                fsl_foundation::stop_record::StopCause::ValueLimit,
+                Some("value.integer_bits"),
+                Some(5),
+            )
+        );
+        assert_eq!(
+            record.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(6))
+        );
         let deadline = filament_exact::Stop::Cancelled {
             cause: CancelCause::Deadline,
         };
+        let Halt::Refuse(cause) = halt(&ctx, deadline, None) else {
+            panic!("a deadline remains on the refusal path");
+        };
         assert!(matches!(
-            halt(&ctx, deadline, None),
-            Halt::Stop(StopCause::Cancelled(CancelCause::Deadline))
+            *cause,
+            super::super::RunCause::SpineRun(ref refusal)
+                if matches!(refusal.as_ref(), fsl_replay::spine::RunRefusal::Cancelled(CancelCause::Deadline))
         ));
     }
 

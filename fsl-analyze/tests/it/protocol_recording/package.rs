@@ -188,7 +188,7 @@ fn with_subject_package_input<R>(
             )
             .unwrap();
     }
-    let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget()));
+    let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())));
     let bytes = emitted.package().bytes();
     let edited = edit_wire.map(|edit| {
         let mut wire = serde_json::from_slice(bytes).unwrap();

@@ -27,10 +27,11 @@ fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<
         V2ReadLimits::fixture(),
     )
     .expect("strict authentic task admission");
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, original.bounds(), original.storage())
+    let original_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
+    let identities = fsl_package::identity_rows(&emission, &admitted, original_bounds, &original_storage)
         .expect("original identity witnesses");
-    let equality = fsl_package::equality_witness(&emission, &admitted, original.bounds(), original.storage())
+    let equality = fsl_package::equality_witness(&emission, &admitted, original_bounds, &original_storage)
         .expect("original equality witnesses");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -38,15 +39,16 @@ fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut original,
+            original_bounds,
+            &original_storage,
         )
         .expect("genuine admitted task supply");
     let owner = PackageModelInput::of_bounded(
         &bare,
         source.packages,
         ModelNormalizationLimits::default(),
-        original.bounds(),
-        original.storage(),
+        original_bounds,
+        &original_storage,
     )
     .expect("original retained task input");
     run(&bare, &owner);
@@ -72,14 +74,15 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
             .expect("selected original task occurrence");
         let selected = [(&row.declaration, row.occurrence.ordinal)];
         let input = owner.input();
-        let original = V2ReadLimits::fixture().native_join_budget();
+        let original_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
         let (tasks, faults, identities) = bare
             .task_product_inputs_for_occurrences(
                 owner.refinement_model(),
                 input.operations,
                 &selected,
-                original.bounds(),
-                original.storage(),
+                original_bounds,
+                &original_storage,
             )
             .expect("selected-only original task join");
         assert_eq!(tasks.len(), 1);
@@ -88,15 +91,15 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
         assert_eq!(tasks[0].claims()[0].name(), "TaskClaim");
         assert_eq!(tasks[0].task_sets()[0].tasks().len(), 1);
         assert_eq!(tasks[0].task_sets()[0].tasks()[0].name(), "command");
-        let storage = original.storage();
+        let storage = &original_storage;
         let bound = storage.bound();
         let held = storage.reserve(bound - storage.live()).unwrap();
         let result = bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
             input.operations,
             &selected,
-            original.bounds(),
-            original.storage(),
+            original_bounds,
+            &original_storage,
         );
         assert!(matches!(result, Err(TaskInputRefusal::Preparation(
             Stop::Physical(PhysicalStop::WorkspaceLimit { bound: actual, .. }),
@@ -108,8 +111,8 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
                 owner.refinement_model(),
                 input.operations,
                 &selected,
-                original.bounds(),
-                original.storage(),
+                original_bounds,
+                &original_storage,
             )
             .expect("released storage admits the same selected occurrence");
         assert_eq!(retried, tasks);
@@ -155,7 +158,7 @@ fn single_selected_task_input_observes_its_deadline() {
         assert_eq!(claim.tasks().len(), 2);
         let selected = [(claim.declaration(), claim.occurrence().ordinal)];
         let fixture = FixtureContext::new();
-        let baseline = V2ReadLimits::fixture().native_join_budget()
+        let baseline = V2ReadLimits::fixture().native_join_budget(fixture.bounds())
             .with_execution(fixture.bounds(), fixture.storage());
         bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
@@ -166,7 +169,7 @@ fn single_selected_task_input_observes_its_deadline() {
         )
         .unwrap();
         let fixture = FixtureContext::new().with_deadline();
-        let original = V2ReadLimits::fixture().native_join_budget()
+        let original = V2ReadLimits::fixture().native_join_budget(fixture.bounds())
             .with_execution(fixture.bounds(), fixture.storage());
         let result = bare.task_product_inputs_for_occurrences(
             owner.refinement_model(),
@@ -215,13 +218,13 @@ fn direct_source_task_selection_keeps_original_occurrence_and_observes_cancellat
         input.prepare_task_occurrence(&occurrence, &mut context)
     };
     let fixture = FixtureContext::new();
-    let baseline = V2ReadLimits::fixture().native_join_budget()
+    let baseline = V2ReadLimits::fixture().native_join_budget(fixture.bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     let selected = run(&baseline).unwrap().unwrap();
     assert!(std::ptr::eq(selected.1, claim));
     assert_eq!(selected.2.name(), claim.task_set());
     let fixture = FixtureContext::new().with_deadline();
-    let original = V2ReadLimits::fixture().native_join_budget()
+    let original = V2ReadLimits::fixture().native_join_budget(fixture.bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     let result = run(&original);
     let failure = result.expect_err("direct source selection observes the original cancellation");

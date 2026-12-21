@@ -166,16 +166,16 @@ fn check_publication(mode: Publication) {
                         match mode {
                             Publication::Skips | Publication::Contradicts => Ok(Ok(output)),
                             Publication::Repeats => {
-                                let before = original.0.lock().unwrap().visits();
+                                let before = original.0.storage().live();
                                 assert!(check(_ctx), "the actual cut reproduces: {route}");
                                 checked.set(checked.get() + 1);
-                                let once = original.0.lock().unwrap().visits();
-                                assert!(once > before, "the original ledger funds real cut work");
+                                let retained = original.0.storage().live();
+                                assert!(retained > before, "the actual cut retains its source");
                                 assert!(check(_ctx), "the same original successful check is reused");
                                 assert_eq!(
-                                    original.0.lock().unwrap().visits(),
-                                    once,
-                                    "no repeated work or refund"
+                                    original.0.storage().live(),
+                                    retained,
+                                    "reuse does not retain a second source"
                                 );
                                 Ok(Ok(output))
                             }
@@ -251,13 +251,3 @@ fn native_recording_issuer_cannot_skip_or_repeat_the_original_cut_check() {
 fn native_recording_issuer_retains_the_original_first_publication_refusal() {
     check_publication(Publication::RefusesBefore);
 }
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes callback-injected accounting denials"]
-#[trace("FR-289-AC-3", "FR-895-AC-56", "FR-991-AC-4")]
-fn native_recording_issuer_retains_original_first_gate_denial() {}
-
-#[test]
-#[ignore = "QSL-4939: section 7 removes callback-injected accounting denials"]
-#[trace("FR-289-AC-3", "FR-895-AC-56", "FR-895-AC-58")]
-fn native_stream_capture_preserves_first_denial_and_the_previously_admitted_state() {}

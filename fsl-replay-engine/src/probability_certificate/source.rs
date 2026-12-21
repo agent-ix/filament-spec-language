@@ -617,17 +617,18 @@ impl HeldCertificate {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+        use fsl_package_base::wire_id::WireGraph;
+
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+        let graph = WireGraph::read_package_bytes_with_identity_bounds(
             package,
-            &traversal,
             identity,
-            bounds.cancel(),
+            bounds,
+            storage,
         )
         .map_err(graph_error)?;
         let mut structural = graph
-            .structural_value_accounted(&self.document, &traversal, identity, bounds.cancel())
+            .structural_value_with_identity_bounds(&self.document, identity, bounds, storage)
             .map_err(graph_error)?;
         // An identity nests as deeply as its text says, so the value that
         // holds it is encoded and released without recursion.
@@ -681,17 +682,14 @@ fn stop_error(stop: Stop) -> ProbabilityDocumentError {
 
 /// A graph read of the held package: its cancellation and kernel stops are
 /// carried, any other refusal leaves the held document malformed.
-fn graph_error(error: fsl_package_base::wire_id::WireGraphError) -> ProbabilityDocumentError {
-    use fsl_package_base::wire_id::{
-        StructuralKeyMaterializationError as Materialization, WireGraphError,
-        WireGraphPreparationError as Preparation, WireIdError,
-    };
+fn graph_error(error: fsl_package_base::wire_id::BoundedWireGraphError) -> ProbabilityDocumentError {
+    use fsl_package_base::wire_id::BoundedWireGraphError;
     match error {
-        WireGraphError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
-        WireGraphError::Materialization(Materialization::Stopped { stop, .. })
-        | WireGraphError::Materialization(Materialization::Wire(WireIdError::Stopped(stop)))
-        | WireGraphError::Preparation(Preparation::Stopped(stop)) => stop_error(stop),
-        _ => ProbabilityDocumentError::Malformed,
+        BoundedWireGraphError::Stop(Stop::Cancelled { cause }) => {
+            ProbabilityDocumentError::Cancelled(cause)
+        }
+        BoundedWireGraphError::Stop(stop) => ProbabilityDocumentError::Kernel(Box::new(stop)),
+        BoundedWireGraphError::Graph(_) => ProbabilityDocumentError::Malformed,
     }
 }
 

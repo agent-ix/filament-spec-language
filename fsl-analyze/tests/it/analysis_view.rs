@@ -159,16 +159,18 @@ fn value_record_views_and_observed_applications_equal_the_source() {
         V2ReadLimits::fixture(),
     )
     .unwrap();
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&read.emission(), &admitted, &mut budget).unwrap();
-    let equality = fsl_package::equality_witness(&read.emission(), &admitted, &mut budget).unwrap();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+    let identities = fsl_package::identity_rows(&read.emission(), &admitted, witness_bounds, &witness_storage).unwrap();
+    let equality = fsl_package::equality_witness(&read.emission(), &admitted, witness_bounds, &witness_storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     assert_eq!(read.requirement_items(), bare.requirement_items());

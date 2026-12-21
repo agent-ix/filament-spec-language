@@ -5,27 +5,25 @@ use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_eval::StorageLimits;
 use filament_exact::{Bounds, Cancel, ValueLimits};
 use fsl_eval::context::{EvalContext, StorageSettings};
-use fsl_eval::simulation::model::ReferenceBudget;
+use fsl_eval::simulation::model::{ReferenceBudget, ReferenceExecution};
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub(crate) const LOCUS: NativeJoinLocus = NativeJoinLocus {
     source: NativeJoinLocusSource::AdapterRow(0),
     form: "mixed_recording_result_read",
 };
 
-/// The original request's visit ledger and identity policy. Work and storage
-/// are no longer charged to it: they come from the evaluation context.
-pub(crate) fn original_budget(visits: u64) -> ReferenceBudget {
-    (
-        Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
-            visits,
-            u64::MAX,
-        ))),
-        filament_semantic_value::identity_limits::IdentityLimits {
-            input_bytes: 1_000_000,
-        },
-    )
+/// The original request's token, live owner and identity policy.
+pub(crate) fn original_budget(cancel: &Cancel) -> ReferenceBudget {
+    with_context(u64::MAX, cancel, |ctx| {
+        (
+            Arc::new(ReferenceExecution::new(ctx.bounds(), ctx.builder())),
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: 1_000_000,
+            },
+        )
+    })
 }
 
 /// Run `body` under a route context with `storage` live bytes and `cancel`.

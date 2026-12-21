@@ -38,6 +38,11 @@ fn native_protocol_key_catalog(
             let (code, cause) = stop_catalog(stop);
             (code, Some(cause))
         }
+        P::RecordedStop(record) => {
+            let (code, cause) =
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
+            (code, Some(cause))
+        }
         P::Visits { .. } => (
             Code::StageLimitExceeded,
             Some(fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()),

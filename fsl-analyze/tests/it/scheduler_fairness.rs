@@ -379,7 +379,8 @@ fn package_clause_fairness(
             );
         }
     }
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &chatter.documents.packages,
@@ -389,15 +390,15 @@ fn package_clause_fairness(
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows join");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
         .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
@@ -406,14 +407,15 @@ fn package_clause_fairness(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("package supply joins");
     let row = bare
         .claim_name("Eventually")
         .expect("the temporal claim is admitted");
     let occurrence = OccurrenceKey::new(
-        bare.node_key(&row.declaration, budget.bounds(), budget.storage())
+        bare.node_key(&row.declaration, witness_bounds, &witness_storage)
             .expect("claim node key fits").expect("claim node key"),
         fixture_origin("claim", row.occurrence.ordinal),
     );
@@ -421,7 +423,7 @@ fn package_clause_fairness(
         .temporal_clause_form(&occurrence, fixture_bounds(), fixture_storage())
         .expect("package clause form retains protocol targets");
     let metered = bare
-        .temporal_clause_form_for_use(&occurrence, &mut budget)
+        .temporal_clause_form_for_use(&occurrence, witness_bounds, &witness_storage)
         .expect("the original caller budget admits the protocol targets");
     assert_eq!(form.protocol_fairness, metered.protocol_fairness);
     form.protocol_fairness
@@ -1176,7 +1178,8 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         // real temporal-clause form, then compare the typed target to the
         // checked source clause.
         use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
-        let mut budget = V2ReadLimits::fixture().native_join_budget();
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             &packages,
@@ -1186,15 +1189,15 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
             .expect("identity rows join");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
             .expect("equality rows join");
         let bare = BarePackage::new(&admitted)
@@ -1203,12 +1206,13 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                witness_bounds,
+                &witness_storage,
             )
             .expect("package supply joins");
         let row = bare.claim_name("Live").expect("the claim is admitted");
         let occurrence = OccurrenceKey::new(
-            bare.node_key(&row.declaration, budget.bounds(), budget.storage())
+            bare.node_key(&row.declaration, witness_bounds, &witness_storage)
                 .expect("claim node key fits").expect("claim node key"),
             fixture_origin("claim", row.occurrence.ordinal),
         );
@@ -1573,19 +1577,20 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         V2ReadLimits::fixture(),
     )
     .expect("the emitted package admits");
-    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let join_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, join_storage) = V2ReadLimits::fixture().execution_resources(join_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emitted,
         &admitted,
-        join_budget.bounds(),
-        join_budget.storage(),
+        join_bounds,
+        &join_storage,
     )
         .expect("the package identity rows join");
     let equality = fsl_package::equality_witness(
         &emitted,
         &admitted,
-        join_budget.bounds(),
-        join_budget.storage(),
+        join_bounds,
+        &join_storage,
     )
         .expect("the package equality witness joins");
     let bare = BarePackage::new(&admitted)
@@ -1594,15 +1599,16 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut join_budget,
+            join_bounds,
+            &join_storage,
         )
         .expect("the admitted package supply joins");
     let input = PackageModelInput::of_bounded(
         &bare,
         &chatter.documents.packages,
         ModelNormalizationLimits::default(),
-        join_budget.bounds(),
-        join_budget.storage(),
+        join_bounds,
+        &join_storage,
     )
     .expect("the package model input is complete");
     let package_subject = || {

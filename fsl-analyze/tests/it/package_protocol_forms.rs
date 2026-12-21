@@ -143,19 +143,20 @@ pub(crate) fn with_routes<'c>(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
     };
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality witness");
     let bare = BarePackage::new(&admitted)
@@ -164,15 +165,16 @@ pub(crate) fn with_routes<'c>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("admitted supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         source.model.simulation.packages,
         source.model.simulation.limits.normalization,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let mut package = subject();

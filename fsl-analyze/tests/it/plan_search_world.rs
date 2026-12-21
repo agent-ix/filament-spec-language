@@ -447,10 +447,11 @@ impl World {
             fsl_package::V2ReadLimits::fixture(),
         )
         .expect("the strict reader admits the bytes");
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+        let identities = fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
             .expect("the identity rows");
-        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
             .expect("the equality rows");
         WorldHandoff {
             identity_bytes: identities

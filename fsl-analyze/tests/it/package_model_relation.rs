@@ -108,18 +108,19 @@ pub(super) fn assert_tuple_evaluator_parity(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, &packages, limits)
         .expect("the evaluator package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identities admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
                 .expect("equality admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -128,8 +129,8 @@ pub(super) fn assert_tuple_evaluator_parity(
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            budget.bounds(),
-            budget.storage(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("supply joins");
     let source = compiled.checked();
@@ -411,18 +412,19 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the package admits without source");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity witness admits");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, budget.bounds(), budget.storage())
+            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
                 .expect("equality witness admits")
         });
     let bare = BarePackage::new(&admitted)
@@ -431,8 +433,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            budget.bounds(),
-            budget.storage(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("supply joins");
     let selected = bare.claim_name("Det").expect("the admitted claim name");
@@ -446,8 +448,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
         &bare,
         &packages,
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let subject = ModelSubject {

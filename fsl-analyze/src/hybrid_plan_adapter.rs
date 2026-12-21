@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::plan_search::{PlanExplored, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus};
 
 /// Why an emitted hybrid candidate did not pass checked-package admission.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HybridCandidateAdmissionFailure {
     /// Evidence derived from the source model could not be assembled.
     #[error("candidate package evidence could not be assembled")]
@@ -24,7 +24,7 @@ pub enum HybridCandidateAdmissionFailure {
     /// The emitted candidate was refused by checked-package admission.
     #[error("candidate package admission refused the emitted bytes")]
     Admission,
-    /// Bounds or storage stopped candidate admission.
+    /// The route stopped while admitting the emitted candidate.
     #[error("candidate package admission stopped: {0:?}")]
     Stopped(Stop),
 }
@@ -550,10 +550,14 @@ pub fn admit_candidate(
         bounds,
         storage,
     )
-    .map_err(|failure| match failure.reader_failure.as_deref() {
-        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =>
-            HybridCandidateAdmissionFailure::Stopped(stop.clone()),
-        _ => HybridCandidateAdmissionFailure::Admission,
+    .map_err(|refusal| match refusal.reader_failure {
+        Some(reader_failure) => match *reader_failure {
+            fsl_package::PackageAdmissionReaderFailure::Stopped(stop) => {
+                HybridCandidateAdmissionFailure::Stopped(stop)
+            }
+            _ => HybridCandidateAdmissionFailure::Admission,
+        },
+        None => HybridCandidateAdmissionFailure::Admission,
     })?;
     Ok(())
 }
@@ -611,13 +615,16 @@ pub fn validate_final_mode_candidate(
         filament_exact::StorageClass::Builder,
         read_limits.read_storage_bytes,
     );
-    admit_candidate(package_bytes, model_documents, read_limits, &bounds, &storage)
-        .map_err(|failure| match failure {
-            HybridCandidateAdmissionFailure::Stopped(stop) =>
-                HybridCandidateValidationFailure::Stopped(stop),
-            HybridCandidateAdmissionFailure::Admission | HybridCandidateAdmissionFailure::Evidence =>
-                HybridCandidateValidationFailure::Admission,
-        })?;
+    admit_candidate(package_bytes, model_documents, read_limits, &bounds, &storage).map_err(|failure| {
+        match failure {
+            HybridCandidateAdmissionFailure::Stopped(stop) => {
+                HybridCandidateValidationFailure::Stopped(stop)
+            }
+            HybridCandidateAdmissionFailure::Evidence | HybridCandidateAdmissionFailure::Admission => {
+                HybridCandidateValidationFailure::Admission
+            }
+        }
+    })?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
@@ -676,26 +683,20 @@ pub fn validate_final_mode_candidate(
     else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
-    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
-    let wire = match fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+    use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
+    let wire = match WireGraph::read_package_bytes_with_identity_bounds(
         package_bytes,
-        &traversal,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        cancel,
+        &bounds,
+        &storage,
     ) {
         Ok(wire) => wire,
-        Err(fsl_package_base::wire_id::WireGraphError::Cancelled(cause)) =>
-            return Err(HybridCandidateValidationFailure::Stopped(Stop::Cancelled { cause })),
-        Err(fsl_package_base::wire_id::WireGraphError::Materialization(
-            fsl_package_base::wire_id::StructuralKeyMaterializationError::Stopped { stop, .. }
-            | fsl_package_base::wire_id::StructuralKeyMaterializationError::Wire(
-                fsl_package_base::wire_id::WireIdError::Stopped(stop),
-            ),
-        ))
-        | Err(fsl_package_base::wire_id::WireGraphError::Preparation(
-            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
-        )) => return Err(HybridCandidateValidationFailure::Stopped(stop)),
-        Err(_) => return Ok(FinalModeCandidateValidation::NotApplicable),
+        Err(BoundedWireGraphError::Stop(stop)) => {
+            return Err(HybridCandidateValidationFailure::Stopped(stop));
+        }
+        Err(BoundedWireGraphError::Graph(_)) => {
+            return Ok(FinalModeCandidateValidation::NotApplicable);
+        }
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {
         dwells,
@@ -747,12 +748,19 @@ mod candidate_admission_tests {
     #[trace("FSpec-FR-819-AC-1")]
     #[test]
     fn candidate_admission_rejects_non_package_bytes() {
-        let limits = fsl_package_base::V2ReadLimits::fixture();
-        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+        let read_limits = fsl_package_base::V2ReadLimits::fixture();
+        let bounds = filament_exact::Bounds::new(
+            read_limits.value_limits(),
+            filament_exact::Cancel::new(),
+        );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            read_limits.read_storage_bytes,
+        );
         let failure = admit_candidate(
             b"not a checked package",
             &fsl_semantics::model::intake::ModelPackageInput::default(),
-            limits,
+            read_limits,
             &bounds,
             &storage,
         )

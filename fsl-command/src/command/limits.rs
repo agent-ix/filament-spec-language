@@ -867,12 +867,25 @@ mod tests {
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();
         for &setting in Setting::ALL {
-            let on_request = fsl_replay::StageLimits::default()
+            let on_request_stage = fsl_replay::StageLimits::default()
                 .with_named(setting.name(), 1)
-                .is_ok();
+                .is_ok()
+                && !VALUE_SETTINGS.contains(&setting)
+                && !matches!(
+                    setting,
+                    Setting::S1WorkUnits
+                        | Setting::S3WorkUnits
+                        | Setting::EnvironmentWorkUnits
+                        | Setting::ModelWorkUnits
+                        | Setting::AdmissionWorkUnits
+                        | Setting::PrepareCompileWorkUnits
+                        | Setting::EmitUseLocationWorkUnits
+                        | Setting::ExportWorkUnits
+                        | Setting::GenerateWorkUnits
+                );
             assert_eq!(
                 replay.exposes(setting),
-                on_request
+                on_request_stage
                     || matches!(
                         setting,
                         Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs

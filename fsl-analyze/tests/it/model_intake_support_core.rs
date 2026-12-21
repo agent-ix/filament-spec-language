@@ -2,6 +2,8 @@
 //! Shared original-wire package and trace replay inputs for integration fixtures.
 
 use std::borrow::Borrow;
+use std::sync::Arc;
+
 pub(super) type ReplayReferenceBudget =
     Option<fsl_eval::simulation::model::ReferenceBudget>;
 

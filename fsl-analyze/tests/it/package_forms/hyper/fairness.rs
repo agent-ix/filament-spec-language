@@ -95,22 +95,24 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
             fixture_storage(),
         )
         .expect("equality rows");
-        let mut budget = limits.native_join_budget();
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                witness_bounds,
+                &witness_storage,
             )
             .expect("supply joins");
         let input = PackageModelInput::of_bounded(
             &bare,
             &packages,
             ModelNormalizationLimits::default(),
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("model input");
         for result in [
@@ -166,7 +168,8 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("supply joins");
     let clause = &handoff.compiled.checked().checked().hyper_clauses()[0];

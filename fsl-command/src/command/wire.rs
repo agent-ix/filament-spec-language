@@ -143,7 +143,7 @@ pub(super) struct Handoff {
     #[serde(default, deserialize_with = "handoff_corpus")]
     pub corpus: HandoffCorpus,
     #[serde(default, deserialize_with = "from_object_opt")]
-    pub native_join: Option<NativeJoin>,
+    pub native_join: Option<HandoffStorage>,
 }
 
 /// The adverse corpus requested for a handoff.
@@ -166,11 +166,10 @@ fn handoff_corpus<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Handof
     }
 }
 
-/// Required native-join ceilings for handoff identity joins.
+/// The builder storage ceiling for handoff materialization.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct NativeJoin {
-    pub work_units: u64,
+pub(super) struct HandoffStorage {
     pub storage: u64,
 }
 

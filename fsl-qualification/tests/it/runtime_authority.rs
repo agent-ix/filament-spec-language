@@ -4,10 +4,8 @@
 mod input;
 mod query_input;
 
-use filament_contract_model::{
-    CheckedPackageReadLimits, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
-};
-use filament_exact::{Origin, Role};
+use filament_contract_model::CheckedPackageReadLimits;
+use filament_exact::{Cancel, Origin, Role, StorageClass, StorageBudget};
 use fsl_analyze::monitor_root::{PlanAuthorityRefusal, PlanAuthorityValidationCaps};
 use fsl_qualification::runtime_authority::{
     admit_plan_authority, PlanAuthorityQualificationError, ProgressInput,
@@ -29,11 +27,14 @@ fn caps() -> PlanAuthorityValidationCaps {
     }
 }
 
-fn locus() -> NativeJoinLocus {
-    NativeJoinLocus {
-        source: NativeJoinLocusSource::ReachedRow(37),
-        form: "fsl_authority_selection",
-    }
+fn route_resources() -> (filament_exact::Bounds, StorageBudget) {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
+    (bounds, storage)
 }
 
 #[test]
@@ -41,10 +42,18 @@ fn locus() -> NativeJoinLocus {
 fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
     let fixture = input::fixture();
     let original_package = fixture.root.emission().package().bytes().to_vec();
-    let original_plan = fixture.root.plan().clone();
+    let original_subject = fixture.root.plan().subject().clone();
+    let original_activation_capacity = fixture.root.plan().activation_capacity();
+    let original_max_reading_gap = fixture.root.plan().max_reading_gap();
+    let (bounds, mut storage) = route_resources();
+    let original_counter = "counter";
+    let original_unit = "us";
+    let original_width_bits = 12;
+    let original_unit_seconds_numerator = "1";
+    let original_unit_seconds_denominator = "1000000";
     let original_order = fixture
         .root
-        .model_step_order(caps().order)
+        .model_step_order(caps().order, &bounds, &mut storage)
         .unwrap()
         .bytes()
         .to_vec();
@@ -60,8 +69,6 @@ fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
         .unwrap()
         .to_vec();
     let progress_document = independent.view().bytes().to_vec();
-    let mut budget =
-        NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
     let admitted = admit_plan_authority(
         fixture.root,
         &fixture.source,
@@ -72,15 +79,41 @@ fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
             limits: filament_observation::authority::Limits::owner_max(),
         },
         caps(),
-        &mut budget,
-        locus(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     assert_eq!(
         admitted.root().emission().package().bytes(),
         original_package
     );
-    assert_eq!(admitted.root().plan(), &original_plan);
+    let retained_plan = admitted.root().plan();
+    assert_eq!(retained_plan.subject(), &original_subject);
+    assert_eq!(retained_plan.binding().counter(), original_counter);
+    assert_eq!(retained_plan.binding().unit(), original_unit);
+    assert_eq!(retained_plan.binding().width_bits(), original_width_bits);
+    assert_eq!(
+        retained_plan
+            .binding()
+            .unit_seconds()
+            .numerator()
+            .to_decimal_text(&bounds, &storage)
+            .expect("retained unit numerator text")
+            .as_str(),
+        original_unit_seconds_numerator
+    );
+    assert_eq!(
+        retained_plan
+            .binding()
+            .unit_seconds()
+            .denominator()
+            .to_decimal_text(&bounds, &storage)
+            .expect("retained unit denominator text")
+            .as_str(),
+        original_unit_seconds_denominator
+    );
+    assert_eq!(retained_plan.activation_capacity(), original_activation_capacity);
+    assert_eq!(retained_plan.max_reading_gap(), original_max_reading_gap);
     assert_eq!(admitted.admitted_order(), original_order);
     assert_eq!(admitted.progress_context(), association);
     assert_eq!(admitted.progress().bytes(), progress_document);
@@ -91,7 +124,6 @@ fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
         admitted.root().checked_unit().source().identity(),
         &fixture.source
     );
-    assert!(budget.read_storage_consumed() > 0);
 }
 
 #[test]
@@ -100,14 +132,18 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
     for control in 0..3 {
         let fixture = input::fixture();
         let original = fixture.claim.occurrence().origin();
-        let origin = Origin::new(
+        let (bounds, storage) = route_resources();
+        let origin = Origin::construct(
             if control == 1 {
-                Role::new("other")
+                Role::construct("other".to_owned(), &bounds, &storage)
+                    .expect("fixture role")
             } else {
                 original.role().clone()
             },
             original.ordinal() + u64::from(control == 2),
-        );
+            &bounds,
+            &storage,
+        ).expect("fixture origin");
         let node = if control == 0 {
             fixture.model_node.clone()
         } else {
@@ -119,8 +155,6 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
             filament_semantic_value::provenance::OccurrenceKey::new(node, origin),
             fixture.claim.clause_name(),
         );
-        let mut budget =
-            NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
         let result = admit_plan_authority(
             fixture.root,
             &fixture.source,
@@ -131,8 +165,8 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
                 limits: filament_observation::authority::Limits::owner_max(),
             },
             caps(),
-            &mut budget,
-            locus(),
+            &bounds,
+            &storage,
         );
         assert!(matches!(
             result,
@@ -147,8 +181,7 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
 #[trace("FR-1060-AC-2")]
 fn foreign_checked_source_cannot_gain_authority_from_genuine_progress() {
     let fixture = input::fixture();
-    let mut budget =
-        NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
+    let (bounds, storage) = route_resources();
     let result = admit_plan_authority(
         fixture.root,
         &fsl_foundation::SourceIdentity::new("agent-ix", "foreign-source"),
@@ -159,8 +192,8 @@ fn foreign_checked_source_cannot_gain_authority_from_genuine_progress() {
             limits: filament_observation::authority::Limits::owner_max(),
         },
         caps(),
-        &mut budget,
-        locus(),
+        &bounds,
+        &storage,
     );
     assert!(matches!(
         result,
@@ -192,8 +225,7 @@ fn changed_observation_clock_and_source_retain_the_owner_admission_refusal() {
             serde_json::from_slice(&fixture.progress_request).unwrap();
         *request.pointer_mut(pointer).unwrap() = serde_json::json!("foreign-selection");
         let bytes = serde_json::to_vec(&request).unwrap();
-        let mut budget =
-            NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
+        let (bounds, storage) = route_resources();
         let result = admit_plan_authority(
             fixture.root,
             &fixture.source,
@@ -204,8 +236,8 @@ fn changed_observation_clock_and_source_retain_the_owner_admission_refusal() {
                 limits: filament_observation::authority::Limits::owner_max(),
             },
             caps(),
-            &mut budget,
-            locus(),
+            &bounds,
+            &storage,
         );
         let Err(PlanAuthorityQualificationError::ProgressAdmission(error)) = result else {
             panic!("changed observation selection must fail native progress admission")
@@ -224,8 +256,7 @@ fn changed_observation_clock_and_source_retain_the_owner_admission_refusal() {
 #[trace("FR-1060-AC-5")]
 fn malformed_raw_progress_stays_an_observation_admission_refusal() {
     let fixture = input::fixture();
-    let mut budget =
-        NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
+    let (bounds, storage) = route_resources();
     let result = admit_plan_authority(
         fixture.root,
         &fixture.source,
@@ -236,8 +267,8 @@ fn malformed_raw_progress_stays_an_observation_admission_refusal() {
             limits: filament_observation::authority::Limits::owner_max(),
         },
         caps(),
-        &mut budget,
-        locus(),
+        &bounds,
+        &storage,
     );
     let Err(PlanAuthorityQualificationError::ProgressAdmission(error)) = result else {
         panic!("malformed JSON must fail native request decoding")
@@ -261,8 +292,7 @@ fn malformed_raw_progress_stays_an_observation_admission_refusal() {
 #[trace("FR-1060-AC-5")]
 fn mixed_records_and_event_input_stay_the_closed_owner_ingress_refusal() {
     let fixture = input::fixture();
-    let mut budget =
-        NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
+    let (bounds, storage) = route_resources();
     let result = admit_plan_authority(
         fixture.root,
         &fixture.source,
@@ -273,8 +303,8 @@ fn mixed_records_and_event_input_stay_the_closed_owner_ingress_refusal() {
             limits: filament_observation::authority::Limits::owner_max(),
         },
         caps(),
-        &mut budget,
-        locus(),
+        &bounds,
+        &storage,
     );
     let Err(PlanAuthorityQualificationError::ProgressAdmission(error)) = result else {
         panic!("mixed raw record modes must not reach plan authority")
@@ -343,7 +373,6 @@ fn adjacent_half_open_queries_retain_complete_owner_bytes_identity_and_usage() {
             evaluation.usage().members,
             usize::try_from(expected_count).unwrap()
         );
-        assert_eq!(evaluation.usage().output_bytes, evaluation.bytes().len());
     }
 }
 

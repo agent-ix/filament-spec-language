@@ -928,6 +928,11 @@ impl RecordingRefusal {
                 ),
             },
             P::Stopped { stop, .. } => stopped(stop),
+            P::RecordedStop(record) => {
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
+                (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
+            }
             P::Visits { .. } => (
                 RefusalKind::Limit,
                 CatalogCode::new(
@@ -6233,16 +6238,12 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
             Built::Present(payload) => {
                 let value = kids.first_mut().map(take_value).ok_or(None)?;
                 let payload = self.copy_type(payload)?;
-                match filament_exact::OptionValue::construct(
+                Self::outcome(filament_exact::OptionValue::construct(
                     payload,
                     Some(value),
                     self.bounds,
                     self.storage,
-                ) {
-                    Outcome::Completed(value) => Ok(value),
-                    Outcome::Stopped(filament_exact::Stop::Semantic(_)) => Err(None),
-                    Outcome::Stopped(stop) => Err(Self::stopped(stop)),
-                }
+                ))
             }
             Built::Record(key, names) => {
                 let supplied = names
@@ -6305,30 +6306,24 @@ fn evaluated_value(
 ) -> Result<Option<Value>, RecordingRefusal> {
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(Some(value)),
-        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => carried(stop),
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(recording_stop(stop)),
         _ => Ok(None),
     }
 }
 
-/// A semantic stop is an evaluation outcome, not the route's: the member has
-/// no value. Every other stop is carried as the route's refusal.
-fn carried<T>(stop: filament_exact::Stop) -> Result<Option<T>, RecordingRefusal> {
-    match stop {
-        filament_exact::Stop::Semantic(_) => Ok(None),
-        stop => Err(RecordingRefusal::native_prefix_failure(
-            NativeProtocolPrefixRefusal::Stopped { stop, locus: None },
-        )),
-    }
+/// Preserve the stop from a recording read or evaluation.
+fn recording_stop(stop: filament_exact::Stop) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Stopped {
+        stop,
+        locus: None,
+    })
 }
 
 /// A kernel read under the route: its stop is carried, its absence is none.
 fn read_under_route<T>(
     read: Result<Option<T>, filament_exact::Stop>,
 ) -> Result<Option<T>, RecordingRefusal> {
-    match read {
-        Ok(value) => Ok(value),
-        Err(stop) => carried(stop),
-    }
+    read.map_err(recording_stop)
 }
 
 /// A package slot call that did not evaluate: its cancellation or storage stop
@@ -6336,9 +6331,9 @@ fn read_under_route<T>(
 fn call_failure<T>(failure: filament_eval::CallFailure) -> Result<Option<T>, RecordingRefusal> {
     match failure {
         filament_eval::CallFailure::Cancelled(cause) => {
-            carried(filament_exact::Stop::Cancelled { cause })
+            Err(recording_stop(filament_exact::Stop::Cancelled { cause }))
         }
-        filament_eval::CallFailure::Storage { stop, .. } => carried(stop),
+        filament_eval::CallFailure::Storage { stop, .. } => Err(recording_stop(stop)),
         _ => Ok(None),
     }
 }
@@ -6351,9 +6346,9 @@ fn selection_failure<T>(
     match failure {
         fsl_eval::bare::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(
             stop,
-        )) => carried(stop),
+        )) => Err(recording_stop(stop)),
         fsl_eval::bare::BareSelectionFailure::NativeJoin(failure) => match failure.stop() {
-            Some(stop) => carried(stop.clone()),
+            Some(stop) => Err(recording_stop(stop.clone())),
             None => Ok(None),
         },
         _ => Ok(None),
@@ -8027,15 +8022,7 @@ pub(super) fn predicate_join_tables(
                     FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => {
                         Ok(value)
                     }
-                    // The route's stop is carried; only an evaluation outcome is
-                    // the predicate's own fault.
-                    FamilyOutcome::Evaluated(Outcome::Stopped(stop))
-                        if !matches!(stop, filament_exact::Stop::Semantic(_)) =>
-                    {
-                        Err(RecordingRefusal::native_prefix_failure(
-                            NativeProtocolPrefixRefusal::Stopped { stop, locus: None },
-                        ))
-                    }
+                    FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(recording_stop(stop)),
                     other => Err(fault(format!(
                         "join `{name}`: its predicate gave {other:?}, not a Boolean"
                     ))),

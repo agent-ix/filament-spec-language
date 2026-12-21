@@ -627,6 +627,13 @@ pub(super) fn run_bytes(
             // at its refusing stage, as a single run reports it.
             // A stop of the shared compile is the whole request's stop.
             fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
+                if let fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) =
+                    &report.disposition
+                {
+                    if let fsl_replay::spine::RunRefusal::KernelStop(stop) = refusal.as_ref() {
+                        return RunCause::NativeStop(stop.clone());
+                    }
+                }
                 let is_stop = matches!(
                     &report.disposition,
                     fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
@@ -1551,9 +1558,13 @@ fn whole_request_failure(cause: &RunCause) -> bool {
             refusal.as_ref(),
             fsl_replay::spine::RunRefusal::Cancelled(_)
                 | fsl_replay::spine::RunRefusal::Stopped(_)
+                | fsl_replay::spine::RunRefusal::KernelStop(_)
                 | fsl_replay::spine::RunRefusal::Fault(_)
         ),
-        RunCause::MonitorFault | RunCause::AnalyzeFault | RunCause::ItemsFault => true,
+        RunCause::NativeStop(_)
+        | RunCause::MonitorFault
+        | RunCause::AnalyzeFault
+        | RunCause::ItemsFault => true,
         _ => cause.category().exit_code() == 30,
     }
 }
@@ -1662,8 +1673,6 @@ mod tests {
             },
             "usage": {
                 "admission": {"document_bytes": 0, "objects": 0, "values": 0},
-                "evaluation_admissions": 0,
-                "evaluation_consumed": [],
             },
         });
         assert_eq!(items, vec![json!({"result": expected.clone()})]);
@@ -1744,8 +1753,6 @@ mod tests {
                 },
                 "usage": {
                     "admission": {"document_bytes": 7, "objects": 2, "values": 3},
-                    "evaluation_admissions": 0,
-                    "evaluation_consumed": [],
                 },
             })
         );

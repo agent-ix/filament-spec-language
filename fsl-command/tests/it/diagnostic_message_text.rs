@@ -713,7 +713,10 @@ mod diagnostic_messages_have_no_debug_text {
                     out: None,
                 },
                 corpus: fsl_command::checked_handoff::Corpus::None,
-                native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+                native_join_storage: filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    fsl_package::V2ReadLimits::fixture().storage,
+                ),
             },
             &handoff,
         )

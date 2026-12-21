@@ -1234,10 +1234,8 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     )
     .expect("the same compiled package is admitted");
     let fixture = FixtureContext::new();
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget()
-        .with_execution(fixture.bounds(), fixture.storage());
     let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget)
+    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, fixture.bounds(), fixture.storage())
         .expect("the original identity rows join");
     let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
     let equality = fsl_package::ReadEqualityRows::read(
@@ -1253,15 +1251,16 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the original package supply joins");
     let retained = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         request.packages,
         request.limits.normalization,
-        budget.bounds(),
-        budget.storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the timed input is admitted");
     let consumer = retained.input();
