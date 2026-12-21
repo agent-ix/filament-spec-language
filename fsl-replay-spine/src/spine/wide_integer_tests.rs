@@ -12,8 +12,7 @@ use fsl_semantics::check::{
 use ix_trace_rs::trace;
 
 use super::{
-    compose, CompileRefusal, ComposeFailure, ComposedUnit,
-    DependencyInput, SpineLimits, SpineStage,
+    compose, CompileRefusal, ComposeFailure, ComposedUnit, DependencyInput, SpineLimits, SpineStage,
 };
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -26,7 +25,7 @@ fn unit(parameter: &str, body: &str) -> String {
     format!("{HEADER}function u using v(x: {parameter}): Boolean pure {{ {body} }}\n")
 }
 
-fn compile(source: &str) -> Result<ComposedUnit, ComposeFailure> {
+fn compile(source: &str) -> Result<ComposedUnit, Box<CompileRefusal>> {
     compose(
         SourceIdentity::new("a", "u"),
         "unit.native",
@@ -107,7 +106,7 @@ fn bounds_up_to_i128_resolve_exactly() {
     ];
     for (parameter, body, expected) in cases {
         let compiled = compile(&unit(parameter, body))
-            .unwrap_or_else(|failure| std::panic::panic_any(failure));
+            .unwrap_or_else(|refusal| panic!("{parameter}: {refusal}"));
         let actual = &compiled
             .package
             .checked()
@@ -124,7 +123,7 @@ fn bounds_up_to_i128_resolve_exactly() {
 /// `IntegerOutsideI128` at the type form, `ill_typed`/`type-mismatch`.
 #[trace("FR-091-AC-37", "TC-909")]
 #[test]
-fn a_bound_outside_i128_refuses_at_its_type_form() -> Result<(), ComposeFailure> {
+fn a_bound_outside_i128_refuses_at_its_type_form() {
     let cases = [
         (
             format!("Int[0, {TWO_POW_127}]"),
@@ -141,11 +140,7 @@ fn a_bound_outside_i128_refuses_at_its_type_form() -> Result<(), ComposeFailure>
     ];
     for (parameter, site, value, limit) in cases {
         let source = unit(&parameter, "x >= 0");
-        let refusal = match compile(&source) {
-            Err(ComposeFailure::Compile(refusal)) => refusal,
-            Err(failure) => return Err(failure),
-            Ok(_) => panic!("the bound is outside i128"),
-        };
+        let refusal = compile(&source).expect_err("the bound is outside i128");
         let (cause, covered) = assembly_error(&source, &refusal);
         assert_eq!(
             cause,
@@ -163,7 +158,6 @@ fn a_bound_outside_i128_refuses_at_its_type_form() -> Result<(), ComposeFailure>
         };
         assert_eq!(catalog.to_string(), "ill_typed/type-mismatch");
     }
-    Ok(())
 }
 
 /// FR-091-AC-38 (TC-909 step 6): every other integer outside i128 refuses
@@ -171,7 +165,7 @@ fn a_bound_outside_i128_refuses_at_its_type_form() -> Result<(), ComposeFailure>
 /// written, limit `i128::MAX`, `ill_typed`/`type-mismatch`.
 #[trace("FR-091-AC-38", "TC-909")]
 #[test]
-fn a_literal_outside_i128_refuses_at_the_literal() -> Result<(), ComposeFailure> {
+fn a_literal_outside_i128_refuses_at_the_literal() {
     let parameter = format!("Int[{I128_MIN}, 0]");
     let cases = [
         (format!("x < {TWO_POW_127}"), TWO_POW_127),
@@ -184,11 +178,7 @@ fn a_literal_outside_i128_refuses_at_the_literal() -> Result<(), ComposeFailure>
     ];
     for (body, literal) in cases {
         let source = unit(&parameter, &body);
-        let refusal = match compile(&source) {
-            Err(ComposeFailure::Compile(refusal)) => refusal,
-            Err(failure) => return Err(failure),
-            Ok(_) => panic!("the literal is outside i128"),
-        };
+        let refusal = compile(&source).expect_err("the literal is outside i128");
         let CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("{body}: not a check refusal: {refusal}");
         };
@@ -208,5 +198,4 @@ fn a_literal_outside_i128_refuses_at_the_literal() -> Result<(), ComposeFailure>
         assert_eq!(refusal.code().as_str(), "ill_typed");
         assert_eq!(refusal.cause(), Some("type-mismatch"));
     }
-    Ok(())
 }

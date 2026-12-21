@@ -42,7 +42,7 @@ use super::{
 pub(super) fn run<'a>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a ItemExec<'a>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -82,7 +82,7 @@ pub(super) fn run<'a>(
     let admitted = if delay_window {
         crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
     } else {
-        ModelSystem::new(simulation, exec.ctx_mut()).map_err(ProductRefusal::Admission)
+        ModelSystem::new(simulation, &mut exec.ctx_mut()).map_err(ProductRefusal::Admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -747,7 +747,7 @@ fn on_each_window_document<'a>(
     let mut roots = Vec::new();
     let mut witness_roots = Vec::new();
     let initials = timed
-        .initial(exec.ctx_mut())
+        .initial(&mut exec.ctx_mut())
         .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {

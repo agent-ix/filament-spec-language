@@ -59,7 +59,7 @@ fn an_expected_reward_claim_with_an_undefined_predicate_replays_its_path() {
     let product =
         fsl_analyze::exact_probabilistic::build_product(
             world.request("RewardUndefined", ModelCheckLimits::default()),
-            &mut crate::prob_world::item_exec(
+            &crate::prob_world::item_exec(
                 &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
             ),
             &Cancel::new(),

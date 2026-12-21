@@ -4,7 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 use super::tests::{constants, funded, interrupted, storage_stop, storage_stop_at};
 use crate::exact_probabilistic::item::fixture;
 use filament_exact::CancelCause;
@@ -332,9 +332,8 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                     assert!(b.draws.iter().any(|draw| draw.posts.is_empty()));
                     assert!(b.draws.iter().any(|draw| !draw.posts.is_empty()));
                     let workload = system.input().probabilistic.workload("Quiet").unwrap();
-                    let zero = builder.zero.clone();
-                    let one = builder.one.clone();
-                    let mut probabilities = vec![zero.clone(); laws.len()];
+                    let mut probabilities = vec![builder.zero.clone(); laws.len()];
+                    let item = builder.item();
                     original_ready_probabilities(
                         builder,
                         &mut probabilities,
@@ -375,8 +374,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                             Ok(builder.item().from_integer(&count)?)
                         },
                         |builder, op| builder.arithmetic(op),
-                        zero,
-                        one,
+                        item,
                     )?;
                     let c = laws
                         .iter()

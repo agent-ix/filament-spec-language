@@ -28,7 +28,7 @@ pub(super) fn admit<'a>(
     timed: &TimedSystem<'_, '_>,
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'a mut ItemExec<'a>,
+    exec: &'a ItemExec<'a>,
     subject: SubjectLimits<'_>,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;

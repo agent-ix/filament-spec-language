@@ -354,7 +354,7 @@ fn pending_post_state_resolutions_remain_scheduler_choices_after_the_draw() {
     let root = TestRoot::new();
     let ProbBuild::Built(product) = build_product(
         request,
-        &mut item(&root, &limits),
+        &item(&root, &limits),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )

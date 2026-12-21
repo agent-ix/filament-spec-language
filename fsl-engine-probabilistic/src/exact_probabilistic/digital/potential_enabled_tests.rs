@@ -338,7 +338,7 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
                 cancel.cancel(CancelCause::Requested);
             }
             let admission = scenario.operations().admission(item);
-            builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
+            builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
             builder.working_bytes = None;
             let result = if potential {
                 builder.potential_enabled(&local, initial.discrete(), &clocks)
