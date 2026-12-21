@@ -94,7 +94,15 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let graph = PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
+    let graph = PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,

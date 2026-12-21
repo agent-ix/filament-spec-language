@@ -470,7 +470,7 @@ fn name(value: &Value, pointer: &str) -> Result<fsl_replay::QualifiedName, Reque
         .split('.')
         .map(|segment| {
             fsl_replay::Identifier::construct(segment.to_owned(), bounds, storage)
-                .map_err(|stop| RequestDefect::new(pointer, format!("{stop:?}")))
+                .map_err(|stop| RequestDefect::stopped(pointer, stop))
         })
         .collect::<Result<Vec<_>, _>>()?;
     fsl_replay::QualifiedName::new(segments)
@@ -788,8 +788,7 @@ fn decode_target_wire(
                             "/replay_target/members/frame_operation/object",
                         )?,
                         operation: {
-                            let (bounds, storage) =
-                                fsl_replay_base::shared_wire::serde_context();
+                            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
                             fsl_replay::Identifier::construct(
                                 text(
                                     &value["operation"],
@@ -800,9 +799,9 @@ fn decode_target_wire(
                                 storage,
                             )
                             .map_err(|stop| {
-                                RequestDefect::new(
+                                RequestDefect::stopped(
                                     "/replay_target/members/frame_operation/operation",
-                                    format!("{stop:?}"),
+                                    stop,
                                 )
                             })?
                         },
@@ -831,14 +830,16 @@ fn decode_target_wire(
                         bounds,
                         storage,
                     )
-                    .map_err(|stop| RequestDefect::new("/replay_target/occurrence_key/role", format!("{stop:?}")))?;
+                    .map_err(|stop| {
+                        RequestDefect::stopped("/replay_target/occurrence_key/role", stop)
+                    })?;
                     fsl_replay::Origin::construct(
                         role,
                         unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
                         bounds,
                         storage,
                     )
-                    .map_err(|stop| RequestDefect::new("/replay_target/occurrence_key", format!("{stop:?}")))?
+                    .map_err(|stop| RequestDefect::stopped("/replay_target/occurrence_key", stop))?
                 },
             ))
         })?,
@@ -920,7 +921,12 @@ fn declared_domain_with(
                 bounds,
                 storage,
             )
-            .map_err(|error| RequestDefect::new(pointer, format!("{error:?}")))?
+            .map_err(|error| match error {
+                fsl_foundation::bound::EmptyFiniteBound::Stopped(stop) => {
+                    RequestDefect::stopped(pointer, stop)
+                }
+                other => RequestDefect::new(pointer, format!("{other:?}")),
+            })?
         }
         "variants" => FiniteBound::variants(
             array(&bound["members"], pointer)?
@@ -943,7 +949,7 @@ fn declared_domain_with(
 fn integer(value: &Value, pointer: &str) -> Result<Integer, RequestDefect> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     Integer::parse_canonical(text(value, pointer)?, bounds, storage)
-        .map_err(|stop| RequestDefect::new(pointer, format!("{stop:?}")))
+        .map_err(|stop| RequestDefect::stopped(pointer, stop))
 }
 
 /// Transient corpus grammar tag. It carries no semantic value or identity;
@@ -999,7 +1005,7 @@ fn witness_form(value: &Value, pointer: &str) -> Result<WitnessForm, RequestDefe
         "ordered_set" => WitnessForm::Collection(CollectionKind::OrderedSet),
         "set" => WitnessForm::Collection(CollectionKind::Set),
         "bag" => WitnessForm::Collection(CollectionKind::Bag),
-        _ => return Err(RequestDefect::new(pointer, "unknown witness value")),
+        _ => return Err(RequestDefect::new(pointer, "unknown witness value").into()),
     })
 }
 
@@ -1082,9 +1088,12 @@ fn witness_with(
                 other => LeafFailure::Request(RequestDefect::new(pointer, other.to_string())),
             })?;
             read.poll()?;
-            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits).map_err(
-                |error| match error {
+            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits, &read.bounds, &read.storage)
+                .map_err(|error| match error {
                     fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
+                    fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
+                        LeafFailure::Stopped(stop)
+                    }
                     fsl_replay::BoundedWitnessReadError::Value(error) => {
                         LeafFailure::Request(RequestDefect::new(pointer, format!("{error:?}")))
                     }
@@ -1099,8 +1108,7 @@ fn witness_with(
                         }
                         LeafFailure::Request(RequestDefect::new(location, format!("{fault:?}")))
                     }
-                },
-            )
+                })
         }
     }
 }
