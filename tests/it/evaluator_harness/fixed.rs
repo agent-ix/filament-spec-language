@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The 22 fixed cases of FR-402 "The corpus", each with the value (or
+//! The 19 fixed cases of FR-402 "The corpus", each with the value (or
 //! outcome) derived by hand from the spec. No expectation here is read from
 //! either evaluator.
 
 use std::collections::BTreeMap;
-
-use filament_exact::LimitKind;
 
 use super::admission::{boolean_argument, integer_argument};
 use super::CaseSpec;
@@ -26,37 +24,17 @@ const COUNT: &str = "function tally using v(n: Int[0, 1000000]): Integer pure de
 pub(crate) enum Expected {
     /// `Outcome::Completed` with this integer.
     Integer(&'static str),
-    /// `Outcome::Incomplete` for `work_units`.
-    WorkUnitsIncomplete,
     /// `CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })`.
     WrongValueKind,
 }
 
-/// The reference `work_units` spend of `count(n)`, derived by hand from the
-/// kernel charge table (FR-143, FR-144, `filament-exact`'s `accounting`), one
-/// application per level:
-///
-/// - `function.call`: 1 work unit;
-/// - `n = 0`, two single-occurrence integers: `equality.plan-form` 2 (the sum
-///   of the operands' occurrences), `equality.plan` 1, `equality.pair` 1 and
-///   `equality.result-retain` 1, so 5;
-/// - `n - 1` and `count(..) + 1`: `integer-arithmetic.operands`,
-///   `.arithmetic` and `.result-retain`, 1 each, so 3 per operation.
-///
-/// A level above zero spends 1 + 5 + 3 + 3 = 12, and level zero 1 + 5 = 6.
-pub(crate) const fn count_work_units(n: u64) -> u64 {
-    12 * n + 6
-}
-
-fn count_case(id: &str, argument: serde_json::Value, work_units: Option<u64>) -> CaseSpec {
+fn count_case(id: &str, argument: serde_json::Value) -> CaseSpec {
     CaseSpec {
         case_id: id.to_owned(),
         text: format!("{HEADER}{COUNT}"),
         function: "tally".to_owned(),
         arguments: vec![argument],
-        limits: work_units
-            .map(|amount| BTreeMap::from([(LimitKind::WorkUnits, amount)]))
-            .unwrap_or_default(),
+        limits: BTreeMap::new(),
     }
 }
 
@@ -92,28 +70,12 @@ pub(crate) const VECTORS: [(&str, &str); 14] = [
     ("-(-10)", "10"),
 ];
 
-/// The 22 fixed cases with the outcome each has, in `case_id` order.
+/// The 19 fixed cases with the outcome each has, in `case_id` order.
 pub(crate) fn cases() -> Vec<(CaseSpec, Expected)> {
     let mut cases = vec![
         (
-            count_case("fr262/ac1/count-100000", integer_argument(100_000), Some(2_000_000)),
+            count_case("fr262/ac1/count-100000", integer_argument(100_000)),
             Expected::Integer("100000"),
-        ),
-        (
-            count_case(
-                "fr262/ac1/count-100000-exact",
-                integer_argument(100_000),
-                Some(count_work_units(100_000)),
-            ),
-            Expected::Integer("100000"),
-        ),
-        (
-            count_case(
-                "fr262/ac1/count-100000-short",
-                integer_argument(100_000),
-                Some(count_work_units(100_000) - 1),
-            ),
-            Expected::WorkUnitsIncomplete,
         ),
         (
             CaseSpec {
@@ -140,20 +102,12 @@ pub(crate) fn cases() -> Vec<(CaseSpec, Expected)> {
             Expected::Integer("6"),
         ),
         (
-            count_case("fr402/count-3", integer_argument(3), None),
+            count_case("fr402/count-3", integer_argument(3)),
             Expected::Integer("3"),
         ),
         (
-            count_case("fr402/count-3-boolean", boolean_argument(true), None),
+            count_case("fr402/count-3-boolean", boolean_argument(true)),
             Expected::WrongValueKind,
-        ),
-        (
-            count_case(
-                "fr402/count-3-short",
-                integer_argument(3),
-                Some(count_work_units(3) - 1),
-            ),
-            Expected::WorkUnitsIncomplete,
         ),
     ];
     for (position, (expression, value)) in VECTORS.iter().enumerate() {

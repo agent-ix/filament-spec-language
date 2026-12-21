@@ -7,6 +7,7 @@
 //! initial state `h = 1`, `l = 0`, whose `step(i)` sets `l = i` for `i` in
 //! `{0, 1}` and which have no terminal state.
 
+use crate::route::TestRoot;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
@@ -15,8 +16,8 @@ use fsl_replay::{
     IncompleteCause, ModelCheckLimits, ModelTraceObservation, ModelTraceValue, ResultLabel, RunEnd,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::reductions::Reductions;
-use crate::route::TestRoot;
 use ix_trace_rs::trace;
 
 use crate::hyper_support::refuted;
@@ -58,7 +59,7 @@ fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::Hy
         &mut output_owner,
         &mut TestRoot::new().exec(),
     )
-        .expect("the outcome settles");
+    .expect("the outcome settles");
     (record.label(), record)
 }
 
@@ -78,23 +79,28 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
     let world = two_models(FORALL_FORALL, "always [0, 3] holds(v.l @ a = w.l @ b)");
     assert_eq!(settled(&world, run(&world)).0, ResultLabel::Refuted);
     let subjects = [world.subject(), world.subject()];
-    let request = fsl_replay::ProductClosureRequest {
-        subject: fsl_replay::CheckedProductSubject {
-            subjects: subjects
-                .iter()
-                .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
-                })
-                .collect(),
-            claim: world
-                .extra
-                .clause
-                .occurrence()
-                .expect("authored claim")
-                .clone(),
-            position_limit: u64::MAX,
-        },
+    let request_subject = || fsl_replay::CheckedProductSubject {
+        subjects: subjects
+            .iter()
+            .map(|subject| {
+                fsl_replay::checked_subject(
+                    &subject.simulation,
+                    subject
+                        .proof_bounds
+                        .iter()
+                        .map(FixtureCheckedCopy::fixture_copy)
+                        .collect(),
+                )
+                .expect("native checked owner")
+            })
+            .collect(),
+        claim: world
+            .extra
+            .clause
+            .occurrence()
+            .expect("authored claim")
+            .clone(),
+        position_limit: u64::MAX,
     };
     for outcome in [
         HyperOutcome::HoldsClosed {
@@ -117,7 +123,7 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
         );
         let cancel = Cancel::new();
         let mut replay_request = world.replay_request(&cancel);
-        replay_request.subject = request.subject.clone();
+        replay_request.subject = request_subject();
         let settlement_request = fsl_replay::HyperSettlementRequest {
             replay: replay_request,
             limits: ModelCheckLimits::default(),
@@ -129,7 +135,7 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
             &mut output,
             &mut TestRoot::new().exec(),
         )
-            .expect("checker-free outcome settles uncertified");
+        .expect("checker-free outcome settles uncertified");
         assert_eq!(record.label(), ResultLabel::Proved);
         assert!(
             matches!(
@@ -194,7 +200,10 @@ fn an_event_position_universal_clause_that_holds_settles_proved() {
     );
     let (label, value) = settled(&world, outcome);
     assert_eq!(label, ResultLabel::Proved);
-    assert!(matches!(value.value(), TerminalValue::Proved { .. }), "{value:?}");
+    assert!(
+        matches!(value.value(), TerminalValue::Proved { .. }),
+        "{value:?}"
+    );
 }
 
 /// HP-3: every universal trace has an existential partner of the same `l`, so
@@ -556,7 +565,9 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
                    alias: Option<&str>| {
         let failure = match alias {
             Some(alias) => alias_of(&simulation, alias),
-            None => ModelSystem::over_model(simulation, &own, &mut TestRoot::new().exec()).map(|_| ()),
+            None => {
+                ModelSystem::over_model(simulation, &own, &mut TestRoot::new().exec()).map(|_| ())
+            }
         }
         .expect_err("the universe is refused");
         format!("{failure:?}")

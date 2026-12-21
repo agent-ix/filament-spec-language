@@ -523,10 +523,7 @@ fn a_bounded_plan_search_names_its_work_limit() {
         json!({"limits": {"max_work": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["limit"], "max_work",
-        "{value}"
-    );
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
     assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
 }
 
@@ -1122,12 +1119,11 @@ fn a_rollout_request_uses_bounded_search_work_limits() {
         match outcome["status"].as_str() {
             Some("incomplete") => {
                 assert_eq!(exit, 22, "{value}");
+                assert_eq!(outcome["cause"]["limit"], "max_work", "{value}");
                 assert_eq!(
-                    outcome["cause"]["limit"],
-                    "max_work",
+                    outcome["cause"]["setting"], "plan_search.max_work",
                     "{value}"
                 );
-                assert_eq!(outcome["cause"]["setting"], "plan_search.max_work", "{value}");
             }
             Some("optimal") => {
                 assert_eq!(exit, 0, "{value}");
@@ -1500,8 +1496,7 @@ fn an_assembled_export_carries_its_package_key() {
     );
     assert_eq!(
         package["limits"],
-        json!({"export.output_bytes": 16_777_216_u64, "export.nodes": 100_000,
-            "export.work_units": 16_777_216_u64}),
+        json!({"export.output_bytes": 16_777_216_u64, "export.nodes": 100_000}),
         "{first}"
     );
     assert_eq!(package, &second["export"]["package"]);
@@ -1513,17 +1508,15 @@ fn an_assembled_export_carries_its_package_key() {
     assert_eq!(third["export"]["package"], expected, "{third}");
 }
 
-/// FR-255-AC-22: the three `export.*` settings exist with the compile
-/// lifecycle's defaults, `export.nodes=7` parses to that setting alone, and an
-/// export stops at `export.work_units` naming the bound.
+/// FR-255-AC-22: the surviving export settings exist and `export.nodes=7`
+/// parses to that setting alone.
 #[test]
 #[trace("TC-2993", "FR-255-AC-22")]
-fn the_export_settings_take_the_compile_defaults() {
+fn the_export_settings_include_output_bytes_and_nodes() {
     use fsl_foundation::setting::{parse_operands, Setting};
     for (name, compile) in [
         ("export.output_bytes", "emit.output_bytes"),
         ("export.nodes", "s3.nodes"),
-        ("export.work_units", "s3.work_units"),
     ] {
         assert!(Setting::from_name(compile).is_some(), "{compile}");
         assert!(Setting::from_name(name).is_some(), "{name} is a setting");
@@ -1531,21 +1524,6 @@ fn the_export_settings_take_the_compile_defaults() {
     let parsed = parse_operands(["export.nodes=7"]).expect("export.nodes parses");
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].1, 7);
-    let mut member = braking_member();
-    member["limits"] = json!({"export.work_units": 1});
-    let (exit, value) = export(BRAKING, false, member);
-    assert_eq!(value["export"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["export"]["cause"],
-        json!({"type": "limit-reached", "limit": "work_units", "value": 1,
-            "setting": "export.work_units"}),
-        "{value}"
-    );
-    assert_eq!(exit, 22, "{value}");
-    let (exit, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
-        "obligations": ["Bounded"], "limits": {"export.work_units": 1}}));
-    assert_eq!(value["export"]["status"], "incomplete", "{value}");
-    assert_eq!(exit, 22, "{value}");
 }
 
 /// FR-286-AC-22: the export's FR-286 document has operation `export`, the
@@ -6175,11 +6153,11 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Policy instances follow the snapshot list order, and max_work is charged
-/// once for the clause even when its second instance decides the result.
+/// Policy instances follow snapshot order, and a low max_work bound retains
+/// its explored prefix when the second instance would decide the result.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_metering_uses_clause_work_and_ordered_instance_visits() {
+fn policy_work_limit_preserves_ordered_instance_visits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -6269,7 +6247,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(value["synthesis"]["explored"]["states"], states, "{value}");
         assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
     }
-
 }
 
 /// An ambiguous multi-object inline projection is a capability refusal,
@@ -6956,68 +6933,16 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
     );
 }
 
-/// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
-/// reader work, so its published request states `i2.work_units`. With a bound
-/// above the need the package is read and the plan runs; below it the read
-/// refuses `stage_limit_exceeded` at `package_read`; absent, the default applies.
-#[test]
-#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
-fn the_i2_work_bound_governs_the_reader_of_o3() {
-    let o3 = "o3-production-schedule";
-    let (exit, value) = fixture(
-        o3,
-        &|unit| unit,
-        json!({"i2": {"work_units": 2_000_000}}),
-    );
-    assert_eq!(exit, 0, "{value}");
-    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-    let (exit, value) = fixture(
-        o3,
-        &|unit| unit,
-        json!({"i2": {"work_units": 1}}),
-    );
-    assert_eq!(exit, 20, "{value}");
-    assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
-    assert_eq!(value["cause"], "work-budget-exceeded", "{value}");
-    assert_eq!(value["stage"], "package_read", "{value}");
-    assert_eq!(value["details"]["kind"], "work-budget-exceeded", "{value}");
-    assert_eq!(value["details"]["bound"], "1", "{value}");
-    assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
-    assert!(value["details"]["actual"].is_string(), "{value}");
-    assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
-    // Absent member: the published default (1,000,000, FSpec FR-461) bounds the
-    // read and O3's package fits it, so O3 plans exactly as the run that
-    // states the default.
-    let (absent_exit, absent) = fixture(o3, &|unit| unit, json!({"i2": null}));
-    let (stated_exit, stated) = fixture(o3, &|unit| unit, json!({"i2": {"work_units": 1_000_000}}));
-    assert_eq!(absent_exit, 0, "{absent}");
-    assert_eq!(absent["synthesis"]["status"], "optimal", "{absent}");
-    assert_eq!(stated_exit, 0, "{stated}");
-    assert_eq!(absent, stated);
-}
-
 /// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
 /// the host `synthesis` member, exit 20.
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    for (i2, pointer, cause) in [
-        (
-            json!({"nodes": 1}),
-            "/request/synthesis/i2/nodes",
-            "unknown-member",
-        ),
-        (
-            json!({"work_units": 0}),
-            "/request/synthesis/i2/work_units",
-            "invalid-value",
-        ),
-        (
-            json!({"work_units": "5"}),
-            "/request/synthesis/i2/work_units",
-            "wrong-value-kind",
-        ),
-    ] {
+    for (i2, pointer, cause) in [(
+        json!({"nodes": 1}),
+        "/request/synthesis/i2/nodes",
+        "unknown-member",
+    )] {
         let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
         assert_eq!(exit, 20, "{value}");
         names(&value, pointer);

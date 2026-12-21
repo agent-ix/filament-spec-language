@@ -3,7 +3,7 @@
 use crate::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
-use filament_exact::{Cancel, Integer, Rational, Value};
+use filament_exact::{Cancel, Rational, Value};
 use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_replay::{
@@ -11,11 +11,12 @@ use fsl_replay::{
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, ProbabilityCertificateLocus,
     ProbabilityCertificateRule, ProductAction, Schedule,
 };
+use fsl_replay_base::test_support::{fixture_rational, FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
 fn q(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).unwrap()
+    fixture_rational(n, d)
 }
 struct Edge {
     name: &'static str,
@@ -99,10 +100,10 @@ fn phase(state: &fsl_eval::simulation::model::ModelSimState) -> usize {
         .values()
         .next()
         .unwrap();
-    let Value::Integer(value) = object.fields.values().next().unwrap() else {
+    let Value::Integer(value) = &**object.fields.values().next().unwrap() else {
         panic!("phase is integer")
     };
-    value.to_string().parse().unwrap()
+    usize::try_from(value.to_u64().unwrap()).unwrap()
 }
 struct Golden<'a> {
     positive: (i64, i64),
@@ -115,16 +116,21 @@ struct Golden<'a> {
     accepts: bool,
 }
 fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>) -> Vec<u8> {
+    let root = crate::route::TestRoot::new();
+    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        fsl_replay::ExactProbLimits::default().max_state_edge_visits,
+    );
     let system = ModelSystem::new(
         world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec.ctx_mut(),
     )
     .unwrap();
-    let binding = claim_binding(&system, world.claim(name))
-        .unwrap()
+    let binding = claim_binding(&system, world.claim(name), &exec)
+        .unwrap_or_else(|_| panic!("the claim binding admits"))
         .unwrap()
         .reference;
-    let mut pending = vec![system.try_initial().unwrap().remove(0)];
+    let mut pending = vec![system.try_initial(&mut exec.ctx_mut()).unwrap().remove(0)];
     let mut keys = BTreeMap::new();
     let mut schedules = BTreeMap::new();
     while let Some(state) = pending.pop() {
@@ -136,11 +142,11 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             at,
             fsl_replay::model_state_product_key(
                 Some(&binding),
-                &system.state_key(&state, Default::default()).unwrap().0,
+                &system.state_key(&state, Default::default(), &exec.ctx()).unwrap().0,
             )
             .unwrap(),
         );
-        for action in system.actions(&state).unwrap().unwrap() {
+        for action in system.actions(&state, &mut exec.ctx_mut()).unwrap().unwrap() {
             let operation = action.identity.operation.clone();
             schedules.insert(
                 (at, operation),
@@ -416,7 +422,9 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         // The true-weight equations can hold for this policy although its
         // sole recurrent class has zero denominator. Positive recurrence is
         // a separate obligation, located at the least parent key.
-        let mut changed = document.clone();
+        let mut changed = fsl_replay::read_weighted_long_run_probability_certificate(
+            &bytes, limits(), &Cancel::new(),
+        ).unwrap();
         let component = &mut changed.certificate.components[0];
         component.value = q(9, 10);
         component.bias = rows(&[(0, 0, 1), (1, -9, 5), (2, 0, 1)]);
@@ -437,7 +445,9 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         );
     }
     if keys.len() == 2 && golden.witness.len() == 1 {
-        let mut changed = document.clone();
+        let mut changed = fsl_replay::read_weighted_long_run_probability_certificate(
+            &bytes, limits(), &Cancel::new(),
+        ).unwrap();
         let component = &mut changed.certificate.components[0];
         component.value = q(0, 1);
         component.bias = rows(&[(0, 0, 1), (1, 0, 1)]);
@@ -466,7 +476,9 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
                 keys[&if name == "Min" { 0 } else { 1 }].clone(),
             ),
         );
-        let mut changed = document.clone();
+        let mut changed = fsl_replay::read_weighted_long_run_probability_certificate(
+            &bytes, limits(), &Cancel::new(),
+        ).unwrap();
         changed.certificate.components[0]
             .zero_weight
             .as_mut()
@@ -675,18 +687,45 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
     ));
     // FR-412: the scheduled-witness route checks no zero-weight pair, so an
     // extra pair on the honest refutation is malformed at `components`.
-    let mut tampered = document.clone();
+    let mut tampered = document;
+    let mut copied = fsl_replay::read_weighted_long_run_probability_certificate(
+        bytes, limits(), &Cancel::new(),
+    ).unwrap();
+    let copied = copied.certificate.components.remove(0);
     let component = &mut tampered.certificate.components[0];
     component.zero_weight = Some(LongRunClassPair {
-        value: component.value.clone(),
+        value: copied.value,
         gain: q(0, 1),
-        bias: component.bias.clone(),
-        policy: component.policy.clone().unwrap_or_default(),
+        bias: copied.bias,
+        policy: copied.policy.unwrap_or_default(),
     });
-    let mut forged = witness.clone();
-    forged.subsystem = Some(Box::new(
-        fsl_replay::subsystem_from_weighted_long_run(&tampered, limits(), &Cancel::new()).unwrap(),
-    ));
+    let fixture = FixtureContext::new();
+    let copy_reference = |reference: &filament_exact::ObjectReference| {
+        reference.checked_copy(fixture.bounds(), fixture.storage()).unwrap()
+    };
+    use fsl_replay::ProbabilisticSchedulerChoice;
+    assert!(witness.paths.is_empty());
+    let forged = fsl_replay::ProbabilisticCounterexample {
+        item: witness.item.clone(),
+        binding: witness.binding.as_ref().map(copy_reference),
+        instance: witness.instance.as_ref().map(copy_reference),
+        initial: witness.initial.clone(),
+        initial_key: witness.initial_key.clone(),
+        scheduler: witness.scheduler.iter().map(|(state, choice)| {
+            let choice = match choice {
+                ProbabilisticSchedulerChoice::Deterministic(action) =>
+                    ProbabilisticSchedulerChoice::Deterministic(action.clone()),
+                ProbabilisticSchedulerChoice::Randomized(choices) =>
+                    ProbabilisticSchedulerChoice::Randomized(choices.iter().map(|(action, weight)|
+                        (action.clone(), weight.fixture_copy())).collect()),
+            };
+            (state.clone(), choice)
+        }).collect(),
+        paths: Vec::new(),
+        subsystem: Some(Box::new(fsl_replay::subsystem_from_weighted_long_run(
+            &tampered, limits(), &Cancel::new(),
+        ).unwrap())),
+    };
     let refused = world.checker().replay_witness(
         &forged.item,
         &forged,
@@ -978,8 +1017,9 @@ fn scalar_zero_pair_coverage_of_every_component_is_decided_before_any_equation()
         ">= rational(1,4)",
         "<= rational(99,100)",
     );
+    let honest_bytes = produce(&world, "Min");
     let honest = fsl_replay::read_weighted_long_run_probability_certificate(
-        &produce(&world, "Min"),
+        &honest_bytes,
         limits(),
         &Cancel::new(),
     )
@@ -1015,7 +1055,9 @@ fn scalar_zero_pair_coverage_of_every_component_is_decided_before_any_equation()
                 && r.at == ProbabilityCertificateLocus::Member("components"))
     };
     for (bad_gain, missing) in [(0, 1), (1, 0)] {
-        let mut document = honest.clone();
+        let mut document = fsl_replay::read_weighted_long_run_probability_certificate(
+            &honest_bytes, limits(), &Cancel::new(),
+        ).unwrap();
         document.certificate.components[bad_gain].gain = q(1, 1);
         document.certificate.components[missing].zero_weight = None;
         let checked = check(&document);
@@ -1024,7 +1066,7 @@ fn scalar_zero_pair_coverage_of_every_component_is_decided_before_any_equation()
             "bad gain in {bad_gain}, missing pair in {missing}: {checked:?}"
         );
     }
-    let mut document = honest.clone();
+    let mut document = honest;
     document.certificate.components[0].gain = q(1, 1);
     let checked = check(&document);
     assert!(

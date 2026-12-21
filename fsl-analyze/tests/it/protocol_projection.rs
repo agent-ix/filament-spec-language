@@ -21,6 +21,7 @@ use fsl_replay::protocol_analysis::{
 };
 use fsl_replay::spine::replay_protocol_analysis;
 use fsl_replay::{DecidingElement, ModelCheckLimit, ObservationIdentity, ReplaySource};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use crate::fill::{document, package, PACKAGE};
@@ -64,7 +65,7 @@ fn projection_record_control(expected: &ProjectionCounterexample) -> fsl_replay:
     };
     let root = fsl_replay::protocol_analysis::AssessedRoot::new(Some(root()))
         .expect("the fixture root is complete");
-    let control = fsl_replay::RefinementWitness::new(&root, deciding, position)
+    let control = fsl_replay::RefinementWitness::new(&root, deciding, position, fixture_bounds(), fixture_storage())
         .expect("the native decision names its witness");
     control
 }
@@ -80,7 +81,7 @@ fn assert_projection_record_fields(
     assert!(record.decision_path.is_none());
     assert!(record.index.is_none());
     assert!(control
-        .is(record, owner)
+        .is(record, owner, fixture_bounds(), fixture_storage())
         .expect("the supplied owner funds native witness comparison"));
 }
 

@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::analyze::exact::candidate::{ranks, rational_bytes, sort, CandidateBudget};
-use crate::exact_probabilistic::{LongRunResult, ProbProduct, ProbStateId};
 use crate::exact_probabilistic::ItemExec;
+use crate::exact_probabilistic::{LongRunResult, ProbProduct, ProbStateId};
 use filament_exact::{Outcome, Rational, RationalArithmetic};
 use fsl_replay::{
     FairnessRecord, GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice,
@@ -152,13 +152,11 @@ pub(super) fn document(
         {
             return Err(ProbabilityDocumentError::Malformed);
         }
-        candidate.reserve(
-            product.states.len().saturating_mul(
-                std::mem::size_of::<ExactProbabilityValue>()
-                    + std::mem::size_of::<ProbabilityProductKey>()
-                    + std::mem::size_of::<bool>(),
-            ),
-        )?;
+        candidate.reserve(product.states.len().saturating_mul(
+            std::mem::size_of::<ExactProbabilityValue>()
+                + std::mem::size_of::<ProbabilityProductKey>()
+                + std::mem::size_of::<bool>(),
+        ))?;
         let mut committed = vec![false; product.states.len()];
         for state in product.ids() {
             let ExtRational::Finite(value) = &solution.values[state.index()] else {
@@ -171,7 +169,7 @@ pub(super) fn document(
                 .and_then(|labels| labels.first())
                 == Some(&true)
             {
-                candidate.reserve( row.state.as_bytes().len())?;
+                candidate.reserve(row.state.as_bytes().len())?;
                 predicate_states.push(row.state.clone());
             }
             values.push(row);
@@ -212,9 +210,8 @@ pub(super) fn document(
             )
             .map_err(arithmetic_error)?;
             for row in &mut bias {
-                candidate.reserve(
-                    rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)),
-                )?;
+                candidate
+                    .reserve(rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)))?;
                 row.value = bounded_subtract(&row.value, &anchor, exec)?;
             }
             for state in &component.states {
@@ -243,8 +240,14 @@ pub(super) fn document(
                 std::mem::size_of::<LongRunProbabilityComponent>()
                     .saturating_add(rational_bytes(&component.rho))
                     .saturating_add(rational_bytes(&pair.gain))
-                    .saturating_add(bias.len().saturating_mul(std::mem::size_of::<ExactProbabilityValue>()))
-                    .saturating_add(core.len().saturating_mul(std::mem::size_of::<LongRunPolicyRow>())),
+                    .saturating_add(
+                        bias.len()
+                            .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
+                    )
+                    .saturating_add(
+                        core.len()
+                            .saturating_mul(std::mem::size_of::<LongRunPolicyRow>()),
+                    ),
             )?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,

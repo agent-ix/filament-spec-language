@@ -34,25 +34,24 @@ pub(super) fn refute<'exec>(
             .len()
             .saturating_mul(std::mem::size_of::<Option<SchedulerChoice>>()),
     ) {
-        return Some(document_failure(error, request.subject));
+        return Some(document_failure(error, request.subject, exec));
     }
     let mut policy = Vec::with_capacity(product.states.len());
     let zero = match arithmetic::from_integer(exec, &0_i64.into()) {
         Ok(zero) => zero,
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-            return Some(stopped(&record))
-        }
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return Some(stopped(&record)),
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Some(broken()),
     };
     for state in product.ids() {
         if let Err(error) = cx.tick() {
-            return Some(document_failure(error, request.subject));
+            return Some(document_failure(error, request.subject, exec));
         }
         if exec.cancel().poll() {
             if let Some(cause) = exec.cancel().tripped() {
                 return Some(settled(
                     ExactProbBuildIssue::Cancelled(cause),
                     request.subject,
+                    exec,
                 ));
             }
         }
@@ -70,8 +69,8 @@ pub(super) fn refute<'exec>(
             let mut self_delay = false;
             let mut goal_observation = false;
             for edge in edges {
-                let relevant_delay = matches!(edge.choice, ProductAction::IdleDelay)
-                    && edge.to == state;
+                let relevant_delay =
+                    matches!(edge.choice, ProductAction::IdleDelay) && edge.to == state;
                 let relevant_goal = matches!(edge.choice, ProductAction::IdleObserve)
                     && targets.get(edge.to.index()) == Some(&true);
                 if !relevant_delay && !relevant_goal {
@@ -90,7 +89,7 @@ pub(super) fn refute<'exec>(
             if self_delay && goal_observation {
                 let observe = action(&ProductAction::IdleObserve)?;
                 if let Err(error) = cx.charge(2 * std::mem::size_of::<(ActionChoice, Rational)>()) {
-                    return Some(document_failure(error, request.subject));
+                    return Some(document_failure(error, request.subject, exec));
                 }
                 SchedulerChoice::Randomized(vec![
                     (
@@ -136,7 +135,7 @@ pub(super) fn refute<'exec>(
                 ),
             )
         }) {
-            return Some(document_failure(error, request.subject));
+            return Some(document_failure(error, request.subject, exec));
         }
     }
     for edge in &product.edges {
@@ -150,16 +149,17 @@ pub(super) fn refute<'exec>(
                 ),
             )
         }) {
-            return Some(document_failure(error, request.subject));
+            return Some(document_failure(error, request.subject, exec));
         }
     }
-    let chain = match crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy, exec) {
-        Ok(chain) => chain,
-        Err(crate::exact_probabilistic::FairProductError::Product(
-            UnboundedError::Stopped(record),
-        )) => return Some(stopped(&record.0)),
-        Err(_) => return Some(broken()),
-    };
+    let chain =
+        match crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy, exec) {
+            Ok(chain) => chain,
+            Err(crate::exact_probabilistic::FairProductError::Product(
+                UnboundedError::Stopped(record),
+            )) => return Some(stopped(&record.0)),
+            Err(_) => return Some(broken()),
+        };
     let solved = match decide_expected_reward(
         &chain,
         targets,
@@ -169,7 +169,14 @@ pub(super) fn refute<'exec>(
         exec,
     ) {
         Ok(solved) => solved,
-        Err(error) => return Some(unbounded_failure(error, request.limits, request.subject)),
+        Err(error) => {
+            return Some(unbounded_failure(
+                error,
+                request.limits,
+                request.subject,
+                exec,
+            ));
+        }
     };
     let ExtRational::Finite(value) = solved.values.get(start.index())? else {
         return None;
@@ -194,7 +201,7 @@ pub(super) fn refute<'exec>(
         request.cancel,
     ) {
         Ok(certificate) => certificate,
-        Err(error) => return Some(document_failure(error, request.subject)),
+        Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
     let named = chain
         .states
@@ -219,6 +226,7 @@ pub(super) fn refute<'exec>(
             return Some(settled(
                 ExactProbBuildIssue::Limit { limit, value },
                 request.subject,
+                exec,
             ))
         }
         Err(crate::exact_probabilistic::WitnessError::Stopped(record)) => {
@@ -248,8 +256,8 @@ pub(super) fn refute<'exec>(
                     let Some(action) = replay_action(request.system, &action) else {
                         return Some(broken());
                     };
-                    let copy_bytes = std::mem::size_of::<Rational>()
-                        .saturating_add(usize::try_from(
+                    let copy_bytes = std::mem::size_of::<Rational>().saturating_add(
+                        usize::try_from(
                             weight
                                 .numerator()
                                 .magnitude_bits()
@@ -257,20 +265,23 @@ pub(super) fn refute<'exec>(
                                 .saturating_add(7)
                                 / 8,
                         )
-                        .unwrap_or(usize::MAX));
+                        .unwrap_or(usize::MAX),
+                    );
                     if let Err(error) = cx.charge(copy_bytes) {
-                        return Some(document_failure(error, request.subject));
+                        return Some(document_failure(error, request.subject, exec));
                     }
                     let weight = match arithmetic::owned_copy(exec, &weight) {
                         Ok(weight) => weight,
-                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-                            return Some(stopped(&record))
-                        }
-                        Err(crate::exact_probabilistic::Fail::Kernel(stop)) => {
-                            return Some(document_failure(
-                                ProbabilityDocumentError::Kernel(stop),
-                                request.subject,
-                            ))
+                        Err(stop) => {
+                            let error = match exec.fail(stop) {
+                                crate::exact_probabilistic::Fail::Stopped(record) => {
+                                    ProbabilityDocumentError::Stopped(record)
+                                }
+                                crate::exact_probabilistic::Fail::Kernel(stop) => {
+                                    ProbabilityDocumentError::Kernel(stop)
+                                }
+                            };
+                            return Some(document_failure(error, request.subject, exec));
                         }
                     };
                     copied.push((action, weight));
@@ -290,7 +301,7 @@ pub(super) fn refute<'exec>(
         .collect::<Result<Vec<_>, _>>();
     let policy = match policy {
         Ok(policy) => policy,
-        Err(error) => return Some(document_failure(error, request.subject)),
+        Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
@@ -311,7 +322,7 @@ pub(super) fn refute<'exec>(
                 exec,
             ) {
                 Ok(scale) => scale,
-                Err(refusal) => return Some(build_refusal(refusal, request.subject)),
+                Err(refusal) => return Some(build_refusal(refusal, request.subject, exec)),
             },
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: None,
@@ -341,7 +352,7 @@ pub(super) fn refute<'exec>(
     });
     let subsystem = match subsystem {
         Ok(subsystem) => subsystem,
-        Err(error) => return Some(document_failure(error, request.subject)),
+        Err(error) => return Some(document_failure(error, request.subject, exec)),
     };
     let initials = match request.system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,

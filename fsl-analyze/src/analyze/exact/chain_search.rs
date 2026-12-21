@@ -14,11 +14,11 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::exact_probabilistic::{Fail, ItemExec, Q};
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_exact::{CancelCause, Integer};
 use fsl_eval::simulation::model::TimedState;
 use fsl_replay::{TimedChain, TimedChainBranch, TimedChainState};
-use crate::exact_probabilistic::{Fail, ItemExec, Q};
 
 /// The refinements `N` the search tries, in order.
 const REFINEMENTS: [i64; 7] = [1, 2, 4, 8, 16, 32, 64];
@@ -160,8 +160,8 @@ impl Query<'_, '_, '_> {
                 .map_err(Stop::Execution)?
                 == std::cmp::Ordering::Greater
             {
-                largest = super::arithmetic::copy(exec, constraint.bound())
-                    .map_err(Stop::Execution)?;
+                largest =
+                    super::arithmetic::copy(exec, constraint.bound()).map_err(Stop::Execution)?;
             }
         }
         let mut low = 0_i64;
@@ -169,8 +169,7 @@ impl Query<'_, '_, '_> {
         while low < high {
             let midpoint = low + (high - low) / 2 + 1;
             let candidate = q_integer(exec, midpoint)?;
-            if super::arithmetic::compare(exec, &candidate, &largest)
-                .map_err(Stop::Execution)?
+            if super::arithmetic::compare(exec, &candidate, &largest).map_err(Stop::Execution)?
                 != std::cmp::Ordering::Greater
             {
                 low = midpoint;
@@ -541,10 +540,9 @@ fn evaluate(
             }
             let factor = row[at].clone();
             for (cell, pivot_cell) in row.iter_mut().zip(&normalised) {
-                let product = super::arithmetic::mul(exec, &factor, pivot_cell)
-                    .map_err(Stop::Execution)?;
-                *cell = super::arithmetic::sub(exec, cell, &product)
-                    .map_err(Stop::Execution)?;
+                let product =
+                    super::arithmetic::mul(exec, &factor, pivot_cell).map_err(Stop::Execution)?;
+                *cell = super::arithmetic::sub(exec, cell, &product).map_err(Stop::Execution)?;
             }
         }
         rows[at] = normalised;
@@ -589,8 +587,8 @@ fn equations(
         row[col] = q_integer(exec, 1)?;
         for (target, probability) in &choice.branches {
             if let Some(at) = column(*target) {
-                row[at] = super::arithmetic::sub(exec, &row[at], probability)
-                    .map_err(Stop::Execution)?;
+                row[at] =
+                    super::arithmetic::sub(exec, &row[at], probability).map_err(Stop::Execution)?;
             }
         }
         row[width - 1] = choice.delay.clone();
@@ -652,8 +650,8 @@ fn climb(
                     };
                     let product = super::arithmetic::mul(exec, probability, value)
                         .map_err(Stop::Execution)?;
-                    total = super::arithmetic::add(exec, &total, &product)
-                        .map_err(Stop::Execution)?;
+                    total =
+                        super::arithmetic::add(exec, &total, &product).map_err(Stop::Execution)?;
                 }
                 Ok(Some(total))
             };
@@ -667,8 +665,8 @@ fn climb(
                 let Some(candidate) = quality(choice)? else {
                     continue;
                 };
-                let ordering = super::arithmetic::compare(exec, &candidate, &best)
-                    .map_err(Stop::Execution)?;
+                let ordering =
+                    super::arithmetic::compare(exec, &candidate, &best).map_err(Stop::Execution)?;
                 let better = if maximise {
                     ordering == std::cmp::Ordering::Greater
                 } else {
@@ -910,14 +908,19 @@ pub(super) fn refute(
         }
         Search::NotFound => return None,
         Search::Limit(limit, value) => {
-            return request
-                .required
-                .then(|| settled(ExactProbBuildIssue::Limit { limit, value }, request.subject));
+            return request.required.then(|| {
+                settled(
+                    ExactProbBuildIssue::Limit { limit, value },
+                    request.subject,
+                    exec,
+                )
+            });
         }
         Search::Cancelled(cause) => {
             return Some(settled(
                 ExactProbBuildIssue::Cancelled(cause),
                 request.subject,
+                exec,
             ));
         }
         Search::Execution(Fail::Stopped(record)) => return Some(super::stopped(&record)),
@@ -957,12 +960,13 @@ pub(super) fn refute(
     let bytes =
         match write_probability_certificate(&document, request.document_limits, request.cancel) {
             Ok(bytes) => bytes,
-            Err(error) => return Some(document_failure(error, request.subject)),
+            Err(error) => return Some(document_failure(error, request.subject, exec)),
         };
     let Some(source_probabilistic) = request.system.input().source_probabilistic else {
         return Some(document_failure(
             ProbabilityDocumentError::IdentityMismatch,
             request.subject,
+            exec,
         ));
     };
     let checked = request.checker.reproduce_timed_chain_refutation(
@@ -987,9 +991,10 @@ pub(super) fn refute(
                 value: u64::try_from(request.document_limits.states).unwrap_or(u64::MAX),
             },
             request.subject,
+            exec,
         ),
         Err(ProbabilityDocumentError::Chain(_)) => broken(),
-        Err(error) => document_failure(error, request.subject),
+        Err(error) => document_failure(error, request.subject, exec),
     })
 }
 

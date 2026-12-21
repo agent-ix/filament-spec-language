@@ -1009,6 +1009,53 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
     }
 }
 
+/// FR-100-AC-13 (TC-921 step 5): the call's `integer_bits` value bound
+/// reaches evaluation. A literal that already fits still completes, while
+/// arithmetic whose result needs another bit is incomplete under a zero-bit
+/// bound and names `value.integer_bits`.
+#[test]
+#[trace("TC-921", "FR-100-AC-13")]
+fn native_run_integer_bits_limit_reaches_evaluation() {
+    let fixture = std::fs::read_to_string(RUN_FIXTURE).unwrap();
+    let literal_directory = tempfile::tempdir().unwrap();
+    let mut literal_call = call("seven", json!([]));
+    literal_call["accounting"] = json!({"integer_bits": 0});
+    spine_run_request(literal_directory.path(), fixture.as_bytes(), literal_call);
+    let literal_output = run(literal_directory.path());
+    assert_eq!(literal_output.status.code(), Some(0));
+    let literal_document: Value = serde_json::from_slice(&literal_output.stdout).unwrap();
+    assert_eq!(
+        literal_document["outcome"],
+        json!({"kind": "completed", "value": {"type": "integer", "value": "7"}})
+    );
+
+    let program = fixture.replace(
+        "function seven using v(): Digit pure { 7 }",
+        "function seven using v(): Digit pure { 7 + 1 }",
+    );
+    assert_ne!(program, fixture, "the fixture's seven body must be updated");
+    let directory = tempfile::tempdir().unwrap();
+    let mut request = call("seven", json!([]));
+    request["accounting"] = json!({"integer_bits": 0});
+    spine_run_request(directory.path(), program.as_bytes(), request);
+
+    let output = run(directory.path());
+    assert_eq!(
+        output.status.code(),
+        Some(22),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        document["outcome"],
+        json!({
+            "kind": "incomplete", "limit": "integer_bits", "value": "0",
+            "setting": "value.integer_bits"
+        })
+    );
+}
+
 /// FR-100-AC-4 (TC-451 step 4): an argument `value` of `true`, `"7"`, `1.5`
 /// or `9223372036854775808` (above `i64::MAX`) refuses `invalid-request` at
 /// stage `request`, exit 20.
@@ -1143,17 +1190,12 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &Call {
-                clocks: Default::default(),
-                wire_arguments: Vec::new(),
-                canonical_values: false,
-                snapshot: None,
-                function: function.to_owned(),
+            &Call::new(
+                function.to_owned(),
                 arguments,
-                supplied: Default::default(),
-                backend: filament_eval::ExecutionBackendChoice::Interpreter,
-                live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
-            },
+                filament_exact::ValueLimits::default(),
+                Default::default(),
+            ),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &filament_exact::Cancel::new(),
         ))

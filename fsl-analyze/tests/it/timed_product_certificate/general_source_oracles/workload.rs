@@ -185,9 +185,12 @@ fn filtered_post_world(unique: bool, every: bool) -> World {
 fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
     for unique in [true, false] {
         let world = filtered_post_world(unique, false);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("the timed model admits");
-        let before = wait(&timed, &initial(&timed), &ratio(1, 1));
+        let timed = TimedSystem::new(&system, "M", &exec).expect("the timed model admits");
+        let origin = initial(&timed, &mut exec);
+        let before = wait(&timed, &origin, &ratio(1, 1), &mut exec);
         let raw = system
             .actions(before.discrete())
             .expect("expands")
@@ -198,12 +201,14 @@ fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
             4,
             "phase is unconstrained before clock invariants"
         );
-        let actual = timed.steps(&before).expect("actual physical posts");
+        let actual = timed
+            .steps(&before, &mut exec)
+            .expect("actual physical posts");
         let keys = actual
             .iter()
             .map(|(_, post)| {
                 system
-                    .state_key(post.discrete(), IdentityLimits::default())
+                    .state_key(post.discrete(), IdentityLimits::default(), &exec)
                     .unwrap()
                     .1
             })
@@ -329,10 +334,13 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
         ">= rational(3,4)",
         "<= rational(3,4)",
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
     assert_eq!(
-        TimedSystem::new(&world.system(), "M")
-            .unwrap()
-            .initial()
+        timed
+            .initial(&mut exec)
             .expect("the fixture initial domain constructs")
             .len(),
         1

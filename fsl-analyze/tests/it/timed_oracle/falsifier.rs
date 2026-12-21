@@ -17,12 +17,12 @@
 //! ([`Lock::Frozen`]), and a temporal claim does not admit it
 //! ([`Lock::Excluded`]), since its stamps do not diverge.
 
-use fsl_replay_base::test_support::prelude::*;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use fsl_replay_base::test_support::prelude::*;
 use std::cell::RefCell;
 
-use filament_exact::{Identifier, Integer, Rational, Value};
 use crate::route::TestRoot;
+use filament_exact::{Identifier, Integer, Rational, Value};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -215,7 +215,7 @@ impl Walk<'_, '_, '_, '_> {
         let last = stamps.last().expect("a position");
         let locked = self
             .timed
-            .admissible_delays(state)
+            .admissible_delays(state, &mut TestRoot::new().exec())
             .expect("a decided delay interval")
             .upper()
             .map(|(bound, reached)| (last.add(bound), reached));
@@ -267,10 +267,17 @@ impl Walk<'_, '_, '_, '_> {
         let mut choices = Vec::new();
         let (mut stepped, mut forced) = (false, false);
         for delay in &self.grid {
-            let Some(delayed) = self.timed.delay(state, delay).expect("a decided delay") else {
+            let Some(delayed) = self
+                .timed
+                .delay(state, delay, &mut TestRoot::new().exec())
+                .expect("a decided delay")
+            else {
                 break;
             };
-            let steps = self.timed.steps(&delayed).expect("decided steps");
+            let steps = self
+                .timed
+                .steps(&delayed, &mut TestRoot::new().exec())
+                .expect("decided steps");
             let mut by_operation: Vec<(String, Vec<_>)> = Vec::new();
             for (step, reached) in steps {
                 stepped = true;
@@ -304,7 +311,7 @@ impl Walk<'_, '_, '_, '_> {
             if self.space.lock == Lock::Frozen
                 && self
                     .timed
-                    .time_lock(&delayed, 64)
+                    .time_lock(&delayed, 64, &mut TestRoot::new().exec())
                     .expect("a decided time lock")
                     .is_some()
             {
@@ -313,7 +320,7 @@ impl Walk<'_, '_, '_, '_> {
         }
         let quiescent = self
             .timed
-            .is_quiescent(state.discrete())
+            .is_quiescent(state.discrete(), &mut TestRoot::new().exec())
             .expect("a decided state");
         if quiescent && !forced {
             for idle in &self.space.idle {
@@ -370,12 +377,16 @@ impl Walk<'_, '_, '_, '_> {
         for (name, support) in &self.space.given {
             let mut window = Vec::new();
             for point in support {
-                let Some(delayed) = self.timed.delay(state, point).expect("a decided delay") else {
+                let Some(delayed) = self
+                    .timed
+                    .delay(state, point, &mut TestRoot::new().exec())
+                    .expect("a decided delay")
+                else {
                     continue;
                 };
                 let reached: Vec<_> = self
                     .timed
-                    .steps(&delayed)
+                    .steps(&delayed, &mut TestRoot::new().exec())
                     .expect("decided steps")
                     .into_iter()
                     .filter(|(step, _)| named(step.operation(), name))
@@ -404,11 +415,19 @@ impl Walk<'_, '_, '_, '_> {
                 if limit.is_some_and(|limit| delay > limit) {
                     break;
                 }
-                let Some(delayed) = self.timed.delay(state, delay).expect("a decided delay") else {
+                let Some(delayed) = self
+                    .timed
+                    .delay(state, delay, &mut TestRoot::new().exec())
+                    .expect("a decided delay")
+                else {
                     break;
                 };
                 let mut by_operation: Vec<(String, Vec<_>)> = Vec::new();
-                for (step, reached) in self.timed.steps(&delayed).expect("decided steps") {
+                for (step, reached) in self
+                    .timed
+                    .steps(&delayed, &mut TestRoot::new().exec())
+                    .expect("decided steps")
+                {
                     let operation = step.operation().to_owned();
                     if self.is_given(&operation) {
                         continue;
@@ -446,13 +465,16 @@ impl Walk<'_, '_, '_, '_> {
             let (mut choices, stepped) = free(None, states, stamps);
             if self.space.lock == Lock::Frozen {
                 for delay in &self.grid {
-                    let Some(delayed) = self.timed.delay(state, delay).expect("a decided delay")
+                    let Some(delayed) = self
+                        .timed
+                        .delay(state, delay, &mut TestRoot::new().exec())
+                        .expect("a decided delay")
                     else {
                         break;
                     };
                     if self
                         .timed
-                        .time_lock(&delayed, 64)
+                        .time_lock(&delayed, 64, &mut TestRoot::new().exec())
                         .expect("a decided time lock")
                         .is_some()
                     {
@@ -462,7 +484,7 @@ impl Walk<'_, '_, '_, '_> {
             }
             let quiescent = self
                 .timed
-                .is_quiescent(state.discrete())
+                .is_quiescent(state.discrete(), &mut TestRoot::new().exec())
                 .expect("a decided state");
             if quiescent {
                 for idle in &self.space.idle {
@@ -516,7 +538,7 @@ pub(super) fn extrema(
     space: &Space,
     payoff: &Payoff<'_>,
 ) -> Option<Extrema> {
-    let timed = TimedSystem::new(system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(system, "M", &TestRoot::new().exec()).expect("a timed subject");
     Extrema::or(DIVISIONS.iter().filter_map(|&n| {
         let walk = Walk {
             timed: &timed,
@@ -530,7 +552,7 @@ pub(super) fn extrema(
         };
         Extrema::or(
             timed
-                .initial()
+                .initial(&TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")
                 .iter()
                 .filter_map(|initial| {

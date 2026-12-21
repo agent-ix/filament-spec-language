@@ -154,7 +154,7 @@ pub(super) fn region_key_places(
                 Ok(value) => value,
                 Err(_) => return Ok(None),
             };
-        let Ok(receiver) = serde_json::from_str(&receiver) else {
+        let Ok(receiver) = serde_json::from_str::<JsonValue>(&receiver) else {
             return Ok(None);
         };
         let identity = json!([declaring, field.name(), receiver]);
@@ -451,10 +451,13 @@ impl Walk {
             };
             caps.push(*cap);
         }
-        let enabled = system
-            .actions(source, &exec.ctx())
-            .map_err(WalkFailure::Expansion)
-            .and_then(|value| value.map_err(WalkFailure::Expansion))?;
+        let enabled = match system
+            .actions(source, &mut exec.ctx_mut())
+            .map_err(WalkFailure::Expansion)?
+        {
+            Ok(enabled) => enabled,
+            Err(_) => return Ok(None),
+        };
         let mut max_draw = 0;
         for action in enabled {
             let distribution = system.input().probabilistic.delays().iter().find(|delay| {
@@ -606,7 +609,7 @@ fn places_of(
         let Some(top) = cap.checked_sub(1) else {
             return Ok(None);
         };
-        if arithmetic(super::arithmetic::compare(exec, value, &whole(exec, top)?))
+        if arithmetic(super::arithmetic::compare(exec, value, &whole(exec, top)?))?
             == std::cmp::Ordering::Greater
         {
             parts.push(None);

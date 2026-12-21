@@ -387,7 +387,7 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         let stamped: Vec<(u64, i64)> = [0_u64, 2, 5].into_iter().zip(levels).collect();
         typed.selection = typed_timestamped(&stamped, &missing);
         let selection = typed.selection.clone();
-        let work_units = typed.accounting.work_units;
+        let work_units = fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES;
         let report = fsl_replay::spine::run_clause(*typed.into_request()).expect("a report");
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

@@ -4,7 +4,7 @@
 
 use crate::negotiation::Fr290;
 use fsl_command::command::{self, CommandLimits, ExportSelection, RequestOverrides, RunRoute};
-use fsl_foundation::{Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::{spine::SpineLimits, CallerLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -71,10 +71,7 @@ fn only_the_evidence_route_lists_the_tool_settings() {
         let names = command::accepted_settings(route);
         for (setting, name, _) in SETTINGS {
             assert_eq!(
-                names
-                    .iter()
-                    .filter(|&&key| key == SettingName::Stage(setting))
-                    .count(),
+                names.iter().filter(|&&key| key == setting).count(),
                 usize::from(route == ExportEvidence),
                 "{route:?}: {name}"
             );
@@ -82,10 +79,9 @@ fn only_the_evidence_route_lists_the_tool_settings() {
     }
 
     // Positive controls distinguish real route lists from empty allowlists.
-    let accounting = SettingName::Accounting(fsl_foundation::AccountingSetting::WorkUnits);
-    let prepare = SettingName::Stage(Setting::PrepareCodeBytes);
-    let tokens = SettingName::Stage(Setting::S1Tokens);
-    let export = SettingName::Stage(Setting::ExportNodes);
+    let prepare = Setting::PrepareCodeBytes;
+    let tokens = Setting::S1Tokens;
+    let export = Setting::ExportNodes;
     for route in [
         Check,
         Compile,
@@ -98,11 +94,6 @@ fn only_the_evidence_route_lists_the_tool_settings() {
     ] {
         let names = command::accepted_settings(route);
         assert!(names.contains(&tokens), "{route:?}");
-        assert_eq!(
-            names.contains(&accounting),
-            matches!(route, Call | Analyze | Monitor | Replay),
-            "{route:?}"
-        );
         assert_eq!(names.contains(&prepare), route == Call, "{route:?}");
     }
     for route in [Export, PackageExport, ExportEvidence] {
@@ -258,8 +249,8 @@ fn unavailable(mut caller: CommandLimits, verb: &str) -> CommandLimits {
     for (setting, name, _) in SETTINGS {
         assert!(!before.iter().any(|(key, _)| *key == setting));
         assert!(!caller.exposes(setting));
-        let err = caller.set(SettingName::Stage(setting), 17).unwrap_err();
-        assert_eq!(err.setting, SettingName::Stage(setting));
+        let err = caller.set(setting, 17).unwrap_err();
+        assert_eq!(err.setting, setting);
         assert_eq!(err.operation, caller.operation());
         assert_eq!(
             err.to_string(),
@@ -267,9 +258,7 @@ fn unavailable(mut caller: CommandLimits, verb: &str) -> CommandLimits {
         );
         assert_eq!(caller.bounds(), before);
     }
-    caller
-        .set(SettingName::Stage(Setting::S1Tokens), 1_234_567)
-        .unwrap();
+    caller.set(Setting::S1Tokens, 1_234_567).unwrap();
     caller
 }
 
@@ -407,10 +396,9 @@ fn replay_listing_excludes_library_only_extraction_limits() {
     let names = command::accepted_settings(RunRoute::Replay);
     let mut caller = CommandLimits::replay();
     for key in [Setting::ExtractionSourceBytes, Setting::ExtractionLines] {
-        let name = SettingName::Stage(key);
-        assert!(!names.contains(&name));
+        assert!(!names.contains(&key));
         assert!(!caller.bounds().iter().any(|(setting, _)| *setting == key));
-        assert_eq!(caller.set(name, 17).unwrap_err().setting, name);
+        assert_eq!(caller.set(key, 17).unwrap_err().setting, key);
     }
 }
 

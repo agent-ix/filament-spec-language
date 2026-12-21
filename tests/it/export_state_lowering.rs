@@ -1047,31 +1047,6 @@ fn an_export_with_no_output_file_renders_none() {
     assert_eq!(lines[lines.len() - 1], "output: none", "{lines:?}");
 }
 
-/// FR-1015 "Meter": writing the text charges one `export.work_units` per
-/// output region on top of the node charges, so the least bound that lets
-/// the counter export finish is the node charges plus one per definition.
-#[test]
-fn writing_the_regions_charges_work_units() {
-    let least = |setting: &str| {
-        (1_u64..400)
-            .find(|bound| {
-                let mut member = tla();
-                member["limits"] = json!({ setting: bound });
-                counter_export(member).0 == 0
-            })
-            .expect("a bound that admits the export")
-    };
-    let (exit, value) = counter_export(tla());
-    assert_eq!(exit, 0, "{value}");
-    // The `VARIABLES` comment annotates a declaration, not a definition.
-    let definitions = text(&value).matches("\n\\* fsl: ").count() as u64 - 1;
-    assert_eq!(
-        least("export.work_units"),
-        least("export.nodes") + definitions,
-        "one work unit per written definition on top of the node charges"
-    );
-}
-
 /// Optional references to the same object type retain their key domain and
 /// absence value under every fidelity floor.
 #[test]

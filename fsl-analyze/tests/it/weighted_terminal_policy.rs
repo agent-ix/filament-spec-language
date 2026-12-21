@@ -3,7 +3,7 @@
 use crate::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_replay::{
@@ -11,10 +11,11 @@ use fsl_replay::{
     ProbabilityCertificateLocus, ProbabilityCertificateRule, ProductAction, Schedule,
     WeightedLongRunProbabilityDocument,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn q(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).unwrap()
+    fixture_rational(n, d)
 }
 fn world(terminal: bool) -> World {
     world_with_weight(terminal, true)
@@ -104,7 +105,11 @@ fn terminal_policy_scalar_pair_has_one_stutter_row_and_no_zero_pair() {
         check(&world, &document),
         ExactProbabilityCertificateCheck::Accepted(_)
     ));
-    let mut maximum = document.clone();
+    let decode = || {
+        fsl_replay::read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+            .expect("the fixture certificate reads")
+    };
+    let mut maximum = decode();
     maximum.certificate.identity = claim_identity(world.claim("High")).unwrap();
     maximum.certificate.optimization = LongRunOptimization::Maximum;
     rejected(
@@ -112,7 +117,7 @@ fn terminal_policy_scalar_pair_has_one_stutter_row_and_no_zero_pair() {
         ProbabilityCertificateRule::ThresholdMissed,
         ProbabilityCertificateLocus::ProductState(component.bias[0].state.clone()),
     );
-    let mut missing = document.clone();
+    let mut missing = decode();
     missing.certificate.components[0]
         .policy
         .as_mut()
@@ -123,19 +128,20 @@ fn terminal_policy_scalar_pair_has_one_stutter_row_and_no_zero_pair() {
         ProbabilityCertificateRule::Malformed,
         ProbabilityCertificateLocus::Member("policy"),
     );
-    let mut gain = document.clone();
+    let mut gain = decode();
     gain.certificate.components[0].gain = q(1, 1);
     rejected(
         check(&world, &gain),
         ProbabilityCertificateRule::InequalityFails,
         ProbabilityCertificateLocus::ProductState(component.bias[0].state.clone()),
     );
-    let mut extra = document.clone();
+    let mut extra = decode();
+    let donor = decode().certificate.components.remove(0);
     extra.certificate.components[0].zero_weight = Some(fsl_replay::LongRunClassPair {
         value: q(1, 1),
         gain: q(0, 1),
-        bias: component.bias.clone(),
-        policy: policy.clone(),
+        bias: donor.bias,
+        policy: donor.policy.expect("the terminal policy exists"),
     });
     rejected(
         check(&world, &extra),
@@ -176,8 +182,10 @@ fn terminal_policy_enabledness_is_rebuilt_and_stutter_is_not_randomized() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let state = system.try_initial().unwrap().remove(0);
-    let action = system.actions(&state).unwrap().unwrap().remove(0);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let state = system.try_initial(&mut exec).unwrap().remove(0);
+    let action = system.actions(&state, &mut exec).unwrap().unwrap().remove(0);
     let identity = ProductAction::Identity(Schedule::of(&system, &action.identity).unwrap());
     stopped_doc.certificate.components[0]
         .policy
@@ -247,7 +255,7 @@ fn terminal_policy_true_and_false_components_accept_both_nontrivial_bounds() {
         )
         .unwrap();
         assert_eq!(document.certificate.components.len(), 2);
-        let mut fractions = document
+        let fractions = document
             .certificate
             .components
             .iter()
@@ -262,11 +270,11 @@ fn terminal_policy_true_and_false_components_accept_both_nontrivial_bounds() {
                     &policy[0].choice,
                     LongRunPolicyChoice::Deterministic(ProductAction::TerminalStutter)
                 ));
-                component.value.clone()
+                component.value.fixture_copy()
             })
             .collect::<Vec<_>>();
-        fractions.sort();
-        assert_eq!(fractions, vec![q(0, 1), q(1, 1)]);
+        assert!(fractions.contains(&q(0, 1)));
+        assert!(fractions.contains(&q(1, 1)));
         assert_eq!(encode(&document), bytes);
         crate::provider_schema_support::assert_valid(
             &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),

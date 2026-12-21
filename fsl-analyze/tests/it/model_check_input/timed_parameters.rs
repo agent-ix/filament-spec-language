@@ -2,8 +2,8 @@
 //! Admitted operation Clock parameters use the original frame-scoped ranges.
 
 use super::*;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_replay_base::test_support::prelude::*;
 use serde_json::{json, Value};
 
 fn document(parameters: &[&str], receiver_only: bool, writes: bool) -> Vec<u8> {
@@ -75,6 +75,7 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
         )
         .expect("admitted Clock parameter input");
         let root = crate::route::TestRoot::new();
@@ -96,11 +97,7 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
                     .is_empty());
             }
             let delayed = timed
-                .delay(
-                    &initial[0],
-                    &Rational::from_integer(Integer::from(2_i64)),
-                    &mut exec,
-                )
+                .delay(&initial[0], &fixture_rational(2, 1), &mut exec)
                 .expect("delay check")
                 .expect("no invariant restricts delay");
             let steps = timed

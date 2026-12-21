@@ -102,8 +102,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                 for operation in ["compile", "run"] {
                     let mut request = request.clone();
                     if operation == "run" {
-                        request["call"] = json!({"function": "one", "arguments": [],
-                            "accounting": {"work_units": 1000}});
+                        request["call"] = json!({"function": "one", "arguments": []});
                     }
                     let path = directory.path().join(format!("{operation}.json"));
                     std::fs::write(
@@ -198,7 +197,7 @@ function one using P(): Int[1, 1] pure { 1 }
         "request": {
             "models": [{"format": "native-model-unit/1", "source": super::model_unit_request::source("shop.fsl")}],
             "program": {"source": super::model_unit_request::source("program.fsl")},
-            "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+            "call": {"function": "one", "arguments": []}
         }
     })).unwrap()).unwrap();
     // The scalar call forces product checking of the shared model and binding, without invoking pay.

@@ -111,11 +111,13 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
     ]);
     let body = format!("{}{}", crate::timed_world::DENSE, task_set_b(4));
     let world = crate::timed_world::world(&model_document, crate::zone_search::TIMED, &body);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "BFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "BFp", &exec).expect("checked task product");
     let mut state = product
-        .initial()
+        .initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -123,7 +125,7 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
 
     for task in ["t1", "t2", "t3"] {
         state = product
-            .source_steps(&state)
+            .source_steps(&state, &mut exec)
             .expect("source transitions")
             .into_iter()
             .find(|step| {
@@ -134,37 +136,41 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
             .expect("the task release is enabled")
             .state;
     }
-    let take_action = |state: &mut TaskProductState, action: TaskTransitionAction, task: &str| {
+    let take_action = |state: &mut TaskProductState,
+                       action: TaskTransitionAction,
+                       task: &str,
+                       exec: &fsl_eval::context::EvalContext<'_>| {
         let step = product
-            .scheduler_steps(state)
+            .scheduler_steps(state, exec)
+            .expect("scheduler transitions")
             .into_iter()
             .find(|step| step.identity.action == action && step.identity.task == task)
             .expect("the expected scheduler action is enabled");
         *state = step.state;
     };
 
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t1");
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t1", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("t1 reaches its completion boundary at 1");
-    take_action(&mut state, TaskTransitionAction::Complete, "t1");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t2");
+    take_action(&mut state, TaskTransitionAction::Complete, "t1", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t2", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(2, 1))
+        .delay(&state, &crate::zone_support::exact(2, 1), &mut exec)
         .expect("source admits time")
         .expect("t2 reaches its completion boundary at 3");
-    take_action(&mut state, TaskTransitionAction::Complete, "t2");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t3");
+    take_action(&mut state, TaskTransitionAction::Complete, "t2", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t3", &exec);
     assert_eq!(state.now(), &crate::zone_support::exact(3, 1));
 
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("stop at t1's next periodic release at 4");
     assert_eq!(state.now(), &crate::zone_support::exact(4, 1));
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -174,20 +180,20 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         })
         .expect("t1 releases its next job at 4")
         .state;
-    take_action(&mut state, TaskTransitionAction::Preempt, "t3");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t1");
+    take_action(&mut state, TaskTransitionAction::Preempt, "t3", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t1", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("t1's second job completes at 5");
-    take_action(&mut state, TaskTransitionAction::Complete, "t1");
-    take_action(&mut state, TaskTransitionAction::Resume, "t3");
+    take_action(&mut state, TaskTransitionAction::Complete, "t1", &exec);
+    take_action(&mut state, TaskTransitionAction::Resume, "t3", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("reach t2's next release at 6");
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -197,15 +203,15 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         })
         .expect("t2 releases its next job at 6")
         .state;
-    take_action(&mut state, TaskTransitionAction::Preempt, "t3");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t2");
+    take_action(&mut state, TaskTransitionAction::Preempt, "t3", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t2", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(2, 1))
+        .delay(&state, &crate::zone_support::exact(2, 1), &mut exec)
         .expect("source admits time")
         .expect("t2's second job completes at 8");
-    take_action(&mut state, TaskTransitionAction::Complete, "t2");
+    take_action(&mut state, TaskTransitionAction::Complete, "t2", &exec);
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -215,19 +221,19 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         })
         .expect("t1 releases its third job at 8")
         .state;
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t1");
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t1", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("t1's third job completes at 9");
-    take_action(&mut state, TaskTransitionAction::Complete, "t1");
-    take_action(&mut state, TaskTransitionAction::Resume, "t3");
+    take_action(&mut state, TaskTransitionAction::Complete, "t1", &exec);
+    take_action(&mut state, TaskTransitionAction::Resume, "t3", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("reach t3's first deadline at 10");
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -238,7 +244,8 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         .expect("t3 releases its next job at 10")
         .state;
     let miss = product
-        .scheduler_steps(&state)
+        .scheduler_steps(&state, &exec)
+        .expect("scheduler transitions")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::DeadlineMiss)
         .expect("t3's first missed deadline is explicit");
@@ -337,9 +344,11 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
         sources("Pair", &["a", "b"])
     );
     let world = crate::timed_world::world(&model_document, crate::zone_search::TIMED, &body);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "PairFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "PairFp", &exec).expect("checked task product");
     let plan = product.plan();
     let lowered: Vec<_> = plan
         .task_set

@@ -505,6 +505,7 @@ fn check_universal_atoms_and_certificate<'a>(
     tight: Option<&filament_checked::model::hyper::CheckedHyperClause>,
 ) {
     use filament_exact::{Cancel, ValueType};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
     use fsl_eval::model_subject::ModelSubject;
@@ -578,7 +579,7 @@ fn check_universal_atoms_and_certificate<'a>(
     .expect("source letters");
     let parameter = &clause.parameters()[0];
     let instance = package_system
-        .instances(&ValueType::Reference(parameter.object().clone()))
+        .instances(&ValueType::Reference(parameter.object().clone()), fixture_bounds(), fixture_storage())
         .expect("instances")
         .into_iter()
         .next()
@@ -588,28 +589,28 @@ fn check_universal_atoms_and_certificate<'a>(
         instance,
     }];
     let initial = package_system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let initial_key = package_system
-        .canonical_state_key(&initial)
-        .expect("initial key");
+        .state_key(&initial, Default::default(), &crate::route::TestRoot::new().exec())
+        .expect("initial key").1;
     let mut seen = StateKeySet::default();
     seen.insert(initial_key);
     let mut states = vec![initial];
     let mut cursor = 0;
     while let Some(state) = states.get(cursor).cloned() {
         for (_, next) in package_system
-            .relation_successors(&state, &Cancel::new())
+            .relation_successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("reachable Counter successors")
             .successors
         {
             if seen.insert(
                 package_system
-                    .canonical_state_key(&next)
-                    .expect("state key"),
+                    .state_key(&next, Default::default(), &crate::route::TestRoot::new().exec())
+                    .expect("state key").1,
             ) {
                 assert!(states.len() < 4, "the bounded Counter has only four states");
                 states.push(next);
@@ -654,7 +655,7 @@ fn check_universal_atoms_and_certificate<'a>(
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                         .expect("native package subject")
                 })
                 .collect(),
@@ -673,7 +674,7 @@ fn check_universal_atoms_and_certificate<'a>(
                 .iter()
                 .map(|subject| ModelSubject {
                     simulation: subject.simulation.clone(),
-                    proof_bounds: subject.proof_bounds.clone(),
+                    proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                 })
                 .collect(),
             letters: &package_letters,
@@ -738,7 +739,7 @@ fn check_universal_atoms_and_certificate<'a>(
                         .map(|subject| {
                             fsl_replay::checked_subject(
                                 &subject.simulation,
-                                subject.proof_bounds.clone(),
+                                subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                             )
                             .expect("native package subject")
                         })
