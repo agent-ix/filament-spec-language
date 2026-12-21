@@ -1195,7 +1195,32 @@ fn check_state_graph_library(cases: &[Case]) {
                         .expect("bounded subject projection")
                         .expect("the subject names its package"),
                     claim,
-                    over: instance.over.as_ref().map(|reference| reference.checked_copy(exec.bounds(), exec.builder()).expect("bounded instance reference")),
+            over: instance.over.as_ref().map(|reference| {
+                let universe = filament_exact::UniverseId::construct(
+                    reference.universe().root_type().clone(),
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the bounded instance universe copies");
+                let object_type = reference
+                    .object_type()
+                    .checked_copy(exec.bounds(), exec.builder())
+                    .expect("the bounded instance type copies");
+                let object = filament_exact::ObjectId::construct(
+                    reference.object().as_str().to_owned(),
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the bounded instance identity copies");
+                ObjectReference::construct(
+                    universe,
+                    object_type,
+                    object,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the bounded instance reference copies")
+            }),
                 },
                 certificate,
                 &ModelCheckLimits::default(),

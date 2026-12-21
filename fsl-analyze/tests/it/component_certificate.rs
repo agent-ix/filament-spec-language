@@ -29,7 +29,7 @@ use fsl_replay::{
     ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits, TemporalCertificateCheck,
     TerminalValue,
 };
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 use ix_trace_rs::trace;
 use serde_json::json;

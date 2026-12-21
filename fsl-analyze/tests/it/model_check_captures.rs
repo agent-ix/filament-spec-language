@@ -768,7 +768,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     ModelCheckOutcome::HoldsReduced { .. })));
             }
         }
-        let storage = native_budget.lock().expect("native budget").storage().clone();
+        let storage = bytes_exec.builder().clone();
         let bound = storage.bound();
         let held = storage.reserve(bound - storage.live()).expect("hold the remaining native storage");
         let bytes_state = &bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs")[0];

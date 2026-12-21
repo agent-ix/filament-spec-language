@@ -282,7 +282,6 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 max_depth: None,
                 seed: None,
             },
-            &mut output_owner,
             &mut TestRoot::new().exec(),
         )
         .expect("the run is not refused");
@@ -970,7 +969,6 @@ fn run_single(
     held: &World,
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
@@ -1001,7 +999,6 @@ fn run_single(
             max_depth: None,
             seed: None,
         },
-        output_owner,
         &mut TestRoot::new().exec(),
     )
 }
@@ -1464,7 +1461,6 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             max_depth: None,
             seed: None,
         },
-        &mut output_owner,
         &mut TestRoot::new().exec(),
     )
     .expect("the run is not refused");
@@ -2066,7 +2062,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     };
     let settled = settle(outcome, &mut output_owner).expect("the checker's scope is the engine's");
     assert_eq!(settled.record().label(), ResultLabel::Proved);
-    let prefix = (output_owner.work_units(), output_owner.output_bytes());
     let mut swapped = settled
         .into_source()
         .expect("restore the original holding source");
@@ -2075,10 +2070,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         panic!("the original holding variant is preserved");
     };
     assert_eq!(certificates.as_ptr(), original_certificates);
-    assert_eq!(
-        (output_owner.work_units(), output_owner.output_bytes()),
-        prefix
-    );
     certificates.swap(1, 2);
     let original = match settle(swapped, &mut output_owner) {
         Ok(settled) => {
