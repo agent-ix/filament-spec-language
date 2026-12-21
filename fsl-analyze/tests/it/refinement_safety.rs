@@ -14,6 +14,7 @@ use fsl_replay::{
     StepRejection, TemporalCounterexample, UndefinedLocus,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
@@ -338,7 +339,8 @@ fn an_undefined_items_row_refutes_at_the_first_non_empty_queue() {
     let (node, origin, _) = world
         .package()
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the bounded occurrence order is available")
         .next()
         .expect("the package holds an occurrence");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);

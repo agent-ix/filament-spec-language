@@ -515,9 +515,6 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
         &hidden.concrete_request(),
         hidden.package(),
         fsl_replay::AbstractInitial::Mapped,
-        &mut TestRoot::new().exec(),
-        hidden.package(),
-        fsl_replay::AbstractInitial::Mapped,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subjects open");

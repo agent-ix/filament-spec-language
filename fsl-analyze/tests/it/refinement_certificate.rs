@@ -1106,6 +1106,7 @@ fn an_accepted_certificate_settles_certified() {
             retained: None,
         },
         &mut output_owner,
+        &mut exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1147,6 +1148,7 @@ fn a_rejected_certificate_settles_inconclusive() {
             retained: None,
         },
         &mut output_owner,
+        &mut exec,
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -1196,6 +1198,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
             retained: None,
         },
         &mut output_owner,
+        &mut exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1216,6 +1219,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
             retained: None,
         },
         &mut output_owner,
+        &mut exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1399,6 +1403,7 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
             retained: None,
         },
         &mut output_owner,
+        &mut exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

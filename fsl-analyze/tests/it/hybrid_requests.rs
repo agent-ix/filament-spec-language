@@ -2838,7 +2838,7 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
         );
     }
     let mut foreign = grow_replay(Some(grow_witness(9)));
-    foreign.source = fsl_replay::ReplaySource::Input(Vec::new());
+    foreign.source = std::sync::Arc::new(fsl_replay::ReplaySource::Input(Vec::new()));
     let error = replay(foreign, fsl_replay::ReplayLimits::default())
         .expect_err("a certificate on a non-hybrid source is refused");
     assert_eq!(error.code(), fsl_foundation::Code::InvalidRuntimeInput);

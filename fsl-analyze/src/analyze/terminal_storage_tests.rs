@@ -28,7 +28,7 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: output_limits.subject.emit.output_bytes,
         },
     );
