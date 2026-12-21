@@ -28,15 +28,14 @@ pub fn witness_entry_name(
 ) -> Result<String, Stop> {
     let compact = node_key_to_text(node, bounds, storage)?;
     let compact = compact.as_str();
-    let mut capacity = 0usize;
-    for byte in compact.bytes() {
-        bounds.poll()?;
-        capacity = capacity
-            .checked_add(if transcript_separator(byte) { 3 } else { 1 })
-            .ok_or(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            }))?;
-    }
+    let capacity = compact
+        .bytes()
+        .try_fold(0usize, |capacity, byte| {
+            capacity.checked_add(if transcript_separator(byte) { 3 } else { 1 })
+        })
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))?;
 
     let _lease = storage.reserve(u64::try_from(capacity).map_err(|_| {
         Stop::Physical(PhysicalStop::Capacity {
@@ -50,7 +49,6 @@ pub fn witness_entry_name(
         })
     })?;
     for character in compact.chars() {
-        bounds.poll()?;
         if character.is_ascii() && transcript_separator(character as u8) {
             let byte = character as u8;
             name.push('%');
