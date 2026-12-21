@@ -512,6 +512,7 @@ mod tests {
     #[trace("FR-940-AC-61", "FR-621-AC-31")]
     #[test]
     fn source_runtime_owner_and_available_invariant_survive_graph_only_emission() {
+        let (bounds, storage) = crate::test_support::context();
         let extra = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
         let (checked, packages) = owner_fixture(
             "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
@@ -537,7 +538,6 @@ mod tests {
             )
         })
         .unwrap();
-        let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
         let catalog = fsl_package::ReferenceCatalog::from_checked_model(
             &checked,
             system.reference_model(),
