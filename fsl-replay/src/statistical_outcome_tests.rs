@@ -124,18 +124,29 @@ fn shared_measured_value_keeps_its_decision_and_terminal_storage() {
     let fixture = FixtureContext::new();
     let storage =
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 65_536);
-    let (record, original) = settle(completed(Decision::Rejected))
-        .try_split_for_retention(fixture.bounds(), &storage)
-        .unwrap();
-    let TerminalValue::Shared(original) = original else {
-        panic!("the fixture must exercise admitted shared measured storage");
+    let record = settle(completed(Decision::Rejected));
+    let TerminalValue::Measured(verdict) = record.value() else {
+        panic!("the fixture must settle the measured verdict");
     };
-    let prefix = storage.live();
-    assert!(prefix > 0);
+    let measured = std::ptr::from_ref(verdict.as_ref());
     assert_eq!(record.measured(), Some(Decision::Rejected));
     assert_eq!(record.category(), Category::Violation);
     let terminal =
         statistical_terminal_record(record, RequestIndex::new(0), BackendId::new("en-4"));
+    let (terminal, original) = terminal
+        .try_share_value(fixture.bounds(), &storage)
+        .expect("the measured terminal value admits its shared retention");
+    let prefix = storage.live();
+    assert!(prefix > 0);
+    let TerminalValue::Measured(verdict) = terminal.value() else {
+        panic!("the shared terminal retains the measured verdict");
+    };
+    assert_eq!(std::ptr::from_ref(verdict.as_ref()), measured);
+    assert_eq!(verdict.decision, Decision::Rejected);
+    let (terminal, repeated) = terminal
+        .try_share_value(fixture.bounds(), &storage)
+        .expect("an existing retained source is shared again");
+    assert!(Arc::ptr_eq(&original, &repeated));
     assert!(std::ptr::eq(terminal.value(), original.native_value()));
     let TerminalValue::Shared(actual) = terminal.into_value() else {
         panic!("terminal conversion must keep the original retained source");
