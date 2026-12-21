@@ -23,12 +23,6 @@ fn num(value: i64) -> Exp {
     Exp::Number(n(value))
 }
 
-fn output_owner() -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        projected_nodes: u64::MAX,
-    })
-}
-
 fn times(a: Exp, b: Exp) -> Exp {
     Exp::Arithmetic(
         ArithmeticOp::Mul,
