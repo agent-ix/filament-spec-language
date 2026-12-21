@@ -1195,7 +1195,7 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             &Call::new(
                 function.to_owned(),
                 arguments,
-                filament_exact::ValueLimits::default(),
+                fsl_foundation::default_value_limits(),
                 Default::default(),
             ),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),

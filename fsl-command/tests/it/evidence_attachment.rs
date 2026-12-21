@@ -204,7 +204,7 @@ fn check_with(
     output_bytes: u64,
     cancel: &Cancel,
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
-    let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel.clone());
+    let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel.clone());
     let storage = StorageBudget::new(StorageClass::Builder, graph_storage);
     attach_evidence(
         bytes,
@@ -482,7 +482,7 @@ fn graph_denial_moves_caller_sized_document_identity() {
     let authority = document.authority().as_ptr();
     let name = document.identity().as_ptr();
     let cancel = Cancel::new();
-    let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel);
+    let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel);
     let storage = StorageBudget::new(StorageClass::Builder, 0);
     let result = attach_evidence(
         br#"{"edges":[],"format":"evidence-attachment/1","nodes":[]}"#,
@@ -522,7 +522,7 @@ fn graph_funds_dynamic_refusal_pointer_before_materialization() {
     let bytes = encode(&graph).unwrap();
     let run = |graph_storage| {
         let cancel = Cancel::new();
-        let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel);
+        let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel);
         let storage = StorageBudget::new(StorageClass::Builder, graph_storage);
         attach_evidence(
             &bytes,
@@ -626,7 +626,7 @@ fn strict_document_admission_and_effective_graph_budgets() {
         if fail == "cancel" {
             cancel.cancel(CancelCause::Requested);
         }
-        let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel.clone());
+        let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel.clone());
         let storage = StorageBudget::new(
             StorageClass::Builder,
             if fail == "graph" { 0 } else { 1 << 20 },
