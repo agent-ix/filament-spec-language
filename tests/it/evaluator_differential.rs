@@ -14,7 +14,7 @@ use super::evaluator_harness::runner::{
     completed_integer, run_bundles, AdmittedSet, NoStdSide, StdSide,
 };
 use super::evaluator_harness::{
-    bundle_bytes, checked_in_dir, fixed_records, generated_records, generator,
+    bundle_bytes, checked_in_dir, fixed_records, generated_records, generator, RecordFailure,
 };
 
 /// Rewrites the checked-in bundle from the authored cases when
@@ -224,10 +224,17 @@ fn an_external_bundle_can_reuse_a_case_id() {
 #[test]
 #[trace("FR-402-AC-8")]
 fn every_generated_unit_compiles() {
-    let refused: Vec<String> = generator::cases()
-        .iter()
-        .filter_map(|spec| spec.try_record().err())
-        .collect();
+    let mut refused = Vec::new();
+    for spec in generator::cases() {
+        if let Err(error) = spec.try_record() {
+            match error {
+                RecordFailure::Stopped(stop) => {
+                    std::panic::panic_any(*stop)
+                }
+                RecordFailure::Other(error) => refused.push(error),
+            }
+        }
+    }
     assert!(
         refused.is_empty(),
         "{} refused:\n{}",

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use filament_eval_corpus::{CaseMembers, CaseRecord};
 use filament_exact::LimitKind;
+use fsl_replay::ReplayRefusal;
 
 pub(crate) mod admission;
 pub(crate) mod fixed;
@@ -31,11 +32,14 @@ impl CaseSpec {
     /// The case's record, with the `package_id` `compile_package` declares for
     /// its unit and `expected` `null`.
     pub(crate) fn record(&self) -> CaseRecord {
-        self.try_record().unwrap_or_else(|error| panic!("{error}"))
+        self.try_record().unwrap_or_else(|error| match error {
+            RecordFailure::Stopped(stop) => std::panic::panic_any(*stop),
+            RecordFailure::Other(error) => panic!("{error}"),
+        })
     }
 
     /// As [`Self::record`], or the case id, the compile refusal and the unit.
-    pub(crate) fn try_record(&self) -> Result<CaseRecord, String> {
+    pub(crate) fn try_record(&self) -> Result<CaseRecord, RecordFailure> {
         let identity = match self
             .case_id
             .strip_prefix("gen/")
@@ -53,20 +57,17 @@ impl CaseSpec {
         let compiled = match admission::compile(&source, &[]) {
             Ok(compiled) => compiled,
             Err(admission::CompileFailure::Stopped(stop)) => {
-                return Err(format!(
-                    "{}: bounded compile stopped before producing an artifact: {stop:?}",
-                    self.case_id
-                ));
+                return Err(RecordFailure::Stopped(stop));
             }
             Err(
                 admission::CompileFailure::Refused(code)
                 | admission::CompileFailure::DependencyInput(code)
                 | admission::CompileFailure::Artifact(code),
             ) => {
-                return Err(format!(
+                return Err(RecordFailure::Other(format!(
                     "{}: the unit does not compile: {code}\n{}",
                     self.case_id, self.text
-                ));
+                )));
             }
         };
         Ok(CaseRecord::new(CaseMembers {
@@ -82,6 +83,13 @@ impl CaseSpec {
             expected: None,
         }))
     }
+}
+
+/// A case record failure keeps a bounded compile stop typed across the test
+/// helper boundary.
+pub(crate) enum RecordFailure {
+    Stopped(Box<ReplayRefusal>),
+    Other(String),
 }
 
 /// A bundle's `cases.jsonl` bytes: each record's line, in the order given.
