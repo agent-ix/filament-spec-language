@@ -42,14 +42,13 @@ impl OriginalAnalyzeDocument {
 impl PreparedAnalyzeDocument {
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
-        ctx: &fsl_eval::context::EvalContext<'_>,
+        exec: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let lease = selection.reserve_recording_read(
-            ctx,
-            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>(),
-            locus,
-        )?;
+        let bytes = std::mem::size_of::<OriginalAnalyzeDocument>()
+            + 2 * std::mem::size_of::<usize>();
+        selection.admit_recording_read_work(exec, locus)?;
+        let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
         Ok(Self {
             document: std::rc::Rc::new(OriginalAnalyzeDocument {
@@ -360,6 +359,27 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             .and_then(|document| document.diagnostics().first()),
     };
     let (stage, details) = match &error.cause {
+        RunCause::NativeStop(stop) => (
+            types::Stage::SpineRun("evaluate"),
+            types::Details::Object(super::kernel_stop_details(stop)),
+        ),
+        RunCause::ModelBasedPlan(error) => {
+            use filament_semantic_value::catalog::CatalogCoded;
+            let mut fields = serde_json::Map::from_iter(
+                CatalogCoded::catalog_fields(error.as_ref())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), Value::String(value))),
+            );
+            fields.insert(
+                "original".to_owned(),
+                serde_json::Value::String(format!("{error:?}")),
+            );
+            (
+                types::Stage::SpineRun("evaluate"),
+                types::Details::Object(fields),
+            )
+        }
         RunCause::Io { path, error } => (
             types::Stage::File,
             types::Details::Io {
@@ -371,10 +391,18 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::PlanEncoding(_)
         | RunCause::PlanTransition(_)
         | RunCause::PlanTransitionIdentity(_)
-        | RunCause::PlanStorageCapacity { .. } => (
-            types::Stage::Native(fsl_foundation::Phase::Evaluate),
-            plan::details(&error.cause)?,
-        ),
+        | RunCause::PlanStorageCapacity { .. } => {
+            let wire = wire_limits();
+            let details = plan::details(&error.cause, wire.bounds, wire.storage).map_err(|error| {
+                match error {
+                    plan::PlanDetailsError::Serialization(error) => error,
+                    plan::PlanDetailsError::Stopped(stop) => serde_json::Error::io(
+                        std::io::Error::other(NativeRunResultError::Stopped(stop)),
+                    ),
+                }
+            })?;
+            (types::Stage::Native(fsl_foundation::Phase::Evaluate), details)
+        }
         RunCause::NativeConstruction {
             requested,
             location,
@@ -757,26 +785,32 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Request,
             types::Details::Object(super::package_read_limit_details(limit, None)),
         ),
-        RunCause::AnalyzeComposition(refusal) => (
-            types::Stage::Request,
-            match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
-                    use fsl_replay::planner::RequestRefusal;
-                    let fields = match refusal.as_ref() {
-                        RequestRefusal::Stopped { stop, .. } => super::kernel_stop_details(stop),
-                        RequestRefusal::Cancelled(cause) => {
-                            super::kernel_stop_details(&filament_exact::Stop::Cancelled { cause: *cause })
-                        }
-                        _ => serde_json::Map::from_iter([(
+        RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
+            fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                use fsl_replay::planner::RequestRefusal;
+                match request.as_ref() {
+                    RequestRefusal::Stopped { stop, .. } => (
+                        types::Stage::PackageRead,
+                        types::Details::Object(super::kernel_stop_details(stop)),
+                    ),
+                    RequestRefusal::Cancelled(cause) => (
+                        types::Stage::Request,
+                        types::Details::Object(super::kernel_stop_details(
+                            &filament_exact::Stop::Cancelled { cause: *cause },
+                        )),
+                    ),
+                    _ if !request.pointer().is_empty() => (
+                        types::Stage::Request,
+                        types::Details::Object(serde_json::Map::from_iter([(
                             "path".to_owned(),
-                            Value::String(refusal.pointer()),
-                        )]),
-                    };
-                    types::Details::Object(fields)
+                            Value::String(request.pointer()),
+                        )])),
+                    ),
+                    _ => (types::Stage::Request, types::Details::Empty {}),
                 }
-                _ => types::Details::Empty {},
-            },
-        ),
+            }
+            _ => (types::Stage::Request, types::Details::Empty {}),
+        },
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
@@ -839,6 +873,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
+            RunCause::NativeStop(stop) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            }
+            RunCause::ModelBasedPlan(error) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                Some(CatalogCoded::catalog_code(error.as_ref()).cause())
+            }
             RunCause::InputCancelled { cause, .. } => Some(super::cancel_cause_name(*cause)),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::PlanTimedPredicate(_)
@@ -850,8 +891,8 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
-                    Some(refusal.cause())
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                    Some(request.cause())
                 }
                 _ => None,
             },
@@ -1445,6 +1486,7 @@ fn spine_locus(locus: fsl_replay::spine::CallLocus) -> types::SpineLocus {
 /// document and FR-301 exit status, from `fsl_replay::spine::run`'s result.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &FormalSource,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1453,6 +1495,7 @@ pub(super) fn spine_run_result(
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
+        exec,
         source.source(),
         function,
         outcome,
@@ -1510,6 +1553,7 @@ pub(super) fn cancelled_run_publication(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &fsl_foundation::Source,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1518,6 +1562,7 @@ pub(super) fn spine_run_result_for_source(
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
+        exec,
         RunEcho::Source(types::RunSource {
             identity: source.identity(),
             path: source.path(),
@@ -1537,12 +1582,14 @@ pub(super) fn spine_run_result_for_source(
 /// selection echoed where a source run names its program.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,
@@ -1554,6 +1601,7 @@ pub(super) fn spine_run_result_for_package(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package_with_items(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
@@ -1561,6 +1609,7 @@ pub(super) fn spine_run_result_for_package_with_items(
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,

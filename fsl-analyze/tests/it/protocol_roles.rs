@@ -11,6 +11,7 @@
 use crate::fill::CellStarts as _;
 use crate::route::TestRoot;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Value};
@@ -33,7 +34,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolSystem, ProtocolTransition, RestKind, RestPoint, Sc, StepKind, ThreadPath, Tso,
     Unsupported, WaitCause,
 };
-use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{InitialStream, Location, SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
@@ -43,6 +44,7 @@ use fsl_replay::{
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StatedInstanceBound,
     TemporalCounterexample, TerminalValue, Truth, UndecidedCause, UndefinedLocus,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;
 use fsl_semantics::check::CheckCause;
@@ -124,7 +126,7 @@ impl World {
             })
             .collect();
         Self {
-            package: crate::fill::package_with_mode(profiles, body, mode),
+            package: Arc::new(crate::fill::package_with_mode(profiles, body, mode)),
             documents,
             initial,
             extra: RoleExtra {
@@ -211,7 +213,7 @@ impl World {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -237,7 +239,7 @@ impl World {
             &[],
         );
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         settle_protocol_check(
             outcome,
             fsl_replay::ProtocolSettlementRequest {
@@ -256,9 +258,9 @@ impl World {
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(selections.clone()),
                 replay: Ok(replay),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut exec,
         )
         .expect("the fixture native construction succeeds")
     }
@@ -288,7 +290,7 @@ impl World {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the deadlock-freedom item checks")
     }
@@ -310,7 +312,7 @@ impl World {
             &[],
         );
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         settle_protocol_check(
             outcome,
             fsl_replay::ProtocolSettlementRequest {
@@ -329,9 +331,9 @@ impl World {
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 replay: Ok(replay),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut exec,
         )
         .expect("the fixture native construction succeeds")
     }
@@ -685,8 +687,13 @@ fn a_node_owned_by_a_role_with_no_instance_waits_with_no_role_instance() {
         .filter(|at| reached[*at].steps.is_empty() && reached[*at].state.has_live_instance())
         .collect();
     assert_eq!(terminal.len(), 1);
-    let blocked = SubjectSystem::blocked(&system, &reached[terminal[0]].state, &[])
-        .expect("the blocked threads");
+    let blocked = SubjectSystem::blocked(
+        &system,
+        &reached[terminal[0]].state,
+        &[],
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the blocked threads");
     assert_eq!(
         blocked,
         [BlockedThread {
@@ -706,7 +713,13 @@ fn a_node_owned_by_a_role_with_no_instance_waits_with_no_role_instance() {
     );
 
     // At the initial state `spawn` is enabled: no `NoRoleInstance`.
-    let initial = SubjectSystem::blocked(&system, &reached[0].state, &[]).expect("blocked");
+    let initial = SubjectSystem::blocked(
+        &system,
+        &reached[0].state,
+        &[],
+        &mut TestRoot::new().exec(),
+    )
+    .expect("blocked");
     assert!(initial
         .iter()
         .all(|thread| !matches!(thread.cause, WaitCause::NoRoleInstance { .. })));
@@ -754,7 +767,8 @@ fn deadlocked_at(system: &System<'_>, reached: &[Reached], node: &str) -> Vec<Wa
         .iter()
         .filter(|state| state.steps.is_empty() && state.state.has_live_instance())
         .flat_map(|state| {
-            SubjectSystem::blocked(system, &state.state, &[]).expect("the blocked threads")
+            SubjectSystem::blocked(system, &state.state, &[], &mut TestRoot::new().exec())
+                .expect("the blocked threads")
         })
         .filter(|thread| thread.rest_point.node.as_deref() == Some(node))
         .map(|thread| thread.cause)
@@ -922,7 +936,8 @@ fn a_scope_role_stays_live_for_the_compensation_attempt_it_owns() {
         .iter()
         .filter(|state| state.steps.is_empty() && state.state.has_live_instance())
     {
-        let blocked = SubjectSystem::blocked(&system, &state.state, &[]).expect("blocked");
+        let blocked = SubjectSystem::blocked(&system, &state.state, &[], &mut TestRoot::new().exec())
+            .expect("blocked");
         assert!(blocked
             .iter()
             .all(|thread| thread.cause != no_role_instance()));
@@ -1002,7 +1017,8 @@ fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
         .all(|kind| *kind == StepKind::Activate));
     assert_eq!(class(one), TerminalClass::Deadlocked);
     assert_eq!(
-        SubjectSystem::blocked(&system, &reached[one].state, &[]).expect("blocked"),
+        SubjectSystem::blocked(&system, &reached[one].state, &[], &mut TestRoot::new().exec())
+            .expect("blocked"),
         [BlockedThread {
             path: root(),
             rest_point: RestPoint {
@@ -1018,10 +1034,10 @@ fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
     let two = reached[one].steps[0].1;
     assert!(reached[two].steps.is_empty());
     assert!(system
-        .instance_limited(&reached[two].state)
+        .instance_limited(&reached[two].state, &mut TestRoot::new().exec())
         .expect("limited"));
     assert!(!system
-        .instance_limited(&reached[one].state)
+        .instance_limited(&reached[one].state, &mut TestRoot::new().exec())
         .expect("limited"));
     assert_eq!(class(two), TerminalClass::NotTerminal);
 
@@ -1092,7 +1108,7 @@ fn an_instance_takes_the_smallest_free_ordinal_and_the_bound_is_no_deadlock() {
     assert_eq!(live(second), [0, 1]);
     assert!(!kinds(&reached, second).contains(&StepKind::Activate));
     assert!(system
-        .instance_limited(&reached[second].state)
+        .instance_limited(&reached[second].state, &mut TestRoot::new().exec())
         .expect("limited"));
 
     // Instance 0 touches and finishes; the next activation takes ordinal 0.
@@ -1111,7 +1127,9 @@ fn an_instance_takes_the_smallest_free_ordinal_and_the_bound_is_no_deadlock() {
     let refilled = activate(at);
     assert_eq!(live(refilled), [0, 1]);
     assert!(reached.iter().all(|state| {
-        !system.instance_limited(&state.state).expect("limited")
+        !system
+            .instance_limited(&state.state, &mut TestRoot::new().exec())
+            .expect("limited")
             || class_of(&system, &state.state) == TerminalClass::NotTerminal
     }));
 }
@@ -1144,7 +1162,7 @@ fn role_and_activation_steps_have_role_and_instance_footprints() {
 
     let (spawn, _) = &reached[0].steps[0];
     let spawning = system
-        .footprint(&reached[0].state, spawn)
+        .footprint(&reached[0].state, spawn, &mut TestRoot::new().exec())
         .expect("a footprint");
     assert!(spawning.reads.contains(&role_location));
     assert!(spawning.writes.contains(&role_location));
@@ -1159,7 +1177,7 @@ fn role_and_activation_steps_have_role_and_instance_footprints() {
         .find(|(step, _)| step.kind() == StepKind::Event)
         .expect("an event by r");
     let acting = system
-        .footprint(&reached[both].state, event)
+        .footprint(&reached[both].state, event, &mut TestRoot::new().exec())
         .expect("a footprint");
     assert!(acting.enabling.contains(&role_location));
     assert!(!acting.writes.contains(&role_location));
@@ -1177,7 +1195,7 @@ fn role_and_activation_steps_have_role_and_instance_footprints() {
     let reached = reachable(&system);
     let (activate, _) = &reached[0].steps[0];
     let activating = system
-        .footprint(&reached[0].state, activate)
+        .footprint(&reached[0].state, activate, &mut TestRoot::new().exec())
         .expect("a footprint");
     let live = Location::Protocol(ProtocolLocation::LiveInstances);
     assert!(activating.reads.contains(&live) && activating.writes.contains(&live));
@@ -1306,7 +1324,12 @@ fn protocol_successor_retained_bytes_include_component_and_instances() {
     assert!(state.has_live_instance());
     let inline = std::mem::size_of::<ProtocolState<Tso>>()
         .saturating_add(std::mem::size_of::<TsoComponent>());
-    assert!(state.retained_bytes(system.memory()) > inline);
+    assert!(
+        state
+            .retained_bytes(system.memory(), fixture_bounds(), fixture_storage())
+            .expect("retained protocol state fits")
+            > inline
+    );
 }
 
 /// `activation on each` over the four trigger values of `M::Level`, with the
@@ -1390,7 +1413,7 @@ fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three
     assert!((0..reached.len()).any(|at| {
         live(at) == 3
             && system
-                .instance_limited(&reached[at].state)
+                .instance_limited(&reached[at].state, &mut TestRoot::new().exec())
                 .expect("limited")
     }));
 }
@@ -1676,7 +1699,7 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
             ignore_memory_constraints: false,
             workers: 1,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the liveness item checks");
 
@@ -1946,15 +1969,21 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         panic!("one declared clause");
     };
     let obligation = |request: &ProtocolCheckRequest<'_>| ItemObligation {
-        subject: SubjectIdentity::of(&request.subject.model),
+        subject: SubjectIdentity::of(&request.subject.model, fixture_bounds(), fixture_storage())
+            .expect("the subject identity fits"),
         kind: ObligationKind::Authored(node_occurrence(clause)),
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
+    let requests = [request(Some(1)), request(Some(5)), request(None)];
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let contexts: Vec<_> = requests
+        .iter()
+        .map(|each| SubjectContext::new(&each.subject.model, &exec).expect("the package emits"))
+        .collect();
     let mut written = ModelRequest::new();
     let mut indices = Vec::new();
-    let requests = [request(Some(1)), request(Some(5)), request(None)];
-    for each in &requests {
-        let context = SubjectContext::new(&each.subject.model).expect("the package emits");
+    for context in &contexts {
         indices.push(
             context
                 .author_clause(&mut written, clause)
@@ -2081,6 +2110,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             engines: Default::default(),
+            value: fsl_foundation::default_value_limits(),
             replay: Err(ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -2096,7 +2126,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2736,7 +2767,7 @@ fn a_non_object_over_ranges_over_each_finite_value() {
                 panic!("integer over value: {:?}", state.over());
             };
             let value = value
-                .to_string()
+                .fixture_to_string()
                 .parse::<i64>()
                 .expect("the small bounded value fits i64");
             let blocked = system
@@ -2990,7 +3021,7 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
     let system = sc_system(&subject).with_max_live_instances(5);
     let mut state = system
         .initial_iter()
-        .next()
+        .next_with(&mut TestRoot::new().exec())
         .expect("an initial state")
         .expect("it is built");
     let mut prefix = Vec::new();
@@ -3016,7 +3047,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         fairness: Vec::new(),
         kind: CounterexampleKind::Deadlock,
         lasso: None,
-        blocked: SubjectSystem::blocked(&system, &state, &[]).expect("blocked"),
+        blocked: SubjectSystem::blocked(&system, &state, &[], &mut TestRoot::new().exec())
+            .expect("blocked"),
         refinement: None,
         final_delay: None,
         closure_stutters: Vec::new(),
@@ -3050,13 +3082,13 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: bound,
-            cancel: &cancel,
         };
         replay_counterexample(
             fsl_analyze::protocol_analysis::conformance::ConformanceReplaySelection::Protocol(
                 &request,
             ),
             &payload,
+            &mut TestRoot::with_cancel(&cancel).exec(),
         )
     };
     assert_eq!(
@@ -3142,11 +3174,12 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
             fsl_analyze::protocol_analysis::conformance::ConformanceReplaySelection::Recording {
                 subject: &subject,
                 limits: ReplayLimits::default().with_input_bytes(bound),
-                cancel: &Cancel::new(),
+                exec: &mut TestRoot::new().exec(),
                 selected_execution_instance: Some(&selected_instance),
                 selected_workflow_bindings: None,
             },
             payload,
+            &mut TestRoot::new().exec(),
         )
     };
     assert_eq!(
@@ -3246,7 +3279,7 @@ fn recording_replay_closed_absence_compares_its_actual_checked_target_without_na
             fsl_analyze::protocol_analysis::conformance::ConformanceReplaySelection::Recording {
                 subject: &subject,
                 limits: ReplayLimits::default(),
-                cancel: &Cancel::new(),
+                exec: &mut TestRoot::new().exec(),
                 selected_execution_instance: Some(&selected_instance),
                 selected_workflow_bindings: None,
             },
@@ -3255,6 +3288,7 @@ fn recording_replay_closed_absence_compares_its_actual_checked_target_without_na
                 trace_position: None,
                 deciding_node,
             },
+            &mut TestRoot::new().exec(),
         )
     };
     assert_eq!(
@@ -3290,7 +3324,9 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         subject.model.simulation.clone(),
         "R",
         &crate::fill::instance("c"),
+        &mut TestRoot::new().exec(),
     )
+    .expect("the bounded reference resolves")
     .expect("the over reference resolves");
     let (_, item) = protocol_anchor(&world.package, "R");
     let written = fsl_replay::protocol_temporal_wire(
@@ -3338,7 +3374,13 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     let replay_wire = |document: &Json| {
         let read = fsl_replay::read_protocol_counterexample(document)
             .expect("a well-shaped document reads");
-        fsl_replay::replay_protocol_wire(&source, &trace_subject, &read, &item)
+        fsl_replay::replay_protocol_wire(
+            &source,
+            &trace_subject,
+            &read,
+            &item,
+            &mut TestRoot::new().exec(),
+        )
     };
     let native = replay_wire(&written).expect("the native subject replays the wire");
     assert!(

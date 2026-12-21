@@ -23,6 +23,18 @@ fn fixture_node_key_text(key: &filament_exact::NodeKey) -> String {
         .to_owned()
 }
 
+fn fixture_witness_line(
+    witness: &serde_json::Value,
+    sources: &RenderSources,
+) -> Option<String> {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    let wire = fsl_foundation::identity_text::WireLimits::new(
+        fixture.bounds(),
+        fixture.storage(),
+    );
+    witness_line(witness, sources, &wire).expect("fixture witness text is bounded")
+}
+
 #[test]
 #[trace("FR-865-AC-2")]
 fn text_witness_renders_shop_paid_short_operands_in_source_order() {
@@ -93,7 +105,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     let occurrence = |node| {
         OccurrenceKey::new(
             node,
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
+            fsl_replay::test_support::fixture_origin("expression", 0),
         )
     };
     let source_map = PackageSourceMap::from_entries([
@@ -122,7 +134,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     });
 
     assert_eq!(
-        witness_line(&witness, &sources).as_deref(),
+        fixture_witness_line(&witness, &sources).as_deref(),
         Some("  witness: self.charged = 4000, self.total = 4200")
     );
 
@@ -148,7 +160,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
         ]
     });
     assert_eq!(
-        witness_line(&literal_witness, &sources).as_deref(),
+        fixture_witness_line(&literal_witness, &sources).as_deref(),
         Some("  witness: self.charged = 4000, operand 2 = 7")
     );
 
@@ -162,13 +174,13 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             .collect::<Vec<_>>()
     });
     assert_eq!(
-            witness_line(&many_operands, &RenderSources::from_sources([])).as_deref(),
+            fixture_witness_line(&many_operands, &RenderSources::from_sources([])).as_deref(),
             Some("  witness: operand 1 = 0, operand 2 = 1, operand 3 = 2, operand 4 = 3, operand 5 = 4, operand 6 = 5, operand 7 = 6, operand 8 = 7, ... (2 more)")
         );
 
     let without_map = RenderSources::from_sources(Vec::new());
     assert_eq!(
-        witness_line(&witness, &without_map).as_deref(),
+        fixture_witness_line(&witness, &without_map).as_deref(),
         Some("  witness: operand 1 = 4000, operand 2 = 4200")
     );
 
@@ -180,7 +192,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
         source_map: Some(Arc::new(partial_map)),
     };
     assert_eq!(
-        witness_line(&witness, &partial_sources).as_deref(),
+        fixture_witness_line(&witness, &partial_sources).as_deref(),
         Some("  witness: self.charged = 4000, operand 2 = 4200")
     );
 }
@@ -230,7 +242,7 @@ fn witness_fixture(
     let occurrence = |node: filament_exact::NodeKey, ordinal| {
         OccurrenceKey::new(
             node,
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), ordinal),
+            fsl_replay::test_support::fixture_origin("expression", ordinal),
         )
     };
     let mut map_entries: Vec<(OccurrenceKey, Vec<SourceRegion>)> = entries
@@ -266,7 +278,7 @@ fn witness_fixture(
 }
 
 fn line_of(fixture: &WitnessFixture) -> Option<String> {
-    witness_line(&fixture.witness, &fixture.sources)
+    fixture_witness_line(&fixture.witness, &fixture.sources)
 }
 
 /// Provenance: QSL-2871.
@@ -340,7 +352,7 @@ fn witness_without_operands_prints_no_line() {
         serde_json::json!({"operands": null, "deciding_comparison": null}),
         serde_json::json!({"operands": []}),
     ] {
-        assert_eq!(witness_line(&witness, &sources), None);
+        assert_eq!(fixture_witness_line(&witness, &sources), None);
     }
 }
 

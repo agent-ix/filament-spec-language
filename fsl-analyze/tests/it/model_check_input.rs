@@ -1143,7 +1143,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 identity: system.identity_limits(),
                 subject: fsl_replay::checked_subject(&request, Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision: Ok(Some(crate::timed_world::package_provision(
+                package_provision: Ok(Some(&crate::timed_world::package_provision(
                     &world.package,
                     request.limits.emit,
                 ))),

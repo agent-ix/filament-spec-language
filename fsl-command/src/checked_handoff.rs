@@ -618,6 +618,7 @@ fn stage_compiled(
                 &dependency.package,
                 &mut budget,
                 request.native_join,
+                &exec,
             )?,
         )?;
         files.insert(
@@ -627,12 +628,13 @@ fn stage_compiled(
                 &dependency.package,
                 &mut budget,
                 request.native_join,
+                &exec,
             )?,
         )?;
     }
     files.insert(
         "identities.json",
-        identity_file(&compiled, &package, &mut budget, request.native_join)?,
+        identity_file(&compiled, &package, &mut budget, request.native_join, &exec)?,
     )?;
     poll_cancel(cancel)?;
     files.insert(
@@ -643,6 +645,7 @@ fn stage_compiled(
             &package,
             &mut budget,
             request.native_join,
+            &exec,
         )?,
     )?;
     if request.corpus == Corpus::Standard {
@@ -878,8 +881,9 @@ fn identity_file(
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
-    emission_identity_file(compiled.emitted.emission(), package, budget, limits)
+    emission_identity_file(compiled.emitted.emission(), package, budget, limits, exec)
 }
 
 fn emission_identity_file(
@@ -887,10 +891,9 @@ fn emission_identity_file(
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    let bounds = budget.bounds().clone();
-    let storage = budget.storage().clone();
     fsl_package::identity_rows(emission, package, budget)
         .map_err(|refused| match refused {
             fsl_package::IdentityFileRefusal::Rows(rows) => match limits.refusal(rows, budget) {
@@ -907,7 +910,7 @@ fn emission_identity_file(
             }
             other => unnameable(format!("identity file: {other}")),
         })?
-        .to_bytes(package, &bounds, &storage)
+        .to_bytes(package, exec.bounds(), exec.storage().budget())
         .map_err(|refused| match refused {
             fsl_package::IdentityFileRefusal::Rows(rows) => rows
                 .stop()
@@ -927,8 +930,9 @@ fn equality_file(
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
-    emission_equality_file(compiled.emitted.emission(), package, budget, limits)
+    emission_equality_file(compiled.emitted.emission(), package, budget, limits, exec)
 }
 
 fn emission_equality_file(
@@ -936,16 +940,15 @@ fn emission_equality_file(
     package: &CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    let bounds = budget.bounds().clone();
-    let storage = budget.storage().clone();
     fsl_package::equality_witness(emission, package, budget)
         .map_err(|error| match limits.refusal(error, budget) {
             Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
             None => unnameable("equality adapter refused without a resource denial".to_owned()),
         })?
-        .to_bytes(package, &bounds, &storage)
+        .to_bytes(package, exec.bounds(), exec.storage().budget())
         .map_err(|refused| match refused {
             fsl_package::EqualityFileRefusal::Stopped(stop) => Error::Stopped(stop),
             other => unnameable(format!("equality file: {other}")),

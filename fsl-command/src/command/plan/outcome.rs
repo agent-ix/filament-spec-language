@@ -257,7 +257,7 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> CommandResult<Vec<StepDisposition>> {
     let mut output_owner = outcome.output_admission;
     outcome
@@ -274,7 +274,7 @@ pub fn dispositions(
                 result: disposition
                     .result
                     .as_mut()
-                    .map(|result| result_value(result, package, &mut output_owner, route_ctx))
+                    .map(|result| result_value(result, package, &mut output_owner, exec))
                     .transpose()?,
             })
         })
@@ -311,7 +311,7 @@ fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> CommandResult<Value> {
     let json_error = |error| RunCause::clause_output(NativeRunResultError::Json(error));
     Ok(match result {
@@ -329,7 +329,7 @@ fn result_value(
                 .map_err(json_error)?;
             let mut value = super::super::RunError::new(
                 fsl_replay::Operation::Analyze,
-                super::super::analyze::package_run_cause(*failure, package, route_ctx),
+                super::super::analyze::package_run_cause(*failure, package, exec),
                 crate::Sources::default(),
             )
             .value()
@@ -377,12 +377,7 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(
-                record,
-                package,
-                route_ctx.bounds(),
-                route_ctx.builder(),
-            )?,
+            super::super::model_based_test::result_record(record, package, exec)?,
         )
         .map_err(json_error)?,
         PlanResult::NotRun {

@@ -87,7 +87,7 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
                 identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision: Ok(Some(crate::timed_world::package_provision(
+                package_provision: Ok(Some(&crate::timed_world::package_provision(
                     &world.package,
                     world.request().limits.emit,
                 ))),

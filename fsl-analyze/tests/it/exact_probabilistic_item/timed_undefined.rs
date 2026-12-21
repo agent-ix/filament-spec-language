@@ -123,9 +123,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::exact_probabilistic::item_exec(
-                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-                ),
+                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -150,9 +148,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::exact_probabilistic::item_exec(
-                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-                ),
+                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -174,9 +170,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                     claim,
                     limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
                 },
-                &crate::exact_probabilistic::item_exec(
-                    &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-                ),
+                &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -833,9 +827,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
             claim,
             limits,
         },
-        &crate::exact_probabilistic::item_exec(
-            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        ),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )

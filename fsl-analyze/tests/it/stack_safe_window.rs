@@ -33,6 +33,7 @@ use fsl_model_intake::package_input;
 use fsl_replay::statistical::{
     Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome, TimedSampling,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
@@ -94,7 +95,8 @@ fn stack_safe_window_deep() {
     let decided = on_small_stack(move || {
         let package = deep_unit(&document, unit, 2 * DEPTH + 16);
         let packages =
-            fsl_model_intake::package_input([document.as_slice()]).expect("the domain admits");
+            package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+                .expect("the domain admits");
         let object_type = format!("ix://{PACKAGE}/Call");
         let snapshot = json!({
             "format": "filament.state.snapshot/v1",

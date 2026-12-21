@@ -541,8 +541,7 @@ fn a_rejected_certificate_never_settles_proved() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let binding =
-        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Likely")).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Likely")).unwrap();
     let accepted = settle(&world, "Likely", ModelCheckLimits::default());
     let certificate = &accepted.exact_probabilistic.as_ref().unwrap().certificate;
     // The altered terminal row and its one-attempt predecessor both fail
@@ -863,7 +862,7 @@ fn the_bound_reference_is_part_of_the_product_key() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Likely"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Likely"))
         .expect("the claim has an over");
     let model = system
         .state_key(
@@ -888,16 +887,24 @@ fn the_bound_reference_is_part_of_the_product_key() {
 
 #[test]
 fn several_instances_are_an_unsupported_binding() {
-    let world = World::with_objects(&prob_world::link(CLAIMS), &["m", "n"]);
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("the model admits");
+    let model = prob_world::link(
+        "probabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
+         { quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 2) <= 2 }",
+    );
+    let single = World::with_objects(&model, &["m"]);
+    let control = settle(&single, "Likely", ModelCheckLimits::default());
     assert!(matches!(
-        claim_binding(&system, world.claim("Likely")),
-        Err(ExactProbabilityGraphError::UnsupportedBinding)
+        control.terminal().expect("a checked quantile").value(),
+        TerminalValue::Proved { .. }
     ));
+    let several = World::with_objects(&model, &["m", "n"]);
+    let record = settle(&several, "Likely", ModelCheckLimits::default());
+    let terminal = record.terminal().expect("a binding refusal");
+    assert!(matches!(terminal.value(), TerminalValue::Unsupported(_)));
+    let detail = terminal
+        .disposition_detail()
+        .expect("the typed binding refusal");
+    assert_eq!(detail["form"], "over-binding");
 }
 
 #[test]
@@ -906,13 +913,16 @@ fn a_rejected_check_builds_no_proved_record() {
         rule: ProbabilityCertificateRule::InequalityFails,
         at: ProbabilityCertificateLocus::Member("values"),
     });
+    let fixture = FixtureContext::new();
     assert!(TerminalRecord::proved_by_exact_certificate(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
         &rejected,
         None,
         None,
+        &fixture.exec(),
     )
+    .expect("bounded settlement")
     .is_none());
 }
 
@@ -1510,7 +1520,7 @@ fn rekey_undefined(
     .unwrap();
     let claim = world.claim(name);
     witness.path.item = claim_identity(claim).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, claim);
+    let binding = crate::prob_world::fixture_claim_binding(&system, claim);
     let reference = binding.as_ref().map(|b| &b.reference);
     let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
@@ -1741,7 +1751,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     use filament_checked::model::probabilistic::ProbForm;
     use fsl_eval::automaton::QualifiedBoundedMonitor;
     let claim = world.claim("External");
-    let binding = crate::exact_probabilistic::fixture_claim_binding(system, claim);
+    let binding = crate::prob_world::fixture_claim_binding(system, claim);
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
@@ -1855,8 +1865,7 @@ fn external_always_path_set_replays_and_refutes_the_upper_bound() {
     let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
     let identity = claim_identity(world.claim("External")).unwrap();
-    let binding =
-        crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("External"));
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("External"));
     let witness = fsl_replay::ProbabilisticCounterexample {
         item: identity.clone(),
         binding: binding.map(|binding| binding.reference),
@@ -2146,7 +2155,7 @@ fn a_raised_lower_end_or_a_lowered_upper_end_is_rejected_by_its_inequality() {
         let key = touched.borrow().clone().expect("a tampered state");
         assert!(
             matches!(
-                record.terminal().expect("a terminal record").value(),
+                record.terminal().expect("a terminal record").value().native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
                     if *rule == CertificateRule::InequalityFails
                         && matches!(at.as_locus(), CertificateLocus::ProbabilityProductState(actual) if actual == &key)
@@ -2364,7 +2373,11 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
     let settled_or_stopped = |record: &fsl_analyze::analyze::AnalyzeRecord, what: &str| {
         assert!(
             matches!(
-                record.terminal().expect("a terminal record").value(),
+                record
+                    .terminal()
+                    .expect("a terminal record")
+                    .value()
+                    .native_value(),
                 TerminalValue::Refuted | TerminalValue::Incomplete(_)
             ),
             "{what}: {record:#?}"
@@ -2374,7 +2387,11 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
             "{what}: a stopped refutation has no exact proof evidence"
         );
         if matches!(
-            record.terminal().expect("a terminal record").value(),
+            record
+                .terminal()
+                .expect("a terminal record")
+                .value()
+                .native_value(),
             TerminalValue::Incomplete(_)
         ) {
             assert!(
@@ -2387,7 +2404,11 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
     let control = run(None, live.bounds().cancel(), None);
     assert!(
         matches!(
-            control.terminal().expect("a terminal record").value(),
+            control
+                .terminal()
+                .expect("a terminal record")
+                .value()
+                .native_value(),
             TerminalValue::Refuted
         ),
         "the positive control refutes"
@@ -2397,7 +2418,9 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         let record = run(Some(bytes), &Cancel::new(), None);
         settled_or_stopped(&record, &format!("storage {bytes}"));
         stopped += u32::from(matches!(
-            record.terminal().map(|terminal| terminal.value()),
+            record
+                .terminal()
+                .map(|terminal| terminal.value().native_value()),
             Some(TerminalValue::Incomplete(_))
         ));
     }
@@ -2413,24 +2436,33 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
     ] {
         let record = run(None, fixture.bounds().cancel(), None);
         assert!(matches!(
-            record.terminal().expect("pre-cancelled terminal").value(),
+            record.terminal().expect("pre-cancelled terminal").value().native_value(),
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
         ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
     }
+    let mut dispatch_stopped = 0_u32;
     for step in [1, 4, 16, 64, 256, 1024] {
         let cancel = Cancel::new();
         let record = run(None, &cancel, Some(step));
         if matches!(
-            record.terminal().expect("terminal record").value(),
+            record
+                .terminal()
+                .expect("terminal record")
+                .value()
+                .native_value(),
             TerminalValue::Refuted
         ) {
             break;
         }
         assert!(
             matches!(
-                record.terminal().expect("cancelled terminal").value(),
+                record
+                    .terminal()
+                    .expect("cancelled terminal")
+                    .value()
+                    .native_value(),
                 TerminalValue::Incomplete(IncompleteCause::Cancelled {
                     source: CancelCause::Requested
                 })
@@ -2445,10 +2477,10 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
             record.exact_probabilistic.is_none(),
             "cancel at dispatch step {step}: no exact proof evidence may escape"
         );
-        stopped += 1;
+        dispatch_stopped += 1;
     }
     assert!(
-        stopped > 0,
+        dispatch_stopped > 0,
         "at least one dispatch step must stop the refutation"
     );
 }

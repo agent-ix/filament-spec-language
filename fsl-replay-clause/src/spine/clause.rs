@@ -1419,6 +1419,14 @@ pub fn run_clause_retaining_selection<'a>(
     run_clause_under(run.into(), Some(cancel))
 }
 
+/// Execute a clause and return its original selection for result writing.
+pub fn run_clause_with_cancel_and_selection<'a>(
+    run: impl Into<ClauseRun<'a>>,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    run_clause_retaining_selection(run, cancel)
+}
+
 fn run_clause_under(
     run: ClauseRun<'_>,
     cancel: Option<&Cancel>,
@@ -1497,6 +1505,15 @@ pub fn run_temporal_valuation_with_cancel(
     run_clause_reading(request, &[], true, None, None, Some(cancel))
 }
 
+/// Read a temporal valuation and return its original selection for output.
+pub fn run_temporal_valuation_with_cancel_and_selection(
+    request: ClauseRunRequest,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    let report = run_clause_reading(&request, &[], true, None, None, Some(cancel))?;
+    Ok((report, request.selection))
+}
+
 /// FR-931 `cross_evaluate.initial`: compile the unit as [`run_temporal_valuation`]
 /// does and report [`ClauseDisposition::TemporalValuation`] holding the
 /// valuation of the selected temporal clause over every behaviour of 1 to
@@ -1526,6 +1543,24 @@ pub fn run_temporal_behaviours_with_cancel(
         Some((initial, max_steps)),
         Some(cancel),
     )
+}
+
+/// Read model behaviours and return their original selection for output.
+pub fn run_temporal_behaviours_with_cancel_and_selection(
+    request: ClauseRunRequest,
+    initial: &DocumentRef,
+    max_steps: usize,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    let report = run_clause_reading(
+        &request,
+        &[],
+        true,
+        None,
+        Some((initial, max_steps)),
+        Some(cancel),
+    )?;
+    Ok((report, request.selection))
 }
 
 fn run_clause_reading(

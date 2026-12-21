@@ -142,6 +142,24 @@ impl BareWorld {
         Ok(())
     }
 
+    /// Direct bounds and storage owner variant of dense model restoration.
+    pub fn read_dense_model_data_bounded(
+        &mut self,
+        model: &mut fsl_semantics::model::state::StateModel,
+        sources: &[fsl_semantics::source::ModelTimeSource],
+        units: &BTreeMap<String, filament_exact::UnitId>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), BareStateObjectFailure> {
+        let types = model.read_dense_data_types(sources, units, bounds, storage)?;
+        self.types = std::sync::Arc::new(
+            types
+                .checked_copy(bounds, storage)
+                .map_err(BareStateObjectFailure::Stopped)?,
+        );
+        Ok(())
+    }
+
     /// Declare the state-machine and process object types of the already
     /// admitted model views beside the projected object types (FR-940-AC-66).
     /// Contract IR's selected projection declares object types only, so
@@ -166,6 +184,26 @@ impl BareWorld {
     ) -> Result<filament_checked::model::operation::OperationTable, BareStateObjectFailure> {
         use filament_contract_model::CheckedTraversalBudget;
         let (bounds, storage) = (budget.bounds(), budget.storage());
+        let types = model.read_state_object_types(units, bounds, storage)?;
+        self.types = std::sync::Arc::new(
+            types
+                .checked_copy(bounds, storage)
+                .map_err(BareStateObjectFailure::Stopped)?,
+        );
+        model
+            .operation_table(units, bounds, storage)
+            .map_err(BareStateObjectFailure::Assembly)
+    }
+
+    /// Bounded equivalent of [`Self::read_state_object_types`] for a route
+    /// that owns bounds and storage directly.
+    pub fn read_state_object_types_bounded(
+        &mut self,
+        model: &mut fsl_semantics::model::state::StateModel,
+        units: &BTreeMap<String, filament_exact::UnitId>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_checked::model::operation::OperationTable, BareStateObjectFailure> {
         let types = model.read_state_object_types(units, bounds, storage)?;
         self.types = std::sync::Arc::new(
             types

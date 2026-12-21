@@ -891,8 +891,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding =
-        crate::exact_probabilistic::fixture_claim_binding(&system, checked_claim).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, checked_claim).unwrap();
     let raw = system
         .state_key(
             &system

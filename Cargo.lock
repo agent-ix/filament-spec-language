@@ -1809,6 +1809,7 @@ dependencies = [
  "filament-semantic-value",
  "fsl-analyze",
  "fsl-cst",
+ "fsl-engine-kernel",
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",

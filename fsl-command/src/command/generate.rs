@@ -2852,8 +2852,7 @@ fn parse_request_limits(
     if let Some(key) = limits.keys().find(|key| {
         !matches!(
             key.as_str(),
-            "accounting"
-                | "observation"
+            "observation"
                 | "normalization"
                 | "generate.work_units"
                 | "generate.output_bytes"

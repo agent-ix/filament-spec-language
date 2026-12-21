@@ -11,17 +11,15 @@
 //! value in FSpec FR-181's typed value form.
 
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop, StorageBudget};
 use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
 };
-use fsl_eval::context::EvalContext;
-use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -40,9 +38,6 @@ pub struct PlanRequest {
     pub policy: Vec<String>,
     /// The planner limits in force, defaults filled.
     pub limits: PlanSearchLimits,
-    /// The value-limit overrides by counter; each names one of the eight
-    /// value dimensions.
-    pub accounting: BTreeMap<Setting, NonZeroU64>,
     /// The I2 reader work bound the request states (`i2.work_units`); the
     /// published default applies when absent (FSpec FR-805-AC-13).
     pub i2_work_units: Option<NonZeroU64>,
@@ -91,28 +86,22 @@ pub struct PlanRequestRefusal {
     pub cause: PlanRequestCause,
 }
 
-/// A request refusal or the exact bounded-kernel stop encountered while
-/// reading an exact dwell grid.
-#[derive(Debug)]
-pub enum PlanRequestError {
-    /// The caller supplied a malformed request member.
-    Refusal(PlanRequestRefusal),
-    /// Bounded exact construction stopped; retain the original stop.
-    Stopped(filament_exact::Stop),
+/// Why a plan request read failed: malformed request data or a bounded route stop.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanRequestReadError {
+    /// The request contains a located defect.
+    #[error(transparent)]
+    Refused(#[from] PlanRequestRefusal),
+    /// The caller's bounds or storage stopped exact-number parsing.
+    #[error("plan request read stopped: {0:?}")]
+    Stopped(Stop),
 }
 
-impl From<PlanRequestRefusal> for PlanRequestError {
-    fn from(refusal: PlanRequestRefusal) -> Self {
-        Self::Refusal(refusal)
-    }
-}
-
-const MEMBERS: [&str; 8] = [
+const MEMBERS: [&str; 7] = [
     "declaration",
     "initial",
     "policy",
     "limits",
-    "accounting",
     "i2",
     "deadline_ms",
     "dwell_grid",
@@ -128,21 +117,23 @@ impl PlanRequest {
     pub fn read(
         member: &Value,
         pointer: &str,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Self, PlanRequestError> {
-        let refuse = |path: &str, cause| PlanRequestRefusal {
-            pointer: format!("{pointer}{path}"),
-            cause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, PlanRequestReadError> {
+        let refuse = |path: &str, cause| {
+            PlanRequestReadError::Refused(PlanRequestRefusal {
+                pointer: format!("{pointer}{path}"),
+                cause,
+            })
         };
         let Value::Object(object) = member else {
-            return Err(refuse("", PlanRequestCause::MalformedJson).into());
+            return Err(refuse("", PlanRequestCause::MalformedJson));
         };
         if let Some(unknown) = object.keys().find(|key| !MEMBERS.contains(&key.as_str())) {
             return Err(refuse(
                 &format!("/{}", escape(unknown)),
                 PlanRequestCause::UnknownMember,
-            )
-            .into());
+            ));
         }
         let string = |name: &str| match object.get(name) {
             None => Ok(None),
@@ -164,21 +155,19 @@ impl PlanRequest {
                         return Err(refuse(
                             &format!("/policy/{index}"),
                             PlanRequestCause::WrongValueKind,
-                        )
-                        .into());
+                        ));
                     };
                     if !seen.insert(name.clone()) {
                         return Err(refuse(
                             &format!("/policy/{index}"),
                             PlanRequestCause::InvalidValue,
-                        )
-                        .into());
+                        ));
                     }
                     policy.push(name.clone());
                 }
                 policy
             }
-            Some(_) => return Err(refuse("/policy", PlanRequestCause::WrongValueKind).into()),
+            Some(_) => return Err(refuse("/policy", PlanRequestCause::WrongValueKind)),
         };
         let mut limits = PlanSearchLimits::default();
         match object.get("limits") {
@@ -187,7 +176,7 @@ impl PlanRequest {
                 for (name, value) in members {
                     let path = format!("/limits/{}", escape(name));
                     let Some(limit) = PlanLimit::from_member(name) else {
-                        return Err(refuse(&path, PlanRequestCause::UnknownMember).into());
+                        return Err(refuse(&path, PlanRequestCause::UnknownMember));
                     };
                     limits.set(
                         limit,
@@ -195,51 +184,34 @@ impl PlanRequest {
                     );
                 }
             }
-            Some(_) => return Err(refuse("/limits", PlanRequestCause::WrongValueKind).into()),
-        }
-        let mut accounting = BTreeMap::new();
-        match object.get("accounting") {
-            None => {}
-            Some(Value::Object(members)) => {
-                for (name, value) in members {
-                    let path = format!("/accounting/{}", escape(name));
-                    // Only the value dimensions are bounded; `work_units`,
-                    // `result_units` and `projection_bytes` bound nothing.
-                    let Some(setting) = Setting::from_name(&format!("value.{name}"))
-                        .filter(|setting| fsl_foundation::VALUE_SETTINGS.contains(setting))
-                    else {
-                        return Err(refuse(&path, PlanRequestCause::UnknownMember).into());
-                    };
-                    accounting.insert(
-                        setting,
-                        positive(value).map_err(|cause| refuse(&path, cause))?,
-                    );
-                }
-            }
-            Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind).into()),
+            Some(_) => return Err(refuse("/limits", PlanRequestCause::WrongValueKind)),
         }
         let i2_work_units = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
                 Some(value) => Some(value),
-                None => return Err(refuse("/deadline_ms", PlanRequestCause::InvalidValue).into()),
+                None => return Err(refuse("/deadline_ms", PlanRequestCause::InvalidValue)),
             },
-            Some(_) => return Err(refuse("/deadline_ms", PlanRequestCause::WrongValueKind).into()),
+            Some(_) => return Err(refuse("/deadline_ms", PlanRequestCause::WrongValueKind)),
         };
         let dwell_grid = match object.get("dwell_grid") {
             None => None,
-            Some(value) => Some(exact_positive(value, ctx).map_err(|error| match error {
-                ExactPositiveError::Invalid(cause) => refuse("/dwell_grid", cause).into(),
-                ExactPositiveError::Stopped(stop) => PlanRequestError::Stopped(stop),
-            })?),
+            Some(value) => Some(exact_positive(value, bounds, storage).map_err(
+                |error| match error {
+                    PlanRequestReadError::Refused(mut refusal) => {
+                        refusal.pointer = format!("{pointer}/dwell_grid");
+                        PlanRequestReadError::Refused(refusal)
+                    }
+                    stopped @ PlanRequestReadError::Stopped(_) => stopped,
+                },
+            )?),
         };
         Ok(Self {
             declaration,
             initial,
             policy,
             limits,
-            accounting,
             i2_work_units,
             deadline_ms,
             dwell_grid,
@@ -322,65 +294,107 @@ fn positive(value: &Value) -> Result<NonZeroU64, PlanRequestCause> {
 
 /// An exact positive rational in FSpec FR-181's typed `rational` or
 /// `decimal` form (FSpec FR-805 `dwell_grid`).
-enum ExactPositiveError {
-    Invalid(PlanRequestCause),
-    Stopped(filament_exact::Stop),
-}
-
-fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, ExactPositiveError> {
-    let invalid = ExactPositiveError::Invalid;
+fn exact_positive(
+    value: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Rational, PlanRequestReadError> {
     let Value::Object(object) = value else {
-        return Err(invalid(PlanRequestCause::WrongValueKind));
+        return Err(PlanRequestRefusal {
+            pointer: String::new(),
+            cause: PlanRequestCause::WrongValueKind,
+        }
+        .into());
     };
-    let text = |name: &str| -> Result<Option<Integer>, ExactPositiveError> {
-        let Some(Value::String(text)) = object.get(name) else {
-            return Ok(None);
-        };
-        crate::bounded::integer(text, ctx.bounds(), ctx.builder())
-            .map_err(ExactPositiveError::Stopped)
+    let text = |name: &str| -> Result<Option<Integer>, PlanRequestReadError> {
+        match object.get(name) {
+            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds, storage) {
+                Ok(integer) => Ok(Some(integer)),
+                Err(Stop::Semantic(_)) => Ok(None),
+                Err(stop) => Err(PlanRequestReadError::Stopped(stop)),
+            },
+            _ => Ok(None),
+        }
     };
     let closed = |names: &[&str]| object.keys().all(|key| names.contains(&key.as_str()));
     let rational = match object.get("type").and_then(Value::as_str) {
         Some("rational") if closed(&["type", "numerator", "denominator"]) => {
             let (Some(numerator), Some(denominator)) = (text("numerator")?, text("denominator")?)
             else {
-                return Err(invalid(PlanRequestCause::InvalidValue));
+                return Err(PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                }
+                .into());
             };
             if denominator.is_zero() || denominator.is_negative() {
-                return Err(invalid(PlanRequestCause::InvalidValue));
+                return Err(PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                }
+                .into());
             }
-            crate::bounded::rational(&numerator, &denominator, ctx.bounds(), ctx.builder())
-                .map_err(ExactPositiveError::Stopped)?
+            Rational::from_parts(&numerator, &denominator, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?
         }
         Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
             let (Some(coefficient), Some(scale)) = (text("coefficient")?, text("scale")?) else {
-                return Err(invalid(PlanRequestCause::InvalidValue));
+                return Err(PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                }
+                .into());
             };
-            let scale = scale
-                .to_u64()
-                .ok_or_else(|| invalid(PlanRequestCause::InvalidValue))?;
-            let denominator = Integer::power_of_ten(scale, ctx.bounds(), ctx.builder())
-                .map_err(ExactPositiveError::Stopped)?;
-            crate::bounded::rational(&coefficient, &denominator, ctx.bounds(), ctx.builder())
-                .map_err(ExactPositiveError::Stopped)?
+            let scale: u64 = scale
+                .to_decimal_text(bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?
+                .as_str()
+                .parse()
+                .map_err(|_| PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                })?;
+            let denominator = Integer::power_of_ten(scale, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?;
+            Rational::from_parts(&coefficient, &denominator, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?
         }
-        _ => return Err(invalid(PlanRequestCause::WrongValueKind)),
+        _ => {
+            return Err(PlanRequestRefusal {
+                pointer: String::new(),
+                cause: PlanRequestCause::WrongValueKind,
+            }
+            .into())
+        }
     };
     if rational.is_zero() || rational.numerator().is_negative() {
-        return Err(invalid(PlanRequestCause::InvalidValue));
+        return Err(PlanRequestRefusal {
+            pointer: String::new(),
+            cause: PlanRequestCause::InvalidValue,
+        }
+        .into());
     }
     Ok(rational)
 }
 
-pub(super) fn rational(
+fn rational(
     value: &Rational,
-    ctx: &EvalContext<'_>,
-) -> Result<Value, filament_exact::Stop> {
-    let numerator = crate::bounded::integer_text(value.numerator(), ctx.bounds(), ctx.builder())?;
-    let denominator =
-        crate::bounded::integer_text(value.denominator(), ctx.bounds(), ctx.builder())?;
-    Ok(json!({"type": "rational", "numerator": numerator.as_str(),
-        "denominator": denominator.as_str()}))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
+    let numerator = value
+        .numerator()
+        .to_decimal_text(bounds, storage)
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?;
+    let denominator = value
+        .denominator()
+        .to_decimal_text(bounds, storage)
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?;
+    Ok(json!({
+        "type": "rational",
+        "numerator": numerator.as_str(),
+        "denominator": denominator.as_str()
+    }))
 }
 
 /// One plan step as the outcome writes it.
@@ -456,7 +470,8 @@ pub fn plan_outcome(
     result: &mut PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     plan: Option<&RenderedPlan>,
     output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ctx: &EvalContext<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
@@ -468,14 +483,9 @@ pub fn plan_outcome(
         .objective
         .as_ref()
         .filter(|_| reported)
-        .map(|value| {
-            header
-                .objective
-                .form()
-                .write(value, ctx.bounds(), ctx.builder())
-                .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))
-        })
-        .transpose()?
+        .map(|value| header.objective.form().write(value, bounds, storage))
+        .transpose()
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?
         .flatten();
     let mut objective = objective_member(header.objective, objective_value);
     if let Some(step) = result.negative_step {
@@ -544,7 +554,7 @@ pub fn plan_outcome(
             header
                 .objective
                 .form()
-                .write(&bound.value, ctx.bounds(), ctx.builder())
+                .write(&bound.value, bounds, storage)
                 .map(|value| {
                     value.map(|value| {
                         json!({
@@ -554,9 +564,9 @@ pub fn plan_outcome(
                         })
                     })
                 })
-                .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))
         })
-        .transpose()?
+        .transpose()
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?
         .flatten();
     document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
@@ -572,7 +582,7 @@ pub fn plan_outcome(
         result
             .cause
             .take()
-            .map(|cause| cause_member(cause, output_owner, ctx))
+            .map(|cause| cause_member(cause, output_owner, bounds, storage))
             .transpose()?
             .unwrap_or(Value::Null),
     );
@@ -632,7 +642,8 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 fn cause_member(
     cause: PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ctx: &EvalContext<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     Ok(match cause {
         PlanStopCause::NativeFailure(original) => return Err(*original),
@@ -646,8 +657,7 @@ fn cause_member(
             CancelCause::Deadline => "deadline",
         }}),
         PlanStopCause::GridExhausted { dwell_grid } => {
-            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid, ctx)
-                .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?})
+            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid, bounds, storage)?})
         }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
@@ -659,13 +669,23 @@ fn cause_member(
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
         PlanStopCause::SharedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
+            family_incomplete_member(
+                &cause,
+                output_owner.as_deref_mut(),
+                bounds,
+                storage,
+            )?
         }
         PlanStopCause::FamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
+            family_incomplete_member(
+                &cause,
+                output_owner.as_deref_mut(),
+                bounds,
+                storage,
+            )?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner, ctx)?
+            family_incomplete_member(cause.cause(), output_owner, bounds, storage)?
         }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })
@@ -676,7 +696,8 @@ fn cause_member(
 fn family_incomplete_member(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ctx: &EvalContext<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     let owner =
         owner.ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
@@ -685,9 +706,7 @@ fn family_incomplete_member(
         "code": cause.code,
         "cause": cause.cause,
     });
-    if let Some(fields) =
-        fsl_replay::incomplete_fields_json(cause, owner, ctx.bounds(), ctx.builder())?
-    {
+    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner, bounds, storage)? {
         value["fields"] = fields;
     }
     if let Some(index) = cause.occurrence_index {
@@ -697,7 +716,7 @@ fn family_incomplete_member(
         value["value_path"] = fsl_replay::runtime_value_path_json(
             path,
             Some(owner),
-            &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
+            &fsl_foundation::identity_text::WireLimits::new(bounds, storage),
         )?;
     }
     Ok(value)
@@ -822,16 +841,6 @@ mod tests {
             (
                 json!({"limits": {"max_steps": 1}}),
                 "/request/synthesis/limits/max_steps",
-                "unknown-member",
-            ),
-            (
-                json!({"accounting": {"steps": 1}}),
-                "/request/synthesis/accounting/steps",
-                "unknown-member",
-            ),
-            (
-                json!({"accounting": {"work_units": 1}}),
-                "/request/synthesis/accounting/work_units",
                 "unknown-member",
             ),
             (

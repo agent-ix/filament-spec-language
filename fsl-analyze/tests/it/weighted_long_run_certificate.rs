@@ -222,7 +222,7 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         write_weighted_long_run_probability_certificate(&forged, limits(), &Cancel::new())
             .expect("the false proof remains structurally encodable");
     let result = check(&world, "Maximum", &encoded, &Cancel::new(), limits()).unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Maximum"))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Maximum"))
         .unwrap()
         .reference;
     let b_key = fsl_replay::model_state_product_key(

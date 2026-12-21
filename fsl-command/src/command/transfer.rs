@@ -217,9 +217,6 @@ impl Transfer<'_> {
                     ) => super::analyze::analyze_document_cause(error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
-                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(self.ctx, stop)
-                            }
                             fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
                                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => RunCause::TransferSelection {
@@ -234,7 +231,7 @@ impl Transfer<'_> {
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
                                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                                    super::ctx_stop(self.ctx, stop)
+                                    RunCause::NativeStop(stop)
                                 }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
@@ -251,6 +248,9 @@ impl Transfer<'_> {
                                 cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                RunCause::NativeStop(stop)
+                            }
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
@@ -274,7 +274,7 @@ impl Transfer<'_> {
                         RunCause::AnalyzeFault
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        super::ctx_stop(self.ctx, stop)
+                        RunCause::NativeStop(stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,
@@ -297,12 +297,18 @@ impl Transfer<'_> {
                 },
             )
             .collect::<Result<Vec<_>>>()?;
+        let node = fsl_foundation::node_wire::node_key_to_json(
+            result.refinement_node(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(RunCause::NativeStop)?;
         let document = wire::RefinementTransferDocument {
             format: fsl_replay::spine::Label::new(),
             refinement_transfer: wire::RefinementTransferRecord {
                 refinement: wire::refinement_transfer_result::RefinementFact {
                     name: result.refinement_name().to_owned(),
-                    node: result.refinement_node().clone(),
+                    node,
                     step_for_step: result.step_for_step().clone(),
                 },
                 transfers,

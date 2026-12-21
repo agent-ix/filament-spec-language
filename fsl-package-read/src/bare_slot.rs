@@ -258,6 +258,19 @@ impl BareSelectionFailure {
         }
     }
 
+    /// Take the caller's original stop while retaining semantic selection
+    /// refusals unchanged.
+    pub fn into_stop(self) -> Result<filament_exact::Stop, Self> {
+        match self {
+            Self::NativeJoin(failure) => match failure.into_stop() {
+                Ok(stop) => Ok(stop),
+                Err(failure) => Err(Self::NativeJoin(Box::new(failure))),
+            },
+            Self::Slot(crate::SlotSelectionFailure::Stopped(stop)) => Ok(stop),
+            other => Err(other),
+        }
+    }
+
     /// A structural-key failure at `form`: a stop is carried as
     /// [`Self::stopped`], any other key failure is the fault `form`.
     pub(crate) fn wire(
