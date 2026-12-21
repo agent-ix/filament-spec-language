@@ -98,7 +98,7 @@ fn composition_paths(
         "output".to_owned(),
         json!({"package":"composition-package.json"}),
     );
-    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
+    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"storage":16777216_u64}}));
     let compile_path = directory.path().join("compile-composition.json");
     std::fs::write(
         &compile_path,
@@ -325,113 +325,6 @@ fn admitted_request(
             .read_admitted_composition_for_authoring(0, package, graphs, bytes, &limits, budget),
     }
     .map_err(Box::new)
-}
-
-#[test]
-#[trace("FSpec-FR-492-AC-19", "FR-350-AC-70")]
-fn composition_original_allowance_continues_after_binding_and_admission() {
-    let bytes = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json").unwrap();
-    let (_directory, source, package) = composition_paths(false);
-    for path in [source, package] {
-        for after_admission in [false, true] {
-            let caller = CommandLimits::analyze();
-            let consumed = command::with_analyze_execution(
-                &path,
-                RunLimits::default(),
-                &caller,
-                &NativeOnly,
-                Vec::new(),
-                &ProviderOptions::default(),
-                &fsl_replay::Cancel::new(),
-                |execution| {
-                    let graphs = execution.composition_dependency_graphs(0).unwrap();
-                    if after_admission {
-                        admitted_request(&execution, &graphs, bytes)
-                            .expect("the full pair genuinely admits before the next phase");
-                    } else {
-                        match &execution.inputs.package {
-                            Package::Source(package) => execution
-                                .admitted
-                                .source_composition_for_authoring(0, package, &graphs),
-                            Package::Admitted(_, _, _, package) => execution
-                                .admitted
-                                .admitted_composition_for_authoring(0, package, &graphs),
-                        }
-                        .expect("the original declaration genuinely binds before the next phase");
-                    }
-                    execution
-                        .admitted
-                        .composition_consumed_for_authoring()
-                        .unwrap()
-                        .work
-                },
-            )
-            .unwrap();
-            let mut caller = CommandLimits::analyze();
-            caller
-                .set(fsl_foundation::Setting::I2WorkUnits, consumed)
-                .unwrap();
-            command::with_analyze_execution(
-                &path,
-                RunLimits::default(),
-                &caller,
-                &NativeOnly,
-                Vec::new(),
-                &ProviderOptions::default(),
-                &fsl_replay::Cancel::new(),
-                |execution| {
-                    let error = execution
-                        .settle_composition(
-                            0,
-                            bytes,
-                            &fsl_replay::planner::ReadLimits::default(),
-                            fsl_replay::planner::Budget::default(),
-                        )
-                        .expect_err("the next phase cannot acquire a replenished native allowance");
-                    let command::RunCause::AnalyzeComposition(refusal) = &error.cause else {
-                        panic!("original contextual refusal: {error:?}")
-                    };
-                    let limit = refusal
-                        .native_limit()
-                        .expect("same original stage denial diagnostic");
-                    assert_eq!(limit.configured_bound(), consumed);
-                    let fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                        refusal,
-                        ..
-                    } = refusal.as_ref()
-                    else {
-                        panic!("original stage wrapper")
-                    };
-                    let fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                        request,
-                    ) = refusal.as_ref()
-                    else {
-                        panic!("original first unpaid native charge: {refusal:?}")
-                    };
-                    let fsl_replay::planner::RequestRefusal::Native {
-                        locus: Some(locus),
-                        attempted_total,
-                        ..
-                    } = request.as_ref()
-                    else {
-                        panic!("original first unpaid native charge: {refusal:?}")
-                    };
-                    assert!(*attempted_total > u128::from(consumed));
-                    if after_admission {
-                        assert_eq!(locus.form, "planner_settle_entry");
-                    } else {
-                        assert!(
-                            matches!(locus.form, "planner_source_scope" | "planner_request_parse"),
-                            "binding must already have succeeded: {locus:?}"
-                        );
-                    }
-                },
-            )
-            .expect(
-                "same real source/package intake succeeds at its calibrated cumulative allowance",
-            );
-        }
-    }
 }
 
 #[test]

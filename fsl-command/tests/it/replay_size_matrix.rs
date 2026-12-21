@@ -126,8 +126,7 @@ fn package_bytes(
         source: source_limits,
         model: model_limits,
         checking: filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-            .with_input_bytes(WIDE)
-            .with_work_budget(WIDE),
+            .with_input_bytes(WIDE),
         package: spine::PackageEmissionLimits::default().with_output_bytes(WIDE),
         ..SpineLimits::default()
     };
@@ -251,7 +250,6 @@ fn request_wire(
             Setting::S1WorkUnits,
             Setting::S3InputBytes,
             Setting::S3Nodes,
-            Setting::S3WorkUnits,
         ]
         .into_iter()
         .map(|setting| {
@@ -303,8 +301,10 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
         .occurrence_key
         .as_ref()
         .expect("function replay has its declaration occurrence");
+    let context = FixtureContext::new();
     let node_json = |node: &filament_exact::NodeKey| {
-        fsl_foundation::node_wire::node_key_to_json(node).expect("node key serializes")
+        fsl_foundation::node_wire::node_key_to_json(node, context.bounds(), context.storage())
+            .expect("node key serializes within the fixture bounds")
     };
     let invocation_value =
         |invocation: &filament_semantic_value::value_path::InvocationDocumentRef| {
