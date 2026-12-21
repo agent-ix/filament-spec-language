@@ -46,7 +46,7 @@ use fsl_eval::simulation::model::{
     same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError, ModelKeyExpansionError,
     ModelSimState, ModelSystem,
     NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop,
-    TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
+    TimedSubjectRefusal, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -171,7 +171,7 @@ where
         decided,
         StartSeed::default(),
         operations,
-        std::marker::PhantomData::<&'owner ()>,
+        std::marker::PhantomData::<(&'call (), &'owner ())>,
     )?;
     let old_owner = std::mem::replace(&mut builder.owner, ItemOwner::Vacant);
     if !matches!(old_owner, ItemOwner::Plain(_)) {
@@ -185,21 +185,20 @@ where
         return builder.run_activation_frontier();
     }
     if builder.symbolic_elapsed {
+        let owner_handle = match &builder.owner {
+            ItemOwner::Funded(owner) => Rc::clone(owner),
+            _ => return Err(fault("symbolic-builder-retains-funded-owner")),
+        };
         let symbolic = builder.run_symbolic().map(|(built, _)| built);
         return match symbolic {
             Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-                let owner = std::mem::replace(&mut builder.owner, ItemOwner::Vacant);
-                let ItemOwner::Funded(owner) = owner else {
-                    return Err(fault("symbolic-builder-retains-funded-owner"));
-                };
-                let owner = match Rc::try_unwrap(owner) {
+                let owner = match Rc::try_unwrap(owner_handle) {
                     Ok(owner) => owner.into_inner(),
                     Err(_) => return Err(fault("symbolic-builder-has-one-owner-handle")),
                 };
                 let AdmissionOwner::Borrowed(admission) = owner else {
                     return Err(fault("symbolic-builder-borrows-caller-owner"));
                 };
-                drop(builder);
                 match lattice_undefined_with_admission(
                     system, claim, limits, admission, decided, operations,
                 )? {
@@ -249,7 +248,7 @@ where
         decided,
         StartSeed::default(),
         operations,
-        std::marker::PhantomData::<&'owner ()>,
+        std::marker::PhantomData::<(&'call (), &'owner ())>,
     ) {
         Ok(builder) => builder,
         Err(stop @ ProductRefusal::Stopped(_)) => return Err(stop),
@@ -272,6 +271,40 @@ where
         _ => Ok(None),
     }
 }
+
+pub(super) fn lattice_undefined<'borrow, 'ctx, N: ProbabilityOperations>(
+    system: &ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+    limits: &ExactProbLimits,
+    item: &'borrow mut ItemExec<'ctx>,
+    decided: Option<bool>,
+    operations: N,
+) -> Result<Option<ProbBuild>, ProductRefusal> {
+    let timed = match TimedSystem::for_subject(system, claim.subject(), &item.ctx()) {
+        Ok(timed) => timed,
+        Err(TimedSubjectRefusal::Cancelled(source)) => {
+            return Err(ProductRefusal::Stopped(ProductStop::Cancelled(source)));
+        }
+        Err(TimedSubjectRefusal::Construction(stop)) => {
+            return Err(ProductRefusal::Expansion(stop));
+        }
+        Err(_) => return Ok(None),
+    };
+    let mut builder = match configured(system, timed, claim, limits, item, decided, operations) {
+        Ok(builder) => builder,
+        Err(stop @ ProductRefusal::Stopped(_)) => return Err(stop),
+        Err(_) => return Ok(None),
+    };
+    builder.symbolic_elapsed = false;
+    builder.lattice_elapsed = false;
+    builder.lattice_probe = true;
+    match builder.run() {
+        Ok(undefined @ ProbBuild::Undefined(_)) => Ok(Some(undefined)),
+        Err(stop @ ProductRefusal::Stopped(_)) => Err(stop),
+        _ => Ok(None),
+    }
+}
+
 /// One `over` instance and its written reference.
 type InstanceBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
@@ -429,7 +462,7 @@ fn configured<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     item: &'borrow mut ItemExec<'ctx>,
     decided: Option<bool>,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'ctx, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'borrow, 'ctx, N>, ProductRefusal> {
     configured_with_starts(
         system,
         timed,
@@ -459,7 +492,7 @@ fn configured_with_starts<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
-) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'ctx, N>, ProductRefusal> {
+) -> Result<Builder<'s, 'a, 'c, 'borrow, 'borrow, 'borrow, 'ctx, N>, ProductRefusal> {
     configured_with_owner(
         system,
         timed,
@@ -482,20 +515,22 @@ fn configured_with_starts<'s, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
     "FR-877-AC-17",
     "FR-204-AC-57"
 )]
-fn configured_with_owner<'s, 'a, 'c, 'borrow, 'owner, 'ctx, N: ProbabilityOperations>(
+fn configured_with_owner<'s, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
-    controls: super::ExactProbabilityControls<'_, 'borrow, 'ctx>,
+    controls: super::ExactProbabilityControls<'_, 'setup, 'ctx>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
-    _owner_lifetime: std::marker::PhantomData<&'owner ()>,
-) -> Result<Builder<'s, 'a, 'c, 'borrow, 'owner, 'ctx, N>, ProductRefusal>
+    _owner_lifetime: std::marker::PhantomData<(&'call (), &'owner ())>,
+) -> Result<Builder<'s, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>, ProductRefusal>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
     let super::ExactProbabilityControls { limits, item } = controls;
     let StartSeed {
@@ -907,7 +942,7 @@ enum SourceOp {
 
 impl ShapeSource<'_, '_, '_> {
     fn window(&self, bounds: &Bounds) -> Result<residual::Window, SourceFault> {
-        let end = |value: &Q| units(&self.item(), value, self.scale)?.ok_or(SourceFault::Unscaled);
+        let end = |value: &Q| units(self.item, value, self.scale)?.ok_or(SourceFault::Unscaled);
         Ok(residual::Window {
             lower: end(&bounds.lower)?,
             lower_closed: bounds.lower_closed,
@@ -3162,101 +3197,94 @@ fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> Dea
     }
 }
 
-pub(super) enum AdmissionOwner<'call, 'owner, 'ctx, N: ProbabilityOperations>
+pub(super) enum AdmissionOwner<'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
 where
+    'ctx: 'setup,
     'ctx: 'call,
     'ctx: 'owner,
     'owner: 'call,
 {
-    Owned(N::Admission<'call, 'ctx>),
+    Owned(N::Admission<'setup, 'ctx>),
     Borrowed(&'call mut N::Admission<'owner, 'ctx>),
 }
 
-impl<'call, 'owner, 'ctx, N: ProbabilityOperations> std::ops::Deref
-    for AdmissionOwner<'call, 'owner, 'ctx, N>
+impl<'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>
 where
+    'ctx: 'setup,
     'ctx: 'call,
     'ctx: 'owner,
     'owner: 'call,
 {
-    type Target = dyn ProbabilityFunding<'ctx> + 'call;
-
-    fn deref(&self) -> &Self::Target {
+    fn funding(&self) -> &(dyn ProbabilityFunding<'ctx> + '_) {
         match self {
             Self::Owned(admission) => admission,
-            Self::Borrowed(admission) => admission,
+            Self::Borrowed(admission) => &**admission,
+        }
+    }
+
+    fn funding_mut(&mut self) -> &mut (dyn ProbabilityFunding<'ctx> + '_) {
+        match self {
+            Self::Owned(admission) => admission,
+            Self::Borrowed(admission) => &mut **admission,
         }
     }
 }
 
-impl<'call, 'owner, 'ctx, N: ProbabilityOperations> std::ops::DerefMut
-    for AdmissionOwner<'call, 'owner, 'ctx, N>
+impl<'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations> ProbabilityFunding<'ctx>
+    for AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>
 where
-    'ctx: 'call,
-    'ctx: 'owner,
-    'owner: 'call,
-{
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Self::Owned(admission) => admission,
-            Self::Borrowed(admission) => admission,
-        }
-    }
-}
-
-impl<'call, 'owner, 'ctx, N: ProbabilityOperations> ProbabilityFunding<'ctx>
-    for AdmissionOwner<'call, 'owner, 'ctx, N>
-where
+    'ctx: 'setup,
     'ctx: 'call,
     'ctx: 'owner,
     'owner: 'call,
 {
     fn item(&self) -> &ItemExec<'ctx> {
-        self.deref().item()
+        self.funding().item()
     }
 
     fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
-        self.deref_mut().item_mut()
+        self.funding_mut().item_mut()
     }
 
     fn cancel(&self) -> &'ctx filament_exact::Cancel {
-        self.deref().cancel()
+        self.funding().cancel()
     }
 
     fn visit(&mut self) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
-        self.deref_mut().visit()
+        self.funding_mut().visit()
     }
 
     fn poll(&mut self) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
-        self.deref_mut().poll()
+        self.funding_mut().poll()
     }
 
     fn check_storage(
         &mut self,
         bytes: u64,
     ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
-        self.deref_mut().check_storage(bytes)
+        self.funding_mut().check_storage(bytes)
     }
 
     fn reserve_storage(
         &mut self,
         bytes: u64,
     ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
-        self.deref_mut().reserve_storage(bytes)
+        self.funding_mut().reserve_storage(bytes)
     }
 
     fn reserve(
         &mut self,
         bytes: usize,
     ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
-        self.deref_mut().reserve(bytes)
+        self.funding_mut().reserve(bytes)
     }
 
     fn integer(
         &mut self,
         value: &Integer,
     ) -> Result<(), crate::exact_probabilistic::route::FundingDenied> {
-        self.deref_mut().integer(value)
+        self.funding_mut().integer(value)
     }
 
     fn read_identity(
@@ -3264,7 +3292,7 @@ where
         bytes: &[u8],
         identity: IdentityLimits,
     ) -> Result<filament_canonical::Document, ModelKeyError> {
-        self.deref_mut().read_identity(bytes, identity)
+        self.funding_mut().read_identity(bytes, identity)
     }
 
     fn ordinary_region_key(
@@ -3277,7 +3305,7 @@ where
         identity: IdentityLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        self.deref_mut()
+        self.funding_mut()
             .ordinary_region_key(key, model, clocks, binding, unit, identity, cancel)
     }
 
@@ -3288,7 +3316,7 @@ where
         identity: IdentityLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        self.deref_mut()
+        self.funding_mut()
             .pending_product_key(key, pending, identity, cancel)
     }
 
@@ -3300,36 +3328,38 @@ where
         identity: IdentityLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        self.deref_mut()
+        self.funding_mut()
             .activated_product_key(key, instance, phase, identity, cancel)
     }
 
     fn denied(
         &mut self,
     ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
-        self.deref_mut().denied()
+        self.funding_mut().denied()
     }
 
     fn refusal(
         &mut self,
         error: ModelKeyError,
     ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
-        self.deref_mut().refusal(error)
+        self.funding_mut().refusal(error)
     }
 
     fn expansion_refusal(
         &mut self,
         error: ModelKeyExpansionError,
     ) -> fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError {
-        self.deref_mut().expansion_refusal(error)
+        self.funding_mut().expansion_refusal(error)
     }
 }
 
-impl<'call, 'owner, 'ctx, N: ProbabilityOperations> FundedProbability<'ctx>
-    for AdmissionOwner<'call, 'owner, 'ctx, N>
+impl<'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations> FundedProbability<'ctx>
+    for AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>
 where
+    'ctx: 'setup,
     'ctx: 'call,
     'ctx: 'owner,
+    'call: 'setup,
     'owner: 'call,
 {
     fn encode_identity(
@@ -3397,42 +3427,50 @@ where
     }
 }
 
-enum ItemOwner<'borrow, 'owner, 'ctx, N: ProbabilityOperations>
+enum ItemOwner<'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
-    Plain(&'borrow mut ItemExec<'ctx>),
-    Funded(Rc<RefCell<AdmissionOwner<'borrow, 'owner, 'ctx, N>>>),
+    Plain(&'setup mut ItemExec<'ctx>),
+    Funded(Rc<RefCell<AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>>),
     Vacant,
 }
 
-struct ItemRef<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations>
+struct ItemRef<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
-    owner: ItemRefKind<'a, 'borrow, 'owner, 'ctx, N>,
+    owner: ItemRefKind<'a, 'setup, 'call, 'owner, 'ctx, N>,
 }
 
-enum ItemRefKind<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations>
+enum ItemRefKind<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
     Plain(&'a ItemExec<'ctx>),
-    Funded(std::cell::Ref<'a, AdmissionOwner<'borrow, 'owner, 'ctx, N>>),
+    Funded(std::cell::Ref<'a, AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>),
 }
 
-impl<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations> std::ops::Deref
-    for ItemRef<'a, 'borrow, 'owner, 'ctx, N>
+impl<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations> std::ops::Deref
+    for ItemRef<'a, 'setup, 'call, 'owner, 'ctx, N>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
     type Target = ItemExec<'ctx>;
 
@@ -3444,31 +3482,37 @@ where
     }
 }
 
-struct ItemRefMut<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations>
+struct ItemRefMut<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
-    owner: ItemRefMutKind<'a, 'borrow, 'owner, 'ctx, N>,
+    owner: ItemRefMutKind<'a, 'setup, 'call, 'owner, 'ctx, N>,
 }
 
-enum ItemRefMutKind<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations>
+enum ItemRefMutKind<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
     Plain(&'a mut ItemExec<'ctx>),
-    Funded(std::cell::RefMut<'a, AdmissionOwner<'borrow, 'owner, 'ctx, N>>),
+    Funded(std::cell::RefMut<'a, AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>),
 }
 
-impl<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations> std::ops::Deref
-    for ItemRefMut<'a, 'borrow, 'owner, 'ctx, N>
+impl<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations> std::ops::Deref
+    for ItemRefMut<'a, 'setup, 'call, 'owner, 'ctx, N>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
     type Target = ItemExec<'ctx>;
 
@@ -3480,12 +3524,14 @@ where
     }
 }
 
-impl<'a, 'borrow, 'owner, 'ctx, N: ProbabilityOperations> std::ops::DerefMut
-    for ItemRefMut<'a, 'borrow, 'owner, 'ctx, N>
+impl<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations> std::ops::DerefMut
+    for ItemRefMut<'a, 'setup, 'call, 'owner, 'ctx, N>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         match &mut self.owner {
@@ -3495,7 +3541,41 @@ where
     }
 }
 
-struct Builder<'r, 'a, 'c, 'borrow, 'owner, 'ctx, N: ProbabilityOperations> {
+fn item_owner_mut<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>(
+    owner: &'a mut ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
+) -> ItemRefMut<'a, 'setup, 'call, 'owner, 'ctx, N>
+where
+    'ctx: 'setup,
+    'ctx: 'call,
+    'ctx: 'owner,
+    'call: 'setup,
+    'owner: 'call,
+{
+    let owner = match owner {
+        ItemOwner::Plain(item) => ItemRefMutKind::Plain(item),
+        ItemOwner::Funded(admission) => ItemRefMutKind::Funded(admission.borrow_mut()),
+        ItemOwner::Vacant => unreachable!("item owner is present while the builder is used"),
+    };
+    ItemRefMut { owner }
+}
+
+fn item_owner_admission<'a, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>(
+    owner: &'a ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
+) -> Option<&'a Rc<RefCell<AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>>>
+where
+    'ctx: 'setup,
+    'ctx: 'call,
+    'ctx: 'owner,
+    'call: 'setup,
+    'owner: 'call,
+{
+    match owner {
+        ItemOwner::Funded(admission) => Some(admission),
+        ItemOwner::Plain(_) | ItemOwner::Vacant => None,
+    }
+}
+
+struct Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations> {
     claim: fsl_semantics::source::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
@@ -3519,7 +3599,7 @@ struct Builder<'r, 'a, 'c, 'borrow, 'owner, 'ctx, N: ProbabilityOperations> {
     max_transitions: usize,
     budget: Budget,
     /// The item's bounds, storage, cancellation and visit count.
-    owner: ItemOwner<'borrow, 'owner, 'ctx, N>,
+    owner: ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
     cancel: &'ctx Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
@@ -3602,45 +3682,26 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
     }
 }
 
-impl<'r, 'a, 'c, 'borrow, 'owner, 'ctx, N: ProbabilityOperations>
-    Builder<'r, 'a, 'c, 'borrow, 'owner, 'ctx, N>
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
 where
-    'ctx: 'borrow,
+    'ctx: 'setup,
+    'ctx: 'call,
     'ctx: 'owner,
-    'owner: 'borrow,
+    'call: 'setup,
+    'owner: 'call,
 {
-    fn item(&self) -> ItemRef<'_, 'borrow, 'owner, 'ctx, N> {
+    fn item(&self) -> ItemRef<'_, 'setup, 'call, 'owner, 'ctx, N> {
         let owner = match &self.owner {
             ItemOwner::Plain(item) => ItemRefKind::Plain(item),
             ItemOwner::Funded(admission) => ItemRefKind::Funded(admission.borrow()),
-            ItemOwner::FundedBorrowed(admission) => {
-                ItemRefKind::FundedBorrowed(admission.borrow())
-            }
             ItemOwner::Vacant => unreachable!("item owner is present while the builder is used"),
         };
         ItemRef { owner }
     }
 
-    fn item_mut(&mut self) -> ItemRefMut<'_, 'borrow, 'owner, 'ctx, N> {
-        let owner = match &mut self.owner {
-            ItemOwner::Plain(item) => ItemRefMutKind::Plain(item),
-            ItemOwner::Funded(admission) => ItemRefMutKind::Funded(admission.borrow_mut()),
-            ItemOwner::FundedBorrowed(admission) => {
-                ItemRefMutKind::FundedBorrowed(admission.borrow_mut())
-            }
-            ItemOwner::Vacant => unreachable!("item owner is present while the builder is used"),
-        };
-        ItemRefMut { owner }
-    }
-
-    fn caller_admission(
-        &self,
-    ) -> Option<&Rc<RefCell<AdmissionOwner<'borrow, 'owner, 'ctx, N>>>> {
-        match &self.owner {
-            ItemOwner::Plain(_) => None,
-            ItemOwner::Funded(admission) => Some(admission),
-            ItemOwner::Vacant => None,
-        }
+    fn item_mut(&mut self) -> ItemRefMut<'_, 'setup, 'call, 'owner, 'ctx, N> {
+        item_owner_mut(&mut self.owner)
     }
 
     pub(super) fn ensure_funded(&mut self) -> Result<(), ProductRefusal> {
@@ -3764,7 +3825,7 @@ where
     /// admission takes the visit on its own view; otherwise the item does.
     #[implements("FR-877-AC-10")]
     fn poll(&self) -> Step<()> {
-        if let Some(admission) = self.caller_admission() {
+        if let Some(admission) = item_owner_admission(&self.owner) {
             let mut admission = admission.borrow_mut();
             return admission
                 .visit()
@@ -3789,7 +3850,7 @@ where
 
     #[implements("FR-877-AC-10")]
     fn check_working_bytes(&self, extra: u64) -> Step<()> {
-        if let Some(admission) = self.caller_admission() {
+        if let Some(admission) = item_owner_admission(&self.owner) {
             let mut admission = admission.borrow_mut();
             return admission
                 .check_storage(extra)
@@ -3815,7 +3876,7 @@ where
 
     #[implements("FR-877-AC-10", "FR-204-AC-45")]
     fn reserve_working_bytes(&self, bytes: u64) -> Step<()> {
-        if let Some(admission) = self.caller_admission() {
+        if let Some(admission) = item_owner_admission(&self.owner) {
             let mut admission = admission.borrow_mut();
             return admission
                 .reserve_storage(bytes)
@@ -3832,7 +3893,7 @@ where
 
     #[implements("FR-196-AC-6", "FR-204-AC-45")]
     fn model_key(&self, model: &ModelSimState) -> Step<Vec<u8>> {
-        match self.caller_admission() {
+        match item_owner_admission(&self.owner) {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
                 self.system
@@ -3853,7 +3914,7 @@ where
     /// source premise, never evidence of the absence of a continuation.
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-12", "FR-877-AC-17")]
     fn qualify_source_action_context(&mut self, model: &ModelSimState, bare: &[Action]) -> Step<()> {
-        let Some(admission) = self.caller_admission() else {
+        let Some(admission) = item_owner_admission(&self.owner) else {
             return Ok(());
         };
         let mut admission = admission.borrow_mut();
@@ -4049,8 +4110,7 @@ where
     /// unestablished rather than treating the partial step set as complete.
     #[implements("FR-204-AC-44", "FR-204-AC-45")]
     fn admitted_source_steps(&mut self, model: &ModelSimState) -> Step<Vec<GuardedStep>> {
-        let admission = self
-            .caller_admission()
+        let admission = item_owner_admission(&self.owner)
             .ok_or_else(|| fault("source-caller-admission-exists"))?;
         let mut admission = admission.borrow_mut();
         let expansion = self.timed.guarded_expansion_with_budget(
@@ -4080,7 +4140,7 @@ where
     /// guard/reset/carry effects. Otherwise this source owner is unavailable.
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-17")]
     fn qualify_source_step_support(&self, steps: &[GuardedStep], actions: &[Action]) -> Step<()> {
-        let Some(admission) = self.caller_admission() else {
+        let Some(admission) = item_owner_admission(&self.owner) else {
             return Ok(());
         };
         let mut admission = admission.borrow_mut();
@@ -4162,7 +4222,7 @@ where
     /// caller before a collect, clone or explicit vector allocation.
     #[implements("FR-204-AC-45")]
     fn admit_source_buffer<T>(&self, count: usize) -> Step<()> {
-        let Some(admission) = self.caller_admission() else {
+        let Some(admission) = item_owner_admission(&self.owner) else {
             return Ok(());
         };
         let mut admission = admission.borrow_mut();
@@ -4181,7 +4241,7 @@ where
     #[implements("FR-204-AC-45")]
     fn source_buffer<T>(&self, count: usize) -> Step<Vec<T>> {
         self.admit_source_buffer::<T>(count)?;
-        let Some(caller) = self.caller_admission() else {
+        let Some(caller) = item_owner_admission(&self.owner) else {
             return Ok(Vec::with_capacity(count));
         };
         let mut values = Vec::new();
@@ -4198,7 +4258,7 @@ where
     /// A key operation's error as the build's halt: the caller admission's
     /// reading of it, which keeps a stop's record, or without one the item's.
     fn key_halt(&self, error: ModelKeyError) -> Halt {
-        match self.caller_admission() {
+        match item_owner_admission(&self.owner) {
             Some(admission) => admission_error(admission.borrow_mut().refusal(error)),
             None => plain_key_refusal(&self.item(), error).into(),
         }
@@ -4256,7 +4316,7 @@ where
     fn plain_rewards(&self, rewards: &[(Identifier, Value)]) -> Step<Vec<(Identifier, Value)>> {
         let mut output = self.source_buffer(rewards.len())?;
         for (name, value) in rewards {
-            if self.caller_admission().is_some() {
+            if item_owner_admission(&self.owner).is_some() {
                 self.reserve_working_bytes(u64::try_from(name.as_str().len()).unwrap_or(u64::MAX))?;
             }
             output.push((
@@ -4278,7 +4338,7 @@ where
     #[implements("FR-204-AC-45")]
     fn zero_rewards(&self) -> Step<Rewards> {
         let zeros = self
-            .item
+            .item()
             .kernel(self.system.zero_rewards(&self.item().ctx()))?;
         Ok(self.item().boxed(zeros)?)
     }
@@ -4523,7 +4583,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn same_source_action(&self, left: &ProductAction, right: &ProductAction) -> Step<bool> {
-        let Some(admission) = self.caller_admission() else {
+        let Some(admission) = item_owner_admission(&self.owner) else {
             return Ok(same_action(left, right));
         };
         let mut admission = admission.borrow_mut();
@@ -4601,7 +4661,7 @@ where
     #[implements("FR-204-AC-45")]
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_state(&self, state: &DState) -> Step<DState> {
-        if self.caller_admission().is_none() {
+        if item_owner_admission(&self.owner).is_none() {
             return Ok(state.clone());
         }
         if state.residual.is_some() || state.window.is_some() {
@@ -4636,7 +4696,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn admit_source_region(&self, dimensions: usize) -> Step<()> {
-        if let Some(admission) = self.caller_admission() {
+        if let Some(admission) = item_owner_admission(&self.owner) {
             let mut admission = admission.borrow_mut();
             admission
                 .poll()
@@ -4653,7 +4713,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn admit_source_rational_copy(&self, value: &Rational) -> Step<()> {
-        if let Some(admission) = self.caller_admission() {
+        if let Some(admission) = item_owner_admission(&self.owner) {
             let mut admission = admission.borrow_mut();
             for integer in [value.numerator(), value.denominator()] {
                 admission
@@ -4677,7 +4737,7 @@ where
         // u64 inputs use Integer's inline representation. A caller admission
         // admits both operands before the kernel reduces each fraction.
         let denominator = Integer::from(self.scale);
-        if let Some(admission) = self.caller_admission() {
+        if let Some(admission) = item_owner_admission(&self.owner) {
             {
                 let mut admission = admission.borrow_mut();
                 admission
@@ -4716,7 +4776,7 @@ where
         let count = valuation.values().len().min(self.caps.len());
         let mut clocks = self.source_buffer(count)?;
         for (value, cap) in valuation.values().iter().zip(&self.caps) {
-            if let Some(admission) = self.caller_admission() {
+            if let Some(admission) = item_owner_admission(&self.owner) {
                 let mut admission = admission.borrow_mut();
                 admission
                     .integer(value.numerator())
@@ -4736,7 +4796,7 @@ where
     /// `ticks` grid ticks as an elapsed time in the model's unit.
     fn elapsed_q(&self, ticks: u64) -> Step<Q> {
         Ok(self
-            .item
+            .item()
             .ratio(&Integer::from(ticks), &Integer::from(self.scale))?)
     }
 
@@ -4928,12 +4988,12 @@ where
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
         let key = self.model_key(model)?;
         if let Some(known) = self.locals.get_by(&key, &mut |left, right| {
-            source_bytes_compare(self.caller_admission(), left, right)
+            source_bytes_compare(item_owner_admission(&self.owner), left, right)
         })? {
             return Ok(Rc::clone(known));
         }
         super::observe_relation_construction();
-        let actions = match self.caller_admission() {
+        let actions = match item_owner_admission(&self.owner) {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
                 let admitted = self.system.actions_with_budget_and_findings(
@@ -4955,11 +5015,12 @@ where
                 })?,
         };
         self.qualify_source_action_context(model, &actions)?;
-        let steps = if self.caller_admission().is_some() {
+        let steps = if item_owner_admission(&self.owner).is_some() {
             self.admitted_source_steps(model)?
         } else {
-            self.timed
-                .guarded_steps(model, self.item_mut().ctx_mut())
+            let timed = &self.timed;
+            let mut item = item_owner_mut(&mut self.owner);
+            timed.guarded_steps(model, item.ctx_mut())
                 .map_err(|stop| match stop {
                     // An undefined or refused guard leaves the successor relation
                     // unknown (ADR-018 UE-6 / V-6).
@@ -4987,7 +5048,7 @@ where
         };
         self.qualify_source_step_support(&steps, &actions)?;
         let invariants = self.invariants(model)?;
-        let urgent = match self.caller_admission() {
+        let urgent = match item_owner_admission(&self.owner) {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
                 let result = {
@@ -5004,12 +5065,13 @@ where
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop, &&self.item()))?
             }
-            None => self
-                .timed
-                .is_urgent(model, self.item_mut().ctx_mut())
-                .map_err(timed_refusal)?,
+            None => {
+                let timed = &self.timed;
+                let mut item = item_owner_mut(&mut self.owner);
+                timed.is_urgent(model, item.ctx_mut()).map_err(timed_refusal)?
+            }
         };
-        if self.caller_admission().is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             self.reserve_working_bytes(
                 u64::try_from(std::mem::size_of::<Local>())
                     .unwrap_or(u64::MAX)
@@ -5023,10 +5085,10 @@ where
             invariants,
             urgent,
         });
-        let admission = self.caller_admission();
+        let admission = item_owner_admission(&self.owner).cloned();
         self.locals
-            .insert_by(key, Rc::clone(&local), admission, &mut |left, right| {
-                source_bytes_compare(admission, left, right)
+            .insert_by(key, Rc::clone(&local), admission.as_ref(), &mut |left, right| {
+                source_bytes_compare(admission.as_ref(), left, right)
             })?;
         Ok(local)
     }
@@ -5034,7 +5096,7 @@ where
     /// Query physical post invariants without expanding its later kernels.
     #[implements("FR-204-AC-45", "FR-196-AC-21")]
     fn invariants(&mut self, model: &ModelSimState) -> Step<Vec<PlaceConstraint>> {
-        match self.caller_admission() {
+        match item_owner_admission(&self.owner) {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
                 let result = {
@@ -5064,7 +5126,7 @@ where
         if local.urgent {
             return Ok(None);
         }
-        let clocks: Vec<u64> = if self.caller_admission().is_some() {
+        let clocks: Vec<u64> = if item_owner_admission(&self.owner).is_some() {
             let mut clocks = self.source_buffer(state.clocks.len().min(self.caps.len()))?;
             clocks.extend(
                 state
@@ -5396,7 +5458,7 @@ where
         clocks: &[u64],
         binding: usize,
     ) -> Step<Result<Vec<bool>, Hit>> {
-        if self.caller_admission().is_some() && self.source_mode && self.form.reads().is_empty() {
+        if item_owner_admission(&self.owner).is_some() && self.source_mode && self.form.reads().is_empty() {
             return Ok(Ok(Vec::new()));
         }
         let model = self.model_key(state)?;
@@ -5806,9 +5868,9 @@ where
         };
         let mut starts = Vec::new();
         let initial_states = match self.start_states.take() {
-            Some(states) if self.caller_admission().is_none() => states,
+            Some(states) if item_owner_admission(&self.owner).is_none() => states,
             Some(_) => return Err(self.source_premise_refusal()),
-            None => match self.caller_admission() {
+            None => match item_owner_admission(&self.owner) {
                 Some(admission) => {
                     let mut admission = admission.borrow_mut();
                     self.timed
@@ -5823,7 +5885,7 @@ where
         };
         for (position, initial) in initial_states.into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
-            let (model, clocks) = if self.caller_admission().is_some() {
+            let (model, clocks) = if item_owner_admission(&self.owner).is_some() {
                 let (model, valuation) = initial.into_parts();
                 (model, self.digital(&valuation)?)
             } else {
@@ -5891,7 +5953,7 @@ where
                     trace_step: None,
                 };
                 let id = self.intern(target, None, None, at)?;
-                reserve_source_capacity(self.caller_admission(), &mut starts, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), &mut starts, 1)?;
                 starts.push((at, self.bindings[binding].instance.clone(), ProbStateId(id)));
             }
         }
@@ -5915,7 +5977,7 @@ where
         initial: u32,
     ) -> Step<usize> {
         if let Some(known) = self.index.get_by(&target.key, &mut |left, right| {
-            source_keys_compare(self.caller_admission(), left, right)
+            source_keys_compare(item_owner_admission(&self.owner), left, right)
         })? {
             return Ok(*known);
         }
@@ -5936,8 +5998,8 @@ where
                 .as_ref()
                 .is_some_and(|residual| residual.decided().is_some())
             || target.state.tail == Tail::IdleEntry;
-        reserve_source_capacity(self.caller_admission(), &mut self.nodes, 1)?;
-        let admission = self.caller_admission();
+        reserve_source_capacity(item_owner_admission(&self.owner), &mut self.nodes, 1)?;
+        let admission = item_owner_admission(&self.owner);
         self.pending_keys
             .remove_by(&target.key, admission, &mut |left, right| {
                 source_keys_compare(admission, left, right)
@@ -5958,7 +6020,7 @@ where
             },
         );
         if !decided {
-            reserve_source_queue_capacity(self.caller_admission(), &mut self.queue, 1)?;
+            reserve_source_queue_capacity(item_owner_admission(&self.owner), &mut self.queue, 1)?;
             self.queue.push_back(id);
         }
         Ok(id)
@@ -5968,7 +6030,7 @@ where
     #[implements("FR-1042-AC-11")]
     #[implements("FR-877-AC-10", "FR-204-AC-45")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
-        let admission = self.caller_admission();
+        let admission = item_owner_admission(&self.owner);
         let known = self
             .index
             .get_by(key, &mut |left, right| {
@@ -6111,7 +6173,7 @@ where
                         }
                     }
                     reserve_source_capacity(
-                        self.caller_admission(),
+                        item_owner_admission(&self.owner),
                         &mut steps,
                         prefix.len(),
                     )?;
@@ -6503,7 +6565,7 @@ where
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
         self.admit_edge(0)?;
-        self.pending_keys.clear(self.caller_admission())?;
+        self.pending_keys.clear(item_owner_admission(&self.owner))?;
         let planned = match self.nodes[at].resolution.take() {
             Some(resolution) => self.resolve(at, &resolution)?,
             None => self.moves(at)?,
@@ -6514,7 +6576,7 @@ where
                 Tail::IdleReady | Tail::IdleDelayed
             )
         {
-            reserve_source_capacity(self.caller_admission(), &mut self.time_locked, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut self.time_locked, 1)?;
             self.time_locked.push(at);
         }
         for edge in planned {
@@ -6563,12 +6625,12 @@ where
                 && self
                     .index
                     .get_by(&edge.target.key, &mut |left, right| {
-                        source_keys_compare(self.caller_admission(), left, right)
+                        source_keys_compare(item_owner_admission(&self.owner), left, right)
                     })?
                     .is_none()
             {
                 self.partial = true;
-                reserve_source_capacity(self.caller_admission(), &mut self.omitted, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), &mut self.omitted, 1)?;
                 self.omitted.push((
                     at,
                     super::build::OmittedEdge {
@@ -6603,14 +6665,14 @@ where
                 && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
             {
                 reserve_source_capacity(
-                    self.caller_admission(),
+                    item_owner_admission(&self.owner),
                     &mut self.observed_goals,
                     1,
                 )?;
                 self.observed_goals.push(self.edges.len());
             }
             let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
-            reserve_source_capacity(self.caller_admission(), &mut self.edges, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut self.edges, 1)?;
             self.edges.push(ProbEdge {
                 from: ProbStateId(at),
                 choice: edge.choice,
@@ -6621,10 +6683,10 @@ where
                 elapsed,
                 rewards,
             });
-            reserve_source_capacity(self.caller_admission(), &mut self.zero_delay, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut self.zero_delay, 1)?;
             self.zero_delay.push(zero_delay);
         }
-        self.pending_keys.clear(self.caller_admission())?;
+        self.pending_keys.clear(item_owner_admission(&self.owner))?;
         Ok(())
     }
 
@@ -6648,7 +6710,7 @@ where
                 |_| false,
             )?;
             super::observe_edge_construction();
-            reserve_source_capacity(self.caller_admission(), &mut planned, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::PostState(Box::new(target.key.clone())),
                 action: None,
@@ -6711,7 +6773,7 @@ where
                     .any(|edge| matches!(edge.choice, ProductAction::EnterIdleTail))
             {
                 let entry = self.enter_idle_tail(at, &state, &planned)?;
-                reserve_source_capacity(self.caller_admission(), &mut planned, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), &mut planned, 1)?;
                 planned.push(entry);
             }
             if !planned.is_empty() {
@@ -6874,7 +6936,7 @@ where
                 // No supported given draw races here. A bounded continuation
                 // is a source lock; a legal unbounded idle is a source summary.
                 if self.source_mode && unbounded && self.unit_delay(local, state)?.is_some() {
-                    reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                    reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                     planned.push(self.delay_move(DelayMove {
                         at,
                         state,
@@ -6889,7 +6951,7 @@ where
                 }
             } else if self.subdivisions == 1 {
                 if let Some(delayed) = self.unit_delay(local, state)? {
-                    reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                    reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                     planned.push(self.delay_move(DelayMove {
                         at,
                         state,
@@ -6907,7 +6969,7 @@ where
             }
             if unbounded && !self.source_mode {
                 let entry = self.enter_idle_tail(at, state, planned)?;
-                reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6917,7 +6979,7 @@ where
             self.region_delay(at, state, local, planned)?;
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
-                reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6928,7 +6990,7 @@ where
             self.window_delay(at, state, local, planned)?;
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
-                reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                 planned.push(entry);
             }
             return Ok(());
@@ -6954,7 +7016,7 @@ where
                     omit_unchanged: true,
                 })?;
                 if unit.target.key != self.nodes[at].key {
-                    reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                    reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                     planned.push(unit);
                 }
             } else {
@@ -6971,7 +7033,7 @@ where
             // on the region route either (its unbounded wait is the tail).
             let tail_state = self.subdivisions == 1 || self.reads_clock();
             if local.quiescent && tail_state {
-                reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                 planned.push(self.delay_move(DelayMove {
                     at,
                     state,
@@ -7110,7 +7172,7 @@ where
             omit_unchanged: !unbounded,
         })?;
         if unbounded || moved.target.key != self.nodes[at].key {
-            reserve_source_capacity(self.caller_admission(), planned, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
             planned.push(moved);
         }
         Ok(())
@@ -7213,7 +7275,7 @@ where
         self.race_residual = None;
         let moved = moved?;
         if moved.target.key != self.nodes[at].key {
-            reserve_source_capacity(self.caller_admission(), planned, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
             planned.push(moved);
         }
         Ok(())
@@ -7413,7 +7475,7 @@ where
                 planned: &planned,
                 omit_unchanged: false,
             })?;
-            reserve_source_capacity(self.caller_admission(), &mut planned, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut planned, 1)?;
             planned.push(delay);
         }
         if state.tail == Tail::IdleDelayed {
@@ -7433,7 +7495,7 @@ where
             let landed = [state.model.clone()];
             let target = self.arrive(at, reached, 0, &landed, Some(&taken), &planned, |_| false)?;
             super::observe_edge_construction();
-            reserve_source_capacity(self.caller_admission(), &mut planned, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::IdleObserve,
                 action: None,
@@ -7466,7 +7528,7 @@ where
             self.tie_picks(at, state, &enabled, &mut planned)?;
         }
         if planned.is_empty() {
-            reserve_source_capacity(self.caller_admission(), &mut self.time_locked, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut self.time_locked, 1)?;
             self.time_locked.push(at);
         }
         self.decisions = true;
@@ -7568,7 +7630,7 @@ where
             let mut conditioned = Vec::with_capacity(inside.len());
             for (delay, weight) in inside {
                 let probability = self
-                    .item
+                    .item()
                     .div(&weight, &total)?
                     .ok_or_else(|| fault("conditioned-weights-sum"))?;
                 conditioned.push((delay, probability));
@@ -7865,7 +7927,7 @@ where
         (choice, scheduler_owned): (&ProductAction, bool),
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
-        let compare_rewards = if self.caller_admission().is_some() {
+        let compare_rewards = if item_owner_admission(&self.owner).is_some() {
             same_source_rewards
         } else {
             same_rewards
@@ -7940,7 +8002,7 @@ where
                     continue;
                 }
                 super::observe_edge_construction();
-                reserve_source_capacity(self.caller_admission(), planned, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
                 planned.push(Planned {
                     choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
                     action: Some(self.copy_schedule(&action.identity)?),
@@ -8011,7 +8073,7 @@ where
                 trace_step: None,
             };
             super::observe_edge_construction();
-            reserve_source_capacity(self.caller_admission(), planned, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
             planned.push(Planned {
                 choice: ProductAction::Identity(self.copy_schedule(&action.identity)?),
                 action: Some(self.copy_schedule(&action.identity)?),
@@ -8032,7 +8094,7 @@ where
     /// Resolve only enabled remaining due identities using immutable Ready counts.
     #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn current_ready_probabilities(
-        &self,
+        &mut self,
         workload: &Workload,
         original_ready: &[Sid],
         remaining_due: &[Sid],
@@ -8043,6 +8105,8 @@ where
         for _ in 0..remaining_due.len() {
             probabilities.push(self.item().zero()?);
         }
+        let zero = self.item().zero()?;
+        let one = self.item().one()?;
         let mut context = self;
         super::elapsed_region::long_run::original_ready_probabilities(
             &mut context,
@@ -8103,7 +8167,8 @@ where
                 Ok(builder.item().from_integer(&count)?)
             },
             |builder, operation| builder.source_arithmetic(operation),
-            &self.item(),
+            zero,
+            one,
         )?;
         Ok(probabilities)
     }
@@ -8111,7 +8176,7 @@ where
     #[implements("FR-204-AC-20", "FR-204-AC-45")]
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Q> {
         for (weighted, weight) in workload.operations() {
-            let text = if self.caller_admission().is_some() {
+            let text = if item_owner_admission(&self.owner).is_some() {
                 self.system
                     .operation_text_with_budget(
                         weighted.declaring(),
@@ -8282,7 +8347,7 @@ where
             let mut conditioned = Vec::with_capacity(inside.len());
             for (delay, weight) in inside {
                 let share = self
-                    .item
+                    .item()
                     .div(&weight, &total)?
                     .ok_or_else(|| Halt::from(fault("conditioned-weights-sum")))?;
                 conditioned.push((delay, share));
@@ -8568,7 +8633,7 @@ where
                 drawn.push((self.copy_schedule(identity)?, *ticks));
             }
             let row = self.first_complete_tick_row(trajectory, &original_ready, &drawn, &free)?;
-            reserve_source_capacity(self.caller_admission(), &mut default_rows, 1)?;
+            reserve_source_capacity(item_owner_admission(&self.owner), &mut default_rows, 1)?;
             default_rows.push(row);
         }
         let mut planned: Vec<Planned> = Vec::new();
@@ -8884,7 +8949,7 @@ where
                 &mut additional,
             )?;
             reserve_source_capacity(
-                self.caller_admission(),
+                item_owner_admission(&self.owner),
                 &mut histories,
                 additional.len(),
             )?;
@@ -9007,7 +9072,7 @@ where
             {
                 let mut rest = remaining;
                 rest.remove(0);
-                reserve_source_capacity(self.caller_admission(), &mut frontier, 1)?;
+                reserve_source_capacity(item_owner_admission(&self.owner), &mut frontier, 1)?;
                 frontier.push((mass, last, rest));
                 continue;
             }
@@ -9080,7 +9145,7 @@ where
                         finish(self, next_mass, Some(next))?;
                         continue;
                     }
-                    reserve_source_capacity(self.caller_admission(), &mut frontier, 1)?;
+                    reserve_source_capacity(item_owner_admission(&self.owner), &mut frontier, 1)?;
                     frontier.push((next_mass, Some(next), rest));
                 }
             }
@@ -9313,7 +9378,7 @@ where
         target.trace_step = Some(self.copy_source_trace(&taken)?);
         let mut merged = None;
         if merge_automatic {
-            let compare_rewards = if self.caller_admission().is_some() {
+            let compare_rewards = if item_owner_admission(&self.owner).is_some() {
                 same_source_rewards
             } else {
                 same_rewards
@@ -9321,7 +9386,7 @@ where
             for (index, prior) in planned.iter().enumerate() {
                 self.poll()?;
                 if source_bytes_compare(
-                    self.caller_admission(),
+                    item_owner_admission(&self.owner),
                     &prior.target.key.model,
                     &target.key.model,
                 )? != std::cmp::Ordering::Equal
@@ -9361,7 +9426,7 @@ where
             prior.draw = None;
             return Ok(());
         }
-        reserve_source_capacity(self.caller_admission(), planned, 1)?;
+        reserve_source_capacity(item_owner_admission(&self.owner), planned, 1)?;
         super::observe_edge_construction();
         planned.push(Planned {
             choice: ProductAction::Identity(self.copy_schedule(representative)?),
@@ -9443,7 +9508,7 @@ where
                     Some((Err(_), ..)) => return Err(fault("undefined-post-is-terminal").into()),
                 };
                 let weight = match &builder.form {
-                    Form::Window(window) => Some(window.step_reward(builder.item(), &draw.rewards)?),
+                    Form::Window(window) => Some(window.step_reward(&builder.item(), &draw.rewards)?),
                     _ => None,
                 };
                 let cached = if first_hop {
@@ -9479,7 +9544,7 @@ where
                 } else {
                     ProductAction::Identity(builder.copy_schedule(identity)?)
                 };
-                reserve_source_capacity(builder.caller_admission(), &mut hops, 1)?;
+                reserve_source_capacity(item_owner_admission(&builder.owner), &mut hops, 1)?;
                 hops.push(TraceHop {
                     choice_source: if first_hop && outer_choice.is_some() {
                         builder.scheduler_choice_source(at)?
@@ -9507,9 +9572,9 @@ where
                 };
                 let rewards = match last {
                     Some((_, _, _, rewards, _)) => {
-                        add_rewards(builder.item(), rewards, &draw.rewards)?
+                        add_rewards(&builder.item(), rewards, &draw.rewards)?
                     }
-                    None => add_rewards(builder.item(), &builder.zero_rewards()?, &draw.rewards)?,
+                    None => add_rewards(&builder.item(), &builder.zero_rewards()?, &draw.rewards)?,
                 };
                 let first = match last {
                     Some((_, _, _, _, first)) => builder.copy_schedule(first)?,
@@ -9616,7 +9681,7 @@ where
             prefix,
             |builder, mass, last| {
                 let last = last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?;
-                reserve_source_capacity(builder.caller_admission(), histories, 1)?;
+                reserve_source_capacity(item_owner_admission(&builder.owner), histories, 1)?;
                 histories.push((mass, last));
                 Ok(())
             },
@@ -9707,7 +9772,7 @@ where
                 &mut additional,
             )?;
             reserve_source_capacity(
-                self.caller_admission(),
+                item_owner_admission(&self.owner),
                 &mut histories,
                 additional.len(),
             )?;
