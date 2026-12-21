@@ -127,7 +127,7 @@ impl SourceGraph {
                 value: limits.max_clocks,
             }));
         }
-        let admission: Rc<RefCell<AdmissionOwner<'borrow, 'borrow, 'ctx, N>>> =
+        let admission: Rc<RefCell<AdmissionOwner<'borrow, 'borrow, 'borrow, 'ctx, N>>> =
             Rc::new(RefCell::new(AdmissionOwner::Owned(admission)));
         let cancel = admission.borrow().cancel();
         let result = Self::source(
@@ -252,7 +252,16 @@ impl SourceGraph {
         reason = "Initialize the one existing source builder for both admission paths."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub(super) fn source<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations + 'owner>(
+    pub(super) fn source<
+        'r,
+        'a,
+        'c,
+        'setup,
+        'call,
+        'owner,
+        'ctx,
+        N: ProbabilityOperations + 'owner,
+    >(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
         claim: fsl_semantics::source::ClaimRef<'c>,
@@ -267,10 +276,11 @@ impl SourceGraph {
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
-        admission: Rc<RefCell<AdmissionOwner<'call, 'owner, 'ctx, N>>>,
+        admission: Rc<RefCell<AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>>,
         operations: N,
-    ) -> super::super::Step<Builder<'r, 'a, 'c, 'call, 'call, 'owner, 'ctx, N>>
+    ) -> super::super::Step<Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>>
     where
+        'call: 'setup,
         'ctx: 'call,
         'ctx: 'owner,
         'owner: 'call,
