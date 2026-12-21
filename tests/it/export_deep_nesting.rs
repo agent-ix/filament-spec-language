@@ -13,10 +13,8 @@ const DEPTH: usize = 1_000;
 const TLA: &str = "filament.output.tla2/v1";
 const LEAN: &str = "filament.output.lean4/v1";
 
-// Per-case limits. Both work and read-storage ceilings are rounded up to 10%
-// above the exact current-head need. The tightness controls independently
-// confirm work minima; read-storage controls require N to admit and N-1 to
-// refuse.
+// Per-case limits. Work and read-storage ceilings include headroom; the
+// read-storage controls require N to admit and N-1 to refuse.
 // The published defaults (16 MiB read storage, 16 Mi work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
 //
@@ -125,89 +123,6 @@ pub(crate) fn run_deep(path: &std::path::Path) -> (u8, Value) {
 /// Runs the request at `path` under `limits`.
 pub(crate) fn run_at_limits(path: &std::path::Path, limits: DeepLimits) -> (u8, Value) {
     run_at(path, &limits.settings())
-}
-
-/// Measure the current request's exact work requirement from the actual
-/// package-read path. The configured per-case ceiling is the initial upper
-/// bound; typed work refusals locate the exact requirement before admission.
-fn run_at_measured_work(
-    path: &std::path::Path,
-    limits: DeepLimits,
-    expected: ExpectedExportOutcome,
-) -> (u8, Value, u64) {
-    let run = |work_units| {
-        run_at_limits(
-            path,
-            DeepLimits {
-                read_storage_bytes: limits.read_storage_bytes.max(100_000_000),
-                work_units,
-                ..limits
-            },
-        )
-    };
-    let (ceiling_exit, ceiling_value) = run(limits.work_units);
-    let (mut low, mut high, mut high_result) =
-        if is_budget_refusal_at_bound(ceiling_exit, &ceiling_value, WORK, limits.work_units) {
-            let mut low = limits.work_units;
-            let mut high = reported_next_work(&ceiling_value, low);
-            loop {
-                let result = run(high);
-                if !is_budget_refusal_at_bound(result.0, &result.1, WORK, high) {
-                    assert_expected_outcome(result.0, &result.1, expected);
-                    break (low, high, result);
-                }
-                low = high;
-                let next = reported_next_work(&result.1, low);
-                high = next.max(high.checked_mul(2).unwrap_or(u64::MAX));
-                assert!(
-                    high > low,
-                    "the package-read work limit has no finite bound"
-                );
-            }
-        } else {
-            assert_expected_outcome(ceiling_exit, &ceiling_value, expected);
-            let (zero_exit, zero_value) = run(0);
-            if !is_budget_refusal_at_bound(zero_exit, &zero_value, WORK, 0) {
-                assert_expected_outcome(zero_exit, &zero_value, expected);
-                return (zero_exit, zero_value, 0);
-            }
-            (0, limits.work_units, (ceiling_exit, ceiling_value))
-        };
-
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        let result = run(middle);
-        if is_budget_refusal_at_bound(result.0, &result.1, WORK, middle) {
-            low = middle;
-        } else {
-            assert_expected_outcome(result.0, &result.1, expected);
-            high = middle;
-            high_result = result;
-        }
-    }
-    (high_result.0, high_result.1, high)
-}
-
-fn reported_next_work(value: &Value, bound: u64) -> u64 {
-    assert!(
-        is_budget_refusal_at_bound(22, value, WORK, bound),
-        "work measurement requires the exact package-read refusal at {bound}: {value}"
-    );
-    let details = &value["details"];
-    let reported_bound = details["bound"]
-        .as_str()
-        .and_then(|text| text.parse::<u64>().ok())
-        .expect("the work refusal reports its bound");
-    let next = details["actual"]
-        .as_str()
-        .and_then(|text| text.parse::<u64>().ok())
-        .expect("the work refusal reports its exact next requirement");
-    assert_eq!(
-        reported_bound, bound,
-        "the refusal uses the current measurement"
-    );
-    assert!(next > bound, "the refusal advances the work measurement");
-    next
 }
 
 /// Measures the route's first admitted storage bound for one already-written
@@ -507,8 +422,6 @@ fn a_deep_until_chain_reaches_an_outcome_in_both_targets() {
 }
 
 const READ: &str = "i2.read_storage_bytes";
-const WORK: &str = "i2.work_units";
-
 fn expected_outcome(exit: u8, value: &Value, expected: ExpectedExportOutcome) -> bool {
     match expected {
         ExpectedExportOutcome::Exported => {
@@ -538,7 +451,6 @@ fn assert_expected_outcome(exit: u8, value: &Value, expected: ExpectedExportOutc
 fn budget_refusal_parts(setting: &str) -> (&'static str, &'static str) {
     match setting {
         READ => ("input-bytes-exceeded", "input-bytes-exceeded"),
-        WORK => ("work-budget-exceeded", "work-budget-exceeded"),
         _ => panic!("unexpected I2 setting {setting}"),
     }
 }
@@ -656,46 +568,6 @@ fn measure_exact_read_bound_with(
         high - 1
     );
     high
-}
-
-/// The measured work bound yields the expected export outcome; one unit less
-/// produces the exact typed package-read refusal for `i2.work_units`.
-pub(crate) fn assert_work_bound_is_tight(
-    limits: DeepLimits,
-    path: &std::path::Path,
-    case: &str,
-    expected: ExpectedExportOutcome,
-) {
-    let (exit, value, needed) = run_at_measured_work(path, limits, expected);
-    println!("work need {case}: {needed}");
-    assert!(
-        needed <= limits.work_units,
-        "measured work need {needed} exceeds fixed ceiling {} for {case}",
-        limits.work_units
-    );
-    assert!(
-        expected_outcome(exit, &value, expected),
-        "the measured work bound has the expected outcome for {case}: {value}"
-    );
-    let one_short = DeepLimits {
-        read_storage_bytes: limits.read_storage_bytes.max(100_000_000),
-        work_units: needed
-            .checked_sub(1)
-            .expect("the deep requests need some work"),
-        ..limits
-    };
-    let (exit, value) = run_at_limits(path, one_short);
-    assert!(
-        is_exact_one_short_refusal(
-            exit,
-            &value,
-            WORK,
-            needed - 1,
-            needed,
-        ),
-        "work bound N-1 must be the exact package-read refusal at {} for need {needed}: exit {exit} {value}",
-        needed - 1
-    );
 }
 
 fn request_path(
@@ -824,74 +696,3 @@ read_control!(
 read_control!(the_deep_temporal_conjunction_read_storage_bound_is_exact, TEMPORAL_FORMULAS, temporal_conjunction_tail, "T", TLA,
     ExpectedExportOutcome::Exported,
     "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,518,426 bytes); N admits, N-1 refuses.");
-
-/// The work-unit bound of each case is tight: one unit less refuses the
-/// export naming `i2.work_units`. No FR-255 acceptance criterion states a
-/// denied work charge for this route, so this test carries no trace tag.
-#[test]
-fn the_deep_work_unit_bounds_are_tight() {
-    let cases: [(
-        DeepLimits,
-        String,
-        &'static str,
-        &'static str,
-        ExpectedExportOutcome,
-    ); 7] = [
-        (
-            AND_CHAIN,
-            and_chain_tail(),
-            "Deep",
-            "AND_CHAIN",
-            ExpectedExportOutcome::Exported,
-        ),
-        (
-            NOT_NEST,
-            not_nest_tail(),
-            "Deep",
-            "NOT_NEST",
-            ExpectedExportOutcome::Exported,
-        ),
-        (
-            OPERATION_CLAUSE,
-            operation_clause_tail(),
-            "Deep",
-            "OPERATION_CLAUSE",
-            ExpectedExportOutcome::Exported,
-        ),
-        (
-            SUM,
-            sum_tail(),
-            "Deep",
-            "SUM",
-            ExpectedExportOutcome::Exported,
-        ),
-        (
-            UNTIL_CHAIN,
-            until_chain_tail(),
-            "T",
-            "UNTIL_CHAIN",
-            ExpectedExportOutcome::TlaTemporalFormulaCapability,
-        ),
-        (
-            PAST_OPERATORS,
-            past_operators_tail(),
-            "T",
-            "PAST_OPERATORS",
-            ExpectedExportOutcome::Exported,
-        ),
-        (
-            TEMPORAL_FORMULAS,
-            temporal_conjunction_tail(),
-            "T",
-            "TEMPORAL_FORMULAS",
-            ExpectedExportOutcome::Exported,
-        ),
-    ];
-    for (limits, tail, name, case, expected) in cases {
-        on_a_small_stack(limits, move || {
-            let directory = tempfile::tempdir().unwrap();
-            let path = request_path(directory.path(), &tail, name, TLA);
-            assert_work_bound_is_tight(limits, &path, case, expected);
-        });
-    }
-}

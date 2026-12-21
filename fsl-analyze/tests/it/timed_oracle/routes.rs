@@ -14,13 +14,14 @@ use fsl_replay::statistical::{
     Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome, TimedSampling,
 };
 use fsl_replay::{InconclusiveCause, ProofBasis, TerminalValue};
+use fsl_replay_base::test_support::prelude::*;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, request_over, Workspace};
 use crate::timed_world::World;
 
 /// What one route said of one claim.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) enum Verdict {
     /// Proved, with the exact value where the route states one; a sampled
     /// route's accepted test reads here with its estimate.
@@ -55,7 +56,7 @@ fn name(value: &impl std::fmt::Debug) -> String {
 }
 
 /// One route's verdict on one claim.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Answer {
     pub(super) route: &'static str,
     pub(super) verdict: Verdict,
@@ -95,8 +96,8 @@ pub(super) fn exact_chain_tampered_under(
     limits: ExactProbLimits,
     tamper: impl Fn(&mut fsl_replay::TimedChain) + 'static,
 ) -> Answer {
-    exact_item(world, claim, limits, move |index, request| {
-        fsl_analyze::analyze::exact_probabilistic_item_chain_tampered(index, request, tamper)
+    exact_item(world, claim, limits, move |index, request, value| {
+        fsl_analyze::analyze::exact_probabilistic_item_chain_tampered(index, request, tamper, value)
     })
 }
 
@@ -130,8 +131,8 @@ pub(super) fn exact_certificate_tampered(
         world,
         claim,
         ExactProbLimits::default(),
-        move |index, request| {
-            fsl_analyze::analyze::exact_probabilistic_item_tampered(index, request, tamper)
+        move |index, request, value| {
+            fsl_analyze::analyze::exact_probabilistic_item_tampered(index, request, tamper, value)
         },
     )
 }
@@ -140,7 +141,11 @@ fn exact_item<'a>(
     world: &'a World,
     claim: &str,
     limits: ExactProbLimits,
-    make: impl FnOnce(RequestIndex, ProductRequest<'a>) -> fsl_analyze::analyze::AnalyzeItem<'a>,
+    make: impl FnOnce(
+        RequestIndex,
+        ProductRequest<'a>,
+        ValueLimits,
+    ) -> fsl_analyze::analyze::AnalyzeItem<'a>,
 ) -> Answer {
     exact_item_record(world, claim, limits, make).0
 }
@@ -150,7 +155,11 @@ fn exact_item_record<'a>(
     world: &'a World,
     claim: &str,
     limits: ExactProbLimits,
-    make: impl FnOnce(RequestIndex, ProductRequest<'a>) -> fsl_analyze::analyze::AnalyzeItem<'a>,
+    make: impl FnOnce(
+        RequestIndex,
+        ProductRequest<'a>,
+        ValueLimits,
+    ) -> fsl_analyze::analyze::AnalyzeItem<'a>,
 ) -> (Answer, fsl_analyze::analyze::AnalyzeRecord) {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let request = ProductRequest {
@@ -161,10 +170,10 @@ fn exact_item_record<'a>(
         claim: crate::claims::claim_ref(world.package.checker_record(), claim),
         limits,
     };
-    let item = make(RequestIndex::new(0), request);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
+    let item = make(RequestIndex::new(0), request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
@@ -189,7 +198,7 @@ fn exact_item_record<'a>(
             TerminalValue::Proved {
                 basis: ProofBasis::ExactValue { value, .. },
                 ..
-            } => Verdict::Proved(Some(value.value().clone())),
+            } => Verdict::Proved(Some(value.value().fixture_copy())),
             TerminalValue::Proved { .. } => Verdict::Proved(None),
             TerminalValue::Refuted => Verdict::Refuted(None),
             TerminalValue::Unsupported(cause) => {
@@ -252,8 +261,18 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
     );
     let verdict = match outcome {
         Ok(StatisticalOutcome::Completed(verdict)) => match verdict.decision {
-            Decision::Accepted => Verdict::Proved(verdict.estimate.clone()),
-            Decision::Rejected => Verdict::Refuted(verdict.estimate.clone()),
+            Decision::Accepted => Verdict::Proved(
+                verdict
+                    .estimate
+                    .as_ref()
+                    .map(FixtureCheckedCopy::fixture_copy),
+            ),
+            Decision::Rejected => Verdict::Refuted(
+                verdict
+                    .estimate
+                    .as_ref()
+                    .map(FixtureCheckedCopy::fixture_copy),
+            ),
             Decision::Undecided(cause) => Verdict::Declined(format!("undecided:{}", name(&cause))),
         },
         Ok(StatisticalOutcome::Unsupported { cause, .. }) => {

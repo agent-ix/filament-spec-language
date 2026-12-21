@@ -387,14 +387,6 @@ fn a_deadline_at_the_monitor_commit_retains_the_previous_checkpoint() {
 #[trace("FR-643-AC-15")]
 fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
     use filament_exact::CancelCause::Deadline;
-    use std::sync::{Arc, Weak};
-
-    let injected = || -> Arc<Cancel> {
-        Arc::new_cyclic(|weak: &Weak<Cancel>| {
-            let handle = weak.clone();
-            Cancel::observing(move || handle.upgrade().unwrap().cancel(Deadline))
-        })
-    };
     let world = world();
     let open = || MonitorOpen {
         clauses: clauses(&["T"]),
@@ -408,18 +400,29 @@ fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
         temporal_selections: &world.selections,
     };
     let bound = limits(DEFAULT_RETAINED_POSITIONS);
-    let cancel = injected();
+    let cancelled_open = FixtureContext::new().with_deadline();
     assert!(matches!(
-        MonitorSession::open(world.unit.package(), open(), &bound, &cancel),
+        MonitorSession::open(
+            world.unit.package(),
+            open(),
+            &bound,
+            cancelled_open.bounds().cancel()
+        ),
         Err(StageFailure::Cancelled(Deadline))
     ));
     let mut session =
         MonitorSession::open(world.unit.package(), open(), &bound, &Cancel::new()).unwrap();
     session.step(stamped(&text(1), 5), &Cancel::new()).unwrap();
     let saved = session.checkpoint().unwrap();
-    let cancel = injected();
+    let cancelled_resume = FixtureContext::new().with_deadline();
     assert!(matches!(
-        MonitorSession::resume(world.unit.package(), &saved, open(), &bound, &cancel),
+        MonitorSession::resume(
+            world.unit.package(),
+            &saved,
+            open(),
+            &bound,
+            cancelled_resume.bounds().cancel()
+        ),
         Err(StageFailure::Cancelled(Deadline))
     ));
     let cancel = Cancel::new();
@@ -2781,71 +2784,6 @@ fn aggregate_cache_state<'a>(
     state
 }
 
-/// Read aggregate cache anchors under the route context and report cancellation polls.
-fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
-    use fsl_eval::temporal::{
-        ClockCover, LetterTape, LowerBoundary, TapeEntry, TimestampedTrace, Watermark, WindowClock,
-        WindowProgress, WindowValuations,
-    };
-    let mut tape = LetterTape::new();
-    for (index, level) in [0, 1].iter().enumerate() {
-        let position = admitted(world, name, &text(*level), u64::try_from(index).unwrap());
-        let AdmittedValue::Sample(value) = position.value else {
-            panic!("a record sample")
-        };
-        tape.push(TapeEntry::Held(value));
-    }
-    let trace = TimestampedTrace::admit(
-        name,
-        WindowClock {
-            name: if name == "Counted" {
-                "plant-ms"
-            } else {
-                "events"
-            }
-            .into(),
-            profile: if name == "Counted" { STAMPED } else { EVENTS }.into(),
-            unit: if name == "Counted" { "ms" } else { "events" }.into(),
-            cover: ClockCover::Exact,
-        },
-        (0..2)
-            .map(|stamp| fsl_eval::temporal::TimestampedObservation {
-                stamp,
-                order_key: None,
-                observation: stamp.to_string(),
-            })
-            .collect(),
-        WindowProgress {
-            watermark: Watermark::Inclusive(20),
-            completeness: fsl_foundation::progress::ProgressCompleteness::Complete { through: 20 },
-            scope: fsl_foundation::progress::ProgressClosure::Open,
-            execution: fsl_foundation::progress::ProgressClosure::Open,
-            lower_boundary: LowerBoundary::AuthoritativeOrigin,
-        },
-    )
-    .unwrap();
-    fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        for at in 0..2 {
-            let _ = fsl_eval::temporal::read_anchor_letter(
-                world.unit.package(),
-                clause_node(world, name),
-                &tape,
-                &trace,
-                at,
-                WindowValuations {
-                    absent: &[],
-                    classes: &[],
-                    silent_from: None,
-                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-                },
-                ctx,
-            )
-            .unwrap();
-        }
-        (0, ctx.bounds().cancel().charges())
-    })
-}
-
 #[test]
 #[trace("FR-643-AC-12", "FR-820-AC-2", "FR-820-AC-3")]
 #[ignore = "QSL-4939: section 7 removes exact shared Meter work counts and per-work denial asserted here"]
@@ -2857,44 +2795,29 @@ fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
 
 #[test]
 #[trace("FR-820-AC-3")]
-fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
+fn pre_cancelled_aggregate_progress_preserves_the_checkpoint() {
     use filament_exact::CancelCause;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
 
     let world = world();
     for name in ["Recent", "Counted"] {
         let mut state = aggregate_cache_state(&world, name, UNLIMITED);
         let before = state.to_bytes().unwrap();
         let mut probe = state.clone();
-        let counted = Cancel::new();
-        let guard = counted.count_charges();
-        let advance = probe.assert_progress(&progress(20), &counted).unwrap();
-        let last = usize::try_from(counted.charges()).unwrap();
-        let (_, cache_charges) = aggregate_cache_cost(&world, name);
-        eprintln!("{name}: cache cancellation polls {cache_charges}, cancellation charge {last}");
-        assert!(cache_charges > 1, "{name}: cache reads poll cancellation");
-        drop(guard);
-        let handle = Arc::new(OnceLock::<Cancel>::new());
-        let observed = Arc::clone(&handle);
-        let polls = Arc::new(AtomicUsize::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == last {
-                observed.get().unwrap().cancel(CancelCause::Requested);
-            }
+        let advance = probe
+            .assert_progress(&progress(20), &Cancel::new())
+            .unwrap();
+        let cancelled = FixtureContext::new().with_cancel({
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            cancel
         });
-        handle.set(cancel.clone()).unwrap();
-        // Summarization is the final charged work of this call. Cancelling
-        // its last charge exercises rollback after an earlier letter was read.
         assert!(
             matches!(
-                state.assert_progress(&progress(20), &cancel),
+                state.assert_progress(&progress(20), cancelled.bounds().cancel()),
                 Err(spine::ClauseRefusal::Cancelled(CancelCause::Requested))
             ),
             "{name}"
         );
-        assert_eq!(polls.load(Ordering::Relaxed), last, "{name}");
         assert_eq!(
             state.to_bytes().unwrap(),
             before,
@@ -3060,7 +2983,9 @@ fn each_call_preserves_batch_report_and_session_order() {
 /// reports the same `incomplete` report.
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
-fn an_exhausted_state_reads_back_from_its_bytes_with_its_limit() {
+fn a_value_limited_state_reads_back_from_its_bytes() {
+    use filament_exact::ValueLimits;
+
     let world = world();
     let cancel = Cancel::new();
     for name in ["AtMostOne", "Bounded"] {

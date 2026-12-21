@@ -23,7 +23,7 @@ use ix_trace_rs::implements;
 #[implements("FR-1042-AC-11")]
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
-pub(super) fn run(
+pub(super) fn run<'exec>(
     simulation: ModelSimulationRequest<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     path: UndefinedPath,
@@ -32,7 +32,7 @@ pub(super) fn run(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // The checked-subject undefined entry is independent of the numerical
@@ -215,14 +215,14 @@ fn retain_scheduler_choice(
 
 #[implements("FR-203-AC-33")]
 #[implements("FR-196-AC-12")]
-fn materialize(
+fn materialize<'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProducerFailure> {
     materialize_inner(system, claim, path, monitor, limits, cancel, exec)
         .map_err(ProducerFailure::from)
@@ -230,14 +230,14 @@ fn materialize(
 
 #[implements("FR-203-AC-33", "FR-196-AC-12", "FR-196-AC-13")]
 #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
-fn materialize_inner(
+fn materialize_inner<'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'exec ItemExec<'exec>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     poll_materialization(&exec.ctx(), cancel)?;
     let item = claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
@@ -354,7 +354,7 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let key = |state: &crate::exact_probabilistic::ProbKey,
-               exec: &ItemExec<'_>|
+               exec: &'exec ItemExec<'exec>|
      -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
         match monitor.as_ref() {
             Some(monitor) => {

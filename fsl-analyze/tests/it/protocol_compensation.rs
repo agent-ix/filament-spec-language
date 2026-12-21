@@ -1165,29 +1165,39 @@ type StateSteps = (Vec<Json>, Vec<(Vec<Location>, bool)>);
 /// states met again under a known key.
 fn assert_keys_determine_successors(system: &ProtocolSystem<'_, Sc>) -> usize {
     use fsl_eval::simulation::TransitionSystem;
-    let key = |state: &fsl_eval::simulation::protocol::ProtocolState<Sc>| {
-        SubjectSystem::state_key(system, state).expect("a key").0
-    };
+    let mut exec = crate::route::TestRoot::new().exec();
     let mut known: std::collections::BTreeMap<Vec<u8>, Successors> =
         std::collections::BTreeMap::new();
-    let mut pending = system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle");
+    let mut pending = system
+        .try_initial(&mut exec)
+        .expect("initial states settle");
     let mut again = 0;
     while let Some(state) = pending.pop() {
         let successors = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors;
         let set: Successors = successors
             .iter()
-            .map(|(step, next)| (system.transition_key(step).expect("an identity"), key(next)))
+            .map(|(step, next)| {
+                (
+                    system.transition_key(step).expect("an identity"),
+                    SubjectSystem::state_key(system, next, &exec)
+                        .expect("a key")
+                        .0,
+                )
+            })
             .collect();
-        match known.get(&key(&state)) {
+        let state_key = SubjectSystem::state_key(system, &state, &exec)
+            .expect("a key")
+            .0;
+        match known.get(&state_key) {
             Some(earlier) => {
                 assert!(*earlier == set, "two states of one key step differently");
                 again += 1;
             }
             None => {
-                known.insert(key(&state), set);
+                known.insert(state_key, set);
                 pending.extend(successors.into_iter().map(|(_, next)| next));
             }
         }
@@ -1431,21 +1441,22 @@ fn bounded_cends(
     use fsl_eval::simulation::TransitionSystem;
 
     const MAX_STATES: usize = 256;
+    let mut exec = crate::route::TestRoot::new().exec();
     let mut queue: VecDeque<_> = system
-        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .into_iter()
         .collect();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = SubjectSystem::state_key(system, &state).ok()?;
+        let (key, _) = SubjectSystem::state_key(system, &state, &exec).ok()?;
         if !seen.insert(key) {
             continue;
         }
         if seen.len() > MAX_STATES {
             return None;
         }
-        let expansion = system.successors(&state).ok()?;
+        let expansion = system.successors(&state, &mut exec).ok()?;
         let cends: Vec<_> = expansion
             .successors
             .iter()

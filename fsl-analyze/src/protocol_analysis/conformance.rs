@@ -753,8 +753,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
 ) -> crate::analyze::EngineReport {
     use std::sync::Arc;
     let locus = recording_native_locus(index);
-    let bounds = exec.bounds();
-    let cancel = bounds.cancel();
+    let bounds = exec.bounds().clone();
     let Some(assessed_root) = assessed_root else {
         return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
             fsl_replay::ProofRefusalCause::InvalidInput,
@@ -804,7 +803,9 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     // The pointer buffers are sized by the recording's longest string token
     // and its nesting, charged before the scan runs.
     let pointer_capacity =
-        match pointer_bound::recording_pointer_capacity(system, original, bounds, locus, recording)
+        match pointer_bound::recording_pointer_capacity(
+            system, original, &bounds, locus, recording,
+        )
         {
             Ok(Some(capacity)) => capacity,
             Ok(None) => return internal_fault(),
@@ -820,7 +821,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
             system,
             original,
-            bounds,
+            &bounds,
             index,
             super::manifest::BACKEND_ID,
             pointer_capacity,
@@ -829,7 +830,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         let document = fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
             system,
             original,
-            bounds,
+            &bounds,
             fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
                 authority: &identity.authority,
                 identity: &identity.identity,
@@ -851,7 +852,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             ));
         }
     };
-    let accounting = match RecordingAccountingStorage::prepare(system, original, bounds, locus) {
+    let accounting = match RecordingAccountingStorage::prepare(system, original, &bounds, locus) {
         Ok(accounting) => accounting,
         Err(error) => {
             return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
@@ -865,7 +866,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     let mut prepared_counterexample = None;
     let mut partial_publications: Vec<RecordingPartialPublication> = Vec::new();
     let mut prepared_prefixes: Option<RecordingPrefixPublication> = None;
-    let mut funds = NativeFunds::new(system, original, bounds, locus);
+    let mut funds = NativeFunds::new(system, original, &bounds, locus);
     // The publication projects through the route's context, which the native
     // assessment holds for the whole run.
     let owner = PayloadOwner {
@@ -946,7 +947,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                     let last_metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                         system,
                         original,
-                        bounds,
+                        &bounds,
                         index,
                         super::manifest::BACKEND_ID,
                         pointer_capacity,
@@ -973,7 +974,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                     system,
                     original,
-                    bounds,
+                    &bounds,
                     index,
                     super::manifest::BACKEND_ID,
                     pointer_capacity,
@@ -983,7 +984,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 let document = fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
                     system,
                     original,
-                    bounds,
+                    &bounds,
                     fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
                         authority: &identity.authority,
                         identity: &identity.identity,
@@ -997,7 +998,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 let metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                     system,
                     original,
-                    bounds,
+                    &bounds,
                     index,
                     super::manifest::BACKEND_ID,
                     pointer_capacity,
@@ -1298,12 +1299,8 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             "prefix rows share the actual callback owner",
                         ));
                     }
-                    let record = recording_prefix_observation(
-                        index,
-                        prefix_owner,
-                        diagnostic,
-                        document,
-                    );
+                    let record =
+                        recording_prefix_observation(index, prefix_owner, diagnostic, document);
                     let summaries = prefix_owner
                         .native_facts()
                         .and_then(|facts| facts.instance_recovery_handle())
@@ -1924,7 +1921,6 @@ pub(crate) fn package_global_behavior_item<'a>(
     protocol: String,
     form: crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
-    let temporal = form.clone();
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         filament_checked::model::capability::Capability::GlobalConformance,
@@ -1937,6 +1933,14 @@ pub(crate) fn package_global_behavior_item<'a>(
             let exec = &mut exec;
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
+                let temporal = match form.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(temporal) => temporal,
+                    Err(stop) => {
+                        return Ok(crate::analyze::EngineReport::Refused(
+                            crate::analyze::items::kernel_stop_refusal(stop),
+                        ))
+                    }
+                };
                 let Some(package_form) = input.evaluator.package_protocol(&protocol) else {
                     return Ok(internal_fault());
                 };
@@ -1981,6 +1985,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     .map_or(limits.subject.expansion.max_candidates, |_| {
                         temporal.max_candidates
                     });
+                let mut remaining_limits = temporal.limits;
                 let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
@@ -2048,7 +2053,6 @@ pub(crate) fn package_global_behavior_item<'a>(
                     instances
                 };
                 let mut reports = Vec::with_capacity(instances.len());
-                let mut remaining = temporal.clone();
                 for over in instances {
                     let subject = package_subject(PackageSubjectParts {
                         input: &input,
@@ -2075,14 +2079,14 @@ pub(crate) fn package_global_behavior_item<'a>(
                         claim,
                         kind,
                         &metadata,
-                        &remaining,
+                        &temporal,
                         subject,
                         replay_subject,
                         certificate_subject,
                         scan_subject,
                         limits.replay,
                         limits.effective_model_check_search(),
-                        temporal.limits,
+                        remaining_limits,
                         &mut accounting,
                         output_owner,
                         exec,
@@ -2090,7 +2094,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     let crate::analyze::EngineReport::GlobalConformance(report) = report else {
                         return Ok(report);
                     };
-                    consume_run_stats(&mut remaining.limits, report.stats);
+                    consume_run_stats(&mut remaining_limits, report.stats);
                     if report.terminal.value().incomplete_cause().is_some()
                         || matches!(report.terminal.value(), fsl_replay::TerminalValue::Failed)
                     {

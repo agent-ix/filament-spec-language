@@ -1061,6 +1061,7 @@ where
             self.identity,
             self.diagnostics,
             self.applicable,
+            ctx,
             self.owner,
         ))
     }
@@ -1085,6 +1086,7 @@ where
             self.identity,
             self.diagnostics,
             self.applicable,
+            ctx,
             self.owner,
         ))
     }
@@ -1111,6 +1113,7 @@ where
             self.identity,
             self.diagnostics,
             self.applicable,
+            ctx,
             self.owner,
         ))
     }
@@ -1130,6 +1133,7 @@ where
             self.identity,
             self.diagnostics,
             self.applicable,
+            ctx,
             self.owner,
         ))
     }
@@ -1155,6 +1159,7 @@ where
             self.identity,
             self.diagnostics,
             self.applicable,
+            ctx,
             self.owner,
         ))
     }
@@ -1181,8 +1186,8 @@ pub fn statistical_item<'a>(
             let sampling_limits = request.limits;
             let sampling_method = request.method;
             let root = super::RouteRoot::new(value_limits, cancel);
-            let mut exec = root.exec();
-            match check_statistical_with_references(request, &mut exec) {
+            let mut route_exec = root.exec();
+            match check_statistical_with_references(request, &mut route_exec) {
                 Ok((outcome, transition)) => {
                     let (seed, max_sample_steps) = match &outcome {
                         StatisticalOutcome::Completed(verdict) => {
@@ -1199,7 +1204,7 @@ pub fn statistical_item<'a>(
                             expansion,
                             meter: &value_limits,
                         },
-                        exec.route(),
+                        route_exec.route(),
                     );
                     let settlement = if settled.is_ok() {
                         fsl_replay::outcome::accounting::AccountingSettlement::Result
@@ -1255,16 +1260,23 @@ pub fn statistical_item<'a>(
                 }
                 Err(StatisticalOutputRefusal::Statistical(
                     fsl_replay::statistical::StatisticalRefusal::OnEach(read),
-                )) => super::exact::statistical_on_each(
-                    *read,
-                    SubjectLimits {
-                        expansion,
-                        meter: &value_limits,
-                    },
-                    exec,
-                ),
+                )) => {
+                    let exec = crate::exact_probabilistic::ItemExec::new(
+                        route_exec,
+                        fsl_replay_base::limits::model_check_limits::
+                            DEFAULT_EXACT_PROB_MAX_STATE_EDGE_VISITS,
+                    );
+                    super::exact::statistical_on_each(
+                        *read,
+                        SubjectLimits {
+                            expansion,
+                            meter: &value_limits,
+                        },
+                        &exec,
+                    )
+                }
                 Err(StatisticalOutputRefusal::Statistical(refusal)) => {
-                    statistical_refusal(refusal, exec.route())
+                    statistical_refusal(refusal, route_exec.route())
                 }
                 Err(StatisticalOutputRefusal::Reference(refusal)) => {
                     EngineReport::Refused(Refusal::ReferenceOutput(Box::new(refusal)))

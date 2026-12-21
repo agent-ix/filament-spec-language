@@ -105,7 +105,6 @@ fn checked_run(
             retained: None,
             limits: ModelCheckLimits::default(),
         },
-        &Cancel::new(),
         &mut TestRoot::new().exec(),
     )
     .expect("both subjects admit")

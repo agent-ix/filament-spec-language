@@ -26,7 +26,7 @@ fn settle(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -83,7 +83,7 @@ fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::Probabi
         fsl_replay::MeasurePayoffKind::Fraction,
         wide,
         &cancel,
-        &mut root.exec(),
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &mut 0,
     )?
     .objective;
@@ -149,7 +149,7 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);

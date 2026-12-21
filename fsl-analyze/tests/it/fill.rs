@@ -774,12 +774,13 @@ pub(crate) fn source_memory(package: &CheckedPackage, protocol: &str) -> Resolve
 /// The concrete system of `subject` under `Sc`: its steps and post-state keys
 /// are the concrete ones a counterexample carries (FR-205-AC-13).
 pub(crate) fn concrete_sc_system<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSystem<'a, Sc> {
+    let mut exec = crate::route::TestRoot::new().exec();
     let model = ModelSystem::new(
         subject.model.simulation.clone(),
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the subject admits");
-    ProtocolSystem::new(model, subject, Sc).expect("the protocol system builds")
+    ProtocolSystem::new(model, subject, Sc, &mut exec).expect("the protocol system builds")
 }
 
 /// The system of `subject` under `Sc`, using the checker's cycle keys, so an

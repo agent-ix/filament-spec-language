@@ -7,6 +7,7 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use crate::route::TestRoot;
 use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::BTreeSet;
 
@@ -282,7 +283,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 seed: None,
             },
             &mut output_owner,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the run is not refused");
         let [decided]: [fsl_replay::ExistentialInstanceOutcome; 1] = run
@@ -340,7 +341,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             decided,
             &method,
             &mut output_owner,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the admitted instance settles");
         assert_eq!(settled.record.label(), ResultLabel::Proved, "{body}");
@@ -350,7 +351,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 unadmitted,
                 &method,
                 &mut output_owner,
-                &Cancel::new()
+                &mut TestRoot::new().exec()
             ),
             Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance })
                 if instance.instance == [("v".to_owned(), "m".to_owned())]
@@ -959,7 +960,7 @@ fn run_universal_under(
             retained: None,
             max_depth: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -1001,7 +1002,7 @@ fn run_single(
             seed: None,
         },
         output_owner,
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -1466,7 +1467,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             seed: None,
         },
         &mut output_owner,
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the run is not refused");
     let witnessed: Vec<_> = run
@@ -1700,7 +1701,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             retained: None,
             max_depth: None,
         },
-        &cancel,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the run is not refused");
     let HyperOutcome::Violated { counterexample, .. } = &mut outcome else {
@@ -1844,7 +1845,7 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
                 retained: None,
                 max_depth: None,
             },
-            &cancel,
+            &mut TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("the native run completes");
         assert!(

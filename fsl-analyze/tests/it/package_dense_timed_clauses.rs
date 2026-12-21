@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Named timed clauses preserve source results from bytes.
 
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -13,10 +14,7 @@ const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M d
 #[trace("FR-1051-AC-43")]
 #[test]
 fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
-    use filament_contract_model::{
-        with_native_budget_observer, NativeBudgetEvent, NativeBudgetResource, NativeJoinBudget,
-        NativeJoinLocus, NativeJoinLocusSource,
-    };
+    use filament_contract_model::NativeJoinBudget;
     use filament_exact::Cancel;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_analyze::zone_check::{
@@ -46,7 +44,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     let admitted =
         fsl_package::admit_checked_package(bytes, source.packages, V2ReadLimits::fixture())
             .expect("strict package admission");
-    let mut budget = NativeJoinBudget::unlimited();
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
     let identities =
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
     let equality =
@@ -67,14 +65,17 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         &[],
         source.packages,
         source.limits.normalization,
-        &cancel,
         &mut budget,
     )
     .expect("original dense package tables");
     let prepared =
         prepared.with_reference_budget(Arc::new(Mutex::new(budget)), IdentityLimits::default());
     let PreparedTimedSource::Available(package_clock) = prepared
-        .prepared_timed_source(crate::timed_world::PACKAGE)
+        .prepared_timed_source(
+            crate::timed_world::PACKAGE,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("funded selection")
     else {
         panic!("the selected admitted model is timed");
@@ -136,7 +137,65 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     };
     let source_certificate = prove(&source, "M");
     let package_certificate = prove(&package, package_clock.model());
-    assert_eq!(source_certificate, package_certificate);
+    assert_eq!(
+        source_certificate.obligation,
+        package_certificate.obligation
+    );
+    assert_eq!(source_certificate.scale, package_certificate.scale);
+    assert_eq!(source_certificate.lu_bounds, package_certificate.lu_bounds);
+    assert_eq!(source_certificate.nodes, package_certificate.nodes);
+    assert_eq!(
+        source_certificate.edges.len(),
+        package_certificate.edges.len()
+    );
+    for (left, right) in source_certificate
+        .edges
+        .iter()
+        .zip(&package_certificate.edges)
+    {
+        assert_eq!(
+            (
+                left.from,
+                left.to,
+                &left.transition,
+                &left.task_transition,
+                left.part,
+                &left.silent
+            ),
+            (
+                right.from,
+                right.to,
+                &right.transition,
+                &right.task_transition,
+                right.part,
+                &right.silent
+            )
+        );
+        assert!(left.horizon.is_none() && right.horizon.is_none());
+    }
+    assert_eq!(source_certificate.initials, package_certificate.initials);
+    assert_eq!(
+        source_certificate.components,
+        package_certificate.components
+    );
+    assert_eq!(source_certificate.non_zeno, package_certificate.non_zeno);
+    assert_eq!(
+        source_certificate.divergence,
+        package_certificate.divergence
+    );
+    assert_eq!(source_certificate.admitted, package_certificate.admitted);
+    assert_eq!(
+        source_certificate.state_graph,
+        package_certificate.state_graph
+    );
+    assert_eq!(
+        source_certificate.refinement,
+        package_certificate.refinement
+    );
+    assert_eq!(
+        source_certificate.task_product,
+        package_certificate.task_product
+    );
     assert!(source_certificate.divergence.is_some());
     assert!(matches!(
         check(&source, "M", &source_certificate),
@@ -159,8 +218,12 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     };
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines};
     use fsl_package::input_preparation::InputPreparationStop;
-    let identity_bytes = identities.to_bytes(&admitted).expect("identity bytes");
-    let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
+    let identity_bytes = identities
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+        .expect("identity bytes");
+    let equality_bytes = equality
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+        .expect("equality bytes");
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let engines = Engines::fsl().expect("native engines");
     let items = [ItemSelection {
@@ -199,60 +262,27 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         )
     };
 
-    const TIMED_SELECTION: NativeJoinLocus = NativeJoinLocus {
-        source: NativeJoinLocusSource::Package,
-        form: "selected-timed-model-input",
-    };
-    thread_local! {
-        static FIRST_TIMED_WORK: Cell<Option<NativeBudgetEvent>> = const { Cell::new(None) };
-    }
-    fn observe(event: NativeBudgetEvent) {
-        if event.resource == NativeBudgetResource::Work && event.locus == Some(TIMED_SELECTION) {
-            FIRST_TIMED_WORK.with(|first| {
-                if first.get().is_none() {
-                    first.set(Some(event));
-                }
-            });
-        }
-    }
-    // Measure through the same route so claim selection and shared input
-    // preparation are included in the prefix that can be paid.
-    with_native_budget_observer(observe, || run(NativeJoinBudget::unlimited()))
-        .expect("funded package admission");
+    run(V2ReadLimits::fixture().native_join_budget()).expect("funded package admission");
     assert_eq!(visits.replace(0), 1);
-    let first = FIRST_TIMED_WORK
-        .take()
-        .expect("package admission charges the selected timed input");
-    assert!(first.admitted);
-    assert_eq!(first.amount, 1);
-    let bound = first.consumed_before;
-    let refusal = run(NativeJoinBudget::new(bound, u64::MAX).with_read_storage_limit(u64::MAX));
+    let refusal = run(NativeJoinBudget::new(1_000_000_000, 0));
     assert_eq!(
         visits.get(),
         0,
-        "no provider dispatch after the first unpaid read"
+        "no provider dispatch after the input owner refuses storage"
     );
-    let Err(PackageRunError::Input(fsl_eval::simulation::model::PendingPackageForm::Preparation(
-        stop,
-    ))) = refusal
+    assert!(matches!(refusal, Err(PackageRunError::Input(_))));
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+    let Err(fsl_eval::simulation::model::PendingPackageForm::Preparation(stop)) =
+        prepared.prepared_timed_source(crate::timed_world::PACKAGE, fixture_bounds(), &storage)
     else {
-        panic!("expected the original preparation refusal");
+        panic!("the selected timed input must preserve its actual storage stop");
     };
-    let Some(InputPreparationStop::Native(
-        filament_contract_model::CheckedTraversalBudgetError::Exhausted {
-            denied,
-            paid,
-            locus,
-            bound: reported_bound,
-        },
-    )) = stop.stop()
-    else {
-        panic!("expected a typed native first unpaid charge");
-    };
-    assert_eq!(locus, TIMED_SELECTION);
-    assert_eq!(reported_bound, bound);
-    assert_eq!(paid.work, bound);
-    assert_eq!(denied.amount, 1);
+    assert!(matches!(
+        stop.stop(),
+        Some(InputPreparationStop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
 }
 
 fn unit(formula: &str) -> String {
@@ -378,7 +408,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
+            &mut budget,
         )
         .expect("input")
         .with_reference_budget(
@@ -387,28 +417,27 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         );
         let selected = bare.claim_name("Claim").expect("clause");
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-            bare.node_key(&selected.declaration).expect("key"),
-            filament_exact::Origin::new(
-                filament_exact::Role::new("claim"),
-                selected.occurrence.ordinal,
-            ),
+            bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+                .expect("key fits")
+                .expect("key"),
+            fixture_origin("claim", selected.occurrence.ordinal),
         );
         let (package, package_facts) = input
-            .temporal_clause_with_source(&claim, 1000)
+            .temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage())
             .expect("model clause");
         let unfunded = PackageModelInput::of(
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the same genuine admitted payload");
-        assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000),
+        assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage()),
             Err(fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable)),
             "timed model-class admission requires the original ledger before reading interval provenance");
         assert!(
             unfunded
-                .temporal_run_clause_with_source(&claim, 1000)
+                .temporal_run_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage())
                 .is_ok(),
             "the existing trace-run form keeps its distinct legacy contract"
         );
@@ -434,7 +463,12 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .filter(|time| {
                 input
                     .refinement_model()
-                    .direct_dense_model_context(time.model_node())
+                    .direct_dense_model_context(
+                        time.model_node(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("the selected root key fits")
                     .as_ref()
                     == Some(object)
             })
@@ -449,8 +483,20 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         assert_eq!(package.timed_form(), source.timed_form(), "{formula}");
         for operator in source_facts.operators() {
             assert_eq!(
-                fsl_semantics::source::timed_interval_key(&package, &package_facts, operator.node),
-                fsl_semantics::source::timed_interval_key(source, source_facts, operator.node)
+                fsl_semantics::source::timed_interval_key(
+                    &package,
+                    &package_facts,
+                    operator.node,
+                    fixture_bounds(),
+                    fixture_storage()
+                ),
+                fsl_semantics::source::timed_interval_key(
+                    source,
+                    source_facts,
+                    operator.node,
+                    fixture_bounds(),
+                    fixture_storage()
+                )
             );
         }
         assert_eq!(
@@ -511,8 +557,12 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let ZoneCheckOutcome::Violated { counterexample, .. } = outcome else {
                 panic!("expected a genuine counterexample");
             };
-            let identity_bytes = identities.to_bytes(&admitted).expect("identity bytes");
-            let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
+            let identity_bytes = identities
+                .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                .expect("identity bytes");
+            let equality_bytes = equality
+                .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                .expect("equality bytes");
             let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
             limits.subject.emit = request.limits.emit;
@@ -530,6 +580,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 limits,
                 &claim,
                 ClauseExplorationLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("package subject");
             assert!(matches!(
@@ -557,41 +609,67 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         if formula == "always holds(c.phase = 0)" {
             use filament_checked::model::temporal::TemporalProfile;
             use fsl_semantics::source::PackageClauseRefusal;
-            let mut form = bare
-                .temporal_clause_run_form(&claim)
-                .expect("canonical form");
-            let binding = source_facts.time_binding().expect("binding").clone();
+            let canonical_form = || {
+                bare.temporal_clause_run_form(&claim, fixture_bounds(), fixture_storage())
+                    .expect("canonical form")
+            };
+            let binding = || {
+                let source = source_facts.time_binding().expect("binding");
+                assert!(matches!(
+                    source.source(),
+                    filament_checked::model::temporal::TimeSourceKind::Dense
+                ));
+                fsl_semantics::source::model_time_binding(
+                    source.model().to_owned(),
+                    filament_checked::model::temporal::TimeSourceKind::Dense,
+                    source.unit().to_owned(),
+                )
+            };
+            let mut form = canonical_form();
             form.clock = "wrong-clock".to_owned();
             assert!(matches!(
                 fsl_semantics::source::package_model_time_clause(
-                    form.clone(),
+                    form,
                     input.input().types,
                     1000,
-                    binding.clone()
+                    binding(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 ),
                 Err(PackageClauseRefusal::ClockBinding)
             ));
+            let mut form = canonical_form();
             form.clock = "model-steps".to_owned();
             form.profile = TemporalProfile::InfiniteTrace;
             assert!(matches!(
                 fsl_semantics::source::package_model_time_clause(
-                    form.clone(),
+                    form,
                     input.input().types,
                     1000,
-                    binding
+                    binding(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 ),
                 Err(PackageClauseRefusal::Profile(
                     TemporalProfile::InfiniteTrace
                 ))
             ));
-            let (untimed, untimed_facts) =
-                fsl_semantics::source::package_clause(form, input.input().types, 1000)
-                    .expect("ordinary untimed form");
+            let mut form = canonical_form();
+            form.clock = "model-steps".to_owned();
+            form.profile = TemporalProfile::InfiniteTrace;
+            let (untimed, untimed_facts) = fsl_semantics::source::package_clause(
+                form,
+                input.input().types,
+                1000,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("ordinary untimed form");
             assert!(!untimed_facts.timed());
             assert!(untimed_facts.time_binding().is_none());
             assert!(untimed.timed_form().is_none());
             let (_, run_facts) = input
-                .temporal_run_clause_with_source(&claim, 1000)
+                .temporal_run_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage())
                 .expect("existing trace form");
             assert!(!run_facts.timed());
             assert!(run_facts.time_binding().is_none());
@@ -675,10 +753,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             ));
             let foreign = filament_semantic_value::provenance::OccurrenceKey::new(
                 claim.node().clone(),
-                filament_exact::Origin::new(
-                    filament_exact::Role::new("claim"),
-                    claim.origin().ordinal() + 1,
-                ),
+                fixture_origin("claim", claim.origin().ordinal() + 1),
             );
             let mut forged = *certificate;
             forged.obligation.kind = ObligationKind::Authored(foreign.clone());

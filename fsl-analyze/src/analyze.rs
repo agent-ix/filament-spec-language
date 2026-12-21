@@ -1606,6 +1606,7 @@ impl EngineBounds {
 ///
 /// A route root holds one and builds its [`EvalContext`] over it; nested work
 /// borrows that context and never builds one of its own.
+#[derive(Debug)]
 pub(crate) struct RouteRoot {
     bounds: Bounds,
 }
@@ -1873,6 +1874,8 @@ pub struct AnalyzeRequest<'a> {
 /// item in request order.
 #[derive(Debug)]
 pub struct AnalyzeOutcome {
+    /// The route context retained for any later document projection.
+    pub(crate) route_root: RouteRoot,
     pub(crate) recording_settlements: Vec<RecordingSettlement>,
     /// The funded recording rows of each recording item, by request index.
     pub shared_recording_outputs:
@@ -1985,9 +1988,15 @@ impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
     pub fn of_bytes(
         bytes: &[u8],
+        read_limits: fsl_package_base::V2ReadLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
     ) -> Result<fsl_package_base::wire_id::WireGraph, GraphUnavailable> {
-        fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)
-            .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
+        let native = read_limits.native_join_limits().budget();
+        fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+            bytes, &native, identity, cancel,
+        )
+        .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
 
     /// The full canonical graph a result over `package` indexes, from strict
@@ -2006,9 +2015,19 @@ impl DocumentGraphs {
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package_base::EmitLimits,
-        read: fsl_package_base::V2ReadLimits,
+        read_limits: fsl_package_base::V2ReadLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
     ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
-        Self::of_package_with_temporal_selections(package, packages, emit, read, &[])
+        Self::of_package_with_temporal_selections(
+            package,
+            packages,
+            emit,
+            read_limits,
+            identity,
+            cancel,
+            &[],
+        )
     }
 
     /// The original graph under the selections retained by the source call.
@@ -2020,20 +2039,28 @@ impl DocumentGraphs {
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package_base::EmitLimits,
-        read: fsl_package_base::V2ReadLimits,
+        read_limits: fsl_package_base::V2ReadLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
         selections: &[fsl_package_base::TemporalClockSelection],
     ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeRefusal> {
-        let (read, retained) =
-            crate::provider::read_package_with_graph(package, packages, emit, read, selections);
-        match read {
+        let (package_read, retained) = crate::provider::read_package_with_graph(
+            package,
+            packages,
+            emit,
+            read_limits,
+            selections,
+        );
+        match package_read {
             Ok(read) => {
-                Self::of_bytes(read.emission().package().bytes()).map_err(AnalyzeRefusal::Emission)
+                Self::of_bytes(read.emission().package().bytes(), read_limits, identity, cancel)
+                    .map_err(AnalyzeRefusal::Emission)
             }
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(AnalyzeRefusal::Package(refusal))
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                Err(AnalyzeRefusal::Binding(AdmissionFailure::Stopped(stop)))
+                Err(AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop)))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
@@ -2582,15 +2609,6 @@ pub enum AnalyzeRefusal {
     /// The original package process validation stopped before exchange.
     #[error(transparent)]
     HybridProcessPreparation(Box<fsl_package::input_preparation::InputPreparationFailure>),
-    /// The host refused memory the package reader had admitted; this says
-    /// nothing about the package.
-    #[error(
-        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-        fsl_package::refusal_text::package_read_stage_text(.0.stage),
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
     /// The package the run analyzes, or a dependency an item is analyzed
     /// over, has no admitted emission, so the result's node ids cannot be
     /// held (FSL FR-621 "Node ids in an item"): the run ends before any item
@@ -3072,6 +3090,10 @@ impl AnalyzeRefusal {
                             .map_or(Category::InternalFailure, |code| code.category())
                     }
                     AdmissionFailure::Fault(fault) => fault.category(),
+                    AdmissionFailure::Stopped(stop) => {
+                        let (code, _) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                        code.category()
+                    }
                 };
                 let (_, diagnostic) = admission_refusal(failure, failure.to_string());
                 OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
@@ -3110,15 +3132,6 @@ impl AnalyzeRefusal {
                         code.as_str(),
                         None,
                         failure.to_string(),
-                    )])
-            }
-            Self::HostAllocationFailed(_failure) => {
-                OutcomeDocument::new(operation, Some(OutcomeStage::S4), Category::InternalFailure)
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None,
-                        fsl_foundation::Code::RuntimeInvariant.as_str(),
-                        None,
-                        self.to_string(),
                     )])
             }
             Self::NativeProtocolDiagnostic(_) => {
@@ -3194,6 +3207,7 @@ impl AnalyzeOutcome {
         for detail in &self.details {
             details.entry(detail.request_index).or_insert(detail);
         }
+        let exec = self.route_root.exec();
         analyze_document_routed_with_precomputed(
             RoutedRecordViews {
                 records: &mut self.records,
@@ -3205,6 +3219,7 @@ impl AnalyzeOutcome {
             &self.shared_recording_outputs,
             &self.item_diagnostics,
             |index| details.get(&index).copied(),
+            &exec,
             &mut output_admission,
         )
         .map(|document| {
@@ -5376,6 +5391,7 @@ impl AnalyzeRecord {
     fn spell(
         &self,
         package: Option<&CheckedPackage>,
+        exec: &EvalContext<'_>,
     ) -> Option<Result<serde_json::Value, CounterexampleWireError>> {
         // Keep the native report for audit, but an attribution/output refusal
         // cannot publish a partially located counterexample as completed output.
@@ -5389,7 +5405,7 @@ impl AnalyzeRecord {
         if let Some(wire) = self
             .protocol_analysis
             .as_ref()
-            .and_then(|artifact| artifact.counterexample_wire())
+            .and_then(|artifact| artifact.counterexample_wire(exec))
         {
             return Some(wire);
         }
@@ -5659,18 +5675,20 @@ impl AnalyzeRecord {
     pub fn outcome_item(
         mut self,
         package: &CheckedPackage,
+        exec: &EvalContext<'_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         if let Some(outcome) = self.precomputed_outcome.take() {
             return Some(outcome);
         }
-        self.outcome_item_using(Some(package), output_owner)
+        self.outcome_item_using(Some(package), exec, output_owner)
     }
 
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
     fn outcome_item_using(
         &mut self,
         package: Option<&CheckedPackage>,
+        exec: &EvalContext<'_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         let kind = self
@@ -5682,7 +5700,7 @@ impl AnalyzeRecord {
                     .map(|counterexample| &counterexample.kind)
             });
         let undefined = undefined_cause(kind, self.value_check.as_deref());
-        let wire = self.spell(package).transpose();
+        let wire = self.spell(package, exec).transpose();
         let terminal = match &mut self.settlement {
             AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
             AnalysisSettlement::Disposed(_) => return None,
@@ -5847,7 +5865,7 @@ pub fn analyze_items(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
     certification: CertificationPolicy,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
@@ -5894,7 +5912,7 @@ pub fn analyze_items_with_diagnostics(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
     certification: CertificationPolicy,
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -5915,7 +5933,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
     certification: CertificationPolicy,
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -5950,7 +5968,7 @@ fn analyze_items_with_context(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &EvalContext<'_>,
     certification: CertificationPolicy,
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -6132,8 +6150,9 @@ pub fn terminal_records(records: Vec<AnalyzeRecord>) -> Vec<TerminalRecord> {
 pub fn split_records(
     records: Vec<AnalyzeRecord>,
     package: &CheckedPackage,
+    exec: &EvalContext<'_>,
 ) -> (Vec<TerminalRecord>, Vec<ItemCounterexample>) {
-    split_records_over(records, Some(package))
+    split_records_over(records, Some(package), exec)
 }
 
 /// [`split_records`] over the checked package `package` of the source route,
@@ -6143,8 +6162,9 @@ pub fn split_records(
 pub(crate) fn split_records_over(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
+    exec: &EvalContext<'_>,
 ) -> (Vec<TerminalRecord>, Vec<ItemCounterexample>) {
-    let (records, counterexamples, _) = split_records_over_retaining(records, package);
+    let (records, counterexamples, _) = split_records_over_retaining(records, package, exec);
     (records, counterexamples)
 }
 
@@ -6152,13 +6172,14 @@ pub(crate) fn split_records_over(
 pub(crate) fn split_records_over_retaining(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
+    exec: &EvalContext<'_>,
 ) -> (
     Vec<TerminalRecord>,
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
 ) {
     let (terminals, counterexamples, recording_settlements, _) =
-        split_records_over_retaining_with_precomputed(records, package);
+        split_records_over_retaining_with_precomputed(records, package, exec);
     (terminals, counterexamples, recording_settlements)
 }
 
@@ -6173,6 +6194,7 @@ type RetainedRecordSplitWithPrecomputed = (
 pub(crate) fn split_records_over_retaining_with_precomputed(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
+    exec: &EvalContext<'_>,
 ) -> RetainedRecordSplitWithPrecomputed {
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
@@ -6208,7 +6230,7 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
         });
         let (wire, native_backend) = match prepared_wire {
             Some((wire, backend)) => (Some(Ok(wire)), Some(backend)),
-            None => (record.spell(package), None),
+            None => (record.spell(package, exec), None),
         };
         let counterexample = record.take_counterexample();
         let (mut terminal, retained) = into_terminal_with_recording(record);
@@ -7538,6 +7560,9 @@ fn settle(
                                 document::effect_decision::allocation_refusal(record)
                             }
                             AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+                            AdmissionFailure::Stopped(stop) => {
+                                items::kernel_stop_refusal(stop.clone())
+                            }
                         },
                         _ => Refusal::Failed(items::BROKEN),
                     };
@@ -8244,57 +8269,29 @@ mod caller_count_tests {
 }
 
 #[cfg(test)]
-mod host_allocation_tests {
-    use super::{AnalyzeRefusal, EngineBounds, Setting};
-    use filament_contract_model::{
-        CheckedPackageHostAllocationFailed, NativeJoinLocus, NativeJoinLocusSource,
-    };
+mod package_read_stop_tests {
+    use super::AnalyzeRefusal;
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
 
-    /// FR-096-AC-24: package reader host allocation failures stay internal,
-    /// carry stage and requested size, and do not name a package location.
+    /// A bounded package-read stop stays a stop and is not a package refusal.
     #[trace("FR-096-AC-24")]
     #[test]
-    fn host_allocation_failure_is_an_internal_analyze_outcome() {
-        // Supplied native payloads: transport controls, not allocator injection.
-        for (stage, ordinal, form, requested, consumed, stage_name) in [
-            (
-                filament_contract_model::PackageReadStage::Envelope,
-                0,
-                "package_bytes",
-                32,
-                64,
-                "reading the package bytes:",
+    fn package_read_stop_is_reported_as_incomplete() {
+        let refusal = AnalyzeRefusal::Document(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(
+                filament_exact::Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::TextInputBytes,
+                    bound: 2,
+                    needed: filament_exact::Needed::AtLeast(3),
+                },
             ),
-            (
-                filament_contract_model::PackageReadStage::Graph,
-                7,
-                "model_correspondence_node_ref_order",
-                128,
-                512,
-                "reading the package semantic graph:",
-            ),
-        ] {
-            let refusal =
-                AnalyzeRefusal::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                    stage,
-                    locus: NativeJoinLocus {
-                        source: NativeJoinLocusSource::PackageRead(stage, ordinal),
-                        form,
-                    },
-                    requested,
-                    consumed,
-                });
-
-            let document = refusal.document();
-            assert_eq!(document.category(), Category::InternalFailure);
-            let diagnostic = &document.diagnostics()[0];
-            assert_eq!(diagnostic.code(), "runtime_invariant");
-            assert!(diagnostic.message().contains(stage_name));
-            assert!(diagnostic.message().contains(&format!("{requested} bytes")));
-            assert_eq!(diagnostic.locus(), None);
-        }
+        );
+        let document = refusal.document();
+        assert_eq!(document.category(), Category::Incomplete);
+        let diagnostic = &document.diagnostics()[0];
+        assert_eq!(diagnostic.code(), "resource_exhausted");
+        assert_eq!(diagnostic.cause(), Some("insufficient-next-charge"));
     }
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     #[test]

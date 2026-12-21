@@ -103,7 +103,8 @@ impl ExternalProvider for Witness {
         _output: &mut OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
         let package = serde_json::from_slice(request.package().bytes()).unwrap();
-        let graph = fsl_replay::WireGraph::of_package_value(&package).unwrap();
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
         let mut answers = Vec::new();
         for item in request.items() {
             let selection = request

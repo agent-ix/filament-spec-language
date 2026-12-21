@@ -1094,11 +1094,14 @@ fn path_to(
     select: impl Fn(&ProtocolTransition) -> bool,
 ) -> (Vec<Value>, ProtocolState<Sc>, ProtocolTransition) {
     let mut queue = std::collections::VecDeque::from([(state, Vec::<Value>::new())]);
+    let mut exec = crate::route::TestRoot::new().exec();
     let mut visited = 0usize;
     while let Some((state, path)) = queue.pop_front() {
         visited += 1;
         assert!(visited <= 10_000, "the authored route is reachable");
-        let expansion = system.successors(&state).expect("genuine expansion");
+        let expansion = system
+            .successors(&state, &mut exec)
+            .expect("genuine expansion");
         for (transition, next) in expansion.successors {
             let mut path = path.clone();
             path.push(raw_step(system, &transition, &next));

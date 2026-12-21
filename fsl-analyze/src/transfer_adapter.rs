@@ -775,7 +775,7 @@ pub enum TransferExecutionFailure {
 }
 
 struct ResolvedTransferPremise {
-    resolved: ResolvedItem,
+    resolved: Option<ResolvedItem>,
     key: ItemKey,
     wire: Value,
 }
@@ -884,7 +884,7 @@ pub fn execute_transfer(
         }),
         ..Default::default()
     }];
-    let [refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
+    let [mut refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
         concrete_subject,
         &concrete_binding,
         &refinement_selection,
@@ -954,7 +954,7 @@ pub fn execute_transfer(
             let analyzed = analyze_transfer_items(
                 (checked, package),
                 concrete_binding.clone(),
-                vec![clone_transfer_claim(&refinement_premise.resolved)?],
+                vec![take_transfer_claim(&mut refinement_premise)?],
                 engines,
                 limits,
                 certification,
@@ -969,23 +969,17 @@ pub fn execute_transfer(
             )
         }
     };
-    let in_process = supplied_claim_results
-        .iter()
-        .enumerate()
-        .filter_map(|(index, supplied)| supplied.is_none().then_some(index))
-        .collect::<Vec<_>>();
-    let analyzed = if in_process.is_empty() {
+    let mut claim_premise_keys = Vec::with_capacity(claim_premises.len());
+    let mut items = Vec::new();
+    for (mut premise, supplied) in claim_premises.into_iter().zip(&supplied_claim_results) {
+        if supplied.is_none() {
+            items.push(take_transfer_claim(&mut premise)?);
+        }
+        claim_premise_keys.push(premise.key);
+    }
+    let analyzed = if items.is_empty() {
         Vec::new()
     } else {
-        let items = in_process
-            .iter()
-            .map(|index| {
-                let premise = claim_premises
-                    .get(*index)
-                    .ok_or(TransferExecutionFailure::Fault)?;
-                clone_transfer_claim(&premise.resolved)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
         analyze_transfer_items(
             (checked, package),
             abstract_binding.clone(),
@@ -1008,7 +1002,7 @@ pub fn execute_transfer(
     for ((node, premise), supplied) in selected
         .clauses
         .iter()
-        .zip(claim_premises)
+        .zip(claim_premise_keys)
         .zip(supplied_claim_results)
     {
         let claim = match &supplied {
@@ -1022,10 +1016,10 @@ pub fn execute_transfer(
             ),
             None => (
                 TransferPremise::native(
-                    &premise.key,
+                    &premise,
                     claim.as_ref().ok_or(TransferExecutionFailure::Fault)?,
                 ),
-                &premise.key,
+                &premise,
             ),
         };
         let refinement_input = match &supplied_refinement {
@@ -1089,19 +1083,20 @@ fn transfer_premise(
         })?;
     let item = read_premise_item(&wire).map_err(|_| TransferExecutionFailure::Fault)?;
     Ok(ResolvedTransferPremise {
-        resolved,
+        resolved: Some(resolved),
         key: item.key,
         wire,
     })
 }
 
-fn clone_transfer_claim(item: &ResolvedItem) -> Result<ResolvedItem, TransferExecutionFailure> {
-    match item {
-        ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
+fn take_transfer_claim(
+    premise: &mut ResolvedTransferPremise,
+) -> Result<ResolvedItem, TransferExecutionFailure> {
+    match premise.resolved.take() {
+        Some(item @ ResolvedItem::Claim(_)) => Ok(item),
         _ => Err(TransferExecutionFailure::Fault),
     }
 }
-
 #[implements("FR-480-AC-2", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
 fn transfer_binding_refusal(
     side: &'static str,

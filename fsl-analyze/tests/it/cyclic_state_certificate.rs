@@ -3,7 +3,7 @@
 //! the independent checker's own component classification, and limits.
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_exact::Rational;
 use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
@@ -2335,7 +2335,7 @@ fn multiple_initial_cyclic_events_replay_from_their_violating_root() {
                     "{scope} {event} {order:?}"
                 );
                 assert_eq!(witness.item, claim_identity(world.claim("V")).unwrap());
-                assert_reproduced(&world, &witness);
+                assert_reproduced(&world, witness);
             }
         }
     }
