@@ -6,7 +6,9 @@ use super::*;
 use crate::exact_probabilistic::class_rows::Chain;
 use fsl_replay_base::product_action::{ClassDelta, FreeDelay};
 
-impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
+impl<'owner, N: ProbabilityOperations + 'owner>
+    Builder<'_, '_, '_, '_, '_, 'owner, '_, N>
+{
     #[implements("FR-204-AC-11", "FR-877-AC-22")]
     fn class_work(&self) -> Step<()> {
         self.poll()
@@ -14,7 +16,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
     fn admit_class_bytes(&self, retained: u64) -> Step<()> {
-        if self.caller_admission.is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             return self.check_working_bytes(retained);
         }
         if self
@@ -223,16 +225,16 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     ));
                 }
             }
-            let mut total = self.item.zero()?;
+            let mut total = self.item().zero()?;
             for (_, mass, _) in &conditioned {
-                total = self.item.add(&total, mass)?;
+                total = self.item().add(&total, mass)?;
             }
             if total.is_zero() {
                 continue;
             }
             for (_, mass, _) in &mut conditioned {
                 *mass = self
-                    .item
+                    .item()
                     .div(mass, &total)?
                     .ok_or_else(|| fault("conditioned-given-mass"))?;
             }
@@ -299,16 +301,16 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 .then_with(|| left.cmp(right))
         });
         let representative = free[0].1.clone();
-        let one = self.item.one()?;
+        let one = self.item().one()?;
         let mut planned = Vec::new();
         let mut rows = 0_usize;
         for draw in Odometer::new(given.iter().map(|(_, support)| support.len())) {
-            let mut probability = self.item.one()?;
+            let mut probability = self.item().one()?;
             let mut drawn = Vec::new();
             let mut given_steps = Vec::new();
             for ((identity, support), index) in given.iter().zip(&draw) {
                 let (delay, mass, steps) = &support[*index];
-                probability = self.item.mul(&probability, mass)?;
+                probability = self.item().mul(&probability, mass)?;
                 drawn.push((identity.clone(), *delay));
                 given_steps.push((
                     identity.clone(),
@@ -378,7 +380,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                         }),
                     ));
                 }
-                let choice = ProductAction::FreeDelays(self.item.boxed(vec![FreeDelayRow {
+                let choice = ProductAction::FreeDelays(self.item().boxed(vec![FreeDelayRow {
                     given: row_given,
                     free: row_free,
                 }])?);

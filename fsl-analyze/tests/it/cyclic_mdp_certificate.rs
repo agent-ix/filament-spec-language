@@ -349,26 +349,26 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
         .unwrap();
         let item = claim_identity(fixture.claim("Likely")).unwrap();
         let root = TestRoot::new();
-        let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
+        let mut exec = ItemExec::new(root.exec(), limits().state_edge_visits);
         let result = fsl_analyze::analyze::probability_proof_document(
             &system,
             fixture.claim("Likely"),
             &item,
             &certificate,
             limits(),
-            &exec,
+            &mut exec,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
             "{result:?}"
         );
-        let exec = ItemExec::new(root.exec(), limits().state_edge_visits);
+        let mut exec = ItemExec::new(root.exec(), limits().state_edge_visits);
         let result = fsl_analyze::analyze::admit_cyclic_eventual_subject(
             &system,
             fixture.claim("Likely"),
             limits(),
             root.bounds().cancel(),
-            &exec,
+            &mut exec,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),

@@ -12,6 +12,7 @@
 //! It does no round-based analysis.
 
 use crate::exact_probabilistic::ItemExec;
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
@@ -102,7 +103,7 @@ pub fn fairness_records<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
     Ok(rows(system, claim, limits, exec)?
         .into_iter()
@@ -123,7 +124,7 @@ pub(super) fn fair_records<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
     Ok(rows(system, claim, limits, exec)?
         .into_iter()
@@ -139,12 +140,11 @@ fn rows<'item, 'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
     let admission = NativeProbabilityAdmission::new(exec);
     let mut cx = Charges {
         limits,
-        exec,
         admission,
         retained: 0,
     };
@@ -221,7 +221,7 @@ fn write_timed_fair_document<'item, 'exec>(
     claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
@@ -277,14 +277,13 @@ impl Encode for RecordOctets<'_> {
 /// The item's storage, admitted under the route's execution context.
 struct Charges<'item, 'exec> {
     limits: ProbabilityDocumentLimits,
-    exec: &'item ItemExec<'exec>,
-    admission: NativeProbabilityAdmission<'item, 'exec>,
+    admission: NativeProbabilityAdmission<'item, 'item, 'exec>,
     retained: u64,
 }
 
 impl Charges<'_, '_> {
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
-        self.exec.poll().map_err(ProbabilityDocumentError::Stopped)
+        self.admission.item().poll().map_err(ProbabilityDocumentError::Stopped)
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
@@ -311,12 +310,12 @@ impl Charges<'_, '_> {
     /// limits.
     fn identifier(&mut self, name: &str) -> Result<Identifier, ProbabilityDocumentError> {
         self.reserve(name.len())?;
-        Identifier::construct(name.to_owned(), self.exec.bounds(), self.exec.storage()).map_err(
+        Identifier::construct(name.to_owned(), self.admission.item().bounds(), self.admission.item().storage()).map_err(
             |stop| match stop {
                 filament_exact::Stop::Semantic(_) => {
                     ProbabilityDocumentError::MalformedMember("objective")
                 }
-                other => super::candidate::stop_error(&self.exec.ctx(), other),
+                other => super::candidate::stop_error(&self.admission.item().ctx(), other),
             },
         )
     }
@@ -336,12 +335,12 @@ impl Charges<'_, '_> {
     }
 
     fn declaration(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
-        fsl_foundation::node_wire::node_key_from_text(text, self.exec.bounds(), self.exec.storage())
+        fsl_foundation::node_wire::node_key_from_text(text, self.admission.item().bounds(), self.admission.item().storage())
             .map_err(|stop| match stop {
                 filament_exact::Stop::Semantic(_) => {
                     ProbabilityDocumentError::MalformedMember("objective")
                 }
-                other => super::candidate::stop_error(&self.exec.ctx(), other),
+                other => super::candidate::stop_error(&self.admission.item().ctx(), other),
             })
     }
 

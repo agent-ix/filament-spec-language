@@ -3,7 +3,16 @@
 
 use super::*;
 
-impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
+where
+    'ctx: 'setup,
+    'ctx: 'call,
+    'ctx: 'owner,
+    'call: 'setup,
+    'owner: 'call,
+    N: 'owner,
+{
     /// The source walk has no objective binding, monitor or tied lattice
     /// control. Only its private progress clock extends the ordinary region.
     #[implements("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
@@ -16,8 +25,8 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         {
             return Err(fault("admitted-source-is-an-ordinary-dense-source").into());
         }
-        let admission = self
-            .caller_admission
+        let caller_admission = item_owner_admission(&self.owner);
+        let admission = caller_admission
             .as_ref()
             .ok_or_else(|| fault("source-caller-admission-exists"))?;
         let dimensions = self.caps.len().saturating_add(1);
@@ -81,14 +90,15 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-204-AC-55", "FR-204-AC-56")]
     #[implements("FR-196-AC-32", "FR-920-AC-15")]
     pub(super) fn key_of(
-        &self,
+        &mut self,
         state: &DState,
         binding: usize,
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
         let stale_clocks = self.symbolic_elapsed && {
-            let ctx = self.item.ctx();
+            let item = self.item();
+            let ctx = item.ctx();
             let live = self
                 .timed
                 .live_clocks(&state.model, &ctx)
@@ -114,7 +124,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             .into());
         }
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
-        if self.caller_admission.is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             self.reserve_working_bytes(
                 u64::try_from(certificate_state.as_bytes().len()).unwrap_or(u64::MAX),
             )?;
@@ -179,13 +189,13 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-196-AC-32", "FR-920-AC-15", "FR-204-AC-59")]
     #[implements("FR-196-AC-25", "FR-196-AC-28")]
     pub(super) fn certificate_key(
-        &self,
+        &mut self,
         state: &DState,
         binding_index: usize,
         monitor: Option<MonitorState>,
         pending: Option<&Pending>,
     ) -> Step<ProbabilityProductKey> {
-        if self.caller_admission.is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             return self.certificate_metadata(
                 self.admitted_source_key(state)?,
                 state,
@@ -198,7 +208,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             .state_key(
                 &state.model,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &self.item.ctx(),
+                &self.item().ctx(),
             )
             .map_err(|_| fault("certificate-discrete-state-key-encodes"))?;
         let discrete: JsonValue = serde_json::from_slice(&discrete)
@@ -221,7 +231,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         };
         let unit = json!([
             "declared",
-            node_json(self.item, self.timed.source().unit_node())?
+            node_json(&self.item(), self.timed.source().unit_node())?
         ]);
         let clocks = self
             .timed
@@ -242,11 +252,11 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     "model",
                     "object_type",
                     owner.node(),
-                    self.item.bounds(),
-                    self.item.storage(),
+                    self.item().bounds(),
+                    self.item().storage(),
                 )
-                .map_err(|stop| ProductRefusal::from(self.item.fail(stop)))?;
-                let declaring = node_json(self.item, &declaring)?;
+                .map_err(|stop| ProductRefusal::from(self.item().fail(stop)))?;
+                let declaring = node_json(&self.item(), &declaring)?;
                 let receiver =
                     fsl_eval::simulation::model::reference_canonical_text(place.object())
                         .map_err(|_| fault("certificate-clock-receiver-encodes"))?;
@@ -280,7 +290,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     .positions()
                     .then(|| window.remaining(state.deadline.unwrap_or(0)));
                 let (monitor, accumulator) = window_members(
-                    self.item,
+                    &self.item(),
                     control,
                     &window.measure,
                     self.window_reward.as_ref(),
@@ -383,26 +393,29 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             )
             {
                 self.poll()?;
-                let scale = self.item.from_integer(&Integer::from(self.base_scale))?;
+                let scale = self.item().from_integer(&Integer::from(self.base_scale))?;
                 let true_sum = self
-                    .item
+                    .item()
                     .div(weighted, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
                 let total_sum = self
-                    .item
+                    .item()
                     .div(total, &scale)?
                     .ok_or_else(|| fault("certificate-scale-is-positive"))?;
-                let mut admission = self.operations.admission(self.item);
-                let result = admission.digital_key_with_delay(
-                    input,
-                    self.timed.source().unit_node(),
-                    &true_sum,
-                    &total_sum,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .and_then(|key| self.certificate_metadata_with_budget(key, state, binding_index, pending, &mut admission))
-                .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
-                return result.map_err(Halt::from);
+                let unit = self.timed.source().unit_node();
+                self.ensure_funded()?;
+                let key = self.with_key_budget(|admission| {
+                    admission
+                        .digital_key_with_delay(
+                            input,
+                            unit,
+                            &true_sum,
+                            &total_sum,
+                            IdentityLimits::default(),
+                        )
+                        .map_err(KeyFailure::from)
+                })?;
+                return self.certificate_metadata(key, state, binding_index, pending);
             }
             super::super::product_key::digital(input)
         } else {
@@ -436,7 +449,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     /// Set native instance/phase and public draw slots using the same caller.
     #[implements("FR-196-AC-25", "FR-196-AC-28")]
     pub(super) fn certificate_metadata(
-        &self,
+        &mut self,
         key: ProbabilityProductKey,
         state: &DState,
         binding: usize,
@@ -445,28 +458,32 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         if pending.is_none() && state.activation.is_none() {
             return Ok(key);
         }
-        self.with_key_budget(|budget| {
-            self.certificate_metadata_with_budget(key, state, binding, pending, budget)
-                .map_err(KeyFailure::from)
-        })
+        self.ensure_funded()?;
+        let admission = item_owner_admission(&self.owner)
+            .cloned()
+            .ok_or_else(|| fault("key-caller-admission-exists"))?;
+        let mut admission = admission.borrow_mut();
+        self.certificate_metadata_with_budget(key, state, binding, pending, &mut *admission)
+            .map_err(|error| {
+                admission_error(key_refusal(&mut *admission, KeyFailure::from(error)))
+            })
     }
 
     /// Borrow the original key caller and retain its spent storage on failure.
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub(super) fn with_key_budget<T>(
-        &self,
-        apply: impl FnOnce(&mut dyn ProbabilityFunding<'_>) -> Result<T, KeyFailure>,
+        &mut self,
+        apply: impl FnOnce(
+            &mut AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>,
+        ) -> Result<T, KeyFailure>,
     ) -> Step<T> {
-        if let Some(admission) = &self.caller_admission {
-            let mut admission = admission.borrow_mut();
-            return apply(&mut *admission)
-                .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)));
-        }
-        let mut admission = self.operations.admission(self.item);
-        let result = apply(&mut admission).map_err(|failure| {
-            ProductRefusal::Document(Box::new(key_refusal(&mut admission, failure)))
-        });
-        result.map_err(Halt::from)
+        self.ensure_funded()?;
+        let admission = item_owner_admission(&self.owner)
+            .cloned()
+            .ok_or_else(|| fault("key-caller-admission-exists"))?;
+        let mut admission = admission.borrow_mut();
+        apply(&mut *admission)
+            .map_err(|failure| admission_error(key_refusal(&mut *admission, failure)))
     }
 
     /// The metadata operations share their caller with the native base-key encoder.

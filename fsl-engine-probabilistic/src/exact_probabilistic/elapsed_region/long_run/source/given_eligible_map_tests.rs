@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
 use ix_trace_rs::{implements, trace};
 
-type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
+type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a, 'static>;
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
     match name {

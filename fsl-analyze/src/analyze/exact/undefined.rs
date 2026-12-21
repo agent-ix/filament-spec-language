@@ -23,7 +23,7 @@ use ix_trace_rs::implements;
 #[implements("FR-1042-AC-11")]
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
-pub(super) fn run<'exec>(
+pub(super) fn run<'borrow, 'ctx>(
     simulation: ModelSimulationRequest<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     path: UndefinedPath,
@@ -32,9 +32,12 @@ pub(super) fn run<'exec>(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'exec ItemExec<'exec>,
+    exec: &'borrow mut ItemExec<'ctx>,
     accounting: &mut accounting::Capture,
-) -> EngineReport {
+) -> EngineReport
+where
+    'ctx: 'borrow,
+{
     // The checked-subject undefined entry is independent of the numerical
     // threshold and covers each supported product-predicate read.
     if !matches!(
@@ -215,30 +218,36 @@ fn retain_scheduler_choice(
 
 #[implements("FR-203-AC-33")]
 #[implements("FR-196-AC-12")]
-fn materialize<'exec>(
+fn materialize<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &'exec ItemExec<'exec>,
-) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProducerFailure> {
+    exec: &'borrow mut ItemExec<'ctx>,
+) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProducerFailure>
+where
+    'ctx: 'borrow,
+{
     materialize_inner(system, claim, path, monitor, limits, cancel, exec)
         .map_err(ProducerFailure::from)
 }
 
 #[implements("FR-203-AC-33", "FR-196-AC-12", "FR-196-AC-13")]
 #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
-fn materialize_inner<'exec>(
+fn materialize_inner<'borrow, 'ctx>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &'exec ItemExec<'exec>,
-) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
+    exec: &'borrow mut ItemExec<'ctx>,
+) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError>
+where
+    'ctx: 'borrow,
+{
     poll_materialization(&exec.ctx(), cancel)?;
     let item = claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
     if path.initial_key.binding != path.binding
@@ -354,7 +363,7 @@ fn materialize_inner<'exec>(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let key = |state: &crate::exact_probabilistic::ProbKey,
-               exec: &'exec ItemExec<'exec>|
+               exec: &mut ItemExec<'ctx>|
      -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
         match monitor.as_ref() {
             Some(monitor) => {
@@ -386,7 +395,7 @@ fn materialize_inner<'exec>(
                 .map_err(ProbabilityWitnessError::from),
         }
     };
-    let initials = system.try_initial(&mut exec.ctx_mut())?;
+    let initials = system.try_initial(exec.ctx_mut())?;
     let initial_index =
         usize::try_from(path.initial).map_err(|_| ProbabilityWitnessError::Refused)?;
     let initial = initials
@@ -434,7 +443,7 @@ fn materialize_inner<'exec>(
             .condition(initial_monitor.atom().index())
             .ok_or(ProbabilityWitnessError::Refused)?;
         let readings = system
-            .state_predicates(initial, &[(predicate, reference)], &mut exec.ctx_mut())
+            .state_predicates(initial, &[(predicate, reference)], exec.ctx_mut())
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?;
@@ -477,7 +486,7 @@ fn materialize_inner<'exec>(
             .map(|(_, predicate)| (*predicate, reference))
             .collect::<Vec<_>>();
         let truths = system
-            .state_predicates(initial, &inputs, &mut *exec.ctx_mut())
+            .state_predicates(initial, &inputs, exec.ctx_mut())
             .map_err(|error| {
                 ProbabilityWitnessError::Build(Box::new(
                     fsl_replay::ExactProbBuildIssue::Expansion(error),
@@ -541,7 +550,7 @@ fn materialize_inner<'exec>(
     };
     let timed_initials = timed_system
         .as_ref()
-        .map(|timed| timed.initial(&mut exec.ctx_mut()))
+        .map(|timed| timed.initial(exec.ctx_mut()))
         .transpose()?;
     let mut timed_state = None;
     if let Some(initials) = timed_initials {
@@ -620,7 +629,7 @@ fn materialize_inner<'exec>(
             })
             .map_err(ProbabilityWitnessError::from)?;
             let delayed = timed
-                .delay(current, &step.elapsed, &mut exec.ctx_mut())
+                .delay(current, &step.elapsed, exec.ctx_mut())
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
             if !target_matches_model(system, &step.target, delayed.discrete(), &exec.ctx())?
@@ -717,7 +726,7 @@ fn materialize_inner<'exec>(
         }
         let mut matched = None;
         for candidate in system
-            .actions(&state, &mut exec.ctx_mut())
+            .actions(&state, exec.ctx_mut())
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?
@@ -766,7 +775,7 @@ fn materialize_inner<'exec>(
         };
         if let (Some(timed), Some(current)) = (timed_system.as_ref(), timed_state.as_ref()) {
             let delayed = timed
-                .delay(current, &step.elapsed, &mut exec.ctx_mut())
+                .delay(current, &step.elapsed, exec.ctx_mut())
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let post_key = system
@@ -779,7 +788,7 @@ fn materialize_inner<'exec>(
                 .0;
             let mut reached = None;
             for (guarded, next) in timed
-                .steps(&delayed, &mut exec.ctx_mut())
+                .steps(&delayed, exec.ctx_mut())
                 .map_err(|_| ProbabilityWitnessError::Refused)?
             {
                 if guarded.transition() == &transition
@@ -1023,7 +1032,7 @@ fn model_key_failure(
 
 /// Charge `bytes` of retained witness storage against the document's bound.
 fn charge(
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     storage: &mut u64,
     storage_bound: u64,
     bytes: usize,
