@@ -636,6 +636,7 @@ mod tests {
     use filament_exact::Rational;
     use fsl_replay::TimingObligationSettings;
     use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
+    use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
         fixture_rational(numerator, denominator)

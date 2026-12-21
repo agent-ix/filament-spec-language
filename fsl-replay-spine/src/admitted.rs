@@ -890,13 +890,13 @@ fn qualified_name(segments: &[String], exec: Exec<'_>) -> Result<Vec<Identifier>
 /// The declared units of `table` and the dimensions they name, walked
 /// through the table's nominal nodes to their base dimensions: every unit
 /// node, and every dimension node with its nominal terms.
-fn declared_nodes(
-    table: &UnitTable,
+fn declared_nodes<'a>(
+    table: &'a UnitTable,
     bounds: &Bounds,
 ) -> Result<
     (
-        Vec<&filament_semantic_value::unit::Unit>,
-        Vec<&NominalUnitNode>,
+        Vec<&'a filament_semantic_value::unit::Unit>,
+        Vec<&'a NominalUnitNode>,
     ),
     AdmittedRefusal,
 > {
@@ -926,7 +926,8 @@ fn declared_nodes(
             return Err(InternalFault::new(
                 "replay",
                 "every-admitted-unit-dimension-is-a-dimension",
-            ));
+            )
+            .into());
         };
         for (base, _) in terms {
             bounds.poll()?;
@@ -1003,7 +1004,7 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
             AdmittedDimension {
                 node: nominal.key.clone(),
                 qualified_name: qualified_name(&nominal.declaration.qualified_declaration, exec)?,
-                base: *base,
+                base,
                 terms: copied,
             },
         );

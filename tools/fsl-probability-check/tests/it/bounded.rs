@@ -271,7 +271,7 @@ fn try_compile_with_mode(
 pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Value {
     with_route(&Cancel::new(), |ctx| {
         fsl_foundation::node_wire::node_key_to_json(key, ctx.bounds(), ctx.builder())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
     })
 }
 
