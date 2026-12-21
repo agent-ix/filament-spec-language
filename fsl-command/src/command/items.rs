@@ -1582,6 +1582,15 @@ mod tests {
 
     const LABEL: &str = fsl_foundation::wire_format::WireFormat::RunResult.as_str();
 
+    fn route(
+        fixture: &fsl_replay_base::test_support::FixtureContext,
+    ) -> fsl_eval::context::EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        )
+    }
+
     fn read_clause(value: &serde_json::Value) -> fsl_replay::spine::ClauseRunRecord {
         let bytes = fsl_foundation::canonical_json::encode(value).expect("canonical bytes");
         match fsl_replay::spine::read_native_run_result(&bytes) {
@@ -1611,12 +1620,13 @@ mod tests {
     #[test]
     fn the_production_admit_refusal_item_is_the_fr_352_refusal_form() {
         use fsl_semantics::model::observation::AdmissionFailure;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let failure =
             fsl_replay::spine::ValueInvariantsBatchFailure::Admission(AdmissionFailure::Refused(
                 admission_record("invalid_runtime_input", "wrong-role-mapping"),
             ));
-        let (items, exit) =
-            value_invariant_items(Err(failure), None, None).expect("an admit refusal item");
+        let (items, exit) = value_invariant_items(Err(failure), None, None, &route(&fixture))
+            .expect("an admit refusal item");
         assert_eq!(exit, 20);
         let expected = json!({
             "format": LABEL,
@@ -1657,14 +1667,15 @@ mod tests {
     #[test]
     fn the_production_incomplete_admit_item_reads_as_an_incomplete_clause_run() {
         use fsl_semantics::model::observation::AdmissionFailure;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let failure = fsl_replay::spine::ValueInvariantsBatchFailure::Admission(
             AdmissionFailure::Incomplete(admission_record(
                 "incomplete_population",
                 "incomplete-scope",
             )),
         );
-        let (items, exit) =
-            value_invariant_items(Err(failure), None, None).expect("an incomplete item");
+        let (items, exit) = value_invariant_items(Err(failure), None, None, &route(&fixture))
+            .expect("an incomplete item");
         assert_eq!(exit, 22);
         let document = items[0]["result"].clone();
         assert_eq!(document["disposition"]["category"], "incomplete");
@@ -1785,10 +1796,12 @@ mod tests {
     #[trace("TC-3019", "FR-1039-AC-21")]
     #[test]
     fn an_absent_type_invariant_table_refuses_the_selection_typed() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let refusal = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable),
             None,
             None,
+            &route(&fixture),
         )
         .expect_err("an absent table is a refusal");
         let RunCause::AnalyzePackage {
@@ -1816,6 +1829,9 @@ mod tests {
         for cancelled in [false, true] {
             let mut original = filament_contract_model::NativeJoinBudget::new(3, 100);
             let cancel = filament_exact::Cancel::new();
+            let fixture =
+                fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+            let route_ctx = route(&fixture);
             let mut input = InputPreparation::new(
                 Some(&mut original),
                 &cancel,
@@ -1843,6 +1859,7 @@ mod tests {
                 )),
                 None,
                 None,
+                &route_ctx,
             )
             .unwrap_err();
             assert_eq!(original.consumed(), paid);
@@ -1876,12 +1893,14 @@ mod tests {
         let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled(
             filament_exact::CancelCause::Requested,
         ));
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
                 direct,
             )),
             None,
             None,
+            &route(&fixture),
         )
         .unwrap_err();
         assert!(matches!(error, RunCause::SpineRun(stop)
@@ -1890,11 +1909,13 @@ mod tests {
     #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_timed_reader_invariant_class() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let original = fsl_package::TimedModelError::ClockPlaceReferenceHasWrongForm;
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)),
             None,
             None,
+            &route(&fixture),
         )
         .unwrap_err();
         let RunCause::AnalyzePackage {

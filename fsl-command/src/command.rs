@@ -8276,17 +8276,26 @@ mod tests {
                     2,
                 ),
             )),
-        )));
+        )))
+        .expect("NoGraph retains an emission cause without a route stop");
         assert!(matches!(
             cause,
             RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(_))
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let stop = filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        };
+        assert!(matches!(
+            identity_cause(HeldIdentityError::Stopped(stop.clone())),
+            Err(actual) if actual == stop
+        ));
         let clock = RunError::new(
             fsl_replay::Operation::Analyze,
             identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
                 Box::new(fsl_package::clock_claim_unnamed()),
-            ))),
+            )))
+            .expect("NoGraph retains a clock cause without a route stop"),
             crate::Sources::default(),
         );
         let clock_document = clock.outcome_document();
@@ -8301,7 +8310,8 @@ mod tests {
             filament_semantic_value::catalog::Category::InternalFailure
         );
         assert!(matches!(
-            identity_cause(HeldIdentityError::NotInGraph(String::new())),
+            identity_cause(HeldIdentityError::NotInGraph(String::new()))
+                .expect("NotInGraph does not carry a route stop"),
             RunCause::AnalyzeFault
         ));
     }

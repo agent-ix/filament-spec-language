@@ -664,10 +664,7 @@ mod tests {
     }
     use crate::{checked_handoff, package_inputs};
     use filament_contract_model::{
-        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
-        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
-        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
+        CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit,
     };
     use ix_trace_rs::trace;
 
@@ -679,14 +676,6 @@ mod tests {
     )> {
         use fsl_package::PackageAdmissionReaderFailure as Failure;
 
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-            form: "package_bytes",
-        };
-        let denied = PackageReadDeniedCharge {
-            resource: PackageReadResource::Work,
-            amount: 1,
-        };
         let make = |reader_failure, code, cause| fsl_package::PackageAdmissionRefusal {
             limit: None,
             code,
@@ -725,48 +714,15 @@ mod tests {
                 None,
             ),
             (
-                "budget incomplete",
+                "reader stopped",
                 make(
-                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
-                        denied,
-                        limit: 0,
-                        consumed: 0,
-                        path: None,
+                    Failure::Stopped(filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested,
                     }),
-                    fsl_foundation::Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                ),
-                fsl_foundation::Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
-            ),
-            (
-                "diagnostic budget exhausted",
-                make(
-                    Failure::Exhausted(CheckedPackageReadExhausted {
-                        denied,
-                        configured_bound: 0,
-                        locus,
-                        pending: None,
-                    }),
-                    fsl_foundation::Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                ),
-                fsl_foundation::Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
-            ),
-            (
-                "host allocation failed",
-                make(
-                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                        stage: PackageReadStage::Envelope,
-                        locus,
-                        requested: 32,
-                        consumed: 64,
-                    }),
-                    fsl_foundation::Code::RuntimeInvariant,
+                    fsl_foundation::Code::Cancelled,
                     None,
                 ),
-                fsl_foundation::Code::RuntimeInvariant,
+                fsl_foundation::Code::Cancelled,
                 None,
             ),
         ]
@@ -777,17 +733,41 @@ mod tests {
     #[trace("FR-110-AC-16")]
     #[test]
     fn directory_run_and_analyze_keep_each_typed_reader_failure_class() {
+        let directory = tempfile::tempdir().expect("temporary test directory");
+        let intake = super::super::intake_with_bytes(
+            directory.path(),
+            super::super::FileCounts::default(),
+            1024,
+        )
+        .expect("empty test intake");
         for (kind, refusal, expected_code, expected_cause) in reader_failure_refusals() {
             let run = AdmissionFailure::Artifact(Box::new(package_failure(
+                &intake,
                 "checked-package.json",
                 refusal.clone(),
             )))
             .for_run();
             let analyze = AdmissionFailure::Artifact(Box::new(package_failure(
+                &intake,
                 "checked-package.json",
                 refusal,
             )))
             .for_analyze();
+            if kind == "reader stopped" {
+                for cause in [run, analyze] {
+                    assert!(matches!(
+                        cause,
+                        RunCause::SpineRun(ref refusal)
+                            if matches!(
+                                &**refusal,
+                                fsl_replay::spine::RunRefusal::Cancelled(
+                                    filament_exact::CancelCause::Requested
+                                )
+                            )
+                    ));
+                }
+                continue;
+            }
             for cause in [run, analyze] {
                 let RunCause::AnalyzePackage {
                     code,
