@@ -170,11 +170,11 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
         )
         .expect("the terminal source checks without unwritten timed members");
     let package = fsl_package::link_prepared(graph, owner).expect("original source owner");
-    let emission = fsl_package::emit(
-        &package,
-        &fsl_package::EmitRequest::original(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the terminal fixture emits");
+    let emission = fsl_package::original_source_operation(&package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+        })
+        .expect("the terminal fixture emits");
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

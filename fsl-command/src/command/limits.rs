@@ -870,19 +870,7 @@ mod tests {
             let on_request_stage = fsl_replay::StageLimits::default()
                 .with_named(setting.name(), 1)
                 .is_ok()
-                && !VALUE_SETTINGS.contains(&setting)
-                && !matches!(
-                    setting,
-                    Setting::S1WorkUnits
-                        | Setting::S3WorkUnits
-                        | Setting::EnvironmentWorkUnits
-                        | Setting::ModelWorkUnits
-                        | Setting::AdmissionWorkUnits
-                        | Setting::PrepareCompileWorkUnits
-                        | Setting::EmitUseLocationWorkUnits
-                        | Setting::ExportWorkUnits
-                        | Setting::GenerateWorkUnits
-                );
+                && !VALUE_SETTINGS.contains(&setting);
             assert_eq!(
                 replay.exposes(setting),
                 on_request_stage
