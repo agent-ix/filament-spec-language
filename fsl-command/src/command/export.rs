@@ -257,6 +257,7 @@ fn run_document(
             .transpose()?;
         let mapped = fsl_export::map_package(
             &admitted.package,
+            exec,
             &program.identity,
             &clauses,
             &models,
@@ -268,7 +269,6 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
-            exec,
         )
         .map_err(|error| producer_error(error, exec))?;
         return finish(
