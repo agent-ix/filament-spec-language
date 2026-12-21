@@ -650,9 +650,7 @@ pub(super) fn run_bytes(
                         .expect("the disposition was just checked as a stop")
                     {
                         Ok(record) => super::stopped(record),
-                        Err(fault) => RunCause::SpineRun(Box::new(
-                            fsl_replay::spine::RunRefusal::Fault(fault),
-                        )),
+                        Err(refusal) => RunCause::SpineRun(refusal),
                     }
                 } else if matches!(
                     &report.disposition,
