@@ -177,9 +177,11 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     let [checked_interval] = intervals.as_slice() else {
         panic!("one checked timed interval: {intervals:?}");
     };
-    let expected = filament_exact::Rational::new(
-        filament_exact::Integer::from(3_u64),
-        filament_exact::Integer::from(1_u64),
+    let expected = filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(3_u64),
+        &filament_exact::Integer::from(1_u64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the denominator is nonzero");
     assert_eq!(checked_interval.upper(), Some(&expected));

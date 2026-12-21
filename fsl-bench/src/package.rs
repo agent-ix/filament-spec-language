@@ -125,9 +125,6 @@ pub fn packages_for_request(
 // I2 work is independent of the value limits in world::AMPLE.
 const I2_WORK_UNITS: u64 = 1 << 30;
 
-/// The output owner's cumulative preparation work of one replay probe.
-pub const OUTPUT_WORK_UNITS: u64 = 1 << 30;
-
 /// Strict-read limits shared by the timed package/read axis and its probes:
 /// 2^30 I2 work units, with all byte, storage and structural bounds unchanged.
 #[must_use]
@@ -701,15 +698,19 @@ mod tests {
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: crate::package::OUTPUT_WORK_UNITS,
-                    output_bytes: u64::MAX,
+                    projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 },
             );
+            let bounds = crate::route::bounds(crate::world::AMPLE);
+            let mut context = crate::route::root(&bounds);
+            let storage = crate::route::builder();
             let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
                 fsl_replay::decode_replay_request(request, limits),
                 &fixture.packages,
                 limits,
+                &mut context,
                 &mut output_owner,
+                &storage,
             ));
             assert!(
                 matches!(
@@ -765,16 +766,21 @@ mod tests {
         request
             .stage_limits
             .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let mut context = crate::route::root(&bounds);
+        let storage = crate::route::builder();
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            },
+        );
         let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
             fsl_replay::decode_replay_request(request, fsl_replay::ReplayLimits::default()),
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
-            &mut fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: u64::MAX,
-                    output_bytes: u64::MAX,
-                },
-            ),
+            &mut context,
+            &mut output_owner,
+            &storage,
         ));
         assert!(matches!(
             result,
@@ -834,8 +840,7 @@ mod tests {
         assert!(request.observation.is_none());
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: crate::package::OUTPUT_WORK_UNITS,
-                output_bytes: u64::MAX,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let (result, calls) = crate::counters::replay_with_parse_calls(
@@ -872,8 +877,7 @@ mod tests {
         assert!(request.observation.is_none());
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: crate::package::OUTPUT_WORK_UNITS,
-                output_bytes: u64::MAX,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(

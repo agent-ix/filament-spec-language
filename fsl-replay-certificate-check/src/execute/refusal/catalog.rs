@@ -122,7 +122,7 @@ fn native_clause_catalog(
             fsl_foundation::diagnostic::ALLOCATION_FAILED
         }
         Pending::ReferenceExecutionUnavailable => {
-            CatalogCode::new("runtime_invariant", "reference-execution-unavailable")
+            CatalogCode::new(Code::RuntimeInvariant.as_str(), "reference-execution-unavailable")
         }
         Pending::Read(fsl_package_read::BareClauseRefusal::Stopped(stop))
         | Pending::Build(Build::Stopped(stop))
@@ -132,7 +132,7 @@ fn native_clause_catalog(
         Pending::Read(fsl_package_read::BareClauseRefusal::Selection(selection)) => {
             match selection.stop() {
                 Some(stop) => stopped(stop),
-                None => CatalogCode::new("invalid_package", "invalid-value"),
+                None => CatalogCode::new(Code::InvalidPackage.as_str(), "invalid-value"),
             }
         }
         Pending::Build(

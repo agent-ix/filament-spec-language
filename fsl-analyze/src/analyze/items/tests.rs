@@ -458,19 +458,21 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
 fn statistical_refusals_follow_the_table() {
     let route_root = crate::test_context::TestRoot::new();
     let exec = route_root.exec();
-    let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source(), exec.route()) {
-        EngineReport::Statistical(record, _) => {
-            let expected = settle_statistical_refusal(source(), exec.route())
-                .expect("a terminal record");
-            assert_eq!(record.diagnostic(), expected.diagnostic());
-            match (record.value(), expected.value()) {
-                (TerminalValue::Failed, TerminalValue::Failed) => {}
-                (TerminalValue::Incomplete(_), TerminalValue::Incomplete(_)) => {}
-                other => panic!("the original refusal table differs: {other:?}"),
+    let settled = |source: &dyn Fn() -> StatisticalRefusal| {
+        match statistical_refusal(source(), exec.route()) {
+            EngineReport::Statistical(record, _) => {
+                let expected = settle_statistical_refusal(source(), exec.route())
+                    .expect("a terminal record");
+                assert_eq!(record.diagnostic(), expected.diagnostic());
+                match (record.value(), expected.value()) {
+                    (TerminalValue::Failed, TerminalValue::Failed) => {}
+                    (TerminalValue::Incomplete(_), TerminalValue::Incomplete(_)) => {}
+                    other => panic!("the original refusal table differs: {other:?}"),
+                }
+                *record
             }
-            *record
+            _ => panic!("expected the map's record"),
         }
-        _ => panic!("expected the map's record"),
     };
     let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
     let family =

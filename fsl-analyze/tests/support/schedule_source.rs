@@ -55,8 +55,14 @@ pub(crate) fn claim_key(package: &CheckedPackage, name: &str) -> OccurrenceKey {
         .iter()
         .find(|claim| claim.name() == name)
         .and_then(|claim| {
-            fsl_semantics::source::schedule_claim_occurrence(claim, fixture.bounds(), fixture.storage())
-                .expect("the claim occurrence fits fixture bounds")
+            match fsl_semantics::source::schedule_claim_occurrence(
+                claim,
+                fixture.bounds(),
+                fixture.storage(),
+            ) {
+                Ok(occurrence) => occurrence,
+                Err(stop) => std::panic::panic_any(stop),
+            }
         })
         .expect("an authored schedulability claim")
 }
@@ -151,7 +157,11 @@ pub(crate) fn checked_schedule(subject: &ScheduleSubject) -> CheckedSchedule {
     let package = package_of(&source_of(subject));
     let claim = claim_key(&package, "Claim");
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    CheckedSchedule::from_checked(&package, &claim, &fixture.exec())
+    let exec = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    CheckedSchedule::from_checked(&package, &claim, &exec)
         .expect("the checked claim fits fixture bounds")
         .expect("the checker admits the claim")
 }

@@ -666,8 +666,8 @@ fn world_built_in_with_protocol_selection_and_source(
         checked_package,
     );
     let context = fixture_context();
-    let prepared =
-        Prepared::check(declarations, mode, &context).unwrap_or_else(|failure| match failure {
+    let prepared = Prepared::check(declarations, mode, &context)
+        .unwrap_or_else(|failure| match failure {
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => {
                 panic!("the unit checks: {refusals:?}")
             }
