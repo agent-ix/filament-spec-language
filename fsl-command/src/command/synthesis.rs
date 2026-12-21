@@ -2533,7 +2533,12 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-823-AC-2")]
     fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
-        let fixture = FixtureContext::new();
+        let fixture = FixtureContext::new().with_limits(
+            <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+                fsl_replay_base::limits::default_value_limits(),
+                [(fsl_foundation::Setting::ValueIntegerBits, 5)],
+            ),
+        );
         let ctx = route_ctx(fixture.bounds());
         let bound = filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,

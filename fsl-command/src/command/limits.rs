@@ -873,6 +873,7 @@ mod tests {
             assert_eq!(
                 replay.exposes(setting),
                 on_request
+                    || VALUE_SETTINGS.contains(&setting)
                     || matches!(
                         setting,
                         Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
