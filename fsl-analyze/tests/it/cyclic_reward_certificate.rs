@@ -5,7 +5,8 @@ use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::route::TestRoot;
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
+use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -21,7 +22,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).unwrap()
+    fixture_rational(n, d)
 }
 
 fn assert_cancelled<T: std::fmt::Debug>(
@@ -63,7 +64,7 @@ fn check(
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
     let root = TestRoot::with_cancel(control);
-    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
+    let mut exec = root.exec();
     subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &item,
@@ -114,16 +115,20 @@ fn geometric_rewards_include_entry_once_and_ignore_post_target_cycles() {
                 bytes
             );
             assert!(accepted(&world, &document));
-            let mut bad = document.clone();
+            let mut bad = read_probability_certificate(
+                &bytes, limits(), &mut TestRoot::new().exec(),
+            ).unwrap();
             bad.values[0].value = ratio(value + 1, 1);
             assert!(!accepted(&world, &bad));
-            let mut loose = document.clone();
+            let mut loose = read_probability_certificate(
+                &bytes, limits(), &mut TestRoot::new().exec(),
+            ).unwrap();
             loose.ranking[0].1 = 17;
             assert!(
                 accepted(&world, &loose),
                 "properness is not exact BFS distance"
             );
-            let mut bad = document.clone();
+            let mut bad = document;
             bad.ranking[0].1 = 0;
             let bytes =
                 write_probability_certificate(&bad, limits(), &mut TestRoot::new().exec()).unwrap();
@@ -144,7 +149,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
     let world = World::new(&model("0", 0, "x.phase = 1", "<= 0", true));
     let (_, document) = doc(&world);
     assert!(document.values.iter().all(|r| r.value == ratio(0, 1)));
-    let mut bad = document.clone();
+    let mut bad = document;
     bad.ranking[0].1 = 0;
     assert!(!accepted(&world, &bad));
     let initial = World::new(&model("1", 1, "x.phase = 1", "<= 0", true));
@@ -158,7 +163,12 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
-    let binding = claim_binding(&system, closed.claim("Cost"))
+    let root = TestRoot::new();
+    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
+    let binding = claim_binding(&system, closed.claim("Cost"), &item_exec)
         .unwrap()
         .unwrap();
     let raw = system
@@ -190,7 +200,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
         targets: Vec::new(),
         event: None,
         failures: Vec::new(),
-        values: certificate.values.clone(),
+        values: certificate.values,
         ranking: vec![(key.clone(), 0)],
         policy: None,
         ..open
@@ -308,9 +318,10 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
+    let relevant_root = TestRoot::new();
     let relevant_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
-        crate::route::TestRoot::new().exec(),
-        u64::MAX,
+        relevant_root.exec(),
+        limits().state_edge_visits,
     );
     let admitted = admit_expected_reward_subject(
         &relevant_system,
@@ -438,7 +449,10 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
     )
     .unwrap();
     let root = TestRoot::new();
-    let mut exec = root.exec();
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
     let direct = |bytes| {
         let mut cap = limits();
         cap.storage_bytes = bytes;
@@ -543,13 +557,26 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
     assert!(native.is_cyclic_mdp_reward());
     // The original graph is the same single-distribution graph admitted
     // above; the additional initial root makes its trap part of the proof.
-    let dtmc = |native: &ProbabilityProofDocument| {
-        let mut base = native.document().clone();
-        base.cyclic_dtmc = true;
+    let dtmc = |mut native: ProbabilityProofDocument| {
+        let infinity = native.positive_infinity_values().to_vec();
+        let base = native.document_mut();
+        let base = ProbabilityCertificateDocument {
+            cyclic_dtmc: true,
+            identity: base.identity.clone(),
+            targets: std::mem::take(&mut base.targets),
+            event: base.event.take(),
+            failures: std::mem::take(&mut base.failures),
+            reward: base.reward.take(),
+            optimization: base.optimization,
+            timed: base.timed.take(),
+            values: std::mem::take(&mut base.values),
+            ranking: std::mem::take(&mut base.ranking),
+            policy: base.policy.take(),
+        };
         assemble_probability_proof_document(base, ProofProfile::Exact, Vec::new())
-            .with_positive_infinity_values(native.positive_infinity_values().to_vec())
+            .with_positive_infinity_values(infinity)
     };
-    let document = dtmc(&native);
+    let document = dtmc(native);
     let bytes =
         write_probability_proof_document(&document, limits(), &mut TestRoot::new().exec()).unwrap();
     let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -666,7 +693,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
     assert!(native.is_cyclic_mdp_reward());
     assert!(native.positive_infinity_values().is_empty());
     let offered =
-        write_probability_proof_document(&dtmc(&native), limits(), &mut TestRoot::new().exec())
+        write_probability_proof_document(&dtmc(native), limits(), &mut TestRoot::new().exec())
             .unwrap();
     assert!(matches!(
         check(&nondeterministic, &offered, &Cancel::new(), limits()),
@@ -702,7 +729,9 @@ fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
         .expect("one further send costs exactly one")
         .state
         .clone();
-    let mut wrong = document.clone();
+    let mut wrong = read_probability_certificate(
+        &bytes, limits(), &mut TestRoot::new().exec(),
+    ).unwrap();
     for row in &mut wrong.values {
         if row.state == next {
             row.value = ratio(1, 2);
@@ -719,7 +748,7 @@ fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
             at: ProbabilityCertificateLocus::ProductState(next.clone()),
         })
     );
-    let mut wrong = document.clone();
+    let mut wrong = document;
     wrong
         .ranking
         .iter_mut()

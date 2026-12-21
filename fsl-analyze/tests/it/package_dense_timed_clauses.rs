@@ -374,13 +374,17 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 &mut budget,
             )
             .expect("authentic supply");
-        let input =
-            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
-                .expect("input")
-                .with_reference_budget(
-                    std::sync::Arc::new(std::sync::Mutex::new(budget)),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                );
+        let input = PackageModelInput::of(
+            &bare,
+            request.packages,
+            ModelNormalizationLimits::default(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
+        )
+        .expect("input")
+        .with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(budget)),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         let selected = bare.claim_name("Claim").expect("clause");
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
             bare.node_key(&selected.declaration).expect("key"),
@@ -392,9 +396,13 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         let (package, package_facts) = input
             .temporal_clause_with_source(&claim, 1000)
             .expect("model clause");
-        let unfunded =
-            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
-                .expect("the same genuine admitted payload");
+        let unfunded = PackageModelInput::of(
+            &bare,
+            request.packages,
+            ModelNormalizationLimits::default(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
+        )
+        .expect("the same genuine admitted payload");
         assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000),
             Err(fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable)),
             "timed model-class admission requires the original ledger before reading interval provenance");
