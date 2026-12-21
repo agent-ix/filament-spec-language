@@ -438,7 +438,7 @@ pub(crate) fn package_with_clauses_mode(
         )
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
     let package = Arc::new(CheckedPackage::link(graph));
-    let clauses = ClauseView(Arc::clone(&package));
+    let clauses = ClauseView::from_package(&package);
     assert_eq!(clauses.len(), declared.len(), "{body}");
     (package, clauses)
 }
@@ -447,6 +447,11 @@ pub(crate) fn package_with_clauses_mode(
 pub(crate) struct ClauseView(Arc<CheckedPackage>);
 
 impl ClauseView {
+    /// Borrow the temporal clauses from the retained checked package owner.
+    pub(crate) fn from_package(package: &Arc<CheckedPackage>) -> Self {
+        Self(Arc::clone(package))
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.0.checked().temporal_clauses().len()
     }

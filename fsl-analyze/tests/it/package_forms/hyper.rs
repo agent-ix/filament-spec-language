@@ -55,12 +55,12 @@ fn package_hyper_atom_has_source_values() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
         .expect("the package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("world").types(),
-        1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+        1_000_000, fixture_bounds(), fixture_storage())
     .expect("the package clause");
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
     let source = source;
@@ -117,12 +117,12 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
         .expect("package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("world").types(),
-        1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+        1_000_000, fixture_bounds(), fixture_storage())
     .expect("the package clause");
     let source = source;
     let present = objects(&handoff, 0);
@@ -141,13 +141,13 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
                 .map(|slot| {
                     if slot.trace() == missing {
                         HyperSlot::Absent {
-                            key: reference.clone(),
+                            key: reference.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference"),
                             population: fsl_semantics::model::key::PopulationKey::decode(
                                 crate::counter::key("counters").node,
                             ),
                         }
                     } else {
-                        HyperSlot::Bound(Value::Reference(reference.clone()))
+                        HyperSlot::Bound(Value::Reference(reference.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded reference")))
                     }
                 })
                 .collect()
@@ -198,12 +198,12 @@ fn package_hyper_atom_refuses_wrong_binding_shapes() {
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
         .expect("package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("world").types(),
-        1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+        1_000_000, fixture_bounds(), fixture_storage())
     .expect("the package clause");
     let claim = rebuilt.occurrence().expect("claim occurrence");
     let environment = objects(&handoff, 0);
@@ -227,7 +227,7 @@ fn package_hyper_atom_refuses_wrong_binding_shapes() {
             "{result:?}"
         );
     }
-    assert!(matches!(bare.project_hyper_holds(claim, usize::MAX, TestRoot::new().bounds(), TestRoot::new().exec().builder()),
+    assert!(matches!(bare.project_hyper_holds(claim, usize::MAX, fixture_bounds(), fixture_storage()),
         Err(fsl_package::BareClauseRefusal::Selection(fsl_package::BareSelectionFailure::Slot(
             fsl_package::SlotSelectionFailure::MalformedNode(node)))) if node == *claim.node()));
 }
@@ -239,7 +239,7 @@ fn package_hyper_atom_refuses_wrong_binding_shapes() {
 #[test]
 fn package_hyper_local_aliases_preserve_component_values() {
     let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
         .expect("the ConfigVersion model admits");
     for alias in [
         "let r = v.parent in present(r) and deref(value(r)).versionNumber = 1",
@@ -282,12 +282,12 @@ fn package_hyper_local_aliases_preserve_component_values() {
                 .expect("the supply joins");
             let clause = &package.checked().hyper_clauses()[0];
             let form = bare
-                .hyper_clause_form(clause.occurrence().expect("claim occurrence"), TestRoot::new().bounds(), TestRoot::new().exec().builder())
+                .hyper_clause_form(clause.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
                 .expect("Linked package form");
             let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
                 form,
-                bare.world().expect("world").types(),
-                1_000_000, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+                bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+                1_000_000, fixture_bounds(), fixture_storage())
             .expect("the package clause");
             assert!(rebuilt.condition(atom(&rebuilt)).is_none());
             let source_clause = clause;
@@ -326,6 +326,8 @@ fn package_hyper_local_aliases_preserve_component_values() {
                     &selected,
                     ObservationLimits::default(),
                     &[],
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("the closed Linked snapshot admits")
                 .0
@@ -349,7 +351,7 @@ fn package_hyper_local_aliases_preserve_component_values() {
                                 .iter()
                                 .find(|reference| reference.object().as_str() == "head")
                                 .expect("head reference");
-                            HyperSlot::Bound(Value::Reference(head.clone()))
+                            HyperSlot::Bound(Value::Reference(head.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded head reference")))
                         })
                         .collect()
                 };

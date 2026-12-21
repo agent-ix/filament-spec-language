@@ -32,7 +32,7 @@ fn counter_with_child() -> Vec<u8> {
 #[test]
 fn both_model_inputs_require_the_declaring_fairness_owner() {
     let model = counter_with_child();
-    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("inheritance model");
+    let packages = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage()).expect("inheritance model");
     let source = crate::counter::package(
         &model,
         "hyper Fair using t0 over behaviours (c: M::Counter) \
@@ -166,7 +166,7 @@ fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
         .push(fsl_semantics::source::PackageAlignSkip {
             operation: filament_checked::model::operation::OperationKey {
                 declaring: crate::counter::key("Counter"),
-                operation: filament_exact::Identifier::new("inc").expect("operation name"),
+                operation: fixture_identifier("inc"),
             },
             anchor: claim.node().clone(),
         });

@@ -20,7 +20,7 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use filament_checked::model::temporal::CheckedTemporalClause;
+use std::sync::Arc;
 use filament_exact::{Cancel, ValueLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::ModelInstance;
@@ -40,9 +40,9 @@ use crate::route::TestRoot;
 
 /// A Counter world with one declared clause.
 pub(crate) struct Fixture {
-    pub(crate) package: CheckedPackage,
+    pub(crate) package: Arc<CheckedPackage>,
     pub(crate) temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
+    pub(crate) clauses: crate::counter::ClauseView,
     /// Each clause's claim occurrence, as the package's graph lists it: what a
     /// certificate request names it by (FR-1051 "No producer objects").
     pub(crate) claims: Vec<filament_semantic_value::provenance::OccurrenceKey>,

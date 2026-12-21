@@ -1152,9 +1152,7 @@ pub(super) fn run_bytes(
     )
     .map_err(|error| match error {
         crate::package_inputs::Error::Producer(producer) => match *producer {
-            fsl_replay::ReplayRefusal::Cancelled(cause) => {
-                super::RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
-            }
+            fsl_replay::ReplayRefusal::Stopped(record) => super::stopped(record),
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -1172,11 +1170,8 @@ pub(super) fn run_bytes(
     ) {
         admit(RunRoute::ValueSynthesis, overrides)?;
     }
-    let model_documents = super::package_input_from_selected_models(
-        intake.parser_context(),
-        &request.models,
-        &model_sources,
-    )?;
+    let model_documents =
+        super::package_input_from_selected_models(&intake, &request.models, &model_sources)?;
     let read_limits = spine.imports;
     let evidence =
         fsl_package::checked_package_evidence(&model_documents, &std::collections::BTreeMap::new())
@@ -1252,14 +1247,17 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
+            intake.bounds(),
+            intake.storage(),
         )
-        .map_err(|_| {
-            refused(
+        .map_err(|error| match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => super::bare_stop(stop),
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
                 "the emitted hybrid package has no wire graph",
-            )
+            ),
         })?;
         let selected_name = claim.name.as_ref();
         let synthesis_node = graph
@@ -1336,7 +1334,7 @@ pub(super) fn run_bytes(
                 format!("package admission: {failure:?}"),
             )
         })?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
     // The search and the independent check are each a route root over the
     // request's value limits and the run's cancellation handle.
@@ -1392,10 +1390,15 @@ impl SourceEvaluator<'_, '_> {
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
+        let context = self.ctx.borrow();
+        let candidate = candidate
+            .checked_copy(context.bounds(), context.builder())
+            .map_err(|stop| halt(&context, stop, None))?;
+        drop(context);
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
             body,
-            vec![Some(candidate.clone())],
+            vec![Some(candidate)],
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &mut self.ctx.borrow_mut(),
         )
@@ -1428,7 +1431,7 @@ fn run_package_synthesis(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
-    ctx: EvalContext<'_>,
+    mut ctx: EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     let route = if requested.has_initial() {
@@ -1517,8 +1520,8 @@ fn run_package_synthesis(
         overrides,
     )?
     .value;
-    let (world, projected) = read_value_synthesis(&bare, &claim.declaration)?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    let (world, projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
+    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let package_name = admitted.package.name().to_owned();
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let objective = ObjectiveSpec::read(&projected)?;
@@ -1567,21 +1570,26 @@ fn run_package_synthesis(
 fn read_value_synthesis(
     bare: &fsl_package::BarePackage<'_>,
     declaration: &filament_contract_model::CheckedNodeId,
+    ctx: &EvalContext<'_>,
 ) -> super::Result<(
     fsl_package::BareWorld,
     fsl_package::BareSynthesis<ValueType>,
 )> {
     let projected = bare
-        .project_value_synthesis(declaration)
-        .map_err(|failure| {
-            refused(
+        .project_value_synthesis(declaration, ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure.stop() {
+            Some(stop) => super::ctx_stop(ctx, stop.clone()),
+            None => refused(
                 "/request/synthesis",
                 format!("checked synthesis read: {failure:?}"),
-            )
+            ),
         })?;
-    let world = bare
-        .world()
-        .map_err(|failure| refused("/request/synthesis", format!("package world: {failure:?}")))?;
+    let world =
+        bare.world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| match failure.stop() {
+                Some(stop) => super::ctx_stop(ctx, stop.clone()),
+                None => refused("/request/synthesis", format!("package world: {failure:?}")),
+            })?;
     Ok((world, projected))
 }
 
@@ -1599,8 +1607,16 @@ impl PackageEvaluator<'_, '_> {
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
-        let mut frame = vec![None; expression.frame_slots().max(slot.saturating_add(1))];
-        frame[slot] = Some(candidate.clone());
+        let context = self.ctx.borrow();
+        let candidate = candidate
+            .checked_copy(context.bounds(), context.builder())
+            .map_err(|stop| halt(&context, stop, None))?;
+        drop(context);
+        let frame_slots = expression.frame_slots().max(slot.saturating_add(1));
+        let mut frame = std::iter::repeat_with(|| None)
+            .take(frame_slots)
+            .collect::<Vec<_>>();
+        frame[slot] = Some(candidate);
         let evaluation = fsl_eval::bare::evaluate_bare_expression(
             self.world,
             expression,
