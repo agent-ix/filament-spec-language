@@ -9,7 +9,7 @@ use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_replay_spine::route::{route_ctx, test_bounds};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::PackageModelInput;
+use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
 use fsl_package::{emit, temporal_clock_selection, EmitRequest};
 use fsl_package_base::{EmitLimits, V2ReadLimits};
 use fsl_package_read::analysis_view::AnalysisView;
@@ -21,7 +21,7 @@ use fsl_replay::{
 use fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks;
 use ix_trace_rs::trace;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[test]
 #[trace("FR-1051-AC-43")]
@@ -117,10 +117,11 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
         let admitted =
             fsl_package::admit_checked_package(&bytes, world.package_provision(), limits)
                 .expect("both exact same-kind selections are legitimate package input");
-        let mut budget = limits.native_join_budget();
+        let bounds = test_bounds();
+        let ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
         // These unchanged model/object/field identities come from the
         // shared owner; no source-body equality is asserted for the wire variant.
-        let identities = fsl_package_read::identity_rows(&emission, &admitted, &mut budget)
+        let identities = fsl_package_read::identity_rows(&emission, &admitted, ctx.bounds(), ctx.builder())
             .expect("the unchanged model identities");
         let bare = BarePackage::new(&admitted)
             .with_supply(
@@ -128,20 +129,20 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                     identities: &identities,
                     equality: None,
                 },
-                &mut budget,
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("the original identity supply");
-        let bounds = test_bounds();
-        let ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let input = PackageModelInput::of_with_native_budget(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.package_provision(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("the package's native model forms")
         .with_reference_budget(
-            Arc::new(Mutex::new(budget)),
+            Arc::new(ReferenceExecution::new(ctx.bounds(), ctx.builder())),
             IdentityLimits {
                 input_bytes: 1_000_000,
             },
@@ -154,7 +155,9 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                 .find(|row| row.name.as_ref() == name)
                 .unwrap();
             let claim = OccurrenceKey::new(
-                bare.node_key(&named.declaration).unwrap(),
+                bare.node_key(&named.declaration, ctx.bounds(), ctx.builder())
+                    .expect("bounded key read")
+                    .expect("the clock clause is present"),
                 Origin::construct(
                     Role::construct("claim".to_owned(), fixture_bounds(), fixture_storage())
                         .unwrap(),

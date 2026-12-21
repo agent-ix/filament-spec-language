@@ -297,7 +297,7 @@ fn prepare_source<'a>(
         let bounds = fsl_replay_spine::route::route_bounds(limits.scalar, cancel);
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        resolved = Some(held.resolve(emitted, &request.item, limits, &bounds, ctx.builder())?);
+        resolved = Some(held.resolve(emitted, &request.item, &bounds, ctx.builder())?);
     }
     let document = resolved.as_deref().unwrap_or(request.certificate);
     // Refuse a foreign claim before compiler/model work as well as enumeration.
@@ -467,7 +467,6 @@ fn check_document(
         resolved = Some(held.resolve(
             recompiled.package().bytes(),
             &request.item,
-            limits,
             &bounds,
             ctx.builder(),
         )?);
@@ -615,25 +614,20 @@ impl HeldCertificate {
         &self,
         package: &[u8],
         item: &ObligationIdentity,
-        limits: ProbabilitySourceLimits,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let native = limits
-            .spine
-            .imports
-            .native_join_budget()
-            .with_execution(bounds, storage);
+        let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
             package,
-            &native,
+            &traversal,
             identity,
             bounds.cancel(),
         )
         .map_err(graph_error)?;
         let mut structural = graph
-            .structural_value_accounted(&self.document, &native, identity, bounds.cancel())
+            .structural_value_accounted(&self.document, &traversal, identity, bounds.cancel())
             .map_err(graph_error)?;
         // An identity nests as deeply as its text says, so the value that
         // holds it is encoded and released without recursion.
@@ -761,31 +755,9 @@ mod tests {
         item: &ObligationIdentity,
     ) -> Result<String, ProbabilityDocumentError> {
         let held = HeldCertificate::read(document.as_bytes()).expect("the held form");
-        let limits = ProbabilitySourceLimits {
-            spine: fsl_replay_base::limits::spine_limits::SpineLimits::default(),
-            observation: fsl_semantics::model::observation::ObservationLimits {
-                document_bytes: u64::MAX,
-                objects_per_document: u64::MAX,
-                values_per_document: u64::MAX,
-                post_state: Default::default(),
-            },
-            expansion: fsl_eval::simulation::model::ExpansionLimits {
-                max_candidates: u64::MAX,
-            },
-            scalar: fsl_replay_base::test_support::scalar_limits(),
-            document: fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits {
-                bytes: u64::MAX,
-                storage_bytes: u64::MAX,
-                states: usize::MAX,
-                edges: usize::MAX,
-                scalar_bits: u64::MAX,
-                state_edge_visits: u64::MAX,
-            },
-        };
         held.resolve(
             PACKAGE,
             item,
-            limits,
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )

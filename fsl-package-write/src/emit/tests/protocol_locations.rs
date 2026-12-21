@@ -1328,16 +1328,18 @@ impl<F> crate::EvaluationWitnessSupplier for ChosenIdentities<F>
 where
     F: Fn(
         &filament_contract_model::CheckedPackageV2,
-        &mut filament_contract_model::NativeJoinBudget,
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
     ) -> Option<filament_contract_model::SelectedExactIdentities>,
 {
     fn supply(
         &self,
         admitted: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::EvaluationWitnesses, crate::WitnessSupplyFailure> {
         Ok(crate::EvaluationWitnesses {
-            identities: (self.0)(admitted, budget),
+            identities: (self.0)(admitted, bounds, storage),
         })
     }
 }
@@ -1368,7 +1370,8 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     let other = second.admitted();
     let reason = |witnesses: &dyn Fn(
         &filament_contract_model::CheckedPackageV2,
-        &mut filament_contract_model::NativeJoinBudget,
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
     ) -> Option<SelectedExactIdentities>| {
         let read = crate::read_evaluation_emission(
             &package,
@@ -1387,14 +1390,14 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         view.reason().clone()
     };
     assert_eq!(
-        reason(&|_, _| None),
+        reason(&|_, _, _| None),
         UnsupportedReason::MissingIdentityWitness
     );
     assert_eq!(
-        reason(&|_, budget| {
-            let rows = crate::emit::identity_rows::identity_rows(&emission, other, budget)
+        reason(&|_, bounds, storage| {
+            let rows = crate::emit::identity_rows::identity_rows(&emission, other, bounds, storage)
                 .expect("other rows");
-            Some(rows.selected(other, budget).expect("other identities"))
+            Some(rows.selected(other, bounds, storage).expect("other identities"))
         }),
         UnsupportedReason::ForeignIdentityWitness
     );
@@ -1410,29 +1413,35 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         panic!("the different package admits")
     };
     assert_eq!(
-        reason(&|_, budget| {
-            let rows =
-                crate::emit::identity_rows::identity_rows(&different, &different_admitted, budget)
-                    .expect("different rows");
+        reason(&|_, bounds, storage| {
+            let rows = crate::emit::identity_rows::identity_rows(
+                &different,
+                &different_admitted,
+                bounds,
+                storage,
+            )
+            .expect("different rows");
             Some(
-                rows.selected(&different_admitted, budget)
+                rows.selected(&different_admitted, bounds, storage)
                     .expect("different identities"),
             )
         }),
         UnsupportedReason::ForeignIdentityWitness
     );
     assert_eq!(
-        reason(&|admitted, budget| {
-            let rows = crate::emit::identity_rows::identity_rows(&emission, admitted, budget)
-                .expect("own rows");
+        reason(&|admitted, bounds, storage| {
+            let rows =
+                crate::emit::identity_rows::identity_rows(&emission, admitted, bounds, storage)
+                    .expect("own rows");
             let mut fields = rows.fields().to_vec();
             fields.pop().expect("fixture E selects a record field");
             Some(
-                SelectedExactIdentities::from_stage_rows(
+                SelectedExactIdentities::from_stage_rows_bounded(
                     admitted,
                     rows.declarations().iter().cloned(),
                     fields,
-                    budget,
+                    bounds,
+                    storage,
                 )
                 .expect("a field-less stage still joins"),
             )

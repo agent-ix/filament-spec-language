@@ -131,8 +131,12 @@ fn linked(body_b: &str) -> Result<Vec<spine::CheckedUnit>, String> {
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .map_err(|error| format!("admit: {error:?}"))?;
     let document = model_document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("model package input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model package input");
     let models = select_units(
         &admitted,
         &packages,
@@ -176,8 +180,12 @@ fn linked_clauses(reverse: bool) -> Vec<spine::CheckedUnit> {
     let units = if reverse { vec![b, a] } else { vec![a, b] };
     let admitted = admit_parsed_unit_list(units, &dependencies).expect("units admitted");
     let document = model_document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("model package input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model package input");
     let models = select_units(
         &admitted,
         &packages,
@@ -247,7 +255,12 @@ fn d10(swapped: bool, split_pb1: bool, reverse: bool) -> Vec<spine::CheckedUnit>
     let units = if reverse { vec![b, a] } else { vec![a, b] };
     let admitted = admit_parsed_unit_list(units, &dependencies).expect("D10 units admitted");
     let document = model_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("D10 model input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("D10 model input");
     let models = select_units(
         &admitted,
         &packages,
@@ -308,8 +321,12 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
     let admitted =
         admit_parsed_unit_list(vec![parsed], &dependencies).expect("single D10 unit admitted");
     let document = model_document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("single D10 model input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("single D10 model input");
     let models = select_units(
         &admitted,
         &packages,
@@ -358,11 +375,7 @@ fn run_d10(checked: &spine::CheckedUnit) -> String {
     let graph = package.checker_record();
     let clause = graph.checked().state_clause("I").expect("I precondition");
     let effective = clause.context();
-    let reference = fixture_object_reference(
-        fixture_universe(1),
-        effective.clone(),
-        "d1",
-    );
+    let reference = fixture_object_reference(fixture_universe(1), effective.clone(), "d1");
     let environment = ObjectEnvironment::new(
         ObjectClosure::new(
             graph.scope().types(),
@@ -503,8 +516,12 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                 let mut first_wire: Value =
                     serde_json::from_slice(first_emission.package().bytes())
                         .expect("canonical package wire is JSON");
-                fsl_package::wire_id::resolve_operand_slots(&mut first_wire)
-                    .expect("every operand slot names a row entry");
+                fsl_package::wire_id::resolve_operand_slots_bounded(
+                    &mut first_wire,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("every operand slot names a row entry");
                 let second_wire: Value = serde_json::from_slice(second_emission.package().bytes())
                     .expect("opposite-order package wire is JSON");
                 assert_eq!(
@@ -622,9 +639,12 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
         .replace(PACKAGE, OTHER_PACKAGE)
         .replace("ConfigVersion", "ConfigV2")
         .into_bytes();
-    let packages =
-        fsl_model_intake::package_input([first_document.as_slice(), second_document.as_slice()])
-            .expect("both model packages admit");
+    let packages = fsl_model_intake::package_input(
+        [first_document.as_slice(), second_document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("both model packages admit");
     let source_a = SourceIdentity::new("test", "alias-a");
     let source_b = SourceIdentity::new("test", "alias-b");
     let a = parse_unit_for_package(
@@ -790,8 +810,12 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
     );
     let admitted = admit_parsed_unit_list(vec![b, a.clone()], &dependencies)
         .expect("source units admit in either request order");
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model input");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("empty model input");
     let models = select_units(
         &admitted,
         &packages,

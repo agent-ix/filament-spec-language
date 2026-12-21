@@ -27,7 +27,7 @@ fn admit(
     bytes: &[u8],
     stages: StageLimits,
 ) -> Result<fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>, AdmittedRefusal> {
-    let native = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     compile_admitted(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -41,7 +41,7 @@ fn admit(
             stages,
             ReplayLimits::default(),
         ),
-        &native,
+        &fixture.exec(),
     )
 }
 
@@ -51,7 +51,8 @@ fn admit(
 #[trace("TC-1088", "FR-394-AC-5")]
 #[test]
 fn a_consumer_looks_keys_up_through_the_crate_root() {
-    let admitted = admit(SOURCE.as_bytes(), limits(1 << 20)).expect("the unit compiles");    let (package, context) = admitted.into_parts();
+    let admitted = admit(SOURCE.as_bytes(), limits(1 << 20)).expect("the unit compiles");
+    let (package, context) = admitted.into_parts();
     assert!(!package.package().bytes().is_empty());
 
     let color = context.enums().next().expect("an enum");

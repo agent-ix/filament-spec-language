@@ -303,7 +303,8 @@ pub(super) fn lower_package(
             .selected_rows()
             .exact_identities(
                 admitted,
-                &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+                &bounds,
+                &storage,
             )
             .map_err(|error| format!("{error:?}"))
     });

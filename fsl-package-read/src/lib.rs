@@ -272,13 +272,11 @@ pub mod internal {
         #[cfg(any(test, feature = "test-support"))]
         pub use crate::package_admission::{
             admit_checked_package, admit_checked_package_with_budget,
-            admit_checked_package_with_dependencies,
+            admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
         };
         pub use crate::package_admission::{
-            admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-            admit_checked_package_with_evidence_bounded,
-            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
-            read_checked_package_with_extensions_bounded,
+            admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
+            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions_bounded,
             stopped_refusal, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
         };
     }

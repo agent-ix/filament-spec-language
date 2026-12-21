@@ -2,7 +2,7 @@
 //! Fixed native issuance ignores publication labels and owns the one-shot cut check.
 
 use super::*;
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
 use fsl_replay_base::outcome::recording_vocabulary::{
@@ -13,7 +13,6 @@ use fsl_replay_engine::protocol_analysis::recording::{
 };
 use fsl_replay_engine::protocol_analysis::recording_input::Input;
 use std::cell::Cell;
-use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug)]
 enum Publication {
@@ -79,10 +78,10 @@ fn check_publication(mode: Publication) {
                     },
                 );
                 let original = (
-                    Arc::new(Mutex::new(NativeJoinBudget::new(
-                        1_000_000_000,
-                        1_000_000_000,
-                    ))),
+                    Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                        eval.bounds(),
+                        eval.builder(),
+                    )),
                     filament_semantic_value::identity_limits::IdentityLimits {
                         input_bytes: 8_000_000,
                     },

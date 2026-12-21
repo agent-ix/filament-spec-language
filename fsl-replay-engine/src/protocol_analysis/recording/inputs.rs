@@ -33,7 +33,7 @@ pub enum RequirementRoute<'r, 'p> {
         /// The records, as canonical JSON object text, in causal order.
         records: Vec<String>,
         /// The input's original native-join allowance, which the run charges.
-        budget: Option<std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>>,
+        budget: Option<std::sync::Arc<fsl_eval::simulation::model::ReferenceExecution>>,
     },
 }
 

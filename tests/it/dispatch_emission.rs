@@ -270,13 +270,10 @@ fn checked_effective_id(identity: &EffectiveId) -> CheckedEffectiveId {
 
 fn read_wire_graph(bytes: &[u8]) -> fsl_package::wire_id::WireGraph {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let native = filament_contract_model::NativeJoinBudget::new(1 << 30, 1 << 30)
-        .with_execution(fixture.bounds(), fixture.storage());
-    fsl_package::wire_id::WireGraph::read_package_bytes_accounted(
+    fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
         bytes,
-        &native,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        fixture.bounds().cancel(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("wire graph resolves structural identities")
 }

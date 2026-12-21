@@ -71,7 +71,8 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
     let rows = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
     )
     .expect("identity rows");
     let bare = BarePackage::new(read.admitted())
@@ -80,7 +81,8 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
                 identities: &rows,
                 equality: None,
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &crate::support::route::bounds(),
+            &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
         )
         .expect("bare package")
         .with_call_model(

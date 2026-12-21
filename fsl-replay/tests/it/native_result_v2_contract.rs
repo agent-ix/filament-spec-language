@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 
 use fsl_replay::spine::{
-    read_native_run_result, run_clause, write_clause_run_result, ClauseRunRequest,
-    ClauseRunSource, NativeRunReadError, NativeRunResult,
+    read_native_run_result, run_clause, write_clause_run_result, ClauseRunRequest, ClauseRunSource,
+    NativeRunReadError, NativeRunResult,
 };
-use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay::{
     AnchorKind, Cancel, DependencyInput, ObservationLimits, SelectedAnchor, SelectedObject,
     SourceIdentity, SpineLimits,
 };
+use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     document_reference, ClauseSelection, ClauseSelectionInput, DocumentRef,
@@ -86,8 +86,12 @@ fn report_bytes() -> Vec<u8> {
             bytes: source().into_bytes(),
         },
         package_name: "fixture".to_owned(),
-        packages: fsl_model_intake::package_input([MODEL.as_bytes()])
-            .expect("the checked-in model is valid"),
+        packages: fsl_model_intake::package_input(
+            [MODEL.as_bytes()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the checked-in model is valid"),
         dependencies: DependencyInput::default(),
         snapshots: BTreeMap::from([(snapshot_ref, snapshot)]),
         invocations: BTreeMap::new(),

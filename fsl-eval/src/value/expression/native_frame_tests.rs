@@ -195,19 +195,20 @@ pub(super) fn with_fixture(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("strictly read this source package's actual emission");
-    let (fixture_bounds, fixture_storage) = crate::test_support::context();
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let identities = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &fixture_bounds,
-        &fixture_storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("the actual joined identity rows");
     let equality = fsl_package::equality_witness(
         read.emission(),
         read.admitted(),
-        &fixture_bounds,
-        &fixture_storage,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("the actual emitted equality witness");
     let bare = BarePackage::new(read.admitted())
@@ -216,15 +217,17 @@ pub(super) fn with_fixture(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the strict package's authentic native supply");
     read.admitted()
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             bare.identities().expect("the joined native identities"),
             &[],
             equality.source_units(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the actual model declaration projection");
     let identity = fsl_semantics::model::observation::DocumentRef {

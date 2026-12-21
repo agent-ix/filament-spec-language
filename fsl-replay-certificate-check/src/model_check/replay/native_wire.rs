@@ -1004,12 +1004,12 @@ pub(super) fn global_original_stop(
     original: Option<&ReferenceBudget>,
 ) -> Result<(), ReplayRefusal> {
     if let Some(original) = original {
-        let budget = original.0.lock().map_err(|_| {
-            ReplayRefusal::NativeProtocolKey(Box::new(NativeProtocolPrefixRefusal::Poisoned))
+        original.0.bounds().poll().map_err(|stop| {
+            ReplayRefusal::NativeProtocolKey(Box::new(NativeProtocolPrefixRefusal::Stopped {
+                stop,
+                locus: None,
+            }))
         })?;
-        if let Some(original) = NativeProtocolPrefixScope::stopped(&budget) {
-            return Err(ReplayRefusal::NativeProtocolKey(Box::new(original)));
-        }
     }
     Ok(())
 }
@@ -1110,26 +1110,8 @@ impl NativeProtocolPrefixScope<'_> {
         }
         result
     }
-    fn stopped(
-        budget: &filament_contract_model::NativeJoinBudget,
-    ) -> Option<NativeProtocolPrefixRefusal> {
-        budget
-            .visit_denial()
-            .map(|denied| NativeProtocolPrefixRefusal::Visits {
-                denied,
-                locus: budget.denial_locus(),
-            })
-    }
     fn original_stop(&self) -> Result<(), NativeProtocolPrefixRefusal> {
-        let result = {
-            let budget = self
-                .original
-                .0
-                .lock()
-                .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?;
-            Self::stopped(&budget).map_or(Ok(()), Err)
-        };
-        self.remember(result)
+        self.remember(self.original.0.bounds().poll().map_err(|stop| self.stop(stop)))
     }
     fn poll(&self) -> Result<(), NativeProtocolPrefixRefusal> {
         if let Some(error) = self.refused.borrow().as_ref() {
@@ -1690,13 +1672,7 @@ fn verify_native_protocol_owner<M: MemoryModel>(
             system: system.identity_limits(),
         });
     }
-    let same_cancel = original
-        .0
-        .lock()
-        .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?
-        .bounds()
-        .cancel()
-        == ctx.bounds().cancel();
+    let same_cancel = original.0.bounds().cancel() == ctx.bounds().cancel();
     if !same_cancel {
         return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
     }

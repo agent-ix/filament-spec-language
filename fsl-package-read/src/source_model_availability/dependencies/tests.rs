@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause, StorageClass};
 use ix_trace_rs::trace;
 
 fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
@@ -21,9 +21,10 @@ fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
 /// The edge count and the bytes the preparation holds when it ends.
 fn edges(
     bare: &BarePackage<'_>,
-    original: &NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(usize, u64), SourceModelInputReadError> {
-    let mut preparation = InputPreparation::of(original, locus(0));
+    let mut preparation = InputPreparation::new(bounds, storage, locus(0));
     let (positions, mut reverse) = indices(bare, &mut preparation)?;
     graph_edges(&positions, &mut reverse, &mut preparation)?;
     let held = preparation.into_held().map_or(0, |lease| lease.bytes());
@@ -32,8 +33,8 @@ fn edges(
 
 /// The bytes the preparation holds once the indices alone are built.
 fn indices_held(bare: &BarePackage<'_>) -> u64 {
-    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::of(&original, locus(0));
+    let (bounds, storage) = crate::V2ReadLimits::fixture().execution_resources(&Cancel::new());
+    let mut preparation = InputPreparation::new(&bounds, &storage, locus(0));
     let _indices = indices(bare, &mut preparation).unwrap();
     preparation.into_held().map_or(0, |lease| lease.bytes())
 }
@@ -55,9 +56,9 @@ fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes(
             }),
             "the genuine source must emit repeated dependency references"
         );
-        let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let (count, held) = edges(bare, &original).unwrap();
-        assert_eq!(original.storage().live(), 0, "the preparation released its bytes");
+        let (bounds, storage) = crate::V2ReadLimits::fixture().execution_resources(&Cancel::new());
+        let (count, held) = edges(bare, &bounds, &storage).unwrap();
+        assert_eq!(storage.live(), 0, "the preparation released its bytes");
         let expected = graph
             .nodes
             .iter()
@@ -79,11 +80,11 @@ fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes(
             held > indices_held(bare),
             "the retained edges hold storage beyond the indices"
         );
-        let roomy = NativeJoinBudget::new(u64::MAX, held.saturating_mul(2));
-        assert_eq!(edges(bare, &roomy).unwrap().0, count);
-        assert_eq!(roomy.storage().live(), 0);
-        let short = NativeJoinBudget::new(u64::MAX, held - 1);
-        let failure = edges(bare, &short).unwrap_err();
+        let roomy = StorageBudget::new(StorageClass::Workspace, held.saturating_mul(2));
+        assert_eq!(edges(bare, &bounds, &roomy).unwrap().0, count);
+        assert_eq!(roomy.live(), 0);
+        let short = StorageBudget::new(StorageClass::Workspace, held - 1);
+        let failure = edges(bare, &bounds, &short).unwrap_err();
         assert!(
             matches!(
                 failure,
@@ -91,7 +92,7 @@ fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes(
             ),
             "{failure:?}"
         );
-        assert_eq!(short.storage().live(), 0, "a refused walk retains nothing");
+        assert_eq!(short.live(), 0, "a refused walk retains nothing");
     });
 }
 
@@ -99,13 +100,13 @@ fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes(
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 fn source_dependency_walk_observes_cancellation_after_projection() {
     fixture(|bare| {
-        let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (bounds, storage) = crate::V2ReadLimits::fixture().execution_resources(&Cancel::new());
         let (positions, mut reverse) = {
-            let mut preparation = InputPreparation::of(&original, locus(0));
+            let mut preparation = InputPreparation::new(&bounds, &storage, locus(0));
             indices(bare, &mut preparation).unwrap()
         };
-        original.bounds().cancel().cancel(CancelCause::Deadline);
-        let mut preparation = InputPreparation::of(&original, locus(0));
+        bounds.cancel().cancel(CancelCause::Deadline);
+        let mut preparation = InputPreparation::new(&bounds, &storage, locus(0));
         let failure = graph_edges(&positions, &mut reverse, &mut preparation).unwrap_err();
         assert!(
             matches!(

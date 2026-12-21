@@ -467,7 +467,7 @@ pub(super) fn run_package(
     claim: &filament_contract_model::ClaimNameRow,
     member: &Json,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    budget: filament_contract_model::NativeJoinBudget,
+    budget: fsl_eval::simulation::model::ReferenceExecution,
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
@@ -563,7 +563,12 @@ pub(super) fn run_package(
                 super::ctx_stop(&ctx, stop)
             })
         })?
-        .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
+        .with_reference_budget(
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                ctx.bounds(), ctx.builder(),
+            )),
+            identity,
+        );
         let projected = owner
             .project_plan(bare, &claim.declaration, &mut ctx)
             .map_err(|original| {

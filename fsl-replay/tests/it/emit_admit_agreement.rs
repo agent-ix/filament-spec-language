@@ -33,7 +33,8 @@ use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
+    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    SpineLimits,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
@@ -57,8 +58,12 @@ fn emit_with_model_documents(
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
-    let packages = fsl_model_intake::package_input(model_documents.iter().copied())
-        .expect("the supplied model documents admit");
+    let packages = fsl_model_intake::package_input(
+        model_documents.iter().copied(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -132,8 +137,15 @@ fn admit_with_catalog(
         &BTreeMap::new(),
     )
     .expect("empty evidence admits");
-    let mut budget = limits.native_join_budget();
-    fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_package::admit_checked_package_with_catalog(
+        bytes,
+        &evidence,
+        catalog,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+    )
 }
 
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {

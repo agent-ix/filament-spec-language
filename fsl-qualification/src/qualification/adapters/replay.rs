@@ -108,18 +108,16 @@ pub(super) fn execute(
         .map(|request| request.value_limits())
         .unwrap_or(limits.value);
     let output_bounds = fsl_replay_spine::route::route_bounds(output_value_limits, cancel);
-    let mut output_exec =
-        fsl_replay_spine::route::route_ctx(&output_bounds, filament_eval::StorageLimits::default());
-    let replay_storage = output_exec.builder().clone();
-    let wire_limits = WireLimits::new(&output_bounds, &replay_storage);
-    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+    let result = replay_bounded(
         replay_request,
         &packages,
         limits.replay,
-        &mut output_exec,
+        &output_bounds,
         &mut output_owner,
-        &replay_storage,
-    ));
+    );
+    let output_exec =
+        fsl_replay_spine::route::route_ctx(&output_bounds, filament_eval::StorageLimits::default());
+    let wire_limits = WireLimits::new(&output_bounds, output_exec.builder());
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {
@@ -203,6 +201,26 @@ fn codec_failure(error: CauseCodecError, exec: &fsl_eval::context::EvalContext<'
         }
         error => Failure::decode("", error.to_string()),
     }
+}
+
+fn replay_bounded(
+    request: Result<fsl_replay::ReplayRequest, fsl_replay::ReplayRequestRefusal>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: fsl_replay::ReplayLimits,
+    bounds: &filament_exact::Bounds,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<fsl_replay::ReplayResult, ReplayRefusal> {
+    let mut exec =
+        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
+    let storage = exec.builder().clone();
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        request,
+        packages,
+        limits,
+        &mut exec,
+        output_owner,
+        &storage,
+    ))
 }
 
 /// A corpus byte provision row's file: a listed, readable bytes input whose

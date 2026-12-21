@@ -7,10 +7,11 @@ use crate::{Code, ReplayLimits, ReplayRefusal};
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
 use fsl_replay_base::result::EvaluatedValue;
 use fsl_replay_base::result::ReplayResult;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_replay_spine::spine::CompileRefusal;
 use ix_trace_rs::trace;
 
-fn emitted() -> fsl_package_base::Emission {
+fn emitted() -> std::sync::Arc<fsl_package_base::Emission> {
     let compiled = spine(
         &proved(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -34,10 +35,15 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     )
     .unwrap();
     assert_eq!(
-        fsl_replay_certificate_check::request::decoder::to_wire(&request)
-            .expect("the request has an external replay target")
-            .package
-            .bytes(),
+        fsl_replay_certificate_check::request::decoder::to_wire(
+            &request,
+            fixture_bounds(),
+            fixture_storage()
+        )
+        .expect("bounded wire conversion")
+        .expect("the request has an external replay target")
+        .package
+        .bytes(),
         wire.package.bytes()
     );
     let admitted = request
@@ -222,8 +228,13 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
     // Obtain another genuine compiler failure; request-location composition
     // must retain its entire native value and its relative list locus.
     let error = replay(
-        fsl_replay_certificate_check::request::decoder::to_wire(&request)
-            .expect("the request has an external replay target"),
+        fsl_replay_certificate_check::request::decoder::to_wire(
+            &request,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("bounded wire conversion")
+        .expect("the request has an external replay target"),
         ReplayLimits::default(),
     )
     .unwrap_err();
@@ -313,7 +324,7 @@ fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
     wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
-    let CheckedPackageDispatchResult::Refused(mut native) =
+    let CheckedPackageDispatchResult::Refused(native) =
         filament_contract_model::read_checked_package(
             wire.package.bytes(),
             CheckedPackageReadLimits::bounded(),
@@ -322,7 +333,24 @@ fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
     else {
         panic!("the native owner refuses this graph");
     };
-    native.code = filament_contract_model::CheckedPackageRefusalCode::MissingImport;
+    let native = filament_contract_model::CheckedPackageRefusal::from_data(
+        filament_contract_model::CheckedPackageRefusalData {
+            code: filament_contract_model::CheckedPackageRefusalCode::MissingImport,
+            loci: native.loci.clone(),
+            cause: native.cause,
+            locus: native.locus.clone(),
+            contract_version: native.contract_version.clone(),
+            document_pointer: native.document_pointer.clone(),
+            extension_detail: native.extension_detail.clone(),
+            protocol_detail: native.protocol_detail.clone(),
+            type_argument_detail: native.type_argument_detail.clone(),
+            selected_function_name: native.selected_function_name.clone(),
+            clause_occurrence: native.clause_occurrence.clone(),
+        },
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded fixture refusal");
     for named in [None, Some("invalid-value"), Some("missing-selection")] {
         let admission = fsl_replay_base::request::package::ReplayPackageAdmissionRefusal::Refused {
             refusal: Box::new(native.clone()),
@@ -386,21 +414,30 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     wire.observation = None;
     wire.source_invocation = None;
     let key = fsl_replay_base::target::test_key();
-    wire.source = std::sync::Arc::new(crate::ReplaySource::ModelGraph(Box::new(GraphEvidenceEnvelope::new(
-        wire.obligation_identity.clone(),
-        fsl_route::deadlock::ItemObligation {
-            subject: SubjectIdentity::default(),
-            kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(key.clone()),
-            reductions: Default::default(),
-        },
-        key.clone(),
-        key.node().clone(),
-        wire.profile_selections.clone(),
-        wire.value_limits,
-        wire.declared_domains.clone(),
-        fsl_foundation::BackendId::new(wire.backend.clone()),
-        Vec::new(),
-    ))));
+    wire.source = std::sync::Arc::new(crate::ReplaySource::ModelGraph(Box::new(
+        GraphEvidenceEnvelope::new(
+            wire.obligation_identity.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: SubjectIdentity::default(),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(key.clone()),
+                reductions: Default::default(),
+            },
+            key.clone(),
+            key.node().clone(),
+            wire.profile_selections.clone(),
+            wire.value_limits,
+            wire.declared_domains
+                .iter()
+                .map(|domain| {
+                    domain
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("fixture domain")
+                })
+                .collect(),
+            fsl_foundation::BackendId::new(wire.backend.clone()),
+            Vec::new(),
+        ),
+    )));
     let original_request =
         decoder::decode(wire.fixture_copy(), limits).expect("original typed request");
     let identity = request_limits(
@@ -414,7 +451,8 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     .identity;
     let bounds =
         fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), &cancel);
-    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let admitted = preflight_graph(
         crate::ReplayRequestInput {
             wire: wire.fixture_copy(),
@@ -435,9 +473,14 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     let second = decoder::decode(small(4), limits).expect("second genuine request");
     let caller = request_limits(second.stage_limits(), second.value_limits(), limits)
         .expect("second limits");
-    let mut compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
-        .expect("second source recompiles");
-    let result = check_graph(admitted, &compiled);
+    let mut compiled = recompile::<fsl_package::UseEmissionBudget>(
+        &second,
+        &packages,
+        &caller,
+        &FixtureContext::new().exec(),
+    )
+    .expect("second source recompiles");
+    let result = check_graph(admitted, &compiled, &mut ctx);
     assert!(
         matches!(
             result,
@@ -466,11 +509,16 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     )
     .expect("original graph");
     let (request, limits) = original.as_ref();
-    let mut genuine = recompile::<fsl_package::UseEmissionBudget>(request, &packages, limits)
-        .expect("matching compilation");
+    let mut genuine = recompile::<fsl_package::UseEmissionBudget>(
+        request,
+        &packages,
+        limits,
+        &FixtureContext::new().exec(),
+    )
+    .expect("matching compilation");
     std::mem::swap(&mut genuine.checked, &mut compiled.checked);
     assert!(matches!(
-        check_graph(original, &genuine),
+        check_graph(original, &genuine, &mut ctx),
         Err(ReplayRefusal::Request(
             ReplayRequestRefusal::AdmissionMismatch
         ))
@@ -493,7 +541,16 @@ fn trace_envelope<T: fsl_eval::simulation::SubjectTransition>(
             ])),
             profile_selections: Some(wire.profile_selections.clone()),
             run_limits: Some(wire.value_limits),
-            declared_domains: Some(wire.declared_domains.clone()),
+            declared_domains: Some(
+                wire.declared_domains
+                    .iter()
+                    .map(|domain| {
+                        domain
+                            .checked_copy(fixture_bounds(), fixture_storage())
+                            .expect("fixture domain")
+                    })
+                    .collect(),
+            ),
             backend: Some(wire.backend.clone()),
             trace_position: Some(None),
             source: Some(crate::EnvelopeSource::Witness(
@@ -513,6 +570,8 @@ fn trace_envelope<T: fsl_eval::simulation::SubjectTransition>(
             }),
         },
         ReplayLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("complete witness packet")
 }
@@ -529,13 +588,19 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
 
     let limits = ReplayLimits::default();
     let bounds = fsl_replay_spine::route::test_bounds();
-    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let second = decoder::decode(small(4), limits).expect("second genuine request");
     let caller = request_limits(second.stage_limits(), second.value_limits(), limits)
         .expect("second limits");
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
-        .expect("second source recompiles");
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(
+        &second,
+        &packages,
+        &caller,
+        &FixtureContext::new().exec(),
+    )
+    .expect("second source recompiles");
     let wire = small(3);
     let model = crate::ModelTraceSubject {
         initial: Vec::new(),
