@@ -591,12 +591,6 @@ pub(super) fn run_bytes(
                                 .map(|source| (source.source.clone(), source.path.clone()))
                         });
                 }
-                let clause_selection = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(request.selection.clone())
-                    }
-                    _ => None,
-                };
                 let clause_output_owner = match batch_selection.as_ref() {
                     fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
                         Some(super::package_run::output_owner(
@@ -617,7 +611,6 @@ pub(super) fn run_bytes(
                 batch_slots.push((
                     slot,
                     call_output.take(),
-                    clause_selection,
                     clause_output_owner,
                     clause_accounting,
                 ));
@@ -640,104 +633,92 @@ pub(super) fn run_bytes(
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
             // A stop of the shared compile is the whole request's stop.
-            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
-                    if matches!(
-                        *refusal,
-                        fsl_replay::spine::RunRefusal::Cancelled(_)
-                            | fsl_replay::spine::RunRefusal::Stopped(_)
-                    ) =>
-                {
-                    RunCause::SpineRun(refusal)
+            fsl_replay::spine::ProgramBatchRefusal::Compile(mut report) => {
+                if let Some(stop) = report.disposition.take_stop(&route_ctx) {
+                    match stop {
+                        Ok(record) => super::stopped(record),
+                        Err(fault) => RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::Fault(fault),
+                        )),
+                    }
+                } else if let Some(fault) = report.disposition.take_fault() {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                } else {
+                    report
+                        .disposition
+                        .into_compile_refusal()
+                        .map_or(RunCause::ItemsFault, |refusal| {
+                            located_compile_refusal(refusal, admitted_sources, batch_source)
+                        })
                 }
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(_) => RunCause::ItemsFault,
-                fsl_replay::spine::ClauseDisposition::Compile(_) => report
-                    .disposition
-                    .into_compile_refusal()
-                    .map_or(RunCause::ItemsFault, |refusal| {
-                        located_compile_refusal(refusal, admitted_sources, batch_source)
-                    }),
-                fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
-                    .disposition
-                    .into_evaluation_fault()
-                    .map_or(RunCause::ItemsFault, |fault| {
-                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                    }),
-                _ => RunCause::ItemsFault,
-            },
+            }
         })?;
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for (
-            (slot, call_output, clause_selection, clause_output_owner, clause_accounting),
-            outcome,
-        ) in batch_slots.into_iter().zip(batch.items)
+        for ((slot, call_output, clause_output_owner, clause_accounting), outcome) in
+            batch_slots.into_iter().zip(batch.items)
         {
-            let execution = match (outcome, call_output, clause_selection) {
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::Clause(report),
-                    None,
-                    Some(selection),
-                ) => match clause_output_owner {
-                    Some(mut owner) => ItemExecution::Run(Box::new(super::output::clause_report(
-                        *report,
-                        &selection,
-                        &mut owner,
-                        clause_accounting
-                            .unwrap_or_else(fsl_replay_base::limits::default_value_limits),
-                        settle.cancel,
-                    ))),
-                    None => return Err(RunCause::ItemsFault),
-                },
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::Call(result),
-                    Some(call_output),
-                    None,
-                ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
-                    |batch_call| {
-                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
-                        let settled = match (call_output.requirements, batch_call.requirements) {
-                            (Some(selection), Some(requirements)) => {
-                                Some(super::settle::settle_call(
-                                    batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
-                                    &requirements,
-                                    &selection,
-                                    &call_output.packages,
-                                    &call_output.extension_catalog,
-                                    *call_output.item_limits,
-                                    settle,
-                                    fsl_replay::CertificationPolicy::for_profile_selected(
-                                        call_output.certification_override,
-                                        batch
-                                            .checked
-                                            .as_ref()
-                                            .ok_or(RunCause::ItemsFault)?
-                                            .package()
-                                            .checker_record()
-                                            .assurance_profile_selected(),
-                                    ),
-                                )?)
-                            }
-                            (None, None) => None,
-                            _ => return Err(RunCause::ItemsFault),
-                        };
-                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
-                        super::output::spine_run_result_for_source(
-                            &call_output.source,
-                            &call_output.function,
-                            execution.outcome,
-                            execution.backend,
-                            settled,
-                            Some(call_output.output_admission),
-                        )
-                    },
-                ))),
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
-                    None,
-                    None,
-                ) => {
+            let execution = match (outcome, call_output) {
+                (fsl_replay::spine::ProgramBatchItemResult::Clause { report, selection }, None) => {
+                    match clause_output_owner {
+                        Some(mut owner) => {
+                            ItemExecution::Run(Box::new(super::output::clause_report(
+                                *report,
+                                &selection,
+                                &mut owner,
+                                clause_accounting
+                                    .unwrap_or_else(fsl_replay_base::limits::default_value_limits),
+                                settle.cancel,
+                            )))
+                        }
+                        None => return Err(RunCause::ItemsFault),
+                    }
+                }
+                (fsl_replay::spine::ProgramBatchItemResult::Call(result), Some(call_output)) => {
+                    ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
+                        |batch_call| {
+                            let batch_call: fsl_replay::spine::ProgramBatchCallOutcome =
+                                *batch_call;
+                            let settled = match (call_output.requirements, batch_call.requirements)
+                            {
+                                (Some(selection), Some(requirements)) => {
+                                    Some(super::settle::settle_call(
+                                        batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
+                                        &requirements,
+                                        &selection,
+                                        &call_output.packages,
+                                        &call_output.extension_catalog,
+                                        *call_output.item_limits,
+                                        settle,
+                                        fsl_replay::CertificationPolicy::for_profile_selected(
+                                            call_output.certification_override,
+                                            batch
+                                                .checked
+                                                .as_ref()
+                                                .ok_or(RunCause::ItemsFault)?
+                                                .package()
+                                                .checker_record()
+                                                .assurance_profile_selected(),
+                                        ),
+                                    )?)
+                                }
+                                (None, None) => None,
+                                _ => return Err(RunCause::ItemsFault),
+                            };
+                            let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
+                            super::output::spine_run_result_for_source(
+                                &call_output.source,
+                                &call_output.function,
+                                execution.outcome,
+                                execution.backend,
+                                settled,
+                                Some(call_output.output_admission),
+                            )
+                        },
+                    )))
+                }
+                (fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result), None) => {
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's

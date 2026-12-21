@@ -189,7 +189,7 @@ pub(crate) fn declarations(
                     &context,
                     text,
                     fsl_cst::SyntaxLimits::default(),
-                    &filament_exact::Cancel::new(),
+                    fixture.bounds().cancel(),
                 )
             })
             .map_err(|refusal| UnitFailure::OperationClauses(format!("{refusal:?}")))?,

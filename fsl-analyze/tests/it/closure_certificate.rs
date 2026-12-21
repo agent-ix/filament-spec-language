@@ -69,6 +69,17 @@ fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     })
 }
 
+fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
+    match cause {
+        CancelCause::Requested => {
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Requested);
+            FixtureContext::new().with_cancel(cancel)
+        }
+        CancelCause::Deadline => FixtureContext::new().with_deadline(),
+    }
+}
+
 struct SettledModelCheckForTest(fsl_replay::SettledModelCheck);
 
 impl SettledModelCheckForTest {
@@ -131,7 +142,7 @@ fn world_with_mode(body: &str, start: &[(&'static str, i64)], check_mode: CheckM
     let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.start("s0", start)];
     World {
-        package,
+        package: std::sync::Arc::new(package),
         documents,
         initial,
         extra: ClosureExtra {
@@ -145,8 +156,8 @@ fn world_with_mode(body: &str, start: &[(&'static str, i64)], check_mode: CheckM
 /// A TP-1 clause with its letters, declared in a package of its own: the
 /// clause is a declaration of that package.
 pub(crate) struct Invariant {
-    package: CheckedPackage,
-    clause: CheckedTemporalClause,
+    package: std::sync::Arc<CheckedPackage>,
+    clause_index: usize,
     letters: Box<dyn ModelLetters>,
     identity: ClauseIdentity,
 }
@@ -154,38 +165,40 @@ pub(crate) struct Invariant {
 impl World {
     pub(crate) fn invariant(&self, formula: &str, atom: fn(i64) -> Option<bool>) -> Invariant {
         let declared = [("C", "", formula)];
-        let (package, mut clauses) = crate::counter::package_with_clauses_mode(
+        let (package, clauses) = crate::counter::package_with_clauses_mode(
             &self.documents.document,
             &self.extra.body,
             &declared,
             self.extra.check_mode,
         );
-        self.declared(package, clauses.remove(0), atom)
+        assert_eq!(clauses.len(), 1, "one declared clause");
+        self.declared(package, 0, atom)
     }
 
     /// `clause`, declared by `package`, with letters over this world's
     /// objects.
     fn declared(
         &self,
-        package: CheckedPackage,
-        clause: CheckedTemporalClause,
+        package: std::sync::Arc<CheckedPackage>,
+        clause_index: usize,
         atom: fn(i64) -> Option<bool>,
     ) -> Invariant {
-        self.declared_with(package, clause, Box::new(Letters { atom }))
+        self.declared_with(package, clause_index, Box::new(Letters { atom }))
     }
 
     /// [`World::declared`] read through `letters`.
     fn declared_with(
         &self,
-        package: CheckedPackage,
-        clause: CheckedTemporalClause,
+        package: std::sync::Arc<CheckedPackage>,
+        clause_index: usize,
         letters: Box<dyn ModelLetters>,
     ) -> Invariant {
+        let clause = package.checked().temporal_clauses()[clause_index].clause();
         let identity = ClauseIdentity::resolve(
             fsl_package::provide_package,
             &package,
             &self.documents.packages,
-            &clause,
+            clause,
             &[],
             (fixture_bounds(), fixture_storage()),
             EmitLimits::fixture(),
@@ -193,7 +206,7 @@ impl World {
         .expect("the package declares the clause");
         Invariant {
             package,
-            clause,
+            clause_index,
             letters,
             identity,
         }
@@ -231,19 +244,19 @@ impl World {
         package: &'w CheckedPackage,
         item: CheckItem<'w>,
     ) -> CertificateRequest<'w> {
-        let subject = checked_model_subject(&subject(
-            package,
-            &self.documents,
-            self.initial.clone(),
-            &self.extra.keys,
-        ))
+        let root = TestRoot::new();
+        let subject = checked_model_subject(
+            &subject(package, &self.documents, self.initial.clone(), &self.extra.keys),
+            &root.exec(),
+        )
+        .expect("bounded fixture subject identity")
         .expect("the subject names its package");
         // The producer's half of the check (ADR-043).
         let package_provision = fsl_package::provide_package(
             package,
             &[],
             subject.limits.emit,
-            &filament_exact::Cancel::new(),
+            root.bounds().cancel(),
         )
         .map(Some);
         CertificateRequest {
@@ -342,6 +355,10 @@ impl World {
 }
 
 impl Invariant {
+    fn clause(&self) -> &CheckedTemporalClause {
+        self.package.checked().temporal_clauses()[self.clause_index].clause()
+    }
+
     /// The EN-1 item `analyze` runs for this clause under `limits`
     /// (FR-281): the run and its closure checker's request. These fixtures
     /// exercise holding or cancelled outcomes, so replay is not demanded.
@@ -385,7 +402,7 @@ impl Invariant {
 
     fn item(&self) -> ModelCheckItem<'_> {
         ModelCheckItem::Clause {
-            clause: &self.clause,
+            clause: self.clause(),
             letters: &*self.letters,
         }
     }
@@ -418,13 +435,13 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let evaluator_clause = &self.clause;
+        let evaluator_clause = self.clause();
         let context = StateContext::clause(
             &evaluator_clause,
             self.identity.occurrence().clone(),
             binding,
         );
-        SafetyStates::clause(&self.clause, &context, SubjectKind::Ordinary).expect("translates")
+        SafetyStates::clause(self.clause(), &context, SubjectKind::Ordinary).expect("translates")
     }
 
     /// The product states of the TP-3 behaviour `0, 1, ..` whose clause atoms
@@ -438,7 +455,7 @@ impl Invariant {
         truths: &[bool],
     ) -> ClosureCertificate {
         let keys = self.monitor_keys(object);
-        let evaluator_clause = &self.clause;
+        let evaluator_clause = self.clause();
         let mut monitor = Monitor::bad_prefix(
             translate(&evaluator_clause, 64, filament_exact::Cancel::new()).expect("translates"),
             64,
@@ -476,7 +493,7 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let evaluator_clause = &self.clause;
+        let evaluator_clause = self.clause();
         let context = StateContext::clause(
             &evaluator_clause,
             self.identity.occurrence().clone(),
@@ -915,9 +932,8 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
         &world.extra.body,
         &[("C", "", formula), ("D", "", formula)],
     );
-    let [c, d] = clauses.as_slice() else {
-        panic!("two declared clauses");
-    };
+    assert_eq!(clauses.len(), 2, "two declared clauses");
+    let (c, d) = (&clauses[0], &clauses[1]);
     let nodes = package.checked().temporal_clauses();
     let [node_c, node_d] = nodes else {
         panic!("two clause declarations");
@@ -946,13 +962,13 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
         at(d).occurrence().origin().ordinal()
     );
 
-    let c = world.declared(package, c.clone(), |v| Some(v <= 3));
+    let c = world.declared(package, 0, |v| Some(v <= 3));
     let (package, _) = package_with_clauses(
         &world.documents.document,
         &world.extra.body,
         &[("C", "", formula), ("D", "", formula)],
     );
-    let d = world.declared(package, d.clone(), |v| Some(v <= 3));
+    let d = world.declared(package, 1, |v| Some(v <= 3));
     let own = certificate(&c.run(&world));
     let reachable = world.reachable();
     let mut expected = closure(&reachable, &c.translation(&world.objects()[0])).states;
@@ -1592,14 +1608,13 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
         (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
     );
 
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Deadline);
+    let fixture = FixtureContext::new().with_deadline();
     let stopped = settle_without_replay(
         ModelCheckOutcome::Holds { certificate, stats },
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
-        &cancel,
+        fixture.bounds().cancel(),
     );
     assert!(matches!(
         stopped.record().value().incomplete_cause(),
@@ -1722,10 +1737,9 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         .expect("the original holding source is restored");
 
     for source_cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(source_cause);
+        let fixture = cancelled_fixture(source_cause);
         let stopped =
-            settle_without_replay(source, &defaults, &request, &mut output_owner, &cancel);
+            settle_without_replay(source, &defaults, &request, &mut output_owner, fixture.bounds().cancel());
         assert!(matches!(
             stopped.record().value().incomplete_cause(),
             Some(IncompleteCause::Cancelled { source }) if *source == source_cause
@@ -1755,8 +1769,8 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     let mut holding_source = Some(outcome);
     let mut output_owner = fixture_output_admission();
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(source);
+        let fixture = cancelled_fixture(source);
+        let cancel = fixture.bounds().cancel();
         let settled = settle_without_replay(
             holding_source
                 .take()
@@ -1764,7 +1778,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
             &ModelCheckLimits::default(),
             &request,
             &mut output_owner,
-            &cancel,
+            cancel,
         );
         assert_eq!(cancel.cause(), Some(source));
         assert!(
@@ -1816,9 +1830,8 @@ fn a_stopped_check_names_what_stopped_it() {
         );
     }
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancel = Cancel::new();
-        cancel.cancel(source);
-        let cancelled = TestRoot::with_cancel(&cancel);
+        let fixture = cancelled_fixture(source);
+        let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
         assert_temporal_check!(
             check_closure(&request, &certificate, &defaults, &mut cancelled.exec())
                 .expect("checked"),
@@ -2017,9 +2030,8 @@ fn key_admission_is_bounded_and_cancellable() {
         })
     );
     certificate.states.reverse();
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Requested);
-    let cancelled = TestRoot::with_cancel(&cancel);
+    let fixture = cancelled_fixture(CancelCause::Requested);
+    let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
     assert_temporal_check!(
         check_closure(
             &request,

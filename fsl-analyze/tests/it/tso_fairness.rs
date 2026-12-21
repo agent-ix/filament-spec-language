@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 
 use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -39,6 +38,7 @@ use fsl_replay::{
     ProtocolTraceSubject, ReductionCause, ReplayLimits, ReplayRefusal, TemporalCertificateCheck,
     TemporalCounterexample,
 };
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::litmus::{
@@ -173,7 +173,7 @@ impl Unit {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -199,7 +199,7 @@ impl Unit {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -309,12 +309,10 @@ fn flush(branch: &str) -> ProtocolFairness {
 macro_rules! system {
     ($unit:expr, $selection:expr, $memory:expr) => {{
         let subject = $unit.subject($selection);
-        let model = ModelSystem::new(
-            subject.model.simulation.clone(),
-            &mut crate::route::TestRoot::new().exec(),
-        )
-        .expect("admits");
-        ProtocolSystem::new(model, &subject, $memory).expect("builds")
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("admits");
+        ProtocolSystem::new(model, &subject, $memory, &mut exec).expect("builds")
     }};
 }
 
@@ -374,7 +372,8 @@ type Reach<M> = (ProtocolState<M>, Vec<(ProtocolTransition, usize)>);
 
 /// The reachable states of `system` with each state's steps, breadth-first.
 fn reached<M: MemoryModel>(system: &ProtocolSystem<'_, M>) -> Vec<Reach<M>> {
-    let mut exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut known: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
     let mut states: Vec<Reach<M>> = Vec::new();
     for state in system
@@ -657,13 +656,11 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
     let method = ModelCheckLimits::default();
     let subject = unit.tso();
     let certificate = unit.certificate_request(&subject, unit.item());
-    let cancel = Cancel::new();
     let record = settle_protocol_check(
         outcome,
         fsl_replay::ProtocolSettlementRequest {
             certificate: &certificate,
             limits: &method,
-            cancel: &cancel,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -673,6 +670,7 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
             )),
         },
         &mut output_owner,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -753,7 +751,7 @@ fn a_false_liveness_claim_over_tso_is_refuted_with_the_memory_constraints() {
         "{:?}",
         counterexample.fairness
     );
-    unit.replay(&unit.tso(), counterexample.as_ref().clone())
+    unit.replay(&unit.tso(), counterexample.as_ref().fixture_copy())
         .expect("the fair lasso replays");
 
     let ignored_selection = unit
@@ -769,7 +767,7 @@ fn a_false_liveness_claim_over_tso_is_refuted_with_the_memory_constraints() {
         );
     };
     assert!(ignored_counterexample.fairness.contains(&flush("w")));
-    unit.replay(&unit.tso(), ignored_counterexample.as_ref().clone())
+    unit.replay(&unit.tso(), ignored_counterexample.as_ref().fixture_copy())
         .expect("a full-fairness lasso uses ordinary replay");
 }
 
@@ -791,7 +789,10 @@ fn replay_refuses_the_lasso_that_never_flushes_w() {
             transition: system
                 .reported(transition.clone(), &states[*at].0)
                 .expect("the step reports"),
-            post_state: system.state_key(&states[*at].0).expect("a key").0.into(),
+            post_state: system
+                .state_key(&states[*at].0, &TestRoot::new().exec())
+                .expect("a key")
+                .1,
             delay: None,
         })
         .collect();
@@ -865,7 +866,10 @@ fn replay_refuses_an_ra_lasso_that_never_loads_the_mo_last_message() {
             transition: system
                 .reported(transition.clone(), &states[*at].0)
                 .expect("the step reports"),
-            post_state: system.state_key(&states[*at].0).expect("a key").0.into(),
+            post_state: system
+                .state_key(&states[*at].0, &TestRoot::new().exec())
+                .expect("a key")
+                .1,
             delay: None,
         })
         .collect();
@@ -911,7 +915,10 @@ fn refusal_of(fairness: &str) -> fsl_semantics::check::SemanticCheckRefusal {
     let body = contracts() + &protocol("SB", &spin_run()) + &claim;
     let document = document();
     let text = unit_text(&body);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "litmus"),
@@ -926,6 +933,8 @@ fn refusal_of(fairness: &str) -> fsl_semantics::check::SemanticCheckRefusal {
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -943,6 +952,8 @@ fn refusal_of(fairness: &str) -> fsl_semantics::check::SemanticCheckRefusal {
         built,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles")
     .check(
@@ -1151,8 +1162,8 @@ fn a_protocol_clauses_undefined_evaluation_replays() {
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");
     };
-    let payload = counterexample.as_ref().clone();
-    let CounterexampleKind::UndefinedEvaluation(claimed) = payload.kind.clone() else {
+    let payload = counterexample.as_ref().fixture_copy();
+    let CounterexampleKind::UndefinedEvaluation(claimed) = &payload.kind else {
         panic!("expected an undefined evaluation: {payload:?}");
     };
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
@@ -1162,7 +1173,7 @@ fn a_protocol_clauses_undefined_evaluation_replays() {
             .into_observations()
             .0
     };
-    let settlement = settle(payload.clone());
+    let settlement = settle(payload.fixture_copy());
     let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(actual),
         trace_position,
@@ -1174,7 +1185,7 @@ fn a_protocol_clauses_undefined_evaluation_replays() {
     assert_eq!(actual.cause, claimed.cause);
     assert_eq!(trace_position, payload.trace_position());
     let altered = |edit: &dyn Fn(&mut fsl_replay::UndefinedEvaluation)| {
-        let mut payload = payload.clone();
+        let mut payload = payload.fixture_copy();
         let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut payload.kind else {
             panic!("an undefined evaluation");
         };
@@ -1563,15 +1574,17 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the engines register"),
         vec![protocol_item(RequestIndex::new(0), item).expect("a clause run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (records, _) = split_records(records, &unit.checked);
+    let (records, _) = split_records(records, &unit.checked, &root.exec());
     let printed = format!("{records:?}");
     assert!(
         printed.contains("AnalysisRetainedBytes") && printed.contains("value: 1"),
@@ -1593,7 +1606,10 @@ fn lasso_payload<M: MemoryModel>(
             transition: system
                 .reported(transition.clone(), &states[*at].0)
                 .expect("the step reports"),
-            post_state: system.state_key(&states[*at].0).expect("a key").0.into(),
+            post_state: system
+                .state_key(&states[*at].0, &TestRoot::new().exec())
+                .expect("a key")
+                .1,
             delay: None,
         })
         .collect();

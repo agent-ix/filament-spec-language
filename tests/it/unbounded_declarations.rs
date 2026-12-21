@@ -45,6 +45,8 @@ fn try_assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefus
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
 }
 
@@ -114,9 +116,11 @@ fn emitted_type<'a>(document: &'a serde_json::Value, form: &str) -> &'a serde_js
 
 /// A ConfigVersion unit used by the published population type vectors.
 fn config_graph(declaration: &str) -> SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("the ConfigVersion model package loads");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -143,14 +147,22 @@ fn config_graph(declaration: &str) -> SourceCheckedGraph {
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the ConfigVersion model is admitted");
-    PackageDeclarations::assemble(raw, "std610".to_string(), unit, models, Vec::new())
-        .expect("the model type unit assembles")
-        .check(
-            CheckMode::Linked,
-            filament_semantic_value::checking::CheckingLimits::default(),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{declaration}: {refusals:?}"))
+    PackageDeclarations::assemble(
+        raw,
+        "std610".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model type unit assembles")
+    .check(
+        CheckMode::Linked,
+        filament_semantic_value::checking::CheckingLimits::default(),
+        &crate::reward_evaluator::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("{declaration}: {refusals:?}"))
 }
 
 /// Resolve the compact structural-key references published by FSpec.
@@ -180,9 +192,12 @@ fn assert_emitted_vector_key(
     keys: &serde_json::Value,
     expected: &str,
 ) {
-    let expected_key =
-        fsl_foundation::node_wire::node_key_from_json(&expand_vector_key(keys, expected))
-            .expect("the published vector key is a structural NodeKey");
+    let expected_key = fsl_foundation::node_wire::node_key_from_json(
+        &expand_vector_key(keys, expected),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the published vector key is a structural NodeKey");
     // FR-322 "Operand index segments": an emitted id names each operand node
     // by its index in the node table, so the document supplies the context
     // that resolves it back to the structural key the vector publishes.
@@ -587,9 +602,12 @@ fn emitted_collection_and_population_type_keys_match_fspec_vectors() {
         ));
         let document = emitted(graph);
         assert_emitted_vector_key(&document, keys, expected);
-        let expected_key =
-            fsl_foundation::node_wire::node_key_from_json(&expand_vector_key(keys, expected))
-                .expect("the collection key expands");
+        let expected_key = fsl_foundation::node_wire::node_key_from_json(
+            &expand_vector_key(keys, expected),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the collection key expands");
         collection_keys.insert(id.to_string(), expected_key);
     }
     assert_ne!(
@@ -618,9 +636,12 @@ fn emitted_collection_and_population_type_keys_match_fspec_vectors() {
         ));
         let document = emitted(graph);
         assert_emitted_vector_key(&document, keys, expected);
-        let expected_key =
-            fsl_foundation::node_wire::node_key_from_json(&expand_vector_key(keys, expected))
-                .expect("the population key expands");
+        let expected_key = fsl_foundation::node_wire::node_key_from_json(
+            &expand_vector_key(keys, expected),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the population key expands");
         population_keys.insert(id.to_string(), expected_key);
     }
     assert_ne!(

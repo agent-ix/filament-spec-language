@@ -45,13 +45,8 @@ pub(crate) fn bounded_fixture_over_with_mode(
         "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
         "profile tb = \"filament.temporal.event-position.false-extension/v1\";\n",
     );
-    let package = crate::counter::package_from_text_with_mode(&doc, &text, mode);
-    let clauses = package
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .map(|node| node.clause().clone())
-        .collect();
+    let package = std::sync::Arc::new(crate::counter::package_from_text_with_mode(&doc, &text, mode));
+    let clauses = crate::counter::ClauseView::from_package(&package);
     let mut documents = ModelDocuments::new(doc);
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);

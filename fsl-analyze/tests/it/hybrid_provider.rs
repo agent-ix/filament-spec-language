@@ -20,7 +20,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::provider::{self, HybridAnswer, HybridVerdict, UnsupportedConstruct};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
-use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_replay::{
     CauseCodecError, DecidingElement, DisagreementCause, ExpressionSite, HybridTraceDisagreement,
     InconclusiveCause, ReplayResultVerdict, SeparatingWitnessRecord, TermLocus, TerminalRecord,
@@ -84,7 +84,7 @@ fn world_of(unit_text: &str) -> World {
     .expect("the unit checks");
     let provision = SourceProvision::single(graph.source(), unit_text.as_bytes());
     World {
-        package: CheckedPackage::link(graph),
+        package: std::sync::Arc::new(CheckedPackage::link(graph)),
         documents,
         initial: Vec::new(),
         extra: HybridExtra { provision },
@@ -152,15 +152,16 @@ impl World {
         engines: &Engines,
         limits: &AnalyzeLimits,
     ) -> [TerminalRecord; 2] {
+        let request = AnalyzeRequest {
+            binding: self.binding(),
+            provision: self.extra.provision.clone(),
+            items: vec![item],
+            certification: Default::default(),
+            invocation: None,
+        };
         let through_analyze = analyze(
             &self.package,
-            &AnalyzeRequest {
-                binding: self.binding(),
-                provision: self.extra.provision.clone(),
-                items: vec![item.clone()],
-                certification: Default::default(),
-                invocation: None,
-            },
+            &request,
             engines,
             limits,
             &Cancel::new(),
@@ -171,9 +172,9 @@ impl World {
         .remove(0);
         let through_run = provider::run(
             &self.package,
-            &self.binding(),
-            &self.extra.provision,
-            &[item],
+            &request.binding,
+            &request.provision,
+            &request.items,
             engines,
             limits,
             &Cancel::new(),
@@ -420,8 +421,9 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
     assert_eq!(cause.replayed(), None);
 
     let checked_model = &world.package.checker_record().hybrid_models()[0];
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let text = cause
-        .to_json(Some(checked_model))
+        .to_json(Some(checked_model), wire_limits)
         .expect("a hybrid trace is encoded with its checked model");
     let wire: serde_json::Value = serde_json::from_str(&text).expect("the cause wire is JSON");
     assert_eq!(wire["cause"], "hybrid-trace", "{wire}");
@@ -437,35 +439,33 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
                       "upper": {"numerator":"20", "denominator":"1"}}}),
         "the names resolve through the checked model: {wire}"
     );
-    assert_disagreement(
-        &DisagreementCause::from_json(&text, &world.package, Some(checked_model))
-            .expect("the checked model resolves the hybrid wire"),
-        cause,
-    );
+    let decoded = DisagreementCause::from_json(&text, &world.package, Some(checked_model), wire_limits)
+        .expect("the checked model resolves the hybrid wire");
+    assert_disagreement(&decoded, cause);
     assert!(matches!(
-        cause.to_json(None),
+        cause.to_json(None, wire_limits),
         Err(CauseCodecError::MissingHybridModel)
     ));
     assert!(matches!(
-        DisagreementCause::from_json(&text, &world.package, None),
+        DisagreementCause::from_json(&text, &world.package, None, wire_limits),
         Err(CauseCodecError::MissingHybridModel)
     ));
 
-    let counterexample = match cause {
-        DisagreementCause::HybridTrace(disagreement) => disagreement.counterexample().clone(),
+    let counterexample = match decoded {
+        DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced { counterexample }) => counterexample,
         _ => unreachable!(),
     };
     let not_exact = DisagreementCause::HybridTrace(HybridTraceDisagreement::NotExact {
-        counterexample: Box::new(counterexample),
+        counterexample,
     });
     let not_exact_text = not_exact
-        .to_json(Some(checked_model))
+        .to_json(Some(checked_model), wire_limits)
         .expect("not-exact has the same model-aware wire");
     let not_exact_wire: serde_json::Value =
         serde_json::from_str(&not_exact_text).expect("the not-exact wire is JSON");
     assert_eq!(not_exact_wire["disagreement"]["type"], "not-exact");
     assert_disagreement(
-        &DisagreementCause::from_json(&not_exact_text, &world.package, Some(checked_model))
+        &DisagreementCause::from_json(&not_exact_text, &world.package, Some(checked_model), wire_limits)
             .expect("not-exact decodes through the checked model"),
         &not_exact,
     );
@@ -517,10 +517,10 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
         },
     ] {
         let old_text = existing
-            .to_json(None)
+            .to_json(None, wire_limits)
             .expect("existing disagreement arms remain encodable");
         assert_disagreement(
-            &DisagreementCause::from_json(&old_text, &world.package, None)
+            &DisagreementCause::from_json(&old_text, &world.package, None, wire_limits)
                 .expect("existing disagreement arms remain decodable"),
             &existing,
         );

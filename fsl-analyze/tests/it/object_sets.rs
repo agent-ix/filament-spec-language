@@ -38,7 +38,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{Cancel, ObjectReference, ValueType};
+use filament_exact::{ObjectReference, ValueType};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRefusal, ModelCheckRequest, StateGraphItem,
@@ -78,11 +79,10 @@ struct AcceptCertificate;
 impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete> for AcceptCertificate {
     fn check(
         &mut self,
-        _ledger: fsl_eval::simulation::model::plan_ledger::PlanLedger,
         _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
-        _cancel: &Cancel,
         _plan_value: Option<&filament_exact::Rational>,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<CertificateOutcome, PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
         Ok(CertificateOutcome::Accepted)
     }
@@ -852,7 +852,7 @@ impl Case {
         let world = World {
             documents: ModelDocuments {
                 document: document.clone(),
-                packages: fsl_model_intake::package_input([document.as_slice()])
+                packages: fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
                     .expect("a package input"),
                 snapshots: BTreeMap::from([(
                     document_reference(&bytes).expect("a document names itself"),
@@ -860,7 +860,7 @@ impl Case {
                 )]),
             },
             initial: initial.into_iter().collect(),
-            package: check(""),
+            package: std::sync::Arc::new(check("")),
             extra: InstanceExtra,
         };
         Library {
@@ -966,9 +966,11 @@ fn prove_and_check(
     liveness: bool,
     offered: Option<&ProofCertificate>,
 ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, String) {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let node = &letters_from.package.checked().temporal_clauses()[0];
-    let system = ModelSystem::new(letters_from.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the letters admit");
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("an unguarded clause");
+    let system = ModelSystem::new(letters_from.subject().simulation, &mut exec).expect("the letters admit");
+    let letters = system.clause_letters(node, &exec).expect("an unguarded clause");
     let item = || ModelCheckItem::Clause {
         clause: node.clause(),
         letters: &letters,
@@ -988,18 +990,19 @@ fn prove_and_check(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     );
     let claim = fsl_replay::node_occurrence(node);
-    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
-        &subject.subject(),
-        &[],
-        &item(),
-        Some(&claim),
-        Default::default(),
-    )
-    .expect("the certificate request names the subject's package and clause");
+    let request = fsl_replay::CertificateRequest {
+        subject: fsl_analyze::analyze::checked_model_subject(&subject.subject(), &exec)
+            .expect("bounded subject projection")
+            .expect("the certificate request names its subject's package"),
+        package_provision: Ok(None),
+        temporal_clock_selections: &[],
+        item: fsl_analyze::model_check::ModelCheckRequest::check_item(&item(), Some(&claim))
+            .expect("the certificate names the clause"),
+        smt_encoding: Default::default(),
+    };
     let request = crate::model_intake_support::with_model_certificate_provision(
         request,
         &subject.package,
@@ -1007,10 +1010,10 @@ fn prove_and_check(
     );
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
-            check_components(&request, proof, &limits, &mut crate::route::TestRoot::new().exec())
+            check_components(&request, proof, &limits, &mut exec)
         }
         Some(ProofCertificate::Closure(proof)) => {
-            check_closure(&request, proof, &limits, &mut crate::route::TestRoot::new().exec())
+            check_closure(&request, proof, &limits, &mut exec)
         }
         None if liveness => check_components(
             &request,
@@ -1019,13 +1022,13 @@ fn prove_and_check(
                 components: Vec::new(),
             },
             &limits,
-            &mut crate::route::TestRoot::new().exec(),
+            &mut exec,
         ),
         None => check_closure(
             &request,
             &ClosureCertificate { states: Vec::new() },
             &limits,
-            &mut crate::route::TestRoot::new().exec(),
+            &mut exec,
         ),
     };
     (outcome, format!("{checked:?}"))
@@ -1108,13 +1111,13 @@ fn a_reference() -> ObjectReference {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let library = BASE.library("possible C using v over (x: M::Animal) { true }\n");
-    let run = check_state_graph(
+    let mut run = check_state_graph(
         library.state_graph(&library.package.checked().state_graph_claims()[0]),
         &mut graph_output_owner,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the base case runs");
-    run.items[0][0].over.clone().expect("a bound instance")
+    run.items[0][0].over.take().expect("a bound instance")
 }
 
 fn check_state_graph_library(cases: &[Case]) {
@@ -1137,15 +1140,18 @@ fn check_state_graph_library(cases: &[Case]) {
             "possible C using v over (x: M::{over}) {{ {p} }}\n"
         ));
         let claim = &library.package.checked().state_graph_claims()[0];
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let run = check_state_graph(
             library.state_graph(claim),
             &mut graph_output_owner,
-            &Cancel::new(),
+            &mut exec,
         );
         if !matches!(case.expect, Expect::Instances(_)) {
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
-                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject())
+                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject(), &exec)
+                        .expect("bounded subject projection")
                         .expect("the subject names its package"),
                     claim,
                     over: Some(a_reference()),
@@ -1156,7 +1162,7 @@ fn check_state_graph_library(cases: &[Case]) {
                     counts: Vec::new(),
                 },
                 &ModelCheckLimits::default(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             );
             let checked = format!("{checked:?}");
             if !spells(case.expect, &checked) {
@@ -1199,14 +1205,15 @@ fn check_state_graph_library(cases: &[Case]) {
             };
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
-                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject())
+                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject(), &exec)
+                        .expect("bounded subject projection")
                         .expect("the subject names its package"),
                     claim,
-                    over: instance.over.clone(),
+                    over: instance.over.as_ref().map(|reference| reference.checked_copy(exec.bounds(), exec.builder()).expect("bounded instance reference")),
                 },
                 certificate,
                 &ModelCheckLimits::default(),
-                &mut crate::route::TestRoot::new().exec(),
+                &mut exec,
             );
             let checked = format!("{checked:?}");
             if checked != "Ok(Accepted)" {
@@ -1238,12 +1245,12 @@ fn check_plan_policies(cases: &[Case]) {
                  temporal C using t0 over (x: M::{over}) clock \"model-steps\" on origin {{ always holds({p}) }}\n"
             ));
             let seen = (|| {
-                let system = ModelSystem::new(library.subject().simulation, &mut crate::route::TestRoot::new().exec())
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
+                let system = ModelSystem::new(library.subject().simulation, &mut exec)
                     .map_err(|failure| format!("{failure:?}"))?;
                 let node = &library.package.checked().temporal_clauses()[0];
                 let synthesis = &library.package.checker_record().syntheses()[0];
-                let root = crate::route::TestRoot::new();
-                let mut exec = root.exec();
                 let mut rules = CheckedPlanReader::new(
                     &library.package,
                     synthesis,
@@ -1261,9 +1268,10 @@ fn check_plan_policies(cases: &[Case]) {
                     PlanSearchRequest {
                         lengths: PlanLengths::new(0, 1).expect("ordered"),
                         limits: PlanSearchLimits::default(),
-                        cancel: &Cancel::new(),
+                        cancel: root.bounds().cancel(),
                         fault: None,
                     },
+                    &mut exec,
                 )
                 .map(|result| result.status)
                 .map_err(|error| format!("{error:?}"))
@@ -1299,6 +1307,7 @@ fn check_smt_temporal(cases: &[(Case, Option<&str>)]) {
             library.package.checked().temporal_clauses()[0].clause(),
             SmtQueryKind::InductionBase { depth: 1 },
             &SmtEncodingLimits::default(),
+            &mut crate::route::TestRoot::new().exec(),
         );
         let seen = format!("{:?}", encoded.map(|script| script.len()));
         let right = match refusal {
@@ -1413,7 +1422,7 @@ impl Library {
                         .map(|subject| {
                             fsl_replay::checked_subject(
                                 &subject.simulation,
-                                subject.proof_bounds.clone(),
+                                subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                             )
                             .expect("native checked owner")
                         })
@@ -2144,7 +2153,8 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
     };
     assert_eq!(instance.key, "c");
     let written = system
-        .written_reference(declared.clone(), instance)
+        .written_reference(declared.clone(), instance, exec.bounds(), exec.builder())
+        .expect("bounded written reference")
         .expect("the key is admitted");
     assert!(
         format!("{:?}", written.object_type()).contains(&ident("Cat")),
@@ -2190,6 +2200,7 @@ fn smt_temporal_conflicting_identity_is_row_seven() {
         library.package.checked().temporal_clauses()[0].clause(),
         SmtQueryKind::InductionBase { depth: 1 },
         &SmtEncodingLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("two types under one key");
     assert_eq!(

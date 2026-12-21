@@ -234,7 +234,7 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
 #[test]
 fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_rejected() {
     use crate::timed_refinement::{
-        certificate_request, free_delay_world, obligation, safety_request,
+        certificate_request, free_delay_world, obligation, refinement_provisions, safety_request,
     };
     use fsl_analyze::zone_check::{check_free_delay_refinement, TimedSafetyOutcome};
     use fsl_replay::check_free_delay_zone_certificate;
@@ -260,8 +260,9 @@ fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_r
         matches!(violated, TimedSafetyOutcome::Violated { .. }),
         "the zero-delay send violates the guard: {violated:?}"
     );
+    let (provision, abstract_package) = refinement_provisions(&false_world);
     let checked = check_free_delay_zone_certificate(
-        certificate_request(&false_world),
+        certificate_request(&false_world, &provision, abstract_package),
         &obligation(&false_world),
         &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
             .expect("a matrix"),

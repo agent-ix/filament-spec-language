@@ -921,7 +921,12 @@ fn declared_domain_with(
                 bounds,
                 storage,
             )
-            .map_err(|stop| RequestDefect::stopped(pointer, stop))?
+            .map_err(|error| match error {
+                fsl_foundation::bound::EmptyFiniteBound::Stopped(stop) => {
+                    RequestDefect::stopped(pointer, stop)
+                }
+                other => RequestDefect::new(pointer, format!("{other:?}")),
+            })?
         }
         "variants" => FiniteBound::variants(
             array(&bound["members"], pointer)?
@@ -1000,7 +1005,7 @@ fn witness_form(value: &Value, pointer: &str) -> Result<WitnessForm, RequestDefe
         "ordered_set" => WitnessForm::Collection(CollectionKind::OrderedSet),
         "set" => WitnessForm::Collection(CollectionKind::Set),
         "bag" => WitnessForm::Collection(CollectionKind::Bag),
-        _ => return Err(RequestDefect::new(pointer, "unknown witness value")),
+        _ => return Err(RequestDefect::new(pointer, "unknown witness value").into()),
     })
 }
 
@@ -1083,9 +1088,12 @@ fn witness_with(
                 other => LeafFailure::Request(RequestDefect::new(pointer, other.to_string())),
             })?;
             read.poll()?;
-            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits).map_err(
-                |error| match error {
+            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits, &read.bounds, &read.storage)
+                .map_err(|error| match error {
                     fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
+                    fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
+                        LeafFailure::Stopped(stop)
+                    }
                     fsl_replay::BoundedWitnessReadError::Value(error) => {
                         LeafFailure::Request(RequestDefect::new(pointer, format!("{error:?}")))
                     }
@@ -1100,8 +1108,7 @@ fn witness_with(
                         }
                         LeafFailure::Request(RequestDefect::new(location, format!("{fault:?}")))
                     }
-                },
-            )
+                })
         }
     }
 }

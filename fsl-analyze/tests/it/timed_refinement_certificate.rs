@@ -9,7 +9,6 @@
 
 use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
-use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };
@@ -21,6 +20,7 @@ use fsl_replay::{
     RefinementFailure, Taken, TerminalValue, ZoneCertificate, ZoneCertificateRefusal,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
@@ -72,7 +72,12 @@ fn check_with_cancel(
 }
 
 fn check(world: &Refining, certificate: &Certificate) -> Checked {
-    check_with(world, certificate_request(world), certificate)
+    let (provision, abstract_package) = refinement_provisions(world);
+    check_with(
+        world,
+        certificate_request(world, &provision, abstract_package),
+        certificate,
+    )
 }
 
 fn verdict(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
@@ -199,9 +204,14 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     // and each stored matrix, before checking them under the two loci.
     assert_eq!(certificate, second_run_certificate);
 
-    let primary = check_with(&world, certificate_request(&world), &certificate)
-        .expect("the primary diagnostic source is admitted");
-    let mut secondary_request = certificate_request(&world);
+    let (source_provision, source_abstract) = refinement_provisions(&world);
+    let primary = check_with(
+        &world,
+        certificate_request(&world, &source_provision, source_abstract.clone()),
+        &certificate,
+    )
+    .expect("the primary diagnostic source is admitted");
+    let mut secondary_request = certificate_request(&world, &source_provision, source_abstract);
     let fsl_replay::CertifiedItem::Refinement {
         abstract_package: Ok(abstract_package),
         ..
@@ -252,7 +262,7 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     }
 
     let nonmember = RawSourceRef::new("test", "not-in-package").expect("valid identity");
-    let mut nonmember_request = certificate_request(&world);
+    let mut nonmember_request = certificate_request(&world, &provision, abstract_package);
     let fsl_replay::CertifiedItem::Refinement {
         abstract_package: Ok(abstract_package),
         ..
@@ -318,8 +328,9 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let checked_certificate =
         fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
             .expect("a matrix");
+    let (provision, abstract_package) = refinement_provisions(&world);
     let checked = check_free_delay_zone_certificate(
-        certificate_request(&world),
+        certificate_request(&world, &provision, abstract_package.clone()),
         &obligation(&world),
         &checked_certificate,
         CertificateCheckLimits::default(),
@@ -335,7 +346,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         .reset(1, &fixture_integer_value(-1), &TestRoot::new().exec())
         .expect("the abstract clock is a zone clock");
     let rejected = check_free_delay_zone_certificate(
-        certificate_request(&world),
+        certificate_request(&world, &provision, abstract_package),
         &obligation(&world),
         &altered,
         CertificateCheckLimits::default(),
@@ -696,7 +707,8 @@ fn a_forged_initial_position_is_an_initial_mismatch() {
 fn the_treq_certificate_refuses_foreign_join_evidence() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
-    let mut request = certificate_request(&world);
+    let (provision, abstract_package) = refinement_provisions(&world);
+    let mut request = certificate_request(&world, &provision, abstract_package);
     let fsl_replay::CertifiedItem::Refinement {
         abstract_package: Ok(abstract_package),
         ..
@@ -734,7 +746,8 @@ fn the_treq_certificate_refuses_foreign_join_evidence() {
 fn a_stop_is_no_rejection_and_another_package_is_stale() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
-    let request = certificate_request(&world);
+    let (provision, abstract_package) = refinement_provisions(&world);
+    let request = certificate_request(&world, &provision, abstract_package.clone());
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
@@ -744,7 +757,7 @@ fn a_stop_is_no_rejection_and_another_package_is_stale() {
     }
 
     let other = dead_undo(true);
-    let mut request = certificate_request(&world);
+    let mut request = certificate_request(&world, &provision, abstract_package);
     let fsl_replay::CertifiedItem::Refinement {
         refinement,
         abstract_initial,
