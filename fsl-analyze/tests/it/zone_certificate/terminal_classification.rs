@@ -3,6 +3,7 @@
 //! in the independently implemented timed producer and certificate checker.
 
 use super::*;
+use crate::route::TestRoot;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::zone_check::{check_timed_model, ZoneCheckItem, ZoneCheckRequest, ZoneUndecided};
 use fsl_eval::simulation::model::{
@@ -10,7 +11,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{CertifiedItem, CounterexampleKind, UndefinedLocus};
-use crate::route::TestRoot;
 use serde_json::json;
 
 const SAFE_CLAIM: &str = "temporal Safe using inf over (c: M::Call) clock \"model-steps\" on origin { always holds(true) }\n";
@@ -68,7 +68,8 @@ fn run_derived(
         .first()
         .expect("one timed model")
         .model();
-    let system = ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).expect("the native subject admits");
+    let system = ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec())
+        .expect("the native subject admits");
     let timed = TimedSystem::new(&system, model, &TestRoot::new().exec()).expect("dense time");
     check_timed_model(
         ZoneCheckRequest {
@@ -128,7 +129,7 @@ fn check_derived(
         fsl_replay::ZoneCertificateRequest {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(simulation, Vec::new()).expect("original subject"),
-            package_provision: Ok(provision),
+            package_provision: Ok(provision.as_ref()),
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item,
@@ -435,8 +436,15 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
         with_routes(&world, |simulation| {
             let root = TestRoot::new();
             let mut exec = root.exec();
-            let system = ModelSystem::new(simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
-            let state = system.try_initial(&mut exec).expect("initial domain").remove(0);
+            let system = ModelSystem::new(
+                simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("the subject admits");
+            let state = system
+                .try_initial(&mut exec)
+                .expect("initial domain")
+                .remove(0);
             if sibling == "true" {
                 assert!(matches!(
                     system.terminal_class(&state, false, &mut exec),

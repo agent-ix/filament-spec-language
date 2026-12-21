@@ -37,7 +37,9 @@ fn rational(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
-pub(super) fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
+pub(super) fn fixture_declared_type(
+    object: &filament_exact::EffectiveId,
+) -> filament_exact::EffectiveId {
     let owner = object
         .checked_owner_effective_type(fixture_bounds(), fixture_storage())
         .expect("the owning fixture type fits");
@@ -206,7 +208,7 @@ fn settle(claim_name: &str) -> Settled {
                 identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision: Ok(Some(crate::timed_world::package_provision(
+                package_provision: Ok(Some(&crate::timed_world::package_provision(
                     &world.package,
                     world.request().limits.emit,
                 ))),

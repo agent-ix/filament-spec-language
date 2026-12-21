@@ -15,6 +15,7 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
@@ -30,6 +31,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -84,7 +86,7 @@ impl Domain {
     /// The integer field `name` of `object` at `state`.
     pub(crate) fn integer(&self, state: &ModelSimState, object: &str, name: &str) -> i64 {
         match self.field(state, object, name) {
-            Value::Integer(value) => value.to_string().parse().expect("a small value"),
+            Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
             other => panic!("{object}.{name} is not an integer: {other:?}"),
         }
     }
@@ -235,7 +237,6 @@ pub(crate) struct Clause<'c> {
 /// What this file holds next to the shared world.
 pub(crate) struct ModelExtra {
     pub(crate) domain: Domain,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
     /// The native unit the package was checked from.
     pub(crate) unit: Vec<u8>,
 }
@@ -358,7 +359,12 @@ impl World {
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
-        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [domain.document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the domain package admits");
         let profiles = if profiles.is_empty() {
             String::new()
         } else {
@@ -404,15 +410,13 @@ impl World {
             )
             .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
         edit(&mut graph);
-        let checked: Vec<CheckedTemporalClause> = graph
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|node| node.clause().clone())
-            .collect();
-        assert_eq!(checked.len(), clauses.len(), "{declared}");
+        assert_eq!(
+            graph.checked().temporal_clauses().len(),
+            clauses.len(),
+            "{declared}"
+        );
         let mut world = Self {
-            package: CheckedPackage::link(graph),
+            package: Arc::new(CheckedPackage::link(graph)),
             documents: ModelDocuments {
                 document: domain.document.clone(),
                 packages,
@@ -421,7 +425,6 @@ impl World {
             initial: Vec::new(),
             extra: ModelExtra {
                 domain,
-                clauses: checked,
                 unit: unit.into_bytes(),
             },
         };
@@ -450,8 +453,12 @@ impl World {
         let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
             .expect("the equality rows");
         WorldHandoff {
-            identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
-            equality_bytes: equality.to_bytes(&admitted).expect("equality.json"),
+            identity_bytes: identities
+                .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                .expect("identities.json"),
+            equality_bytes: equality
+                .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                .expect("equality.json"),
             bytes,
             admitted,
             identities,

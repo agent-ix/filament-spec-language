@@ -910,7 +910,13 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let equality_bytes = dep_file("equality.json");
     let identity_rows =
         ReadIdentityRows::read(&identity_bytes, dependency.package(), &mut setup).unwrap();
-    let equality_rows = ReadEqualityRows::read(&equality_bytes, dependency.package()).unwrap();
+    let equality_rows = ReadEqualityRows::read(
+        &equality_bytes,
+        dependency.package(),
+        setup.bounds(),
+        setup.storage(),
+    )
+    .expect("dependency equality rows admit");
     let dependencies = [DependencyArtifact::from_admission(
         dependency,
         (identity_bytes.into(), identity_rows),

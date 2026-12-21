@@ -14,7 +14,6 @@ mod terminal_classification;
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::settle::zone_check::{settle_zone_check, ZoneItem};
 use fsl_replay::{
     CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
@@ -22,14 +21,15 @@ use fsl_replay::{
     ModelCheckLimit, ProofBasis, TerminalValue, Zone, ZoneCertificateRefusal,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
 use crate::certificate_rejection_support::{state_locus, written_cause};
 use crate::component_certificate::assert_written_rejection;
 use crate::provider_schema_support::{assert_valid, provider_definition};
-use crate::timed_zone_checker::copy_certificate;
 use crate::timed_world::{document, family_world, world, World, DENSE};
+use crate::timed_zone_checker::copy_certificate;
 use crate::zone_replay::{fault, lock_resetting};
 use crate::zone_search::{
     check, claim, deadlock, lock, proved, quiet, rpc, Certificate, Outcome, INFINITE, SUBJECT,
@@ -144,7 +144,7 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -153,7 +153,8 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(&forged, &crate::route::TestRoot::new().exec()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&forged, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
@@ -322,7 +323,8 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         "NoLateReply"
     );
     let system = refused.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("the refused timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("the refused timed model");
     let expansion = timed
         .guarded_expansion(
             timed
@@ -341,7 +343,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             identity: refused.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &refused.package,
                 refused.request().limits.emit,
             ))),
@@ -352,7 +354,8 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             },
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     );
@@ -404,8 +407,11 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .expect("an edge out of the initial node")
         .to;
     shrunk.nodes[send].zone = crate::timed_zone_checker::stored_of(
-        &Zone::zero(shrunk.nodes[send].zone.dim(), &crate::route::TestRoot::new().exec())
-            .expect("the zero zone fits"),
+        &Zone::zero(
+            shrunk.nodes[send].zone.dim(),
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the zero zone fits"),
     );
     assert_verdict(
         &(verdict(&world, &shrunk)),
@@ -491,7 +497,7 @@ fn identity_and_budgets_are_checked_first() {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -500,7 +506,8 @@ fn identity_and_budgets_are_checked_first() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
@@ -585,7 +592,8 @@ fn a_locked_node_is_checked_for_divergence() {
     // bounds carry `L = 0`.
     let resetting = lock_resetting(true);
     let system = resetting.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let start = timed
         .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
@@ -1058,7 +1066,8 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     );
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let start = timed
         .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
@@ -1252,7 +1261,7 @@ fn an_identity_mismatch_names_both_identities() {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -1261,7 +1270,8 @@ fn an_identity_mismatch_names_both_identities() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec()).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
         &mut crate::route::TestRoot::new().exec(),
     )

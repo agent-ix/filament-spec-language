@@ -52,7 +52,7 @@ mod tests {
             &deadline,
         );
         assert!(
-            matches!(failure, Err(RunCause::Replay(failure)) if matches!(failure.refusal, fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline)))
+            matches!(failure, Err(RunCause::Replay(failure)) if matches!(failure.refusal, fsl_replay::ReplayRefusal::NativeExpansion(ref stop) if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }))))
         );
     }
 }
