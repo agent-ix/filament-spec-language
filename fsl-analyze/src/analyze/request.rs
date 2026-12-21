@@ -2583,7 +2583,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("the Link model admits");
+        .unwrap_or_else(std::panic::panic_any);
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2607,7 +2607,7 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .expect("the Link claim parses")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value();
         let models = select(
             &parsed,
@@ -2616,7 +2616,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-            .expect("the Link model is selected")
+        .unwrap_or_else(std::panic::panic_any)
             .into_value();
         let checked = check(
             &parsed,
@@ -2629,7 +2629,7 @@ mod tests {
                 context.builder(),
             ),
         )
-        .expect("the Link claim checks")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value();
         let analysis = super::super::RunInput::source(checked.package());
         let snapshot = include_bytes!(
@@ -2645,7 +2645,7 @@ mod tests {
         let preflight = super::simulation(&analysis.model, &binding, &limits);
         assert_eq!(preflight.limits.expansion.max_candidates, 200_000);
         fsl_eval::simulation::model::ModelSystem::new(preflight, &mut context)
-            .expect("the real native Link subject admits");
+            .unwrap_or_else(std::panic::panic_any);
         let mut named = limits;
         named
             .engines
@@ -2691,7 +2691,7 @@ mod tests {
                 timed_sampling: None,
             };
             let work = super::probability_work(&analysis, &binding, occurrence, &form, &limits)
-                .expect("the probability adapter constructs engine work");
+                .unwrap_or_else(std::panic::panic_any);
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
                     assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
@@ -2727,7 +2727,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("the Link model admits");
+        .unwrap_or_else(std::panic::panic_any);
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2751,7 +2751,7 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .expect("the Link source parses")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value();
         let models = select(
             &parsed,
@@ -2760,7 +2760,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-            .expect("the Link model is selected")
+        .unwrap_or_else(std::panic::panic_any)
             .into_value();
         let checked = check(
             &parsed,
@@ -2773,7 +2773,7 @@ mod tests {
                 context.builder(),
             ),
         )
-        .expect("the Link package checks")
+        .unwrap_or_else(std::panic::panic_any)
         .into_value();
         let analysis = super::super::RunInput::source(checked.package());
         let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
@@ -3095,7 +3095,7 @@ mod dependency_walk_tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("no model packages admit");
+        .unwrap_or_else(std::panic::panic_any);
         let models = admit_unit(
             &unit.selections().models,
             &no_packages,
@@ -3103,7 +3103,7 @@ mod dependency_walk_tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("the library selects no model");
+        .unwrap_or_else(std::panic::panic_any);
         let graph = PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             name.to_owned(),
@@ -3113,13 +3113,13 @@ mod dependency_walk_tests {
             context.bounds(),
             context.builder(),
         )
-        .expect("the library assembles")
+        .unwrap_or_else(std::panic::panic_any)
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
-        .expect("the library checks");
+        .unwrap_or_else(std::panic::panic_any);
         let imports = imports
             .iter()
             .map(|(identity, package)| Import {
@@ -3223,7 +3223,7 @@ mod dependency_walk_tests {
             .spawn(move || walked(&top, EmitLimits::new(LINK)))
             .expect("the thread starts")
             .join()
-            .expect("no overflow on a 512 KiB stack")
+            .unwrap_or_else(std::panic::resume_unwind)
             .expect("the chain emits");
         assert_eq!(closure.len(), CHAIN - 1);
         assert_eq!(closure[0].0, "test/chain0");
