@@ -4046,6 +4046,7 @@ name = "smt-proof-consumer"
 version = "0.1.0"
 dependencies = [
  "fsl-eval",
+ "fsl-foundation",
  "fsl-replay",
 ]
 
