@@ -2544,8 +2544,14 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
                 .reader
                 .model
                 .fields(type_key, &self.reader.bounds, &self.reader.storage)
-                .map_err(|_| FootprintRefusal::Unresolved {
-                    what: "object type fields",
+                .map_err(|failure| match failure {
+                    crate::model::observation::AdmissionFailure::Stopped(stop) => {
+                        FootprintDerivationError::Stopped(stop)
+                    }
+                    _ => FootprintRefusal::Unresolved {
+                        what: "object type fields",
+                    }
+                    .into(),
                 })?
                 .unwrap_or_default();
             for field in fields {
