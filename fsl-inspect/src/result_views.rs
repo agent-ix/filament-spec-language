@@ -32,9 +32,11 @@ pub(crate) fn inspect_outcome<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Staged<View<'a>>, crate::InspectFailure> {
     let mut budget = EntryBudget::new(limits);
-    outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
+    outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Outcome(view)))
 }
 
@@ -46,7 +48,9 @@ pub(crate) fn outcome_view<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<OutcomeView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeView<'a>, crate::InspectFailure> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
@@ -80,21 +84,21 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &key.to_string() {
+                if occurrence != &key.render(bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
                     }));
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: alloc::format!("{}", key),
+                        selector: key.render(bounds, storage)?,
                     }));
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: alloc::format!("{}", key),
+                            selector: key.render(bounds, storage)?,
                         }));
                     }
                 }

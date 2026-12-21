@@ -184,7 +184,7 @@ fn check_source(
 #[test]
 fn source_supply_charges_both_limits_after_the_strict_read() {
     let limits = command::CommandLimits::analyze().spine();
-    let models = fsl_model_intake::package_input([COUNTER]).unwrap();
+    let models = crate::fixture_package_input([COUNTER]).unwrap();
     let unit = check_source(&models);
     let package = unit.package();
     let read = fsl_package::read_evaluation_package(

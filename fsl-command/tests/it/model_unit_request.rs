@@ -834,7 +834,7 @@ fn write_route_request(directory: &Path, name: &str, format: &str, request: Valu
 
 fn format_cases(directory: &Path) -> [(String, String, &'static str); 2] {
     let compiled =
-        fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model unit compiles");
+        crate::fixture_package_input([SHOP.as_bytes()]).expect("the model unit compiles");
     let json_path = directory.join("model.semantic-ir.json");
     std::fs::write(
         &json_path,
@@ -882,7 +882,7 @@ fn assert_selected_model_format_refusal(error: &command::RunError, file: &str, r
 #[test]
 #[trace("TC-2998", "FR-710-AC-6")]
 fn a_package_input_compiles_a_model_unit_under_its_domain_identity() {
-    let packages = fsl_model_intake::package_input([SHOP.as_bytes()])
+    let packages = crate::fixture_package_input([SHOP.as_bytes()])
         .expect("a model unit is a package input");
     assert!(packages.get("example/shop").is_some(), "{packages:?}");
     let document = packages
@@ -891,7 +891,7 @@ fn a_package_input_compiles_a_model_unit_under_its_domain_identity() {
         .tree();
     assert_eq!(document["contractVersion"], "2.0.0", "{document}");
     let document_bytes = package_document_bytes(&packages, "example/shop");
-    let conflict = fsl_model_intake::package_input([SHOP.as_bytes(), document_bytes.as_slice()])
+    let conflict = crate::fixture_package_input([SHOP.as_bytes(), document_bytes.as_slice()])
         .expect_err("a model unit and its document collide");
     assert!(
         format!("{conflict:?}").contains("ConflictingPackage"),
@@ -1469,7 +1469,7 @@ fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries
         }
         let bytes = serde_json::to_vec(&document).unwrap();
         std::fs::write(document_path, &bytes).unwrap();
-        let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+        let packages = crate::fixture_package_input([bytes.as_slice()]).unwrap();
         let (_, admitted) = fsl_semantics::model::intake::admit(
             "test/relationship-export",
             &packages,
@@ -1649,7 +1649,7 @@ fn check_takes_a_model_unit_as_a_selection_and_as_its_source() {
     assert_eq!(checked["category"], "success", "{checked}");
     assert_eq!(checked["last_stage"], "S4", "{checked}");
     let document =
-        fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the compiled document");
+        crate::fixture_package_input([SHOP.as_bytes()]).expect("the compiled document");
     let document_bytes = package_document_bytes(&document, "example/shop");
     let document_path = directory.path().join("shop.semantic-ir.json");
     std::fs::write(&document_path, document_bytes).unwrap();
@@ -1800,7 +1800,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         r#"{"contract_version":"filament.checked-package/v2"}"#,
     )
     .unwrap();
-    let package = fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model compiles");
+    let package = crate::fixture_package_input([SHOP.as_bytes()]).expect("the model compiles");
     let document = package_document_bytes(&package, "example/shop");
     std::fs::write(directory.path().join("first.json"), &document).unwrap();
     std::fs::write(directory.path().join("second.json"), &document).unwrap();
@@ -2092,7 +2092,7 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
 #[test]
 #[trace("FR-710-AC-13")]
 fn an_abstract_object_is_marked_abstract_in_the_compiled_document() {
-    let packages = fsl_model_intake::package_input([INSTANCES.as_bytes()])
+    let packages = crate::fixture_package_input([INSTANCES.as_bytes()])
         .expect("the instances model unit compiles");
     let document = packages
         .get("example/instances")

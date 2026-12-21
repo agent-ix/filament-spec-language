@@ -4,7 +4,7 @@
 use crate::evidence::{InitialSnapshot, ReplayDerivation};
 use crate::{
     map_package, package_clauses, ClauseFact, EffectiveLimits, MapSelection, Mapped,
-    PopulationBound, Result,
+    PopulationBound,
 };
 use filament_contract_model::CheckedPackageV2;
 use fsl_replay::spine::CheckedUnit;
@@ -23,7 +23,9 @@ pub fn map_compiled_package(
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-) -> Result<Mapped> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> crate::map::MapResult<Mapped> {
     let (source_text, source_authority, source_identity) = source;
     let graph = checked.package().checker_record();
     let clauses = graph
@@ -77,7 +79,7 @@ pub fn map_compiled_package(
         // Hyperproperty claims come from the admitted package's name rows,
         // as on the package route, so both routes classify them alike.
         .chain(
-            package_clauses(admitted)?
+            package_clauses(admitted, bounds, storage)?
                 .into_iter()
                 .filter(ClauseFact::is_hyperproperty),
         )
@@ -90,6 +92,8 @@ pub fn map_compiled_package(
         initial,
         selection,
         limits,
+        bounds,
+        storage,
     )
 }
 
@@ -111,7 +115,9 @@ pub fn produce_compiled_source_export(
     models: &[Vec<u8>],
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-) -> Result<(Mapped, ReplayDerivation)> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> crate::map::MapResult<(Mapped, ReplayDerivation)> {
     let mapped = map_compiled_package(
         &checked,
         admitted,
@@ -120,6 +126,8 @@ pub fn produce_compiled_source_export(
         initial.as_ref().map(InitialSnapshot::document),
         selection,
         limits,
+        bounds,
+        storage,
     )?;
     let derivation = ReplayDerivation::new(
         cancel,

@@ -633,8 +633,15 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
+                _intake.bounds(),
+                _intake.storage(),
             )
-            .map_err(producer_error)
+            .map_err(|error| match error {
+                fsl_export::MapFailure::Export(error) => producer_error(error),
+                fsl_export::MapFailure::Stopped(stop) => {
+                    super::stop_cause(stop, |stop| _intake.exec().stop_record(stop))
+                }
+            })
         },
     )?;
     let (mapped, derivation) = mapped;

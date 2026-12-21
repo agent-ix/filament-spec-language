@@ -2325,7 +2325,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     )
     .expect("the workflow parses")
     .into_value();
-    let models = fsl_model_intake::package_input([MODEL]).expect("the counter model reads");
+    let models = crate::fixture_package_input([MODEL]).expect("the counter model reads");
     let admitted = spine::select(&parsed, &models, limits.model, &cancel)
         .expect("the model selection admits")
         .into_value();

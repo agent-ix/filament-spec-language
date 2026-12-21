@@ -720,7 +720,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     let unit = config_version::unit_text();
     let identity = SourceIdentity::new("agent-ix", "test:frame-command-boundary");
     let models =
-        fsl_model_intake::package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+        crate::fixture_package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let name = |text| filament_exact::Identifier::new(text).unwrap();
     let site = call_site(
         &fsl_cst::ParserContext::new(),
