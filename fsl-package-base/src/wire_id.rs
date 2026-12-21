@@ -28,8 +28,10 @@ use std::sync::Arc;
 use crate::native_row::{NativeChargeKind, NativeLedger};
 use filament_contract_model::{
     resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
-    CheckedOperandEntry, HeldIdRefusal, HeldIn, NativeJoinBudget, NativeJoinLocus,
+    CheckedOperandEntry, CheckedTraversalBudget, HeldIdRefusal, HeldIn, NativeJoinLocus,
 };
+#[cfg(test)]
+use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop};
 
 /// Bytes charged for one retained entry or container header of a structural
@@ -234,7 +236,7 @@ pub enum StructuralIdMaterializationError {
 /// The original native denial or a paid list/string reservation failure.
 pub fn try_structural_id(
     key: &NodeKey,
-    budget: &NativeJoinBudget,
+    budget: &impl CheckedTraversalBudget,
     locus: NativeJoinLocus,
 ) -> Result<CheckedNodeId, StructuralIdMaterializationError> {
     let ledger = NativeLedger::of(budget)
@@ -767,17 +769,17 @@ impl StructuralKeys {
         self.key_with(id, &mut BoundedKey { bounds, storage })
     }
 
-    /// Convert only this identity's requested shared descendants under the
-    /// caller's cumulative allowance. Cached operands retain their paid keys;
-    /// each actual new copy/reservation is prepaid, including Exact's opaque
-    /// constructor reservations. No package graph or fresh budget is built.
+    /// Convert this identity and its shared descendants under caller bounds
+    /// and storage. Cache hits observe cancellation and every new copy or
+    /// temporary reservation is admitted before it allocates.
     pub fn try_key(
         &mut self,
         id: &CheckedNodeId,
-        budget: &NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         locus: NativeJoinLocus,
     ) -> Result<NodeKey, StructuralKeyMaterializationError> {
-        let mut ledger = NativeLedger::of(budget)
+        let mut ledger = NativeLedger::new(bounds, storage)
             .map_err(|stop| StructuralKeyMaterializationError::Stopped { stop, locus })?;
         self.key_with(
             id,
@@ -1048,7 +1050,11 @@ fn bounded_graph_error(error: WireGraphError) -> BoundedWireGraphError {
     match error {
         WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
         | WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped { stop, .. })
+        | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
+            WireIdError::Stopped(stop),
+        ))
         | WireGraphError::Id(WireIdError::Stopped(stop)) => BoundedWireGraphError::Stop(stop),
+        WireGraphError::Cancelled(cause) => BoundedWireGraphError::Stop(Stop::Cancelled { cause }),
         other => BoundedWireGraphError::Graph(other),
     }
 }
@@ -1173,7 +1179,7 @@ fn index_segments_with<P: KeyProvision>(
 /// `operand_rows` arrays, or a slot names no entry of its node's row.
 pub fn resolve_operand_slots(
     wire: &mut serde_json::Value,
-    native: &NativeJoinBudget,
+    native: &impl CheckedTraversalBudget,
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), WireGraphError> {
@@ -1477,7 +1483,7 @@ pub fn write_operand_rows(wire: &mut serde_json::Value) {
 /// The JSON reader's message, or the [`resolve_operand_slots`] refusal.
 pub fn resolved_package_value(
     bytes: &[u8],
-    native: &NativeJoinBudget,
+    native: &impl CheckedTraversalBudget,
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<serde_json::Value, WireGraphError> {
@@ -1738,7 +1744,7 @@ pub fn component_key_structural(
     package: Option<&str>,
     key: &serde_json::Value,
     assumptions: &[usize],
-    native: &NativeJoinBudget,
+    native: &impl CheckedTraversalBudget,
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<serde_json::Value, ComponentKeyRefusal> {
@@ -1776,7 +1782,7 @@ pub fn component_key_structural_accounted(
     package: Option<&str>,
     key: &serde_json::Value,
     assumptions: &[usize],
-    native: &NativeJoinBudget,
+    native: &impl CheckedTraversalBudget,
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<serde_json::Value, WireGraphError> {
@@ -1802,7 +1808,7 @@ pub fn component_key_held(
     graph: &WireGraph,
     key: &serde_json::Value,
     assumptions: &[usize],
-    native: &NativeJoinBudget,
+    native: &impl CheckedTraversalBudget,
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<serde_json::Value, WireGraphError> {
@@ -2027,7 +2033,7 @@ struct AccountedGraph<'a> {
 
 impl<'a> AccountedGraph<'a> {
     fn new(
-        native: &'a NativeJoinBudget,
+        native: &'a impl CheckedTraversalBudget,
         identity: IdentityLimits,
         cancel: &'a Cancel,
     ) -> Result<Self, WireGraphError> {
@@ -2691,7 +2697,7 @@ impl WireGraph {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn read_package_bytes_accounted(
         bytes: &[u8],
-        native: &NativeJoinBudget,
+        native: &impl CheckedTraversalBudget,
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<Self, WireGraphError> {
@@ -2991,7 +2997,7 @@ impl WireGraph {
         &self,
         holder: usize,
         value: &serde_json::Value,
-        native: &NativeJoinBudget,
+        native: &impl CheckedTraversalBudget,
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<serde_json::Value, WireGraphError> {
@@ -3015,7 +3021,7 @@ impl WireGraph {
         &self,
         holder: usize,
         value: &serde_json::Value,
-        native: &NativeJoinBudget,
+        native: &impl CheckedTraversalBudget,
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<serde_json::Value, WireGraphError> {
@@ -3036,7 +3042,7 @@ impl WireGraph {
     pub fn structural_value_accounted(
         &self,
         value: &serde_json::Value,
-        native: &NativeJoinBudget,
+        native: &impl CheckedTraversalBudget,
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<serde_json::Value, WireGraphError> {
@@ -3057,7 +3063,7 @@ impl WireGraph {
     pub fn document_value_accounted(
         &self,
         value: &serde_json::Value,
-        native: &NativeJoinBudget,
+        native: &impl CheckedTraversalBudget,
         identity: IdentityLimits,
         cancel: &Cancel,
     ) -> Result<serde_json::Value, WireGraphError> {

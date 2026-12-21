@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The single caller-owned handle of one consuming-use emission.
 
-use filament_contract_model::{
-    CheckedNativeTraversalBudget, CheckedTraversalBudget, NativeJoinBudget,
-};
-use filament_exact::{Bounds, Cancel, StorageBudget};
+use filament_contract_model::{CheckedNativeTraversalBudget, CheckedTraversalBudget};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
 use ix_trace_rs::implements;
 use std::sync::{Arc, Mutex};
@@ -13,9 +11,8 @@ use super::{EmitLimits, EmitRefusal};
 
 /// The caller-owned use-location handle retained by the package writer.
 ///
-/// Its native join budget is the one handle: the caller's value bounds,
-/// cancellation and live storage owner. `bounds` and `storage` share that
-/// budget's handles so a borrower reaches them without the state lock.
+/// The caller's value bounds, cancellation and live storage owner can be
+/// borrowed without taking the retained state lock.
 pub struct UseEmissionBudget {
     state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
     bounds: Bounds,
@@ -26,16 +23,17 @@ impl UseEmissionBudget {
     #[implements("FR-531-AC-68")]
     /// Create the caller's original handle and share its cancellation identity.
     pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
-        let (_, visits, storage) = fsl_package_base::internal::emit_limit_values(&limits);
-        let ledger = NativeJoinBudget::new(visits, storage);
-        let bounds = Bounds::new(*ledger.bounds().limits(), cancel.clone());
-        let storage = ledger.storage().clone();
-        let ledger = ledger.with_execution(&bounds, &storage);
+        let graph_limits = filament_contract_model::CheckedPackageReadLimits::bounded();
+        let graph_bytes = usize::try_from(graph_limits.bytes).unwrap_or(usize::MAX);
+        let values = fsl_package_base::V2ReadLimits::bounded(0)
+            .with_artifact_bytes(graph_bytes)
+            .value_limits();
+        let bounds = Bounds::new(values, cancel.clone());
+        let storage = StorageBudget::new(StorageClass::Workspace, limits.use_location_storage);
         Self::from_shared(Arc::new(Mutex::new(
             fsl_package_base::UseEmissionBudgetState {
-                ledger,
-                cancel: cancel.clone(),
-                first_denial: None,
+                bounds,
+                storage,
                 prepared_graph: None,
                 retention_grant: None,
             },
@@ -63,8 +61,8 @@ impl UseEmissionBudget {
         held: &fsl_package_base::UseEmissionBudgetState,
     ) -> Self {
         Self {
-            bounds: held.ledger.bounds().clone(),
-            storage: held.ledger.storage().clone(),
+            bounds: held.bounds.clone(),
+            storage: held.storage.clone(),
             state,
         }
     }
@@ -97,16 +95,9 @@ impl UseEmissionBudget {
         self.bounds.cancel().clone()
     }
 
-    /// Run `f` over the native join ledger this handle owns.
-    pub(crate) fn with_ledger<R>(&self, f: impl FnOnce(&NativeJoinBudget) -> R) -> R {
-        self.with_state(|state| f(&state.ledger))
-    }
-
     pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
-        let (_, visits, storage) = fsl_package_base::internal::emit_limit_values(&limits);
         self.bounds.cancel() == cancel
-            && self.with_state(|state| state.ledger.visit_limit()) == visits
-            && self.storage.bound() == storage
+            && self.storage.bound() == limits.use_location_storage
     }
     /// Preserve a prepared capture's original denial in the emitter envelope.
     pub fn source_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
@@ -151,7 +142,9 @@ impl UseEmissionBudget {
         request: fsl_semantics::check::SourcePreparation<'_>,
     ) -> Result<(), fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>> {
         if self
-            .with_state(|state| state.prepared_graph.is_some() || state.cancel != *request.cancel())
+            .with_state(|state| {
+                state.prepared_graph.is_some() || state.bounds.cancel() != request.cancel()
+            })
         {
             return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
                 SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),

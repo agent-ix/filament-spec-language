@@ -115,7 +115,7 @@ pub enum PlanCertificateCheckStop {
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original family cause retained in its native shared storage.
     SharedFamilySemanticIncomplete(
-        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
     ),
     /// The original native clause outcome retaining its source authority.
     RetainedFamilySemanticIncomplete(SharedClauseOutcome),

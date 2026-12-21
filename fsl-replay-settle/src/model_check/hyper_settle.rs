@@ -296,7 +296,7 @@ pub enum HyperSettleRefusal {
         /// The complete original rejection, returned without copying its locus.
         rejection: Box<fsl_replay_base::certificate::closure::vocabulary::CertificateRejection>,
         /// The original cumulative request-owner denial.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A reduction whose preservation row reads "no" for a hyper form settles
     /// `ReductionNotPreserving` naming that form (ADR-023 section 5), and the
@@ -570,11 +570,11 @@ enum CertificateInputs<'a, 'p> {
 #[implements("FSpec-FR-331-AC-87")]
 fn certificate_rejection_cause(
     rejection: fsl_replay_base::certificate::closure::vocabulary::CertificateRejection,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<InconclusiveCause, HyperSettleRefusal> {
     let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } =
         rejection;
-    match SharedCertificateLocus::try_new(at, output) {
+    match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
         Ok(at) => Ok(InconclusiveCause::CertificateRejected { rule, at }),
         Err((at, failure)) => Err(HyperSettleRefusal::CertificateRetention {
             rejection: Box::new(
@@ -678,7 +678,7 @@ fn settle_hyper_check_with(
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Accepted => {}
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Rejected(rejection) => {
                             stopped = Some(row_inconclusive(certificate_rejection_cause(
-                                rejection, output,
+                                rejection, ctx,
                             )?));
                             break;
                         }
@@ -875,7 +875,7 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
 /// Move an already retained semantic source directly into its terminal row.
 #[implements("FSpec-FR-331-AC-87")]
 fn shared_family_row(
-    cause: std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    cause: fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
 ) -> Row {
     row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
 }
@@ -1328,7 +1328,6 @@ mod replay_refusal_tests {
 mod shared_family_tests {
     use super::*;
     use fsl_eval::temporal::TemporalOutcome;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -1336,10 +1335,8 @@ mod shared_family_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn temporal_family_source_moves_into_the_terminal_without_another_owner_charge() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 4096,
-        });
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
             cause: "missing-value".to_owned(),
@@ -1348,13 +1345,13 @@ mod shared_family_tests {
             value_path: None,
             source: None,
         }))
-        .try_share_family(&mut output)
+        .try_share_family(fsl_replay_base::test_support::fixture_bounds(), &storage)
         .unwrap();
         let TemporalOutcome::FamilyIncompleteShared(cause) = outcome else {
             panic!("the temporal provider retains its original source")
         };
         let original = Arc::as_ptr(&cause);
-        let charged = output.output_bytes();
+        let charged = storage.live();
         assert!(charged > 0);
         assert_eq!(Arc::strong_count(&cause), 1);
         let row = shared_family_row(cause);
@@ -1370,7 +1367,7 @@ mod shared_family_tests {
         assert_eq!(cause.code, "semantic_incomplete");
         assert_eq!(cause.cause, "missing-value");
         assert_eq!(cause.occurrence_index, Some(2));
-        assert_eq!(output.output_bytes(), charged);
+        assert_eq!(storage.live(), charged);
     }
 }
 

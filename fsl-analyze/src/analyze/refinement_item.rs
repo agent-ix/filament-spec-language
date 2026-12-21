@@ -264,7 +264,7 @@ fn run(
             Err(ModelCheckRefusal::Fault(fault)) => {
                 let record = settle_refinement_refusal(&fault, &form.limits).record;
                 super::accounting::update(&mut accounting, |core| {
-                    super::settlement::accounting::model_parameters(core, &record, output_owner)
+                    super::settlement::accounting::model_parameters(core, &record, output_owner, &exec)
                 });
                 return Ok(EngineReport::Refinement(Box::new(record), None, None, None));
             }
@@ -360,7 +360,7 @@ fn run(
             }
         }
         super::accounting::update(&mut accounting, |core| {
-            super::settlement::accounting::model_parameters(core, &settled.record, output_owner)
+            super::settlement::accounting::model_parameters(core, &settled.record, output_owner, &exec)
         });
         Ok(match output {
             Ok(output) => EngineReport::Refinement(

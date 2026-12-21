@@ -861,7 +861,7 @@ mod tests {
             }
         }
         let fixture = FixtureContext::new();
-        let mut owner = super::super::package_run::output_owner(4096);
+        let mut owner = super::super::package_run::output_owner();
         let value = cause_member(
             fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
@@ -922,7 +922,7 @@ mod tests {
             IncompleteFields, IncompleteProjectionState, SemanticIncomplete,
         };
         let fixture = FixtureContext::new();
-        let mut owner = super::super::package_run::output_owner(4096);
+        let mut owner = super::super::package_run::output_owner();
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),

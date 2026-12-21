@@ -1456,10 +1456,20 @@ pub(super) fn run_bytes(
     }
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
-    let identities = fsl_package::identity_rows(emission, &admitted, &mut budget)
-        .map_err(|failure| refused("/request/synthesis", format!("identity rows: {failure:?}")))?;
-    let equality = fsl_package::equality_witness(emission, &admitted, &mut budget)
-        .map_err(|failure| refused("/request/synthesis", format!("equality rows: {failure:?}")))?;
+    let (bounds, storage) = (request_context.bounds(), request_context.builder());
+    let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
+        .map_err(|failure| match failure {
+            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                Ok(stop) => super::RunCause::NativeStop(stop),
+                Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
+            },
+            failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+        })?;
+    let equality = fsl_package::equality_witness(emission, &admitted, bounds, storage)
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => super::RunCause::NativeStop(stop),
+            Err(failure) => refused("/request/synthesis", format!("equality rows: {failure:?}")),
+        })?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())
         .with_supply(
@@ -1469,11 +1479,12 @@ pub(super) fn run_bytes(
             },
             &mut budget,
         )
-        .map_err(|failure| {
-            refused(
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => super::RunCause::NativeStop(stop),
+            Err(failure) => refused(
                 "/request/synthesis",
                 format!("package admission: {failure:?}"),
-            )
+            ),
         })?;
     let (check_world, check_projected) =
         read_value_synthesis(&bare, &claim.declaration, &request_context)?;
@@ -1629,18 +1640,6 @@ fn run_package_synthesis(
         .map_err(super::analyze::dependency_join_cause)?;
     let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
-        let synthesis_bounds = fsl_replay_spine::route::route_bounds(
-            <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
-                fsl_replay_base::limits::default_value_limits(),
-                overrides
-                    .limits
-                    .into_iter()
-                    .flatten()
-                    .map(|(setting, bound)| (*setting, *bound)),
-            ),
-            cancel,
-        );
-        let mut synthesis_ctx = route_ctx(&synthesis_bounds);
         let (exit_code, document) = super::plan_synthesis::run_package(
             &bare,
             claim,
@@ -1650,7 +1649,6 @@ fn run_package_synthesis(
             &mut intake,
             overrides,
             cancel,
-            &mut synthesis_ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -2263,7 +2261,7 @@ mod tests {
         let ExactValue::Integer(candidate) = candidate else {
             panic!("expected an integer candidate");
         };
-        (0..=9)
+        (0_i64..=9_i64)
             .find(|value| *candidate == fixture_integer_value(i128::from(*value)))
             .expect("a small integer")
     }

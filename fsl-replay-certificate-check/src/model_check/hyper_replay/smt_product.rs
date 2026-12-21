@@ -5,11 +5,13 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_exact::StorageLease;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::model_check::subject_identity::project_settlement_scope;
 
 use crate::certificate::subject::{subject_simulation, CheckedSubject};
 use crate::execute::ReplayRefusal;
+use crate::model_check::replay::{reserve_scratch, stop_refusal};
 
 /// SMT product identity admits universe keys even with no initial states
 /// (FR-315-AC-59); ordinary trace replay's nonempty-initial guard differs.
@@ -56,21 +58,8 @@ pub(super) fn admit_instance(
 }
 
 #[implements("FR-1051-AC-43")]
-fn fund(owner: &mut OutputAdmission, bytes: usize) -> Result<(), ReplayRefusal> {
-    owner
-        .admit_work(1)
-        .map_err(ReplayRefusal::OutputAdmission)?;
-    owner
-        .admit_output_materialization(bytes)
-        .map_err(ReplayRefusal::OutputAdmission)
-}
-
-#[implements("FR-1051-AC-43")]
-fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusal> {
-    owner
-        .admit_work(u64::try_from(value.len()).unwrap_or(u64::MAX))
-        .map_err(ReplayRefusal::OutputAdmission)?;
-    fund(owner, value.len())?;
+fn text(value: &str, held: &mut StorageLease, ctx: &fsl_eval::context::EvalContext<'_>) -> Result<String, ReplayRefusal> {
+    reserve_scratch(ctx, held, value.len())?;
     let mut result = String::new();
     result.try_reserve_exact(value.len()).map_err(|_| {
         ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -89,22 +78,23 @@ pub(super) fn checked_scope(
     owner: &mut OutputAdmission,
     ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
+    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
     let mut initial = BTreeSet::new();
     for document in &subject.binding.initial {
-        fund(owner, std::mem::size_of::<(String, String)>())?;
+        reserve_scratch(ctx, &mut held, std::mem::size_of::<(String, String)>())?;
         initial.insert((
-            text(&document.authority, owner)?,
-            text(&document.identity, owner)?,
+            text(&document.authority, &mut held, ctx)?,
+            text(&document.identity, &mut held, ctx)?,
         ));
     }
     let mut universes: BTreeMap<DeclarationKey, Vec<String>> = BTreeMap::new();
     for universe in &subject.binding.universes {
         if !universes.contains_key(&universe.population) {
-            fund(owner, std::mem::size_of::<(DeclarationKey, Vec<String>)>())?;
+            reserve_scratch(ctx, &mut held, std::mem::size_of::<(DeclarationKey, Vec<String>)>())?;
             universes.insert(
                 DeclarationKey {
-                    package: text(&universe.population.package, owner)?,
-                    node: text(&universe.population.node, owner)?,
+                    package: text(&universe.population.package, &mut held, ctx)?,
+                    node: text(&universe.population.node, &mut held, ctx)?,
                 },
                 Vec::new(),
             );
@@ -113,36 +103,34 @@ pub(super) fn checked_scope(
             .get_mut(&universe.population)
             .expect("the checker inserted this population");
         for member in &universe.keys {
-            fund(owner, std::mem::size_of::<String>())?;
+            reserve_scratch(ctx, &mut held, std::mem::size_of::<String>())?;
             members.try_reserve_exact(1).map_err(|_| {
                 ReplayRefusal::ReplayMaterializationHostAllocationFailed {
                     requested: std::mem::size_of::<String>(),
                 }
             })?;
-            members.push(text(member, owner)?);
+            members.push(text(member, &mut held, ctx)?);
         }
     }
     let mut packages = BTreeSet::new();
     let simulation = subject_simulation(subject);
     for selection in simulation.input.model_selections {
-        fund(owner, std::mem::size_of::<String>())?;
-        packages.insert(text(&selection.identity, owner)?);
+        reserve_scratch(ctx, &mut held, std::mem::size_of::<String>())?;
+        packages.insert(text(&selection.identity, &mut held, ctx)?);
     }
     let requested = subject
         .proof_bounds
         .len()
         .checked_mul(std::mem::size_of::<&fsl_foundation::bound::ProofBound>())
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    fund(owner, requested)?;
+    reserve_scratch(ctx, &mut held, requested)?;
     let mut bounds = Vec::new();
     bounds
         .try_reserve_exact(subject.proof_bounds.len())
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })?;
     bounds.extend(subject.proof_bounds.iter());
-    order_bounds(&mut bounds, owner)?;
-    owner
-        .admit_work(u64::try_from(bounds.len()).unwrap_or(u64::MAX))
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    order_bounds(&mut bounds, ctx)?;
+    ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
     bounds.dedup();
     project_settlement_scope(
         &initial,
@@ -178,14 +166,12 @@ pub(super) fn scope_refusal(
 #[implements("FR-1051-AC-43")]
 fn order_bounds(
     bounds: &mut [&fsl_foundation::bound::ProofBound],
-    owner: &mut OutputAdmission,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     for index in 1..bounds.len() {
         let mut at = index;
         while at > 0 {
-            owner
-                .admit_work(1)
-                .map_err(ReplayRefusal::OutputAdmission)?;
+            ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
             let (earlier, later) = (bounds[at - 1], bounds[at]);
             if (earlier.domain(), earlier.kind(), earlier.bound())
                 <= (later.domain(), later.kind(), later.bound())

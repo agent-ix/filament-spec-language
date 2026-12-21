@@ -7347,9 +7347,11 @@ fn write_run(
             None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
                 record,
                 &mut output_admission,
+                exec.bounds(),
+                exec.builder(),
             ),
         }
-        .map_err(accounting_document_error)?;
+        .map_err(|error| accounting_document_error(exec, error))?;
         let target = replay_was_published(
             outcome.shared_recording_outputs.get(&index),
             outcome.protocol_conformance.get(&index),
@@ -7643,12 +7645,14 @@ pub(super) fn limit_detail(
 
 #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
 fn accounting_document_error(
+    exec: &EvalContext<'_>,
     error: fsl_replay::outcome::accounting::AccountingError,
 ) -> AnalyzeDocumentError {
     match error {
         fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
             AnalyzeDocumentError::OutputAdmission(failure)
         }
+        fsl_replay::outcome::accounting::AccountingError::Stopped(stop) => stopped(exec, stop),
         original => AnalyzeDocumentError::Accounting(original),
     }
 }
@@ -7682,8 +7686,10 @@ fn unavailable_graph_item(
             accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
                 record,
                 output_owner,
+                exec.bounds(),
+                exec.builder(),
             )
-            .map_err(accounting_document_error)?,
+            .map_err(|error| accounting_document_error(exec, error))?,
             claim_name: claim_name.as_str().map(str::to_owned),
             request: None,
             identity: None,
@@ -7969,7 +7975,7 @@ fn hybrid_certificate_member(identity: Value, recorded: &fsl_replay::Certificate
             );
             member.insert("accepted".to_owned(), false.into());
             member.insert("rule".to_owned(), rule.spelling().into());
-            member.insert("at".to_owned(), at.clone().into());
+            member.insert("at".to_owned(), at.as_str().into());
         }
     }
     Value::Object(member)
@@ -8502,9 +8508,13 @@ pub fn test_support_prove_item(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<u8>, AnalyzeDocumentError> {
     let disposed = record.settled_by_disposition();
-    let accounting =
-        fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(record, output_owner)
-            .map_err(accounting_document_error)?;
+    let cancel = Cancel::new();
+    let root = super::RouteRoot::new(fsl_replay_base::test_support::scalar_limits(), &cancel);
+    let exec = root.exec();
+    let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
+        record, output_owner, exec.bounds(), exec.builder(),
+    )
+    .map_err(|error| accounting_document_error(&exec, error))?;
     let entry = item_document(
         serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
         ItemMembers {

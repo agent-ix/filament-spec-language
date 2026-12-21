@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 use crate::result::terminal_data::IncompleteCause;
@@ -17,7 +17,7 @@ use super::{
 /// Cloning shares the existing admitted source, never its native basis.
 #[derive(Clone, Debug)]
 pub struct RetainedUncertifiedProof {
-    original: Arc<TerminalValue>,
+    original: SharedOutput<TerminalValue>,
     certification: Certification,
 }
 
@@ -26,7 +26,7 @@ impl RetainedUncertifiedProof {
     /// Validate an already shared proof without admission or allocation.
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     #[implements("FSpec-FR-331-AC-8")]
-    fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
+    fn new(original: SharedOutput<TerminalValue>) -> Result<Self, SharedOutput<TerminalValue>> {
         let withheld = original.certification().filter(|certification| {
             original.category() == filament_semantic_value::catalog::Category::Success
                 && CertificationPolicy::RequireCertified.withholds(*certification)
@@ -61,8 +61,9 @@ impl RetainedUncertifiedProof {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub(super) fn retain_checked(
         original: TerminalValue,
-        owner: &mut OutputAdmission,
-    ) -> Result<Self, Box<(TerminalValue, OutputAdmissionFailure)>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Box<(TerminalValue, Stop)>> {
         let source = match original {
             TerminalValue::ProofView(view) => {
                 let (original, certification) = view.into_parts();
@@ -72,14 +73,7 @@ impl RetainedUncertifiedProof {
                 });
             }
             TerminalValue::Shared(source) => source,
-            original => {
-                if let Err(failure) =
-                    owner.admit_output_materialization(TerminalValue::retention_bytes())
-                {
-                    return Err(Box::new((original, failure)));
-                }
-                Arc::new(original)
-            }
+            original => RetainedOutput::admit(original, bounds, storage).map_err(Box::new)?,
         };
         Ok(Self::new(source).unwrap_or_else(|_| {
             unreachable!("the consuming policy checked the original proof before retention")
@@ -91,12 +85,12 @@ impl RetainedUncertifiedProof {
 #[doc(hidden)]
 pub trait RetainedUncertifiedProofExt: Sized {
     /// Share the source with its existing canonical output view.
-    fn source(&self) -> &Arc<TerminalValue>;
+    fn source(&self) -> &SharedOutput<TerminalValue>;
 }
 
 impl RetainedUncertifiedProofExt for RetainedUncertifiedProof {
     #[implements("FSpec-FR-331-AC-87")]
-    fn source(&self) -> &Arc<TerminalValue> {
+    fn source(&self) -> &SharedOutput<TerminalValue> {
         &self.original
     }
 }
@@ -115,7 +109,58 @@ pub fn shared_storage_bytes<T>() -> usize {
     .size()
 }
 
-type SharedValueResult<T> = Result<(T, Arc<TerminalValue>), Box<(T, OutputAdmissionFailure)>>;
+/// An immutable replay payload that holds its allocation reservation.
+#[doc(hidden)]
+pub type SharedOutput<T> = Arc<RetainedOutput<T>>;
+
+/// The inline payload and lease shared by every reader.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RetainedOutput<T> {
+    value: T,
+    _storage: StorageLease,
+}
+
+impl<T> std::ops::Deref for RetainedOutput<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> AsRef<T> for RetainedOutput<T> {
+    fn as_ref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> RetainedOutput<T> {
+    /// Reserve the shared allocation before building its payload.
+    #[doc(hidden)]
+    pub fn reserve(bounds: &Bounds, storage: &StorageBudget) -> Result<StorageLease, Stop> {
+        bounds.poll()?;
+        storage.reserve(filament_exact::length_amount(shared_storage_bytes::<Self>()))
+    }
+
+    /// Move the payload and the allocation's reservation into one shared owner.
+    #[doc(hidden)]
+    pub fn from_reserved(value: T, storage: StorageLease) -> SharedOutput<T> {
+        debug_assert!(storage.bytes() >= filament_exact::length_amount(shared_storage_bytes::<Self>()));
+        Arc::new(Self { value, _storage: storage })
+    }
+
+    /// Retain the payload, returning the original and its kernel stop on denial.
+    #[doc(hidden)]
+    pub fn admit(value: T, bounds: &Bounds, storage: &StorageBudget) -> Result<SharedOutput<T>, (T, Stop)> {
+        match Self::reserve(bounds, storage) {
+            Ok(lease) => Ok(Self::from_reserved(value, lease)),
+            Err(stop) => Err((value, stop)),
+        }
+    }
+}
+
+type SharedValueResult<T> = Result<(T, SharedOutput<TerminalValue>), Box<(T, Stop)>>;
 
 impl<A, D> super::TerminalStorage<A, D> {
     /// Share only this record's own value, preserving its evidence and backend.
@@ -124,16 +169,17 @@ impl<A, D> super::TerminalStorage<A, D> {
     /// # Errors
     /// Return the untouched record when the output owner refuses the allocation.
     #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
-    pub fn try_share_value(self, owner: &mut OutputAdmission) -> SharedValueResult<Self> {
+    pub fn try_share_value(self, bounds: &Bounds, storage: &StorageBudget) -> SharedValueResult<Self> {
         if let TerminalValue::Shared(value) = &self.value {
             let source = Arc::clone(value);
             return Ok((self, source));
         }
-        if let Err(denial) = owner.admit_output_materialization(TerminalValue::retention_bytes()) {
-            return Err(Box::new((self, denial)));
-        }
+        let lease = match RetainedOutput::<TerminalValue>::reserve(bounds, storage) {
+            Ok(lease) => lease,
+            Err(stop) => return Err(Box::new((self, stop))),
+        };
         let (parts, original) = self.into_parts();
-        let source = Arc::new(original);
+        let source = RetainedOutput::from_reserved(original, lease);
         Ok((
             parts.with_value(TerminalValue::Shared(Arc::clone(&source))),
             source,
@@ -153,48 +199,21 @@ impl TerminalValue {
     #[implements("FSpec-FR-331-AC-87")]
     pub fn try_split_for_retention(
         self,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Self, Self), (Self, OutputAdmissionFailure)> {
-        self.split_with_fixed_storage(0, owner)
-            .map_err(|failure| *failure)
-    }
-
-    /// Admit the fixed warning-source layout together with the value, before
-    /// either source moves or allocates. Only the sibling warning transaction
-    /// supplies this checked, fixed type layout.
-    #[implements("FSpec-FR-331-AC-87")]
-    pub(super) fn split_with_fixed_storage(
-        self,
-        additional: usize,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Self, Self), Box<(Self, OutputAdmissionFailure)>> {
-        let sibling = self.retention_handle_or_scalar();
-        let native_bytes = if sibling.is_some() {
-            0
-        } else if matches!(&self, Self::Incomplete(_)) {
-            shared_storage_bytes::<IncompleteCause>()
-        } else {
-            Self::retention_bytes()
-        };
-        let bytes = native_bytes
-            .checked_add(additional)
-            .expect("the fixed terminal and warning-source layouts fit address space");
-        if bytes != 0 {
-            if let Err(failure) = owner.admit_output_materialization(bytes) {
-                return Err(Box::new((self, failure)));
-            }
-        }
-        if let Some(sibling) = sibling {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(Self, Self), (Self, Stop)> {
+        if let Some(sibling) = self.retention_handle_or_scalar() {
             return Ok((self, sibling));
         }
         if let Self::Incomplete(cause) = self {
-            let original = Arc::new(cause);
+            let original = RetainedOutput::admit(cause, bounds, storage)
+                .map_err(|(cause, stop)| (Self::Incomplete(cause), stop))?;
             return Ok((
                 Self::IncompleteShared(Arc::clone(&original)),
                 Self::IncompleteShared(original),
             ));
         }
-        let original = Arc::new(self);
+        let original = RetainedOutput::admit(self, bounds, storage)?;
         Ok((Self::Shared(Arc::clone(&original)), Self::Shared(original)))
     }
 
@@ -203,7 +222,7 @@ impl TerminalValue {
     /// this is not a promise about an allocator's private reservation size.
     #[implements("FSpec-FR-331-AC-87")]
     fn retention_bytes() -> usize {
-        shared_storage_bytes::<Self>()
+        shared_storage_bytes::<RetainedOutput<Self>>()
     }
     );
 

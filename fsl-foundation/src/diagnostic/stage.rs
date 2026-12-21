@@ -26,16 +26,16 @@ impl OutputAdmissionFailure {
     #[implements("FR-255-AC-68")]
     fn reached(&self) -> (&'static str, u64, u128) {
         let (setting, limit, consumed, requested) = match *self {
-            Self::Work {
+            Self::ProjectedNodes {
                 limit,
                 consumed,
                 requested,
-            } => ("output.projected_nodes", limit, consumed, requested),
-            Self::OutputBytes {
+            } => (
+                Setting::OutputProjectedNodes.name(),
                 limit,
                 consumed,
                 requested,
-            } => (Setting::EmitOutputBytes.name(), limit, consumed, requested),
+            ),
         };
         (setting, limit, u128::from(consumed) + u128::from(requested))
     }
@@ -44,11 +44,10 @@ impl OutputAdmissionFailure {
 impl CatalogCoded for OutputAdmissionFailure {
     #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
-        let cause = match self {
-            Self::Work { .. } => LimitKind::WorkBudget.catalog_cause(),
-            Self::OutputBytes { .. } => "output-bytes-exceeded",
-        };
-        CatalogCode::new(Code::StageLimitExceeded.as_str(), cause)
+        CatalogCode::new(
+            Code::StageLimitExceeded.as_str(),
+            LimitKind::NodeCount.catalog_cause(),
+        )
     }
 
     #[implements("FR-255-AC-68")]

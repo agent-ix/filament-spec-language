@@ -7,19 +7,30 @@
 //! package; the counterexample and its `validated-witness` certificate are
 //! read against that claim's model and replayed under the item's own limits.
 
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay::{
-    read_hybrid_certificate, HybridCertificate, HybridCertificateExpect, HybridCounterexample,
-    HybridReplayMeter, HybridReplayRefusal, HybridSettlement, IncompleteCause, TerminalValue,
+    read_hybrid_certificate, HybridBounds, HybridCertificateExpect, HybridCheckBounds,
+    HybridCheckLimits, HybridCounterexample, HybridReplayBounds, HybridReplayRefusal,
+    HybridSettlement, HybridWireRefusal, IncompleteCause, TerminalValue,
 };
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::{CandidateRecord, Item, Recheck};
+use super::{driver::recheck_kernel_stop, CandidateRecord, Item, Recheck};
 
 fn refused(code: &str, cause: &str) -> Recheck {
     Recheck::Refused {
         code: code.to_owned(),
         cause: cause.to_owned(),
+    }
+}
+
+fn replay_stopped(stop: &StopRecord) -> Recheck {
+    match stop.cause {
+        StopCause::Cancelled | StopCause::Deadline => refused("cancelled", stop.cause.as_str()),
+        cause => refused("resource_exhausted", stop.setting.unwrap_or(cause.as_str())),
     }
 }
 
@@ -31,10 +42,8 @@ fn refused(code: &str, cause: &str) -> Recheck {
 fn from_refusal(refusal: &HybridReplayRefusal) -> Recheck {
     match refusal {
         HybridReplayRefusal::Trace(_) => refused("invalid_runtime_input", "invalid-value"),
-        HybridReplayRefusal::CertificateRetention { failure, .. } => {
-            let (code, cause) = fsl_replay::output_admission_catalog(failure);
-            refused(code.as_str(), cause)
-        }
+        HybridReplayRefusal::CertificateRetention { failure, .. } => recheck_kernel_stop(failure.clone()),
+        HybridReplayRefusal::Stopped { stop } => replay_stopped(stop),
         other => Recheck::Fault {
             detail: format!("{other:?}"),
         },
@@ -85,37 +94,48 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
     {
         return refused("evaluator_unsupported", "undefined-evaluation-locus");
     }
-    let Ok(counterexample) = HybridCounterexample::from_wire(counterexample, model) else {
-        return Recheck::Inconclusive;
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(item.limits.value, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Builder, item.limits.engines.storage[3]);
+    let wire = WireLimits::new(&bounds, &storage);
+    let counterexample = match HybridCounterexample::from_wire(counterexample, model, &wire) {
+        Ok(counterexample) => counterexample,
+        Err(HybridWireRefusal::Stopped(stop)) => return recheck_kernel_stop(stop),
+        Err(HybridWireRefusal::Shape { .. } | HybridWireRefusal::Trace(_)) => {
+            return Recheck::Inconclusive;
+        }
     };
     // An unreadable certificate is no witness: exact replay still settles a
     // trace it decides, and a trace it cannot decide stays inconclusive.
-    let certificate: Option<HybridCertificate> =
-        item_record.pointer("/certificate/form").and_then(|form| {
-            read_hybrid_certificate(
-                model,
-                HybridCertificateExpect::Witness(&counterexample.trace),
-                form,
-            )
-            .ok()
-        });
-    let mut meter = HybridReplayMeter::new(item.limits.engines.hybrid[0]);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: crate::backend_agreement::OUTPUT_WORK_UNITS,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &item.limits.spine.package.emit(),
-            )
-            .0,
+    let certificate = match item_record.pointer("/certificate/form") {
+        Some(form) => match read_hybrid_certificate(
+            model,
+            HybridCertificateExpect::Witness(&counterexample.trace),
+            form,
+        ) {
+            Ok(Ok(certificate)) => Some(certificate),
+            Ok(Err(_)) => None,
+            Err(stop) => return recheck_kernel_stop(stop),
         },
+        None => None,
+    };
+    let steps = item.limits.engines.hybrid[0];
+    let replay = HybridReplayBounds::new(steps, cancel.clone());
+    let check = HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: steps,
+            max_constraints: steps,
+            max_witnesses: steps,
+            max_coefficient_bits: item.limits.value.integer_bits,
+        },
+        cancel,
     );
     match HybridSettlement::from_provider_certified(
         graph,
         claim,
         counterexample,
         certificate.as_ref(),
-        &mut meter,
-        &mut output_owner,
+        HybridBounds { replay: &replay, check: &check },
     ) {
         Ok(settled) => match settled.value() {
             TerminalValue::Refuted => {
@@ -131,6 +151,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
             TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) => {
                 refused("resource_exhausted", limit.setting())
             }
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => replay_stopped(stop),
             TerminalValue::Incomplete(_) => refused("resource_exhausted", "replay-incomplete"),
             _ => Recheck::Inconclusive,
         },

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Caller-bounded admission of the package used by a temporal clause run.
 
-use super::{ClauseDisposition, CompileRefusal};
+use super::{stopped_disposition, ClauseDisposition, CompileRefusal};
 use filament_contract_model::{CheckedPackageEvidence, CheckedPackageV2};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_package_base::V2ReadLimits;
@@ -16,11 +17,22 @@ pub(super) fn read(
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
     identity: &RawSourceRef,
+    ctx: &EvalContext<'_>,
 ) -> Result<Box<CheckedPackageV2>, Box<ClauseDisposition>> {
-    let mut budget = limits.native_join_budget();
-    fsl_package::admit_checked_package_with_evidence(bytes, evidence, limits, &mut budget)
+    fsl_package::admit_checked_package_with_evidence_bounded(
+        bytes,
+        evidence,
+        limits,
+        ctx.bounds(),
+        ctx.builder(),
+    )
         .map(Box::new)
         .map_err(|refusal| {
+            if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+                refusal.reader_failure.as_deref()
+            {
+                return Box::new(stopped_disposition(ctx, stop.clone()));
+            }
             if let Some(limit) = refusal.limit {
                 let locus = match refusal.pointer {
                     Some(pointer) => match pointer.parse() {

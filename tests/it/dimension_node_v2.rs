@@ -29,18 +29,22 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     let limits: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let admitted = compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: SOURCE.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        limits,
-        ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    let admitted = compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            limits,
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect("the unit admits");
 
     let context = admitted.context();

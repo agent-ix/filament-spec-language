@@ -4773,10 +4773,9 @@ fn retains_source_owner(
     let Ok(state) = owner.lock() else {
         return false;
     };
-    state.cancel == *cancel
-        && state.ledger.visit_limit() == limits.use_location_work_units
-        && state.ledger.storage().bound() == limits.use_location_storage
-        && state.first_denial.is_none()
+    state.bounds.cancel() == cancel
+        && state.bounds.limits() == &limits.read_limits().value_limits()
+        && state.storage.bound() == limits.use_location_storage
         && state.retention_grant.is_none()
         && state
             .prepared_graph

@@ -2237,10 +2237,8 @@ pub enum ProtocolLoopProofFailure {
     VariantDidNotDecrease,
     /// The first value of a back edge violated the nonnegative floor.
     VariantBelowFloor,
-    /// Evaluation exhausted a named resource before deciding the body.
-    EvaluationIncomplete,
-    /// A semantic family result was incomplete independently of the meter.
-    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
+    /// A semantic family result was incomplete.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The checked body refused evaluation.
     EvaluationRefused,
 }
@@ -3885,7 +3883,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .evaluate_protocol_slot(body, frame, &observation.environment, &mut *ctx)
             .map_err(|_| broken())?;
         self.model.check_replay_evaluation(&evaluation.outcome)?;
-        Ok(loop_value_outcome(evaluation.outcome))
+        loop_value_outcome(evaluation.outcome, ctx)
     }
 
     /// Read a checker-owned admitted proof with the live binder frame and
@@ -3925,7 +3923,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             return Err(broken());
         };
         self.model.check_replay_evaluation(&evaluation.outcome)?;
-        Ok(loop_value_outcome(evaluation.outcome))
+        loop_value_outcome(evaluation.outcome, ctx)
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
@@ -4413,8 +4411,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 /// Preserve the same loop-proof outcome on the source and package routes.
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-090-AC-27", "FR-1048-AC-4")]
-fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLoopProofFailure> {
-    match outcome {
+fn loop_value_outcome(
+    outcome: FamilyOutcome<Value>,
+    ctx: &EvalContext<'_>,
+) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+    Ok(match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
         FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
@@ -4424,24 +4425,20 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
             Err(ProtocolLoopProofFailure::EvaluationRefused)
         }
-        FamilyOutcome::Evaluated(Outcome::Stopped(_)) => {
-            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
-        }
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => return Err(stop.into()),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-            let outcome = ClauseOutcome::from_incomplete_cause(cause);
-            Err(family_incomplete_failure(outcome)
-                .expect("family incomplete outcome maps to a protocol proof failure"))
+            let original = Box::new(crate::semantic_incomplete::snapshot(cause));
+            let cause = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                original,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|(_, stop)| ExpansionStop::from_stop(stop))?;
+            Err(ProtocolLoopProofFailure::FamilyIncomplete(cause))
         }
         // FR-063: the probe arm is only in builds of downstream crates.
         #[cfg(seam_probe_eval_downstream)]
         FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
-    }
-}
-
-#[implements("FR-090-AC-27")]
-fn family_incomplete_failure(outcome: ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
-    outcome.into_family_incomplete(|cause| {
-        ProtocolLoopProofFailure::FamilyIncomplete(std::sync::Arc::new(cause))
     })
 }
 
@@ -5713,7 +5710,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             ProtocolLoopProofFailure::Undefined => "undefined",
                             ProtocolLoopProofFailure::VariantDidNotDecrease => "variant-did-not-decrease",
                             ProtocolLoopProofFailure::VariantBelowFloor => "variant-below-floor",
-                            ProtocolLoopProofFailure::EvaluationIncomplete => "evaluation-incomplete",
                             ProtocolLoopProofFailure::FamilyIncomplete(_) => "family-semantic-incomplete",
                             ProtocolLoopProofFailure::EvaluationRefused => "evaluation-refused",
                         }),

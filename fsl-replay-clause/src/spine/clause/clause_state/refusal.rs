@@ -64,6 +64,20 @@ pub(super) fn stream(stop: StreamStop) -> ClauseRefusal {
             ClauseRefusal::NativeConstruction(NativeConstructionFailure::from_outcome(*outcome))
         }
         StreamStop::Incomplete(record) => ClauseRefusal::Stopped(record),
+        StreamStop::FamilyRetention {
+            record: Some(record),
+            ..
+        } => ClauseRefusal::Stopped(record),
+        StreamStop::FamilyRetention {
+            stop: filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes },
+            ),
+            ..
+        } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested: requested_bytes,
+            location: None,
+        }),
+        StreamStop::FamilyRetention { .. } => fault("family-retention-stop-is-portable"),
         StreamStop::PopulationRefused { at, refusal } => ClauseRefusal::PopulationRefused {
             position: at.index(),
             refusal,

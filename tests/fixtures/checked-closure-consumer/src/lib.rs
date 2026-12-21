@@ -88,7 +88,6 @@ pub fn run() {
         &exec,
     )
     .expect("function site");
-    let native = filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
     let compilation = acquire_checked_closure(
         fsl_replay::CompileUnit {
             source,
@@ -100,7 +99,7 @@ pub fn run() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-        &native,
+        &exec,
     )
     .expect("checked closure");
     assert_eq!(site.package, compilation.package().package().bytes());
@@ -117,7 +116,7 @@ pub fn run() {
             StageLimits::default(),
             ReplayLimits::default(),
         ),
-        &native,
+        &exec,
     )
     .expect("admitted compile");
     let emitted: &EmittedUnit<AdmittedContext> = &admitted;

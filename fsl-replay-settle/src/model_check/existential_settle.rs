@@ -416,7 +416,7 @@ fn settle_existential_read(
                 )?,
                 ProductClosureCheck::Rejected(rejection) => {
                     let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } = rejection;
-                    let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                    let at = match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
                         Ok(at) => at,
                         Err((at, failure)) => {
                             return Err(ProductClosureRefusal::OutputAdmission {

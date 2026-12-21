@@ -51,18 +51,22 @@ fn compile_with_limits(
     limits: StageLimits,
 ) -> EmittedUnit<AdmittedContext> {
     let source = source(roots, expose_roots);
-    fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: SourceIdentity::new("test", "producer-unit-identity"),
-            package_name,
-            path: "producer-unit-identity.native",
-            bytes: source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay::spine::DependencyInput::default(),
-        limits,
-        ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    fsl_replay::compile_admitted(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: SourceIdentity::new("test", "producer-unit-identity"),
+                package_name,
+                path: "producer-unit-identity.native",
+                bytes: source.as_bytes(),
+            },
+            &Default::default(),
+            &fsl_replay::spine::DependencyInput::default(),
+            limits,
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect("the authentic root-unit source compiles")
 }
 

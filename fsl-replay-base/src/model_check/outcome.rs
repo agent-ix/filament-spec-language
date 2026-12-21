@@ -324,7 +324,7 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
     /// request owner for sharing with sibling graph instances.
     StoppedShared {
         /// The original cause in request-admitted shared storage.
-        cause: std::sync::Arc<IncompleteCause>,
+        cause: crate::proof_result::SharedOutput<IncompleteCause>,
         /// The limit reached; `None` for cancellation or an unnamed stop.
         limit: Option<ReachedLimit>,
         /// The run's counts.

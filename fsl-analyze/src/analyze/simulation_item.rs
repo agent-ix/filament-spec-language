@@ -414,7 +414,7 @@ struct Emission {
 
 enum EmissionAccountFailure {
     ItemLimit(Value),
-    OutputOwner(fsl_foundation::budget::OutputAdmissionFailure),
+    Stopped(filament_exact::Stop),
     Encoding,
 }
 
@@ -424,13 +424,20 @@ impl Emission {
     fn account(
         &mut self,
         trace: &Value,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
     ) -> Result<(), EmissionAccountFailure> {
-        struct Counter(usize);
-        impl std::io::Write for Counter {
+        struct Counter<'a> {
+            bytes: usize,
+            bounds: &'a filament_exact::Bounds,
+            stop: Option<filament_exact::Stop>,
+        }
+        impl std::io::Write for Counter<'_> {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0 = self
-                    .0
+                if let Err(stop) = self.bounds.poll() {
+                    self.stop = Some(stop);
+                    return Err(std::io::Error::other("simulation emission stopped"));
+                }
+                self.bytes = self.bytes
                     .checked_add(bytes.len())
                     .ok_or_else(|| std::io::Error::other("simulation output size overflow"))?;
                 Ok(bytes.len())
@@ -440,9 +447,13 @@ impl Emission {
                 Ok(())
             }
         }
-        let mut counter = Counter(0);
-        serde_json::to_writer(&mut counter, trace).map_err(|_| EmissionAccountFailure::Encoding)?;
-        let bytes = u64::try_from(counter.0).unwrap_or(u64::MAX);
+        let mut counter = Counter { bytes: 0, bounds, stop: None };
+        let encoded = serde_json::to_writer(&mut counter, trace);
+        if let Some(stop) = counter.stop {
+            return Err(EmissionAccountFailure::Stopped(stop));
+        }
+        encoded.map_err(|_| EmissionAccountFailure::Encoding)?;
+        let bytes = u64::try_from(counter.bytes).unwrap_or(u64::MAX);
         let written = self.written.saturating_add(bytes);
         if written > self.limit {
             return Err(EmissionAccountFailure::ItemLimit(
@@ -450,9 +461,6 @@ impl Emission {
                 "value": self.limit}),
             ));
         }
-        output_owner
-            .admit_output_bytes(counter.0)
-            .map_err(EmissionAccountFailure::OutputOwner)?;
         self.written = written;
         Ok(())
     }
@@ -529,14 +537,14 @@ fn enumerate(
                 &format!("/traces/{}", traces.len()),
             )?;
         }
-        match emission.account(&trace, output_owner) {
+        match emission.account(&trace, exec.bounds()) {
             Ok(()) => {}
             Err(EmissionAccountFailure::ItemLimit(cause)) => {
                 cut = Some(cause);
                 break;
             }
-            Err(EmissionAccountFailure::OutputOwner(failure)) => {
-                return Err(SimulationFault::OutputAdmission(failure));
+            Err(EmissionAccountFailure::Stopped(stop)) => {
+                return Err(SimulationFault::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop)));
             }
             Err(EmissionAccountFailure::Encoding) => return Err(SimulationFault::Fault),
         }
@@ -788,14 +796,14 @@ fn sample(
                 &format!("/traces/{}", written.len()),
             )?;
         }
-        match emission.account(&trace, output_owner) {
+        match emission.account(&trace, exec.bounds()) {
             Ok(()) => {}
             Err(EmissionAccountFailure::ItemLimit(cause)) => {
                 cut = Some(cause);
                 break;
             }
-            Err(EmissionAccountFailure::OutputOwner(failure)) => {
-                return Err(SimulationFault::OutputAdmission(failure));
+            Err(EmissionAccountFailure::Stopped(stop)) => {
+                return Err(SimulationFault::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop)));
             }
             Err(EmissionAccountFailure::Encoding) => return Err(SimulationFault::Fault),
         }

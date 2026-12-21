@@ -21,7 +21,7 @@ pub struct ContractRecordRefusal<'r, 'p> {
     /// The original checked report, returned unchanged.
     pub original: ContractReport<'r, 'p>,
     /// The output owner's refusal to retain the transfer context.
-    pub failure: fsl_foundation::budget::OutputAdmissionFailure,
+    pub failure: filament_exact::Stop,
 }
 
 /// A settled contract report: its terminal record, the reproduced
@@ -48,7 +48,6 @@ pub fn settle_contract_report<'r, 'p>(
     index: RequestIndex,
     backend: BackendId,
     report: ContractReport<'r, 'p>,
-    output: &mut fsl_foundation::budget::OutputAdmission,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<ContractSettled, Box<ContractRecordRefusal<'r, 'p>>> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
@@ -58,18 +57,17 @@ pub fn settle_contract_report<'r, 'p>(
         SubjectPackage::Source { package, .. } => package.checked().package_name(),
         SubjectPackage::Package(owner) => owner.package().package().name(),
     };
-    if let Err(failure) = crate::settling::admit_transfer_context(
+    let storage = match crate::settling::reserve_transfer_context(
         package,
         &request.claim,
         &request.subject.binding,
         Some(&request.abstract_initial),
-        output,
+        exec.bounds(),
+        exec.storage().budget(),
     ) {
-        return Err(Box::new(ContractRecordRefusal {
-            original: report,
-            failure,
-        }));
-    }
+        Ok(storage) => storage,
+        Err(failure) => return Err(Box::new(ContractRecordRefusal { original: report, failure })),
+    };
     let (outcome, request, selected, part) = report.into_parts();
     let (mut terminal, witness, original_refusal) = match outcome {
         Ok(outcome) => {
@@ -155,6 +153,7 @@ pub fn settle_contract_report<'r, 'p>(
         filament_checked::model::capability::Capability::OperationContract,
         Some(selected),
         part,
+        storage,
     );
     terminal = crate::settling::retain_transfer_context(terminal, Some(context));
     Ok((terminal, witness, original_refusal))

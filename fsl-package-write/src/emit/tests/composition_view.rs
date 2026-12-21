@@ -142,10 +142,10 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                 let mut budget =
                     filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
                 let targets = source_view
-                    .supply_contexts_with_budget(left, &mut budget)
+                    .supply_contexts(left, &bounds, &storage)
                     .expect("every authenticated context candidate");
                 let byte_targets = byte_view
-                    .supply_contexts_with_budget(right, &mut budget)
+                    .supply_contexts(right, &bounds, &storage)
                     .expect("every byte-backed context candidate");
                 assert_eq!(
                     targets.len(),
@@ -197,32 +197,32 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "composition_model_context",
                 };
-                let mut context_budget =
-                    filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
                 let common = crate::composition_context::common_rows(
                     &rows,
-                    &mut context_budget,
+                    &bounds,
+                    &storage,
                     context_locus,
                 )
                 .expect("identical authenticated domain contexts coalesce without a library owner");
                 assert_eq!(common.selected_document(), "test/orders");
                 let mut reversed = rows.clone();
                 reversed.reverse();
-                let mut reverse_budget =
-                    filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
                 assert_eq!(
                     crate::composition_context::common_rows(
                         &reversed,
-                        &mut reverse_budget,
+                        &bounds,
+                        &storage,
                         context_locus
                     )
                     .expect("candidate order does not select a different context"),
                     common
                 );
+                let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
                 let Err(crate::CompositionModelContextRefusal::Native(refusal)) =
                     crate::composition_context::common_rows(
                         &rows,
-                        &mut crate::emit::tests::no_storage(),
+                        &bounds,
+                        &empty,
                         context_locus,
                     )
                 else {
@@ -241,24 +241,23 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                         ) && row.structural_node != rows[0].structural_node
                     })
                     .expect("another genuine object declaration of this admitted model");
-                let mut ample =
-                    filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
                 assert!(matches!(
                     crate::composition_context::common_rows(
                         &[rows[0], different],
-                        &mut ample,
+                        &bounds,
+                        &storage,
                         context_locus
                     ),
                     Err(crate::CompositionModelContextRefusal::ConflictingContexts)
                 ));
                 assert!(matches!(
-                    crate::composition_context::common_rows(&[], &mut ample, context_locus),
+                    crate::composition_context::common_rows(&[], &bounds, &storage, context_locus),
                     Err(crate::CompositionModelContextRefusal::MissingObject)
                 ));
                 let copied = left.clone();
                 assert_eq!(
                     source_view
-                        .supply_contexts_with_budget(&copied, &mut budget)
+                        .supply_contexts(&copied, &bounds, &storage)
                         .err(),
                     Some(CompositionViewRefusal::UnknownTarget)
                 );
@@ -390,14 +389,12 @@ fn declared_composites_builds_one_wire_graph_and_preserves_declared_records() {
     }
 }
 
-/// Attribution and owner-reference projection continue one finite native
-/// ledger, with actual source-map visits and first-unpaid limit refusals.
+/// Attribution and owner-reference projection use the caller's live storage.
 #[trace("FR-940-AC-1", "FR-531-AC-39", "FSpec-FR-491-AC-7")]
 #[test]
 fn composition_view_projection_keeps_members_and_refuses_without_storage() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::NativeRowErrorCode;
-    use filament_contract_model::NativeJoinBudget;
 
     let world = World::new();
     let package = world.checked("interface", CASE_ONE_MEMBERS);
@@ -418,38 +415,32 @@ fn composition_view_projection_keeps_members_and_refuses_without_storage() {
     let claim = read.claim_name("Sys").expect("composition name");
     let view = read
         .composition(&claim.declaration, &bounds, &storage)
-        .expect("legacy view");
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let projected = read
-        .composition_with_budget(&claim.declaration, &mut budget)
-        .expect("metered declaration");
-    assert_eq!(view.name(), projected.name());
-    assert_eq!(view.source(), projected.source());
-    let members = projected
-        .members_with_budget(&mut budget)
+        .expect("authenticated declaration");
+    let members = view
+        .members(&bounds, &storage)
         .collect::<Result<Vec<_>, _>>()
-        .expect("metered member attributions");
+        .expect("authenticated member attributions");
     assert_eq!(members.len(), 8);
     for member in members {
         match member.value() {
             CompositionMemberValue::Component(component) => {
-                let target = projected
-                    .component_subject_with_budget(&component.name, &mut budget)
-                    .expect("metered owner-bound subject");
+                let target = view
+                    .component_subject(&component.name, &bounds, &storage)
+                    .expect("owner-bound subject");
                 assert!(target.owner().term(target.node()).is_some());
             }
             CompositionMemberValue::Guarantee(clause) => {
-                let target = projected
-                    .clause_with_budget(clause, &mut budget)
-                    .expect("metered owner-bound clause");
+                let target = view
+                    .clause(clause, &bounds, &storage)
+                    .expect("owner-bound clause");
                 assert!(target.owner().term(target.node()).is_some());
             }
             CompositionMemberValue::Rely(premise)
             | CompositionMemberValue::LivenessDependency(premise) => {
                 for clause in [&premise.guarantee, &premise.on] {
-                    let target = projected
-                        .clause_with_budget(clause, &mut budget)
-                        .expect("metered owner-bound premise");
+                    let target = view
+                        .clause(clause, &bounds, &storage)
+                        .expect("owner-bound premise");
                     assert!(target.owner().term(target.node()).is_some());
                 }
             }
@@ -457,26 +448,15 @@ fn composition_view_projection_keeps_members_and_refuses_without_storage() {
         }
     }
 
-    let first = view
-        .members(&bounds, &storage)
-        .next()
-        .expect("first member")
-        .expect("attribution");
-    let actual = view
-        .members_with_budget(&mut budget)
-        .next()
-        .expect("first member")
-        .expect("the caller's storage admits the attribution");
-    assert_eq!(actual.source(), first.source());
-
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     let refused = [
-        view.members_with_budget(&mut crate::emit::tests::no_storage())
+        view.members(&bounds, &empty)
             .next()
             .expect("first member")
             .err(),
-        view.component_subject_with_budget("Producer", &mut crate::emit::tests::no_storage())
+        view.component_subject("Producer", &bounds, &empty)
             .err(),
-        read.composition_with_budget(&claim.declaration, &mut crate::emit::tests::no_storage())
+        read.composition(&claim.declaration, &bounds, &empty)
             .err(),
     ];
     for refusal in refused {
@@ -525,18 +505,13 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
     let CompositionMemberValue::Guarantee(clause) = member.value() else {
         panic!("guarantee");
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
-    for refusal in [
-        view.clause(clause, &bounds, &storage),
-        view.clause_with_budget(clause, &mut budget),
-    ] {
-        let Err(CompositionViewRefusal::AmbiguousClause {
-            component,
-            clause: target,
-        }) = refusal
-        else {
-            panic!("the target requires a claim occurrence instead of first-row selection");
-        };
+    let Err(CompositionViewRefusal::AmbiguousClause {
+        component,
+        clause: target,
+    }) = view.clause(clause, &bounds, &storage)
+    else {
+        panic!("the target requires a claim occurrence instead of first-row selection");
+    };
         assert_eq!(component, "Producer");
         let owner = read
             .admitted()
@@ -555,7 +530,6 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
             .collect();
         names.sort();
         assert_eq!(names, [(0, "First"), (1, "Second")]);
-    }
 }
 
 /// Model-operation fairness survives real source emission/read-back with
@@ -585,7 +559,9 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     )
     .expect("the actual fair clause is strictly admitted");
     let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let rows = crate::emit::identity_rows::identity_rows(&emission, read.admitted(), &mut budget)
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission, read.admitted(), budget.bounds(), budget.storage(),
+    )
         .expect("authentic identity rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -676,7 +652,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     assert_eq!(first.formula, body.formula);
     assert_eq!(second.formula, separate.formula);
     let fairness = bare
-        .temporal_clause_fairness_with_budget(&named.declaration, &mut budget)
+        .temporal_clause_fairness_bounded(&named.declaration, &bounds, &storage)
         .expect("the admitted operation fairness projects");
     assert_eq!(fairness, source.clause().fairness());
     assert_eq!(
@@ -794,9 +770,11 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
             fsl_semantics::family::ClaimExtent::Bounded
         )
     );
-    let Err(BareFairnessRefusal::Native(refusal)) = bare.temporal_clause_fairness_with_budget(
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let Err(BareFairnessRefusal::Native(refusal)) = bare.temporal_clause_fairness_bounded(
         &named.declaration,
-        &mut crate::emit::tests::no_storage(),
+        &bounds,
+        &empty,
     ) else {
         panic!("the fairness read refuses without storage");
     };

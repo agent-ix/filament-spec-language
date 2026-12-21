@@ -294,7 +294,7 @@ pub enum ProductClosureRefusal {
         /// The original rule and typed locus returned unchanged by the owner.
         rejection: CertificateRejection,
         /// The original typed owner denial.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A canonical encoding the recomputation needs reached `identity.input_bytes`
     /// or failed to allocate: a limit of the request, not a checker fault.

@@ -818,7 +818,7 @@ fn with_package_settlement<R>(
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()
-        .then(|| default_selections(package, &binding, &subject, &limits, &mut budget, &mut exec))
+        .then(|| default_selections(package, &binding, &subject, &limits, &mut exec))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let hybrid_reader = package.hybrid_reader();
@@ -1354,7 +1354,6 @@ fn with_package_settlement<R>(
         !binding.initial.is_empty() && is_invariant(claim)
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
-    let hybrid_process_budget = reference_budget.clone();
     let operation_contract_type_aliases = if negotiated
         .iter()
         .any(|item| item.item.kind == Capability::OperationContract)
@@ -1427,7 +1426,6 @@ fn with_package_settlement<R>(
                 family: &family,
                 inputs: &premise_inputs,
                 operation_contract_type_aliases: &operation_contract_type_aliases,
-                composition_budget: &reference_budget,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
                 streamed,
@@ -1444,7 +1442,6 @@ fn with_package_settlement<R>(
                     package_bytes,
                     wire,
                     supply,
-                    &hybrid_process_budget,
                     item,
                     engines,
                     limits,
@@ -1456,8 +1453,7 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let mut records = super::super::analyze_items_with_diagnostics_and_checkpoint(
@@ -4328,8 +4324,6 @@ struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
     /// The package route context retained for item-local bounded reads.
     exec: &'w EvalContext<'w>,
-    composition_budget:
-        &'w std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
     admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
@@ -4534,7 +4528,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             std::sync::Arc::clone(admitted),
                             crate::provider::PackageCompositionProviderInput {
                                 package: self.input.package(),
-                                budget: std::sync::Arc::clone(self.composition_budget),
+                                bounds: self.exec.bounds(),
+                                storage: self.exec.builder(),
                                 family,
                                 packages: self.binding.packages,
                                 routed,
@@ -5399,7 +5394,7 @@ fn composition_facts(
         refusal,
     };
     let view = package
-        .composition_with_budget(node, budget)
+        .composition(node, budget.bounds(), budget.storage())
         .map_err(|refusal| refused(Box::new(refusal.into())))?;
     super::composition_item::CompositionFacts::of_admitted(package, &view, budget).map_err(refused)
 }
@@ -5433,7 +5428,6 @@ fn default_selections(
     binding: &SubjectBinding<'_>,
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
@@ -5478,12 +5472,23 @@ fn default_selections(
         let kinds = if is_component_composition(view, &row.declaration) {
             // FR-1044: a component composition is a default item; FSpec
             // FR-491 selects an `assume-guarantee` declaration by name only.
-            let assume_guarantee = view
+            use fsl_package::CompositionViewRefusal;
+            let assume_guarantee = match view
                 .composition(&row.declaration, exec.bounds(), exec.builder())
-                .is_ok_and(|composition| {
+            {
+                Ok(composition) => {
                     fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
                         == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
-                });
+                }
+                Err(CompositionViewRefusal::Native(error)) => match error.into_stop() {
+                    Ok(stop) => return Err(super::stopped(exec, stop).into()),
+                    Err(_) => false,
+                },
+                Err(CompositionViewRefusal::StructuralKey(
+                    fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                )) => return Err(super::stopped(exec, stop).into()),
+                Err(_) => false,
+            };
             if assume_guarantee {
                 continue;
             }
@@ -5527,7 +5532,6 @@ fn default_selections(
             binding,
             subject,
             limits,
-            budget,
             exec,
             &selected.protocol,
             &mut items,
@@ -5551,7 +5555,6 @@ fn append_protocol_defaults(
     binding: &SubjectBinding<'_>,
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     exec: &mut EvalContext<'_>,
     protocol: &str,
     items: &mut Vec<ItemSelection>,
@@ -5600,10 +5603,14 @@ fn append_protocol_defaults(
         ));
     }
     let mut has_race_candidate = || {
-        let Ok(input) =
-            PackageModelInput::of(view, binding.packages, limits.subject.normalization, budget)
-        else {
-            return Ok(None);
+        let input = match PackageModelInput::of_bounded(
+            view, binding.packages, limits.subject.normalization, exec.bounds(), exec.builder(),
+        ) {
+            Ok(input) => input,
+            Err(error) => match error.into_stop() {
+                Ok(stop) => return Err(stop),
+                Err(_) => return Ok(None),
+            },
         };
         let Ok(Some(protocol)) = protocol_binding(subject, &input) else {
             return Ok(None);
