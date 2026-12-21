@@ -146,9 +146,8 @@ pub(crate) fn over_for_run(
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
             }
-            StageFailure::Refused(fsl_package_base::V2ReadRefusal::Stopped(stop)) => {
-                ClauseRootRefusal::Stopped(*stop)
-            }
+            StageFailure::Cancelled(cause) => ClauseRootRefusal::Cancelled(cause),
+            StageFailure::Stopped(stop) => ClauseRootRefusal::Stopped(stop),
             other => ClauseRootRefusal::Package(format!("{other:?}")),
         },
         other => ClauseRootRefusal::Package(format!("{other:?}")),

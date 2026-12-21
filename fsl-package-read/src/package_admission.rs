@@ -571,9 +571,6 @@ impl PackageAdmissionRefusal {
             fsl_package_base::V2ReadRefusal::Envelope { refusal, .. } => {
                 Some(of_reader_refusal(refusal))
             }
-            fsl_package_base::V2ReadRefusal::Stopped(stop) => {
-                Some(stopped_refusal((**stop).clone()))
-            }
             fsl_package_base::V2ReadRefusal::Fault(_) => None,
             other => Some(Self {
                 limit: None,
@@ -598,6 +595,7 @@ impl PackageAdmissionRefusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 Some(exhausted(limit))
             }
+            StageFailure::Stopped(stop) => Some(stopped_refusal(stop.clone())),
             StageFailure::Cancelled(_) | StageFailure::Fault(_) => None,
         };
         found.map(|found| found.naming_identity_in(bytes))

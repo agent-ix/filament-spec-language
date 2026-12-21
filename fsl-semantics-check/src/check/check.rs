@@ -4155,6 +4155,10 @@ impl<'a> Typer<'a> {
                 ))),
             },
             StageFailure::Cancelled(_) => super::state_model::fault(location),
+            StageFailure::Stopped(stop) => SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::Stopped(stop)),
+            },
         })
     }
 

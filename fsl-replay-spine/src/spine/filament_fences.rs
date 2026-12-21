@@ -615,6 +615,7 @@ fn whole_failure_ref(
 ) -> Option<StageFailure<FilamentFenceCheckCause>> {
     match failure {
         StageFailure::Cancelled(cause) => Some(StageFailure::Cancelled(*cause)),
+        StageFailure::Stopped(stop) => Some(StageFailure::Stopped(stop.clone())),
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
             Some(StageFailure::Limit(limit.clone()))
         }

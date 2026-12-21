@@ -21,7 +21,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::{Cancel, NodeKey, Stop};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
@@ -5971,8 +5971,11 @@ fn with_settlement<'a, R>(
             checkpoint,
         },
         |emission, source_input, analyze| {
+            let mut execute_exec = &mut exec;
             let execute = Box::new(move || {
-                let mut outcome = analyze().map_err(analysis_failure)?.into_value();
+                let mut outcome = analyze()
+                    .map_err(|failure| analysis_failure(&*execute_exec, failure))?
+                    .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
                 // and prepare every replacement before changing any analyzer record.
@@ -6040,16 +6043,18 @@ fn with_settlement<'a, R>(
                         proof_bounds: temporal
                             .proof_bounds
                             .iter()
-                            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                            .map(|bound| {
+                                bound.checked_copy(execute_exec.bounds(), execute_exec.builder())
+                            })
                             .collect::<Result<Vec<_>, _>>()
-                            .map_err(|stop| stopped(&exec, stop))?,
+                            .map_err(|stop| stopped(&*execute_exec, stop))?,
                     };
                     if fsl_replay::SubjectIdentity::of(
                         &subject,
-                        exec.bounds(),
-                        exec.builder(),
+                        execute_exec.bounds(),
+                        execute_exec.builder(),
                     )
-                    .map_err(|stop| stopped(&exec, stop))?
+                    .map_err(|stop| stopped(&*execute_exec, stop))?
                         != *evidence.subject()
                     {
                         return Err(AnalyzeDocumentError::Fault);
@@ -6104,9 +6109,11 @@ fn with_settlement<'a, R>(
                                             clause_node.clause(),
                                             fsl_replay::SmtQueryKind::Unrolling { depth: *depth },
                                             &encoding,
-                                            &mut exec,
+                                            &mut *execute_exec,
                                         )
-                                        .map_err(|refusal| smt_encoding_failure(&exec, refusal))?,
+                                        .map_err(|refusal| {
+                                            smt_encoding_failure(&*execute_exec, refusal)
+                                        })?,
                                     )]
                                 }
                                 TerminalValue::Proved {
@@ -6121,9 +6128,11 @@ fn with_settlement<'a, R>(
                                                 depth: *depth,
                                             },
                                             &encoding,
-                                            &mut exec,
+                                            &mut *execute_exec,
                                         )
-                                        .map_err(|refusal| smt_encoding_failure(&exec, refusal))?,
+                                        .map_err(|refusal| {
+                                            smt_encoding_failure(&*execute_exec, refusal)
+                                        })?,
                                     ),
                                     fsl_replay::smt_query_digest(
                                         &fsl_replay::encode_temporal_smt_query(
@@ -6133,9 +6142,11 @@ fn with_settlement<'a, R>(
                                                 depth: *depth,
                                             },
                                             &encoding,
-                                            &mut exec,
+                                            &mut *execute_exec,
                                         )
-                                        .map_err(|refusal| smt_encoding_failure(&exec, refusal))?,
+                                        .map_err(|refusal| {
+                                            smt_encoding_failure(&*execute_exec, refusal)
+                                        })?,
                                     ),
                                 ],
                                 _ => {
@@ -6349,7 +6360,7 @@ fn with_settlement<'a, R>(
                         .reference_budget()
                         .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
                         .as_ref(),
-                    Some(&exec),
+                    Some(&*execute_exec),
                 )
             });
             visit(
@@ -6364,17 +6375,23 @@ fn with_settlement<'a, R>(
             )
         },
     )
-    .map_err(analysis_failure)
+    .map_err(|failure| analysis_failure(&exec, failure))
 }
 
 #[implements("FR-620-AC-21")]
 fn analysis_failure(
+    exec: &EvalContext<'_>,
     failure: fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 ) -> AnalyzeDocumentError {
     match failure {
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
             AnalyzeDocumentError::from(refusal)
         }
+        fsl_foundation::diagnostic::StageFailure::Stopped(stop) => stopped(exec, stop),
+        fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+            stopped(exec, Stop::Cancelled { cause })
+        }
+        fsl_foundation::diagnostic::StageFailure::Fault(_) => AnalyzeDocumentError::Fault,
         _ => AnalyzeDocumentError::Fault,
     }
 }
@@ -8666,6 +8683,59 @@ mod funded_projection_error_tests {
             outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
             AnalyzeDocumentError::Fault
         ));
+    }
+}
+
+#[cfg(test)]
+mod front_end_stop_adapter_tests {
+    use super::{analysis_failure, AnalyzeDocumentError};
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_foundation::stop_record::StopCause;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-276-AC-5", "FR-286-AC-5")]
+    fn cancelled_front_end_failure_keeps_its_interruption_cause() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let error = analysis_failure(
+            &exec,
+            StageFailure::Cancelled(CancelCause::Deadline),
+        );
+
+        assert!(matches!(
+            error,
+            AnalyzeDocumentError::Stopped(record) if record.cause == StopCause::Deadline
+        ));
+    }
+
+    #[test]
+    #[trace("FR-277-AC-4")]
+    fn unrecordable_physical_stop_remains_the_exact_kernel_stop() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 19,
+        });
+        let error = analysis_failure(&exec, StageFailure::Stopped(stop.clone()));
+
+        assert!(matches!(error, AnalyzeDocumentError::Kernel(actual) if actual == stop));
+    }
+
+    #[test]
+    fn front_end_fault_remains_a_fault() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let error = analysis_failure(
+            &exec,
+            StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "analyze-test",
+                "front-end-fault",
+            )),
+        );
+
+        assert!(matches!(error, AnalyzeDocumentError::Fault));
     }
 }
 

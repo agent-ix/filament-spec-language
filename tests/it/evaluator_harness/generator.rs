@@ -102,11 +102,7 @@ impl Body<'_> {
     /// A call to a higher-numbered function: each argument is a parameter of
     /// the parameter's own type or a literal in its domain.
     fn call(&mut self, callee: usize) -> String {
-        let kinds: Vec<Kind> = self.signatures[callee]
-            .parameters
-            .iter()
-            .copied()
-            .collect();
+        let kinds: Vec<Kind> = self.signatures[callee].parameters.iter().copied().collect();
         let arguments: Vec<String> = kinds.into_iter().map(|kind| self.argument(kind)).collect();
         format!("f{callee}({})", arguments.join(", "))
     }

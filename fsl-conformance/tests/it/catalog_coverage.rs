@@ -463,8 +463,22 @@ fn monitor_plan_target() -> MonitorTarget {
         counter: "counter".to_owned(),
         unit: "us".to_owned(),
         width_bits: 12,
-        uncertainty: Rational::new(Integer::from(0_u64), Integer::from(1_u64)).unwrap(),
-        max_event_rate: Some(Rational::new(Integer::from(1_u64), Integer::from(500_u64)).unwrap()),
+        uncertainty: Rational::from_parts(
+            &Integer::from(0_u64),
+            &Integer::from(1_u64),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the fixture uncertainty is exact"),
+        max_event_rate: Some(
+            Rational::from_parts(
+                &Integer::from(1_u64),
+                &Integer::from(500_u64),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the fixture rate is exact"),
+        ),
         max_reading_gap: 3600,
         max_activations: 8,
     }

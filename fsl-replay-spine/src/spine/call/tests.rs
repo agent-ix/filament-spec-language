@@ -2837,6 +2837,28 @@ fn storage_failure_converts_to_the_resource_exhausted_run_refusal() {
     assert_eq!(record.cause.as_str(), "storage-limit");
 }
 
+/// A kernel allocation stop that cannot become a route stop record remains
+/// the original typed Stop refusal.
+#[trace("FR-277-AC-4")]
+#[test]
+fn an_unrecordable_kernel_allocation_stop_is_preserved_by_outcome_mapping() {
+    use filament_exact::{PhysicalStop, Stop};
+
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 17,
+    });
+    let refusal = convert_stop(stop.clone(), None, None, &[], &exec)
+        .expect_err("an unrecordable kernel stop remains a typed refusal");
+
+    assert!(
+        matches!(*refusal, RunRefusal::KernelStop(actual) if actual == stop),
+        "the original physical Stop is retained: {refusal:?}"
+    );
+    assert_eq!(refusal.category(), Category::Incomplete);
+}
+
 const SUPPLIED_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function lesser using v(x: Integer, y: Integer): Boolean pure { x < y }\n";

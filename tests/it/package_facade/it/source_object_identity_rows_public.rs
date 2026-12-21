@@ -62,7 +62,11 @@ fn checked_source_object(
     )
     .expect("the package assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(
+            Default::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(

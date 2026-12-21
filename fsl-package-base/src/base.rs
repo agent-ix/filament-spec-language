@@ -121,9 +121,9 @@ pub enum SourceMapDefect {
     Provenance(#[from] InvalidProvenance),
 }
 
-/// Why the reader could not admit the offered bytes (ADR-011 §4). The reader
-/// reports structural ceilings at the stage boundary and preserves kernel
-/// stops in their original form (FR-322-AC-9).
+/// Why the reader could not admit the offered bytes (ADR-011 §4). A refusal
+/// names a defect in the input. Structural ceilings and bounded execution
+/// stops travel separately through the stage outcome (FR-322-AC-9).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum V2ReadRefusal {
     /// IR refused the contract version (ADR-013 O-22), located at the
@@ -162,9 +162,6 @@ pub enum V2ReadRefusal {
     /// source map (ADR-013 O-12).
     #[error("source map conversion failed: {0}")]
     SourceMap(#[from] SourceMapDefect),
-    /// The caller's bounded execution stopped the reader before admission.
-    #[error("the checked package read stopped: {0:?}")]
-    Stopped(Box<filament_exact::Stop>),
     /// A broken invariant between IR's reader and this one (ADR-013 T-4).
     #[error("internal fault: {} broke {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
@@ -1484,13 +1481,6 @@ impl V2ReadRefusal {
             Self::Structural(refusal) => refusal.code(),
             Self::IdentityMismatch { .. } => Code::InvalidPackage,
             Self::SourceMap(_) => Code::InvalidSourceMap,
-            Self::Stopped(stop) => match stop.as_ref() {
-                filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
-                filament_exact::Stop::ValueLimit { .. } | filament_exact::Stop::Physical(_) => {
-                    Code::ResourceExhausted
-                }
-                filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
-            },
             Self::Fault(_) => Code::RuntimeInvariant,
         }
     }
@@ -1503,7 +1493,7 @@ impl V2ReadRefusal {
             Self::UnsupportedVersion { locus, .. } => Some(locus),
             Self::Envelope { locus, .. } => locus.as_deref(),
             Self::IdentityMismatch { locus, .. } => Some(locus),
-            Self::Structural(_) | Self::SourceMap(_) | Self::Stopped(_) | Self::Fault(_) => None,
+            Self::Structural(_) | Self::SourceMap(_) | Self::Fault(_) => None,
         }
     }
 

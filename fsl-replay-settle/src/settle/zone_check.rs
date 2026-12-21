@@ -227,6 +227,7 @@ impl ZoneCheckRecord {
             }),
             IncompleteCause::TimedOut
             | IncompleteCause::Stopped { .. }
+            | IncompleteCause::KernelStopped(_)
             | IncompleteCause::Cancelled { .. }
             | IncompleteCause::FamilySemanticIncomplete(_)
             | IncompleteCause::RetainedFamilySemanticIncomplete(_)

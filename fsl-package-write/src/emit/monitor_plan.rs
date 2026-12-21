@@ -354,6 +354,7 @@ fn formula_nodes(
 /// fact rows, temporal binding rows, omissions) is carried onto the returned
 /// emission, re-keyed to the nodes this writer renames, so a consumer of the
 /// plan root never rebuilds or re-acquires them.
+#[implements("FR-277-AC-4")]
 #[allow(clippy::too_many_arguments, reason = "The emitter and strict reader share the caller's execution resources.")]
 pub fn emit_monitor_plan_over(
     retained: &Emission,
@@ -377,9 +378,6 @@ pub fn emit_monitor_plan_over(
     .map_err(|failure| {
         use fsl_foundation::diagnostic::StageFailure;
         match failure {
-            StageFailure::Refused(fsl_package_base::V2ReadRefusal::Stopped(stop)) => {
-                fsl_package_base::EmitRefusal::Stopped(stop)
-            }
             // The reader's own refusal of the producer's base package
             // (QSL-1822): a typed refusal, not a broken invariant.
             StageFailure::Refused(read) => {
@@ -392,12 +390,15 @@ pub fn emit_monitor_plan_over(
                 fsl_package_base::EmitRefusal::OutputLimit(limit)
             }
             StageFailure::Cancelled(cause) => fsl_package_base::EmitRefusal::Cancelled { cause },
+            StageFailure::Stopped(stop) => {
+                fsl_package_base::EmitRefusal::Stopped(Box::new(stop))
+            }
             // The reader's own internal fault is a broken invariant.
             StageFailure::Fault(_) => invariant("the base package does not read back"),
         }
     })?;
     let base = read.into_value().admitted;
-    let mut emission = emit_monitor_plan(&base, retained, plan, emit)?;
+    let mut emission = emit_monitor_plan(&base, retained, plan, emit, bounds, storage)?;
     let mut evidence = evidence.clone();
     for feature in &base.lock().required_features {
         evidence.support_feature(feature.clone());
@@ -413,15 +414,16 @@ fn emit_monitor_plan(
     retained: &Emission,
     plan: &MonitorPlanWire<'_>,
     limits: crate::checked::EmitLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Emission, EmitRefusal> {
-    let cancel = filament_exact::Cancel::new();
-    let mut use_budget = UseEmissionBudget::new(limits, &cancel);
-    let (bounds, storage) = super::execution(&use_budget);
+    bounds.poll()?;
+    let mut use_budget = UseEmissionBudget::for_execution(limits, bounds, storage);
     let ids = &StructuralIds::default();
     let mut probe = super::NoopEmitProbe;
     let mut nodes = base.resolved_graph().nodes.clone();
     let mut source_map = base.source_map().to_vec();
-    read_index_segments(ids, &mut nodes, &mut source_map, &mut probe, &bounds, &storage)?;
+    read_index_segments(ids, &mut nodes, &mut source_map, &mut probe, bounds, storage)?;
     // The inspection map is read from the structural form, before the
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
@@ -452,8 +454,8 @@ fn emit_monitor_plan(
         },
         &mut probe,
         None,
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     )?;
     // The generated nodes belong to the package being compiled, which the
     // selected clause is a node of (a domain package's nodes may come first).

@@ -718,10 +718,7 @@ impl<'a> ModelCheckInput<'a> {
                     .cloned()
                     .ok_or_else(fault)?,
                 operation: filament_exact::Identifier::construct(name.to_owned(), bounds, storage)
-                    .map_err(|stop| match stop {
-                        Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => fault(),
-                        stop => AdmissionFailure::Stopped(stop),
-                    })?,
+                    .map_err(AdmissionFailure::Stopped)?,
             };
             return Ok(Some((
                 frame.anchor().clone(),

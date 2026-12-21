@@ -425,6 +425,13 @@ fn check_temporal(
                 }
             }
             Err(StageFailure::Cancelled(_)) => return Err(Halt),
+            Err(StageFailure::Stopped(stop)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::Stopped(stop)),
+                });
+                return Err(Halt);
+            }
             Err(StageFailure::Fault(fault)) => {
                 refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),
@@ -720,6 +727,13 @@ fn check_state_graph(
                 }
             }
             Err(StageFailure::Cancelled(_)) => return Err(Halt),
+            Err(StageFailure::Stopped(stop)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::Stopped(stop)),
+                });
+                return Err(Halt);
+            }
             Err(StageFailure::Fault(fault)) => {
                 refusals.push(SemanticCheckRefusal {
                     location: location.clone(),
@@ -938,6 +952,13 @@ fn check_hyper(
                 }
             }
             Err(StageFailure::Cancelled(_)) => return Err(Halt),
+            Err(StageFailure::Stopped(stop)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::Stopped(stop)),
+                });
+                return Err(Halt);
+            }
             Err(StageFailure::Fault(fault)) => {
                 refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),

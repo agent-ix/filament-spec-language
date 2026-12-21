@@ -367,6 +367,8 @@ pub enum Read {
     Limit(LimitExceeded),
     /// `StageFailure::Cancelled`.
     Cancelled(filament_exact::CancelCause),
+    /// `StageFailure::Stopped`.
+    Stopped(filament_exact::Stop),
     /// `StageFailure::Fault`.
     Fault(filament_semantic_value::catalog::InternalFault),
 }
@@ -401,6 +403,7 @@ pub fn read_v2(
         Err(StageFailure::Limit(limit)) => Read::Limit(limit),
         Err(StageFailure::LimitWithPayload(limit, _)) => Read::Limit(limit),
         Err(StageFailure::Cancelled(cause)) => Read::Cancelled(cause),
+        Err(StageFailure::Stopped(stop)) => Read::Stopped(stop),
         Err(StageFailure::Fault(fault)) => Read::Fault(fault),
     }
 }
@@ -422,7 +425,7 @@ pub(crate) fn unless_stopped<T, E>(
 pub(crate) fn stopped_stage_failure<P>(
     stop: filament_exact::Stop,
 ) -> StageFailure<fsl_package_base::V2ReadRefusal, P> {
-    StageFailure::Refused(V2ReadRefusal::Stopped(Box::new(stop)))
+    StageFailure::Stopped(stop)
 }
 
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {
@@ -959,6 +962,7 @@ fn read_message(refusal: &StageFailure<V2ReadRefusal>) -> String {
         StageFailure::Limit(limit) => limit.to_string(),
         StageFailure::LimitWithPayload(limit, _) => limit.to_string(),
         StageFailure::Cancelled(cause) => format!("cancelled ({cause:?})"),
+        StageFailure::Stopped(stop) => format!("stopped ({stop:?})"),
         StageFailure::Fault(fault) => {
             format!("internal fault ({}, {})", fault.stage(), fault.invariant())
         }
@@ -984,6 +988,15 @@ impl ImportViewRefusal {
                 StageFailure::Limit(_) => Code::StageLimitExceeded,
                 StageFailure::LimitWithPayload(_, _) => Code::StageLimitExceeded,
                 StageFailure::Cancelled(_) => Code::Cancelled,
+                StageFailure::Stopped(stop) => match stop {
+                    filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+                    filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. },
+                    ) => Code::StageLimitExceeded,
+                    filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+                    filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+                },
                 StageFailure::Fault(_) => Code::RuntimeInvariant,
             },
         }

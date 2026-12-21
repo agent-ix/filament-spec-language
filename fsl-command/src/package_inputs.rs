@@ -473,7 +473,13 @@ fn refusal(failure: spine::FrontEndFailure) -> Error {
                     pointer: None,
                 })),
             },
-            Err(fault) => Error::Producer(Box::new(ReplayRefusal::Fault(fault))),
+            Err(spine::FrontEndStop::Cancelled(cause)) => {
+                Error::Stopped(filament_exact::Stop::Cancelled { cause })
+            }
+            Err(spine::FrontEndStop::Kernel(stop)) => Error::Stopped(stop),
+            Err(spine::FrontEndStop::Fault(fault)) => {
+                Error::Producer(Box::new(ReplayRefusal::Fault(fault)))
+            }
         },
     }
 }

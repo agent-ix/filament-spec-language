@@ -117,7 +117,7 @@ pub use lifecycle::{
     parse_selecting_extensions, parse_selecting_extensions_context,
     parse_with_context, parse_with_extensions, parse_with_extensions_context, preflight_unit_list,
     refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList, CheckSubject,
-    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, ObligationState,
+    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, FrontEndStop, ObligationState,
     ParseRequest, ParsedUnitSource, PendingObligation, PositionCheckOptions, PreparedPositionInputs,
     ProfileCatalogInput, ProfileCheckFailure,
     ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
@@ -237,7 +237,9 @@ mod composition_fixture;
 #[cfg(test)]
 mod source_owner_tests;
 #[cfg(test)]
-pub(crate) use composition_fixture::{compose, compose_in_mode, ComposeModes, ComposedUnit};
+pub(crate) use composition_fixture::{
+    compose, compose_in_mode, ComposeFailure, ComposeModes, ComposedUnit,
+};
 
 pub mod bind;
 pub use bind::{

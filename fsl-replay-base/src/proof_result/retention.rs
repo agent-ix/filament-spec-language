@@ -146,13 +146,22 @@ impl<T> RetainedOutput<T> {
     /// Move the payload and the allocation's reservation into one shared owner.
     #[doc(hidden)]
     pub fn from_reserved(value: T, storage: StorageLease) -> SharedOutput<T> {
-        debug_assert!(storage.bytes() >= filament_exact::length_amount(shared_storage_bytes::<Self>()));
-        Arc::new(Self { value, _storage: storage })
+        debug_assert!(
+            storage.bytes() >= filament_exact::length_amount(shared_storage_bytes::<Self>())
+        );
+        Arc::new(Self {
+            value,
+            _storage: storage,
+        })
     }
 
     /// Retain the payload, returning the original and its kernel stop on denial.
     #[doc(hidden)]
-    pub fn admit(value: T, bounds: &Bounds, storage: &StorageBudget) -> Result<SharedOutput<T>, (T, Stop)> {
+    pub fn admit(
+        value: T,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SharedOutput<T>, (T, Stop)> {
         match Self::reserve(bounds, storage) {
             Ok(lease) => Ok(Self::from_reserved(value, lease)),
             Err(stop) => Err((value, stop)),
@@ -169,7 +178,11 @@ impl<A, D> super::TerminalStorage<A, D> {
     /// # Errors
     /// Return the untouched record when the output owner refuses the allocation.
     #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
-    pub fn try_share_value(self, bounds: &Bounds, storage: &StorageBudget) -> SharedValueResult<Self> {
+    pub fn try_share_value(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> SharedValueResult<Self> {
         if let TerminalValue::Shared(value) = &self.value {
             let source = Arc::clone(value);
             return Ok((self, source));
@@ -290,6 +303,9 @@ impl TerminalValue {
                     IncompleteCause::Cancelled { source: *source }
                 }
                 IncompleteCause::Stopped { stop } => IncompleteCause::Stopped { stop: stop.clone() },
+                IncompleteCause::KernelStopped(stop) => {
+                    IncompleteCause::KernelStopped(stop.clone())
+                }
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
                 IncompleteCause::LimitReached {
                     limit,
@@ -544,7 +560,9 @@ mod tests {
 
         let record = TerminalRecord::proved(RequestIndex::new(7), BackendId::new("sharing"), 3);
         let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
-        let (record, _) = *record.try_share_value(fixture_bounds(), &owner(0)).unwrap_err();
+        let (record, _) = *record
+            .try_share_value(fixture_bounds(), &owner(0))
+            .unwrap_err();
         assert_eq!(record.request_index(), RequestIndex::new(7));
         assert_eq!(record.backend(), Some(&BackendId::new("sharing")));
         let output = owner(charge);
@@ -591,7 +609,10 @@ mod tests {
         let TerminalValue::Shared(source) = &left else {
             panic!("the unshared payload needs retained storage")
         };
-        assert!(!matches!(source.as_ref().as_ref(), TerminalValue::Shared(_)));
+        assert!(!matches!(
+            source.as_ref().as_ref(),
+            TerminalValue::Shared(_)
+        ));
         assert!(std::ptr::eq(third.native_value(), right.native_value()));
         drop(left);
         drop(right);
@@ -644,12 +665,9 @@ mod tests {
         // The fixture begins with an already shared source; this tests handle
         // reuse, not the producer's admission of that existing source.
         let source_storage = owner(4096);
-        let cause = RetainedOutput::admit(
-            IncompleteCause::TimedOut,
-            fixture_bounds(),
-            &source_storage,
-        )
-        .unwrap();
+        let cause =
+            RetainedOutput::admit(IncompleteCause::TimedOut, fixture_bounds(), &source_storage)
+                .unwrap();
         let source = std::ptr::from_ref(&**cause);
         let (left, right) = TerminalValue::IncompleteShared(cause)
             .try_split_for_retention(fixture_bounds(), &output)
@@ -724,7 +742,10 @@ mod tests {
             proof.source().native_value(),
             sibling.native_value()
         ));
-        assert!(!matches!(proof.source().as_ref().as_ref(), TerminalValue::Shared(_)));
+        assert!(!matches!(
+            proof.source().as_ref().as_ref(),
+            TerminalValue::Shared(_)
+        ));
         assert_eq!(output.live(), charge);
 
         let empty = owner(0);

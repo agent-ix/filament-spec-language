@@ -460,21 +460,31 @@ fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
 }
 
 /// The stage refusal of `failure`, for a caller that made its own [`Cancel`]
-/// handle and shares it with nobody, so it is never cancelled. A reached
-/// limit is the refusal [`CompileRefusal::Limit`]. A failure that is not a
-/// refusal or a limit, a fault or a cancellation of a handle nobody shares,
-/// is returned as the fault it is.
-pub fn refusal_or_fault(failure: FrontEndFailure) -> Result<Box<CompileRefusal>, InternalFault> {
+/// handle and shares it with nobody. Refusals and reached limits become
+/// compile refusals; cancellation, raw kernel stops and faults retain their
+/// distinct typed paths.
+#[derive(Debug)]
+/// A non-refusal outcome of converting a front-end stage failure.
+pub enum FrontEndStop {
+    /// The request's shared cancellation handle was cancelled.
+    Cancelled(filament_exact::CancelCause),
+    /// A bounded kernel operation stopped for any other preserved cause.
+    Kernel(filament_exact::Stop),
+    /// A front-end invariant failed.
+    Fault(InternalFault),
+}
+
+pub fn refusal_or_fault(
+    failure: FrontEndFailure,
+) -> Result<Box<CompileRefusal>, FrontEndStop> {
     match failure {
         StageFailure::Refused(refusal) => Ok(refusal),
         StageFailure::RefusedWithPayload(refusal, _) => Ok(*refusal),
         StageFailure::Limit(limit) => Ok(Box::new(CompileRefusal::Limit(limit))),
         StageFailure::LimitWithPayload(limit, _) => Ok(Box::new(CompileRefusal::Limit(limit))),
-        StageFailure::Fault(fault) => Err(fault),
-        StageFailure::Cancelled(_) => Err(InternalFault::new(
-            "spine",
-            "cancelled-without-a-shared-handle",
-        )),
+        StageFailure::Fault(fault) => Err(FrontEndStop::Fault(fault)),
+        StageFailure::Cancelled(cause) => Err(FrontEndStop::Cancelled(cause)),
+        StageFailure::Stopped(stop) => Err(FrontEndStop::Kernel(stop)),
     }
 }
 
@@ -4642,8 +4652,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     use fsl_package_read::ImportViewRefusal;
                     let refusal = match refusal {
                         ImportViewRefusal::Read { package, refusal } => match *refusal {
-                            StageFailure::Refused(pkg::V2ReadRefusal::Stopped(stop)) => {
-                                return emit_refusal(pkg::EmitRefusal::Stopped(stop));
+                            StageFailure::Stopped(stop) => {
+                                return emit_refusal(pkg::EmitRefusal::Stopped(Box::new(stop)));
                             }
                             refusal => ImportViewRefusal::Read {
                                 package,

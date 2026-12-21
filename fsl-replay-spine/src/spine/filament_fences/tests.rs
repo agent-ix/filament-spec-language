@@ -1030,3 +1030,28 @@ fn pre_cancelled_inventory_preflight_and_intake_return_typed_failures() {
         ))
     ));
 }
+
+#[test]
+#[trace("FR-355-AC-6", "FR-355-AC-7", "FR-286-AC-5")]
+fn whole_failure_ref_preserves_raw_stop_and_reports_incomplete() {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_replay_base::outcome::label::Operation;
+
+    let stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 23,
+    });
+    let failure: crate::spine::FrontEndFailure = StageFailure::Stopped(stop.clone());
+    let whole = super::whole_failure_ref(&failure)
+        .expect("a raw Stop applies to the whole inventory operation");
+    assert!(matches!(
+        whole,
+        StageFailure::Stopped(actual) if actual == stop
+    ));
+
+    let report = crate::spine::front_end_report::front_end_failure_report(
+        Operation::CheckFences,
+        &failure,
+    );
+    assert_eq!(report.category, Category::Incomplete);
+}

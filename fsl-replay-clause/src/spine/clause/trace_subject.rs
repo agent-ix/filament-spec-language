@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 use super::TemporalUndefinedCause;
 use super::{
     front_end, ClauseDisposition, ClauseRunRefusal, ClauseRunReport, ClauseRunSource,
-    ClauseRunUsage, CompiledRun,
+    ClauseRunUsage, CompiledRun, RunRefusal,
 };
 pub(crate) use fsl_replay_engine::source_finite_subject::{
     map_outcome, push_subject_sample, read_subject_letter, reread_subject_stop, SubjectInput,
@@ -154,7 +154,15 @@ pub fn run_trace_subject_clause(
         Err(failure) => {
             let disposition = match front_end::refusal_or_fault(failure) {
                 Ok(refusal) => ClauseDisposition::Compile(refusal),
-                Err(fault) => ClauseDisposition::EvaluateFault(fault),
+                Err(front_end::FrontEndStop::Cancelled(cause)) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+                }
+                Err(front_end::FrontEndStop::Kernel(stop)) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop)))
+                }
+                Err(front_end::FrontEndStop::Fault(fault)) => {
+                    ClauseDisposition::EvaluateFault(fault)
+                }
             };
             return Ok(empty_report(disposition));
         }
