@@ -51,7 +51,7 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
         // free byte and the first reservation of the valuation must stop.
         let exhausted = (case == 0).then(|| exhaust(item));
         let admission = scenario.operations().admission(item);
-        builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
+        builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
         builder.working_bytes = None;
         let refusal = builder
             .valuation(&[8])
@@ -104,7 +104,7 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
         .unwrap_or_else(|_| panic!("legacy grid"));
     let retained_before = item.storage().live();
     let admission = scenario.operations().admission(item);
-    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
+    builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     let actual = builder
         .valuation(&clocks)
@@ -158,7 +158,7 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
     // test leases every free byte before the copy.
     let exhausted = exhaust(item);
     let admission = scenario.operations().admission(item);
-    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
+    builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     let result = builder.copy_schedule(identity);
     assert!(matches!(
@@ -213,7 +213,7 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
     )
     .unwrap();
     let admission = scenario.operations().admission(item);
-    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(admission)));
+    builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
     // Each original operand fits three bits. Ordering's cross-product
     // request is four, so it must stop rather than return the false guard.
@@ -293,7 +293,7 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none<
     drop(admission);
     let mut legacy: Vec<u64> = Vec::new();
     assert!(reserve_source_capacity(
-        None::<&Rc<RefCell<<S::Operations as ProbabilityOperations>::Admission<'_, 'static>>>>,
+        None::<&Rc<RefCell<<S::Operations as ProbabilityOperations>::Admission<'_>>>>,
         &mut legacy,
         64
     )
@@ -329,7 +329,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     .unwrap();
     let initial = builder
         .timed
-        .initial(&builder.item().ctx())
+        .initial(&builder.item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     let (model, clocks) = initial.into_parts();
@@ -360,9 +360,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     // bound. The storage is now the item's builder budget, so the test leases
     // every free byte before the intern.
     let exhausted = exhaust(item);
-    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(
-        scenario.operations().admission(item),
-    )));
+    builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(item))));
     builder.working_bytes = None;
     assert!(matches!(
         builder.intern(target, None, None, 0),

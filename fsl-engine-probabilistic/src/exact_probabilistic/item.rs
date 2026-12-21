@@ -14,6 +14,7 @@
 //! the storage of its result until the last owner of that result drops. A
 //! retained rational is a [`Q`], which shares its lease when cloned.
 
+use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;
 
 use filament_eval::StorageLimits;
@@ -62,7 +63,7 @@ pub enum Fail {
 /// its value bounds and builder storage, and the one cumulative state and edge
 /// visit bound.
 pub struct ItemExec<'a> {
-    ctx: EvalContext<'a>,
+    ctx: RefCell<EvalContext<'a>>,
     bounds: &'a Bounds,
     storage: StorageBudget,
     max_state_edge_visits: u64,
@@ -75,21 +76,23 @@ impl<'a> ItemExec<'a> {
         Self {
             bounds: ctx.bounds(),
             storage: ctx.builder().clone(),
-            ctx,
+            ctx: RefCell::new(ctx),
             max_state_edge_visits,
         }
     }
 
-    /// The evaluation context, borrowed shared.
+    /// The evaluation context, borrowed shared. Hold it only across the one
+    /// call that needs it.
     #[must_use]
-    pub fn ctx(&self) -> &EvalContext<'a> {
-        &self.ctx
+    pub fn ctx(&self) -> Ref<'_, EvalContext<'a>> {
+        self.ctx.borrow()
     }
 
     /// The evaluation context, borrowed exclusively for an evaluator entry.
+    /// Hold it only across the one call that needs it.
     #[must_use]
-    pub fn ctx_mut(&mut self) -> &mut EvalContext<'a> {
-        &mut self.ctx
+    pub fn ctx_mut(&self) -> RefMut<'_, EvalContext<'a>> {
+        self.ctx.borrow_mut()
     }
 
     /// The value bounds, shared by every value operation of the item.
@@ -117,7 +120,7 @@ impl<'a> ItemExec<'a> {
     ///
     /// [`NotAStop`] for a semantic refusal or a physical failure.
     pub fn stop_record(&self, stop: Stop) -> Result<Box<StopRecord>, NotAStop> {
-        self.ctx.route().stop_record(stop)
+        self.ctx().route().stop_record(stop)
     }
 
     /// A kernel stop as the failure that carries its record.
@@ -159,9 +162,9 @@ impl<'a> ItemExec<'a> {
     /// `cancelled` or `deadline` record when the caller stopped the item.
     #[implements("FR-203-AC-13", "FR-203-AC-41")]
     pub fn visit(&self) -> Result<(), Box<StopRecord>> {
-        self.ctx.poll()?;
-        self.ctx
-            .route()
+        let ctx = self.ctx();
+        ctx.poll()?;
+        ctx.route()
             .visit(MAX_STATE_EDGE_VISITS, self.max_state_edge_visits)
     }
 
@@ -171,7 +174,7 @@ impl<'a> ItemExec<'a> {
     ///
     /// A `cancelled` or `deadline` record.
     pub fn poll(&self) -> Result<(), Box<StopRecord>> {
-        self.ctx.poll()
+        self.ctx().poll()
     }
 
     /// Share `value` as one leased allocation of the item's storage.
@@ -626,7 +629,7 @@ pub(super) mod fixture {
         cancel: Cancel,
         max_state_edge_visits: u64,
         integer_bits: u64,
-    ) -> &'static mut ItemExec<'static> {
+    ) -> &'static ItemExec<'static> {
         let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(
             ValueLimits {
                 integer_bits,
@@ -716,9 +719,7 @@ pub(super) mod fixture {
     }
 
     /// A leaked item no scenario exhausts, stopped only by `cancel`.
-    pub(in crate::exact_probabilistic) fn shared(
-        cancel: Cancel,
-    ) -> &'static mut ItemExec<'static> {
+    pub(in crate::exact_probabilistic) fn shared(cancel: Cancel) -> &'static ItemExec<'static> {
         shared_with(cancel, u64::MAX, LIMITS.integer_bits)
     }
 }

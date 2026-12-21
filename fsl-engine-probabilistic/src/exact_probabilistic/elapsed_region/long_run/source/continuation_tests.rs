@@ -20,7 +20,7 @@ fn with_source<'model, S: Scenario<'model>>(
         fsl_semantics::source::ClaimRef<'_>,
         &super::super::super::Grid,
         &mut Source,
-        &'static mut ItemExec<'static>,
+        &'static ItemExec<'static>,
         &crate::exact_probabilistic::ExactProbLimits,
         S::Operations,
     ),
