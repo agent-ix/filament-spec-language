@@ -162,8 +162,8 @@ fn single_selected_task_input_observes_its_deadline() {
             owner.refinement_model(),
             owner.input().operations,
             &selected,
-            fixture.bounds(),
-            fixture.storage(),
+            baseline.bounds(),
+            baseline.storage(),
         )
         .unwrap();
         let original = FixtureContext::new().with_deadline();
@@ -171,8 +171,8 @@ fn single_selected_task_input_observes_its_deadline() {
             owner.refinement_model(),
             owner.input().operations,
             &selected,
-            fixture.bounds(),
-            fixture.storage(),
+            original.bounds(),
+            original.storage(),
         );
         assert!(matches!(
             result,
