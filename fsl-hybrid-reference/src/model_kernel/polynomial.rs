@@ -14,15 +14,11 @@ fn zero(resources: &Resources<'_>) -> Result<Rational, Stop> {
 }
 
 /// Remove trailing zero coefficients without changing a polynomial's value.
-pub(super) fn canonical(
-    mut coefficients: Vec<Rational>,
-    resources: &Resources<'_>,
-) -> Result<Vec<Rational>, Stop> {
+pub(super) fn canonical(mut coefficients: Vec<Rational>) -> Vec<Rational> {
     while coefficients.last().is_some_and(Rational::is_zero) {
-        resources.poll()?;
         coefficients.pop();
     }
-    Ok(coefficients)
+    coefficients
 }
 
 /// Sum two coefficient vectors under the original invocation controls.
@@ -42,7 +38,7 @@ pub(super) fn add(
         };
         result.push(value);
     }
-    canonical(result, resources)
+    Ok(canonical(result))
 }
 
 /// Negate a coefficient vector.
@@ -50,9 +46,7 @@ pub(super) fn negate(a: &[Rational], resources: &Resources<'_>) -> Result<Vec<Ra
     a.iter()
         .map(|value| {
             resources.poll()?;
-            Ok(resources
-                .numbers()
-                .rational_arithmetic(RationalArithmetic::Negate(value))?)
+            Ok(resources.numbers().rational_arithmetic(RationalArithmetic::Negate(value))?)
         })
         .collect()
 }
@@ -66,20 +60,17 @@ pub(super) fn multiply(
     if a.is_empty() || b.is_empty() {
         return Ok(Vec::new());
     }
-    let mut result = (0..a.len() + b.len() - 1)
-        .map(|_| zero(resources))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut result = (0..a.len() + b.len() - 1).map(|_| zero(resources)).collect::<Result<Vec<_>, _>>()?;
     let numbers = resources.numbers();
     for (left, a) in a.iter().enumerate() {
         for (right, b) in b.iter().enumerate() {
             resources.poll()?;
             let position = left + right;
             let product = numbers.rational_arithmetic(RationalArithmetic::Multiply(a, b))?;
-            result[position] = numbers
-                .rational_arithmetic(RationalArithmetic::Add(&result[position], &product))?;
+            result[position] = numbers.rational_arithmetic(RationalArithmetic::Add(&result[position], &product))?;
         }
     }
-    canonical(result, resources)
+    Ok(canonical(result))
 }
 
 /// Integrate from the given constant, preserving exact rational coefficients.
@@ -92,16 +83,10 @@ pub(super) fn integrate(
     result.push(resources.numbers().copy_rational(initial)?);
     for (position, coefficient) in rate.iter().enumerate() {
         resources.poll()?;
-        let divisor = resources
-            .numbers()
-            .from_integer(&Integer::from(position + 1))?;
-        result.push(
-            resources
-                .numbers()
-                .rational_arithmetic(RationalArithmetic::Divide(coefficient, &divisor))?,
-        );
+        let divisor = resources.numbers().from_integer(&Integer::from(position + 1))?;
+        result.push(resources.numbers().rational_arithmetic(RationalArithmetic::Divide(coefficient, &divisor))?);
     }
-    canonical(result, resources)
+    Ok(canonical(result))
 }
 
 fn square_root(value: &Rational, resources: &Resources<'_>) -> Result<Option<Rational>, Stop> {
@@ -109,12 +94,8 @@ fn square_root(value: &Rational, resources: &Resources<'_>) -> Result<Option<Rat
         return Ok(None);
     }
     let numbers = resources.numbers();
-    let Some(numerator) = numbers.integer_square_root(value.numerator())? else {
-        return Ok(None);
-    };
-    let Some(denominator) = numbers.integer_square_root(value.denominator())? else {
-        return Ok(None);
-    };
+    let Some(numerator) = numbers.integer_square_root(value.numerator())? else { return Ok(None); };
+    let Some(denominator) = numbers.integer_square_root(value.denominator())? else { return Ok(None); };
     Ok(Some(numbers.ratio(&numerator, &denominator)?))
 }
 
@@ -125,53 +106,31 @@ pub(super) fn rational_roots(
     resources: &Resources<'_>,
 ) -> Result<Option<Vec<Rational>>, Stop> {
     resources.poll()?;
-    let coefficients = canonical(
-        coefficients
-            .iter()
-            .map(|value| resources.numbers().copy_rational(value))
-            .collect::<Result<Vec<_>, _>>()?,
-        resources,
-    )?;
+    let coefficients = canonical(coefficients.iter().map(|value| resources.numbers().copy_rational(value)).collect::<Result<Vec<_>, _>>()?);
     Ok(match coefficients.as_slice() {
         [] => Some(vec![zero(resources)?]),
         [_] => Some(Vec::new()),
-        [constant, linear] => Some(vec![resources.numbers().rational_arithmetic(
-            RationalArithmetic::Divide(
-                &resources
-                    .numbers()
-                    .rational_arithmetic(RationalArithmetic::Negate(constant))?,
-                linear,
-            ),
-        )?]),
+        [constant, linear] => Some(vec![resources.numbers().rational_arithmetic(RationalArithmetic::Divide(
+            &resources.numbers().rational_arithmetic(RationalArithmetic::Negate(constant))?, linear
+        ))?]),
         [constant, linear, quadratic] => {
             let numbers = resources.numbers();
             let four = numbers.from_integer(&Integer::from(4_i64))?;
             let two = numbers.from_integer(&Integer::from(2_i64))?;
-            let square =
-                numbers.rational_arithmetic(RationalArithmetic::Multiply(linear, linear))?;
-            let four_a =
-                numbers.rational_arithmetic(RationalArithmetic::Multiply(&four, quadratic))?;
-            let product =
-                numbers.rational_arithmetic(RationalArithmetic::Multiply(&four_a, constant))?;
-            let discriminant =
-                numbers.rational_arithmetic(RationalArithmetic::Subtract(&square, &product))?;
+            let square = numbers.rational_arithmetic(RationalArithmetic::Multiply(linear, linear))?;
+            let four_a = numbers.rational_arithmetic(RationalArithmetic::Multiply(&four, quadratic))?;
+            let product = numbers.rational_arithmetic(RationalArithmetic::Multiply(&four_a, constant))?;
+            let discriminant = numbers.rational_arithmetic(RationalArithmetic::Subtract(&square, &product))?;
             if discriminant.numerator().is_negative() {
                 Some(Vec::new())
             } else if let Some(root) = square_root(&discriminant, resources)? {
-                let divisor =
-                    numbers.rational_arithmetic(RationalArithmetic::Multiply(&two, quadratic))?;
+                let divisor = numbers.rational_arithmetic(RationalArithmetic::Multiply(&two, quadratic))?;
                 let negative = numbers.rational_arithmetic(RationalArithmetic::Negate(linear))?;
-                let plus =
-                    numbers.rational_arithmetic(RationalArithmetic::Add(&negative, &root))?;
-                let mut roots =
-                    vec![numbers.rational_arithmetic(RationalArithmetic::Divide(&plus, &divisor))?];
+                let plus = numbers.rational_arithmetic(RationalArithmetic::Add(&negative, &root))?;
+                let mut roots = vec![numbers.rational_arithmetic(RationalArithmetic::Divide(&plus, &divisor))?];
                 if !root.is_zero() {
-                    let minus = numbers
-                        .rational_arithmetic(RationalArithmetic::Subtract(&negative, &root))?;
-                    roots.push(
-                        numbers
-                            .rational_arithmetic(RationalArithmetic::Divide(&minus, &divisor))?,
-                    );
+                    let minus = numbers.rational_arithmetic(RationalArithmetic::Subtract(&negative, &root))?;
+                    roots.push(numbers.rational_arithmetic(RationalArithmetic::Divide(&minus, &divisor))?);
                 }
                 Some(roots)
             } else {

@@ -645,11 +645,9 @@ impl Gathered {
                     return Err(fault("quantile-state-has-a-quantile").into());
                 };
                 let mut order: Vec<usize> = (0..values.len()).collect();
-                sort_by(
-                    &mut order,
-                    || numbers.bounds().poll(),
-                    |left, right| numbers.order(&values[left], &values[right]),
-                )
+                sort_by(&mut order, |left, right| {
+                    numbers.order(&values[left], &values[right])
+                })
                 .map_err(stopped)?;
                 let rank = nearest_rank(q, count, &numbers)
                     .map_err(stopped)?
