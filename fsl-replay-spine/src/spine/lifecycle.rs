@@ -39,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::SourceWriter;
+use super::writer::private::WriterBinding as _;
 use filament_checked::model::correspondence::CorrespondenceConflict;
 use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
@@ -2512,7 +2513,15 @@ pub fn package_with_temporal_selections<W: SourceWriter>(
     limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
-    package_with_temporal_selections_impl::<W>(checked, selections, limits, cancel, W::protocols)
+    package_with_temporal_selections_impl::<W>(
+        checked,
+        selections,
+        limits,
+        cancel,
+        |owner, package, selections, emit_limits, cancel, output| {
+            W::protocols_for_e4(owner, package, selections, emit_limits, cancel, output)
+        },
+    )
 }
 
 /// E4 test-support route using a caller-owned per-emission observer.
@@ -2527,7 +2536,7 @@ pub fn package_with_temporal_selections_and_probe(
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
         checked, selections, limits, cancel,
-        |package, selections, limits, cancel, output| {
+        |_owner, package, selections, limits, cancel, output| {
             let probe = std::cell::RefCell::new(probe);
             let produced = fsl_package::original_source_operation(package)?
                 .emit(&fsl_package::EmitRequest::new(limits)
@@ -2557,6 +2566,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
     limits: PackageEmissionLimits,
     cancel: &Cancel,
     produce: impl for<'a> FnOnce(
+        Option<&'a mut W>,
         &'a pkg::CheckedPackage,
         &[pkg::TemporalClockSelection],
         pkg::EmitLimits,
@@ -2604,9 +2614,11 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                 .collect();
             // E4 continues the source-use owner retained by the original
             // check and linked package.
+            let mut owner = W::begin_for_e4(limits.emit(), cancel);
             let output = std::sync::OnceLock::new();
             let mut protocol_emission = charged(cancel, &mut work.e4, || {
                 produce(
+                    owner.as_mut(),
                     &checked.package,
                     &own,
                     limits.emit(),
