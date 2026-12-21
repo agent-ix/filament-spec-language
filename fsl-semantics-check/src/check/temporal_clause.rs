@@ -2549,13 +2549,15 @@ mod package_property_budget_tests {
         form: &PackageClauseForm,
         retained_bytes: u64,
     ) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
-        let root = crate::exec_fixture::Root::new().with_retained_bytes(retained_bytes);
-        let exec = root.exec();
-        form.property_form_bounded(exec.bounds(), exec.storage().budget())
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            retained_bytes,
+        );
+        form.property_form_bounded(crate::check::test_exact::bounds(), &storage)
     }
 
     fn property(form: &PackageClauseForm) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
-        property_with_storage(form, crate::exec_fixture::RETAINED_BYTES)
+        property_with_storage(form, crate::check::test_exact::storage().bound())
     }
 
     fn least_storage_limit(form: &PackageClauseForm) -> u64 {
@@ -2960,7 +2962,7 @@ mod package_property_budget_tests {
         ));
 
         fsv_failing_allocator::arm(0);
-        let refusal = property_with_storage(&form, 10_000);
+        let refusal = property(&form);
         let denied_allocation = fsv_failing_allocator::disarm();
         assert!(denied_allocation.is_some());
         assert!(matches!(

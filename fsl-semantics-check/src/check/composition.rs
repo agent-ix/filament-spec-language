@@ -1424,26 +1424,34 @@ mod bounded_components_tests {
         for (graph, expected) in cases {
             let source = strongly_connected(&graph);
             assert_eq!(source, expected);
-            let root = crate::exec_fixture::Root::new();
-            let exec = root.exec();
-            assert_eq!(strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap(), source);
+            assert_eq!(
+                strongly_connected_components_bounded(
+                    &graph,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                )
+                .unwrap(),
+                source
+            );
         }
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
     fn bounded_components_refuse_an_out_of_range_successor() {
-        let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
-        let refusal = strongly_connected_components_bounded(&[vec![usize::MAX]], exec.bounds(), exec.storage()).unwrap_err();
-        assert_eq!(refusal.code(), CompositionGraphErrorCode::IndexOutOfRange);
+        let refusal = strongly_connected_components_bounded(
+            &[vec![usize::MAX]],
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .unwrap_err();
         assert!(matches!(
             refusal,
-            CompositionGraphRefusal::IndexOutOfRange {
+            BoundedCompositionGraphRefusal::Graph(CompositionGraphRefusal::IndexOutOfRange {
                 row: 0,
                 index: usize::MAX,
                 len: 1,
-            }
+            })
         ));
     }
 
@@ -1453,12 +1461,19 @@ mod bounded_components_tests {
         // Repeated edges, nested DFS frames, a singleton, and more than one
         // component exercise every working buffer and its growth.
         let graph = vec![vec![1, 1], vec![2], vec![0, 3], vec![], vec![4]];
-        let ample = crate::exec_fixture::Root::new();
-        let ample_exec = ample.exec();
-        let expected = strongly_connected_components_bounded(&graph, ample_exec.bounds(), ample_exec.storage()).unwrap();
-        let root = crate::exec_fixture::Root::new().with_retained_bytes(0);
-        let exec = root.exec();
-        let refusal = strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap_err();
+        let expected = strongly_connected_components_bounded(
+            &graph,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .unwrap();
+        let starved = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+        let refusal = strongly_connected_components_bounded(
+            &graph,
+            crate::check::test_exact::bounds(),
+            &starved,
+        )
+        .unwrap_err();
         assert!(matches!(
             refusal,
             BoundedCompositionGraphRefusal::Stopped(Stop::Physical(
@@ -1472,11 +1487,20 @@ mod bounded_components_tests {
     #[test]
     fn bounded_components_release_their_storage_when_the_walk_ends() {
         let graph = vec![vec![1], vec![0]];
-        let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
-        strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap();
-        strongly_connected_components_bounded(&graph, exec.bounds(), exec.storage()).unwrap();
-        assert_eq!(exec.storage().live(), 0);
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 32);
+        strongly_connected_components_bounded(
+            &graph,
+            crate::check::test_exact::bounds(),
+            &storage,
+        )
+        .unwrap();
+        strongly_connected_components_bounded(
+            &graph,
+            crate::check::test_exact::bounds(),
+            &storage,
+        )
+        .unwrap();
+        assert_eq!(storage.live(), 0);
     }
 }
 

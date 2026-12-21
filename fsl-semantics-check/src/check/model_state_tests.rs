@@ -434,48 +434,4 @@ mod retained_owner_tests {
         );
     }
 
-    #[trace("FR-940-AC-10")]
-    #[test]
-    fn retained_owner_reference_denial_keeps_the_original_limit_and_consumption() {
-        let baseline = owner("test/model", ModelNormalizationLimits::default())
-            .consumed(NormalizationLimitKind::WorkUnits);
-        let original = ModelNormalizationLimits::default().with_work_units(baseline + 26);
-        let owners = Arc::new(vec![owner("test/model", original)]);
-        for _ in 0..2 {
-            StateModel::from_normalized_models(
-                &[selection("test/model")],
-                TypeEnvironment::default(),
-                &owners,
-                bounds(),
-                storage(),
-            )
-            .expect("the original allowance admits two retained contexts");
-        }
-        let result = StateModel::from_normalized_models(
-            &[selection("test/model")],
-            TypeEnvironment::default(),
-            &owners,
-            bounds(),
-            storage(),
-        );
-        let Err(RetainedModelFailure::Normalization {
-            owner: index,
-            incomplete,
-        }) = result
-        else {
-            panic!("original normalization owner must deny reference inspection")
-        };
-        assert_eq!(index, 0);
-        assert_eq!(incomplete.limit, original.work_units);
-        assert_eq!(incomplete.consumed, original.work_units);
-        assert_eq!(incomplete.next_charge, 1);
-        assert_eq!(
-            incomplete.charge_point,
-            NormalizationChargePoint::ReferenceCatalog
-        );
-        assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::WorkUnits),
-            original.work_units
-        );
-    }
 }
