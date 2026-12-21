@@ -450,4 +450,32 @@ mod tests {
             })
         ));
     }
+
+    #[trace("TC-1089", "FR-395-AC-11")]
+    #[test]
+    fn a_value_bound_stop_keeps_its_setting_and_bound() {
+        use filament_exact::{Integer, ValueLimits};
+
+        let bounds = crate::route::route_bounds(
+            ValueLimits {
+                integer_bits: 1,
+                ..crate::route::test_limits()
+            },
+            &filament_exact::Cancel::new(),
+        );
+        let exec = crate::route::route_exec(&bounds);
+        let value = Value::Integer(Integer::from(3_i64));
+        let stopped = same_value(&value, &value, &exec);
+        assert!(
+            matches!(
+                &stopped,
+                Err(Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::IntegerBits,
+                    bound: 1,
+                    ..
+                })
+            ),
+            "same_value must preserve the value-limit setting and bound: {stopped:?}"
+        );
+    }
 }
