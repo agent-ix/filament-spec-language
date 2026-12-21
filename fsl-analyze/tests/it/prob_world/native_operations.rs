@@ -25,21 +25,27 @@ impl fsl_analyze::exact_probabilistic::route::ProbabilityOperations
     type Admission<'a> = NativeProbabilityAdmission<'a>;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
+    fn admission<'borrow, 'ctx>(
+        &self,
+        item: &'borrow mut ItemExec<'ctx>,
+    ) -> Self::Admission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow,
+    {
         NativeProbabilityAdmission::new(item)
     }
 }
 
 /// Native operations holding live storage reservations against the original item.
-pub(crate) struct NativeProbabilityAdmission<'a> {
-    item: &'a ItemExec<'a>,
+pub(crate) struct NativeProbabilityAdmission<'borrow, 'ctx> {
+    item: &'borrow mut ItemExec<'ctx>,
     leases: Vec<StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
 
-impl<'a> NativeProbabilityAdmission<'a> {
+impl<'borrow, 'ctx> NativeProbabilityAdmission<'borrow, 'ctx> {
     #[implements("FR-204-AC-45")]
-    pub(crate) fn new(item: &'a ItemExec<'a>) -> Self {
+    pub(crate) fn new(item: &'borrow mut ItemExec<'ctx>) -> Self {
         Self {
             item,
             leases: Vec::new(),
@@ -114,10 +120,16 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
     }
 }
 
-impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
-    for NativeProbabilityAdmission<'a>
+impl<'borrow, 'ctx> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'ctx>
+    for NativeProbabilityAdmission<'borrow, 'ctx>
+where
+    'ctx: 'borrow,
 {
-    fn item(&self) -> &'a ItemExec<'a> {
+    fn item(&self) -> &ItemExec<'ctx> {
+        self.item
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
         self.item
     }
 
@@ -263,8 +275,10 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
     }
 }
 
-impl<'a> fsl_analyze::exact_probabilistic::route::FundedProbability<'a>
-    for NativeProbabilityAdmission<'a>
+impl<'borrow, 'ctx> fsl_analyze::exact_probabilistic::route::FundedProbability<'ctx>
+    for NativeProbabilityAdmission<'borrow, 'ctx>
+where
+    'ctx: 'borrow,
 {
     #[implements("FR-204-AC-45")]
     fn encode_identity(

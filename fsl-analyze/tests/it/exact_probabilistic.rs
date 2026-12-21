@@ -4475,11 +4475,11 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let root = TestRoot::with_cancel(&cancel);
-    let item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
+    let mut item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
     assert!(matches!(
         build_product(
             world.request("NoFault", defaults),
-            &item,
+            &mut item,
             &cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations
         ),
@@ -7080,10 +7080,10 @@ fn a_cancelled_handle_stops_the_build_with_the_first_cause() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let build = |cancel: &Cancel| {
         let root = TestRoot::with_cancel(cancel);
-        let item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
+        let mut item = ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
         build_product(
             world.request("NoFault", ModelCheckLimits::default()),
-            &item,
+            &mut item,
             cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )

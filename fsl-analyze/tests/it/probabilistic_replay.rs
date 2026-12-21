@@ -340,12 +340,12 @@ fn multiple_over_bindings_remain_unsupported() {
         let root = TestRoot::new();
         let system = ModelSystem::new(world.subject().simulation, &mut root.exec())
             .expect("the model admits");
-        let item = fsl_analyze::exact_probabilistic::ItemExec::new(
+        let mut item = fsl_analyze::exact_probabilistic::ItemExec::new(
             root.exec(),
             limits.state_edge_visits,
         );
         fsl_analyze::analyze::admit_cyclic_eventual_subject(
-            &system, world.claim("TooMuch"), limits, &Cancel::new(), &item,
+            &system, world.claim("TooMuch"), limits, &Cancel::new(), &mut item,
         )
     };
     assert!(admit(&World::new(&model)).is_ok());
@@ -496,13 +496,13 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
     let request = world.request("TooMuch", ModelCheckLimits::default());
     let limits = request.limits;
     let root = TestRoot::new();
-    let item = fsl_analyze::exact_probabilistic::ItemExec::new(
+    let mut item = fsl_analyze::exact_probabilistic::ItemExec::new(
         root.exec(),
         limits.max_state_edge_visits,
     );
     let ProbBuild::Built(product) = build_product(
         request,
-        &item,
+        &mut item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1008,13 +1008,13 @@ fn fix_round_producer_frontier_and_rational_stops_follow_a_successful_real_solve
     let request = world.request("TooMuch", ModelCheckLimits::default());
     let ample = request.limits;
     let root = TestRoot::new();
-    let item = fsl_analyze::exact_probabilistic::ItemExec::new(
+    let mut item = fsl_analyze::exact_probabilistic::ItemExec::new(
         root.exec(),
         ample.max_state_edge_visits,
     );
     let ProbBuild::Built(product) = build_product(
         request,
-        &item,
+        &mut item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )

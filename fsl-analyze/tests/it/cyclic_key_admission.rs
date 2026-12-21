@@ -67,13 +67,13 @@ fn admit_under(
     value: ValueLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     let root = TestRoot::with_limits(value, cancel);
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
+    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
     admit_cyclic_eventual_subject_with_identity(
         system,
         world.claim("Growth"),
         limits,
         cancel,
-        &item,
+        &mut item,
         identity,
     )
 }
@@ -150,13 +150,13 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let bound = u64::try_from(raw.len()).unwrap();
     let native = fsl_replay::ExactProbLimits::default();
     let root = TestRoot::with_cancel(&cancel);
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
+    let mut item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
     identity_error(
         acyclic_model_graph_with_identity(
             &system,
             &native,
             &cancel,
-            &item,
+            &mut item,
             IdentityLimits { input_bytes: bound },
         )
         .unwrap_err(),
@@ -222,13 +222,13 @@ fn real_owner_route_preserves_storage_bounds_and_caller_cancellation() {
     assert_requested_and_deadline_stops(|cancel| {
         let root = TestRoot::with_cancel(cancel);
         let limits = fsl_replay::ExactProbLimits::default();
-        let item =
+        let mut item =
             fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.max_state_edge_visits);
         acyclic_model_graph(
             &system,
             &limits,
             cancel,
-            &item,
+            &mut item,
         )
         .map(|_| ())
     });

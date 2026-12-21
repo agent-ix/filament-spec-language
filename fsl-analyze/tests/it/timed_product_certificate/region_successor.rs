@@ -158,10 +158,10 @@ fn a_walk_inside_a_region_takes_no_state_or_edge_slot() {
             request.limits.model.limits.max_transitions = transitions;
         }
         let root = crate::route::TestRoot::new();
-        let item = super::bounded_monitor_profile::fixture_item(&root, &request.limits);
+        let mut item = super::bounded_monitor_profile::fixture_item(&root, &request.limits);
         match build_product(
             request,
-            &item,
+            &mut item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {

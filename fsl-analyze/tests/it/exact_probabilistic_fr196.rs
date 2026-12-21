@@ -1294,11 +1294,12 @@ fn vacuous_multi_root_claim_emits_no_reset_keys() {
 fn exact_only_event_keys_keep_none_controls() {
     let world = World::new(&prob_world::process(TERMINATES));
     let request = world.request("Terminates", ModelCheckLimits::default());
-    let exec = crate::prob_world::item_exec(&request.limits);
+    let mut exec = crate::prob_world::item_exec(&request.limits);
+    let cancel = exec.cancel();
     let result = build_product(
         request,
-        &exec,
-        exec.cancel(),
+        &mut exec,
+        cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     let ProbBuild::Built(product) = result.expect("the exact-only event product builds") else {
@@ -1319,11 +1320,12 @@ fn a_product_budget_stop_returns_no_partial_key() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 0;
     let request = world.request("Terminates", limits);
-    let exec = crate::prob_world::item_exec(&request.limits);
+    let mut exec = crate::prob_world::item_exec(&request.limits);
+    let cancel = exec.cancel();
     let result = build_product(
         request,
-        &exec,
-        exec.cancel(),
+        &mut exec,
+        cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     assert!(

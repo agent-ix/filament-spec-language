@@ -32,10 +32,10 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
     let evidence = reproduced.evidence();
     let root = crate::route::TestRoot::new();
     let limits = ExactProbLimits::default();
-    let item = fixture_item(&root, &limits);
+    let mut item = fixture_item(&root, &limits);
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "InitialFalse"),
-        &item,
+        &mut item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -216,10 +216,10 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     request.limits.model.limits.max_states = 128;
     let limits = request.limits;
     let root = crate::route::TestRoot::new();
-    let item = fixture_item(&root, &limits);
+    let mut item = fixture_item(&root, &limits);
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request,
-        &item,
+        &mut item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -1045,10 +1045,10 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
         let world = one_step(guard, "", &claims);
         let limits = ExactProbLimits::default();
         let root = crate::route::TestRoot::new();
-        let item = fixture_item(&root, &limits);
+        let mut item = fixture_item(&root, &limits);
         let built = build_product(
             request(&world, "Low"),
-            &item,
+            &mut item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
@@ -1647,10 +1647,10 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
 
         let limits = ExactProbLimits::default();
         let root = crate::route::TestRoot::new();
-        let item = fixture_item(&root, &limits);
+        let mut item = fixture_item(&root, &limits);
         let product = match build_product(
             request(&world, proved),
-            &item,
+            &mut item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {
