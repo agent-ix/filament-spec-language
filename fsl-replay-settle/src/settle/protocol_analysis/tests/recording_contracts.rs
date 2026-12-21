@@ -166,16 +166,16 @@ fn check_publication(mode: Publication) {
                         match mode {
                             Publication::Skips | Publication::Contradicts => Ok(Ok(output)),
                             Publication::Repeats => {
-                                let before = original.0.lock().unwrap().visits();
+                                let before = original.0.storage().live();
                                 assert!(check(_ctx), "the actual cut reproduces: {route}");
                                 checked.set(checked.get() + 1);
-                                let once = original.0.lock().unwrap().visits();
-                                assert!(once > before, "the original ledger funds real cut work");
+                                let retained = original.0.storage().live();
+                                assert!(retained > before, "the actual cut retains its source");
                                 assert!(check(_ctx), "the same original successful check is reused");
                                 assert_eq!(
-                                    original.0.lock().unwrap().visits(),
-                                    once,
-                                    "no repeated work or refund"
+                                    original.0.storage().live(),
+                                    retained,
+                                    "reuse does not retain a second source"
                                 );
                                 Ok(Ok(output))
                             }

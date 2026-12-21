@@ -436,7 +436,7 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-        .expect("the protocol fixture storage admits the shared value")
+        .unwrap_or_else(|_| panic!("the protocol fixture storage admits the shared value"))
     }
 
     fn shared(value: TerminalValue) -> TerminalValue {
@@ -503,7 +503,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-        .expect("the protocol fixture storage admits the shared value")
+        .unwrap_or_else(|_| panic!("the protocol fixture storage admits the shared value"))
     }
 
     fn shared(value: TerminalValue) -> TerminalValue {
