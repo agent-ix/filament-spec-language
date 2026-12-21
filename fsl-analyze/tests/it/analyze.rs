@@ -81,7 +81,7 @@ fn value(record: &fsl_analyze::analyze::AnalyzeRecord) -> &TerminalValue {
 fn assert_same_measured_record(
     actual: &fsl_replay::TerminalRecord,
     expected: &fsl_replay::TerminalRecord,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &filament_exact::Bounds,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(
@@ -130,7 +130,7 @@ fn assert_same_measured_record(
     let expected_warnings: Vec<_> = expected_terminal.warnings().collect();
     assert_eq!(actual_warnings.len(), expected_warnings.len());
     for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
-        assert!(actual.equal_using(expected, output_admission).unwrap());
+        assert!(actual.equal_using(expected, bounds).unwrap());
     }
     let (TerminalValue::Measured(actual), TerminalValue::Measured(expected)) =
         (actual_terminal.value(), expected_terminal.value())
@@ -366,7 +366,10 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
             .next()
             .expect("the unit has a checked node")
             .key(),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the generated occurrence fits fixture bounds");
     let items = (0..3)
         .map(|request_index| NegotiatedItem {
             item: ClaimItem {
@@ -1046,8 +1049,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     .records
     .remove(0);
 
-    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    assert_same_measured_record(&analyzed, &served, &mut comparison_output);
+    assert_same_measured_record(&analyzed, &served, &fixture_bounds());
     assert_eq!(analyzed.backend().map(BackendId::as_str), Some("en-4"));
     let TerminalValue::Measured(verdict) = analyzed.value() else {
         panic!("expected measured, got {:?}", analyzed.value());
@@ -1254,8 +1256,7 @@ fn finite_deadline_preserves_settled_records_and_cancels_each_open_item() {
     let records = run_service_with_checkpoint(&world, items, &limits, Some(CancelCause::Deadline));
 
     assert_eq!(records.len(), 3);
-    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    assert_same_measured_record(&records[0], &completed[0], &mut comparison_output);
+    assert_same_measured_record(&records[0], &completed[0], &fixture_bounds());
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
@@ -1296,8 +1297,7 @@ fn caller_cancellation_preserves_settled_records_and_cause_for_open_items() {
     let records = run_service_with_checkpoint(&world, items, &limits, Some(CancelCause::Requested));
 
     assert_eq!(records.len(), 3);
-    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    assert_same_measured_record(&records[0], &completed[0], &mut comparison_output);
+    assert_same_measured_record(&records[0], &completed[0], &fixture_bounds());
     for record in &records[1..] {
         assert!(matches!(
             record.value(),

@@ -8,7 +8,7 @@
 //! the counterexample replays through the production `replay_model_trace`.
 
 use crate::route::TestRoot;
-use filament_exact::{Cancel, CancelCause, Origin, Role};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -42,6 +42,20 @@ fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
         }
         CancelCause::Deadline => FixtureContext::new().with_deadline(),
     }
+}
+
+fn assert_replay_cancelled(
+    result: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>,
+    cause: CancelCause,
+) {
+    let Err(fsl_replay::ReplayRefusal::Stopped(record)) = result else {
+        panic!("the replay preserves its cancellation stop: {result:?}");
+    };
+    let expected = match cause {
+        CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
+        CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline,
+    };
+    assert_eq!(record.cause, expected);
 }
 
 #[test]
@@ -575,7 +589,10 @@ fn refused(world: &World, key: &OccurrenceKey) -> ClauseItemRefusal {
 fn a_key_with_another_claim_occurrence_is_an_unknown_clause() {
     let world = world();
     let node = &world.package.checked().temporal_clauses()[0];
-    let key = OccurrenceKey::new(node.identity().clone(), Origin::new(Role::new("claim"), 99));
+    let key = OccurrenceKey::new(
+        node.identity().clone(),
+        fsl_replay_base::test_support::fixture_origin("claim", 99),
+    );
     assert_eq!(refused(&world, &key), ClauseItemRefusal::UnknownClause);
 }
 
@@ -670,6 +687,15 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         ClauseExplorationLimits::default(),
     )
     .expect("the complete multi-unit subject is accepted");
+    let replay_subject = ClauseSubject::new(
+        &fsl_analyze::analyze::RunInput::source(package),
+        world.binding(&["c"]),
+        AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &provision,
+        &key,
+        ClauseExplorationLimits::default(),
+    )
+    .expect("the complete multi-unit replay subject is accepted");
     let mut raw_subject = world.subject(&["c"]);
     raw_subject.simulation.input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let system = fsl_eval::simulation::model::ModelSystem::new(raw_subject.simulation.clone(), &mut TestRoot::new().exec())
@@ -729,7 +755,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .as_ref()
         .and_then(|model| model.counterexample())
         .expect("a real counterexample");
-    let replayed = subject
+    let replayed = replay_subject
         .replay_with_fixture_output(counterexample, &filament_exact::Cancel::new())
         .expect("the supplied sources replay");
     assert!(matches!(
@@ -1613,6 +1639,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
 
     let source_subject = subject_with_native_budget(&world, ClauseExplorationLimits::default())
         .configured(temporal());
+    let replay_subject = subject_with_native_budget(&world, ClauseExplorationLimits::default())
+        .configured(temporal());
     let source = settle(source_subject.item(RequestIndex::new(0)));
     assert!(
         matches!(
@@ -1668,7 +1696,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
                 "the read-back lasso reproduces"
             );
         };
-    reproduces(source_subject.replay_with_fixture_output(&read, &filament_exact::Cancel::new()));
+    reproduces(replay_subject.replay_with_fixture_output(&read, &filament_exact::Cancel::new()));
 
     over_package_route(&world, |input, bytes, supply| {
         let package = PackageClauseSubject::new(
@@ -1859,10 +1887,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
     ] {
         let fixture = cancelled_fixture(cause);
         let cancel = fixture.bounds().cancel();
-        assert!(
-            matches!(source.replay_with_fixture_output(payload, cancel),
-            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
-        );
+        assert_replay_cancelled(source.replay_with_fixture_output(payload, cancel), cause);
         assert_eq!(cancel.cause(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
@@ -1891,10 +1916,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         ] {
             let fixture = cancelled_fixture(cause);
             let cancel = fixture.bounds().cancel();
-            assert!(
-                matches!(package.replay_with_fixture_output(payload, cancel),
-                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
-            );
+            assert_replay_cancelled(package.replay_with_fixture_output(payload, cancel), cause);
             assert_eq!(cancel.cause(), Some(cause));
         }
     });
@@ -1935,10 +1957,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     ] {
         let fixture = cancelled_fixture(cause);
         let cancel = fixture.bounds().cancel();
-        assert!(
-            matches!(source.replay_with_fixture_output(payload, cancel),
-            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
-        );
+        assert_replay_cancelled(source.replay_with_fixture_output(payload, cancel), cause);
         assert_eq!(cancel.cause(), Some(cause));
     }
     over_package_route(&world, |input, bytes, supply| {
@@ -1971,10 +1990,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         ] {
             let fixture = cancelled_fixture(cause);
             let cancel = fixture.bounds().cancel();
-            assert!(
-                matches!(package.replay_with_fixture_output(payload, cancel),
-                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause)
-            );
+            assert_replay_cancelled(package.replay_with_fixture_output(payload, cancel), cause);
             assert_eq!(cancel.cause(), Some(cause));
         }
     });

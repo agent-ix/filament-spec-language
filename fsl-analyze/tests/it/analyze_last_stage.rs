@@ -160,7 +160,8 @@ impl fsl_analyze::provider::ExternalProvider for Proving {
         Ok({
             crate::provider_test_support::answers(
                 request,
-                vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+                std::iter::repeat_with(|| fsl_analyze::provider::ProviderVerdict::Proved)
+                    .take(request.items().len()),
             )
         })
     }

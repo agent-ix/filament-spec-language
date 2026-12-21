@@ -246,7 +246,12 @@ fn the_emitted_clause_node_carries_its_on_each_activation() {
             .find(|row| row.name.as_ref() == "Clause")
             .expect("the emitted package names the clause");
         let subject = bare
-            .temporal_subject(&row.declaration)
+            .temporal_subject(
+                &row.declaration,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the bounded reader completes")
             .expect("the clause node reads back");
         match (subject.activation(), guarded) {
             (ActivationArgument::Each { guard, .. }, Some(guarded)) => {
