@@ -1457,7 +1457,15 @@ fn bounded_cends(
         .collect();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = SubjectSystem::state_key(system, &state, &exec)?;
+        let (key, _) = match SubjectSystem::state_key(system, &state, &exec) {
+            Ok(key) => key,
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+                return Err(stop.into());
+            }
+            Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
+                panic!("the bounded walk state key encodes");
+            }
+        };
         if !seen.insert(key) {
             continue;
         }
