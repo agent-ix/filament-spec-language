@@ -163,16 +163,24 @@ fn row_choice(edge: &ProbEdge) -> Result<Option<&FreeDelayRow>, RowsError> {
 fn given_mass(row: &Row<'_>, item: &ItemExec<'_>) -> Result<Q, RowsError> {
     let mut masses = Vec::with_capacity(row.len());
     for (_, edges) in row {
+        item.poll().map_err(Fail::Stopped)?;
         let mut sum = item.zero()?;
         for edge in edges {
+            item.poll().map_err(Fail::Stopped)?;
             sum = item.add(&sum, &edge.probability)?;
         }
         masses.push(sum);
     }
     let mut masses = masses.into_iter();
     let mass = masses.next().ok_or(RowsError::Malformed)?;
-    if !is_positive(&mass) || masses.any(|other| other != mass) {
+    if !is_positive(&mass) {
         return Err(RowsError::Malformed);
+    }
+    for other in masses {
+        item.poll().map_err(Fail::Stopped)?;
+        if other != mass {
+            return Err(RowsError::Malformed);
+        }
     }
     Ok(mass)
 }
@@ -195,14 +203,17 @@ impl<'p> Evaluation<'p> {
         let states = product.states.len();
         // A product without row choices, or one that already carries its row
         // nodes (a dispatch edge), is its own evaluation.
-        let mut free_delays = product.edges.iter().filter_map(|edge| match &edge.choice {
-            ProductAction::FreeDelays(rows) => Some(rows.is_empty()),
-            _ => None,
-        });
-        let own = match free_delays.next() {
-            None => true,
-            Some(dispatch) => dispatch || free_delays.any(|dispatch| dispatch),
-        };
+        let mut own = true;
+        for edge in &product.edges {
+            item.poll().map_err(Fail::Stopped)?;
+            if let ProductAction::FreeDelays(rows) = &edge.choice {
+                if rows.is_empty() {
+                    own = true;
+                    break;
+                }
+                own = false;
+            }
+        }
         if own {
             return Ok(Self {
                 product: Cow::Borrowed(product),
@@ -218,16 +229,20 @@ impl<'p> Evaluation<'p> {
         for state in product.ids() {
             let outgoing = product.outgoing(state);
             let Some(rows) = rows_of(outgoing, item)? else {
-                edges.extend(outgoing.iter().cloned());
+                for edge in outgoing {
+                    item.poll().map_err(Fail::Stopped)?;
+                    edges.push(edge.clone());
+                }
                 continue;
             };
-            edges.extend(
-                outgoing
-                    .iter()
-                    .filter(|edge| !matches!(edge.choice, ProductAction::FreeDelays(_)))
-                    .cloned(),
-            );
+            for edge in outgoing {
+                item.poll().map_err(Fail::Stopped)?;
+                if !matches!(edge.choice, ProductAction::FreeDelays(_)) {
+                    edges.push(edge.clone());
+                }
+            }
             for row in &rows {
+                item.poll().map_err(Fail::Stopped)?;
                 let mass = given_mass(row, item)?;
                 let node = ProbStateId(states + parents.len());
                 parents.push(state);
@@ -243,6 +258,7 @@ impl<'p> Evaluation<'p> {
                 });
                 for (_, choice_edges) in row {
                     for edge in choice_edges {
+                        item.poll().map_err(Fail::Stopped)?;
                         let mut scaled = (*edge).clone();
                         scaled.from = node;
                         scaled.probability = item
@@ -273,11 +289,39 @@ impl<'p> Evaluation<'p> {
             states: keys,
             kind: product.kind,
             edges,
-            initial: product.initial.clone(),
-            decided: product.decided.clone(),
+            initial: {
+                let mut initial = Vec::with_capacity(product.initial.len());
+                for state in &product.initial {
+                    item.poll().map_err(Fail::Stopped)?;
+                    initial.push(state.clone());
+                }
+                initial
+            },
+            decided: {
+                let mut decided = Vec::with_capacity(product.decided.len());
+                for state in &product.decided {
+                    item.poll().map_err(Fail::Stopped)?;
+                    decided.push(*state);
+                }
+                decided
+            },
             labels,
-            fairness_operations: product.fairness_operations.clone(),
-            fairness: product.fairness.clone(),
+            fairness_operations: {
+                let mut operations = Vec::with_capacity(product.fairness_operations.len());
+                for operation in &product.fairness_operations {
+                    item.poll().map_err(Fail::Stopped)?;
+                    operations.push(operation.clone());
+                }
+                operations
+            },
+            fairness: {
+                let mut fairness = Vec::with_capacity(product.fairness.len());
+                for constraint in &product.fairness {
+                    item.poll().map_err(Fail::Stopped)?;
+                    fairness.push(constraint.clone());
+                }
+                fairness
+            },
         });
         Ok(evaluation)
     }

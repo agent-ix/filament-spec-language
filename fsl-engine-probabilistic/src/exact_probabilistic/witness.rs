@@ -402,6 +402,7 @@ pub fn witness_scheduler(
     let mut scheduler: BTreeMap<ProbStateId, EntryChoice> = BTreeMap::new();
     let mut queue = VecDeque::from([initial]);
     while let Some(state) = queue.pop_front() {
+        item.poll()?;
         let accepts = accepting
             .get(state.index())
             .copied()
@@ -412,21 +413,32 @@ pub fn witness_scheduler(
         let index = state.index();
         let entry = entry_choice(product, state, policy, limits, item)?;
         for action in entry.actions() {
+            item.poll()?;
             let steps = action_steps(product, state, action, item)?
                 .ok_or(WitnessError::MalformedAction { state: index })?;
-            queue.extend(steps.iter().map(|step| step.to));
+            for step in &steps {
+                item.poll()?;
+                queue.push_back(step.to);
+            }
         }
         scheduler.insert(state, entry);
     }
-    Ok(scheduler
-        .into_iter()
-        .filter(|(_, entry)| {
-            entry
-                .actions()
-                .into_iter()
-                .all(|action| resolves(scope, action))
-        })
-        .collect())
+    let mut resolved = Vec::new();
+    for (state, entry) in scheduler {
+        item.poll()?;
+        let mut scope_resolved = true;
+        for action in entry.actions() {
+            item.poll()?;
+            if !resolves(scope, action) {
+                scope_resolved = false;
+                break;
+            }
+        }
+        if scope_resolved {
+            resolved.push((state, entry));
+        }
+    }
+    Ok(resolved)
 }
 
 /// The steps `action` takes from `state`, with positive probability. Edges
