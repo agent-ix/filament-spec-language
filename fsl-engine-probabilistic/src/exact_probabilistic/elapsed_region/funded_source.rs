@@ -8,12 +8,13 @@ use crate::exact_probabilistic::Q;
 impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
     Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
 where
+    'ctx: 'call,
     'call: 'setup,
     'owner: 'call,
     'ctx: 'setup,
     'ctx: 'owner,
 {
-    fn caller_admission(
+    pub(super) fn caller_admission(
         &self,
     ) -> Option<&Rc<RefCell<AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>>>> {
         match &self.owner {
@@ -223,8 +224,8 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
-    pub(super) fn build<N: ProbabilityOperations>(
-        builder: &mut Builder<'_, '_, '_, '_, '_, '_, '_, N>,
+    pub(super) fn build<'owner, N: ProbabilityOperations + 'owner>(
+        builder: &mut Builder<'_, '_, '_, '_, '_, 'owner, '_, N>,
     ) -> super::super::Step<Self> {
         builder.ensure_funded()?;
         let timed =
@@ -316,7 +317,7 @@ impl SourceGraph {
                         u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
                     ),
             )
-            .map_err(|_| super::super::admission_denied(&mut **funding))?;
+            .map_err(|_| super::super::admission_denied(&mut *funding))?;
         source_clock_identities.reserve_exact(caps.len());
         for at in 0..caps.len() {
             let identity = {
@@ -339,7 +340,7 @@ impl SourceGraph {
             for earlier in &source_clock_identities[..at] {
                 funding
                     .poll()
-                    .map_err(|_| super::super::admission_denied(&mut **funding))?;
+                    .map_err(|_| super::super::admission_denied(&mut *funding))?;
                 if identity == earlier {
                     return Err(ProductRefusal::TimedFormShape {
                         span: claim.facts().span(),
@@ -358,7 +359,7 @@ impl SourceGraph {
                 )>())
                 .unwrap_or(u64::MAX),
             )
-            .map_err(|_| super::super::admission_denied(&mut **funding))?;
+            .map_err(|_| super::super::admission_denied(&mut *funding))?;
         drop(funding);
         let cancel = admission.borrow().cancel();
         Ok(Builder {
@@ -518,7 +519,6 @@ impl SourceGraph {
             .as_ref()
             .map_or(&product, |view| view.product.as_ref());
         let choices = if let Some(admission) = source.caller_admission() {
-            let mut poll = || source.poll();
             let mut reserve = |bytes: Option<usize>| -> super::super::Step<()> {
                 let mut admission = admission.borrow_mut();
                 let bytes = bytes
@@ -532,18 +532,18 @@ impl SourceGraph {
                     .reserve_storage(bytes)
                     .map_err(|_| super::super::admission_denied(&mut *admission))
             };
+            let mut refusal = |error| {
+                super::super::admission_error(admission.borrow_mut().refusal(error))
+            };
             choices_with(
                 evaluated,
-                &mut poll,
                 &mut |left, right| source.same_source_action(left, right),
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
-                Some((&mut reserve, &mut |error| {
-                    super::super::admission_error(admission.borrow_mut().refusal(error))
-                })),
+                Some((&mut reserve, &mut refusal)),
             )?
         } else {
-            choices(evaluated, &source.item())?
+            choices(evaluated)
         };
         let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
         for actions in &choices {
