@@ -68,7 +68,7 @@ fn boolean_of(value: &Value) -> bool {
 fn built(world: &World, claim: &str) -> ProbProduct {
     match build_product(
         world.request(claim, ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -201,7 +201,7 @@ fn exact_request_over_strict_guard_timed_rpc_is_decided_over_regions() {
             claim,
             limits: ExactProbLimits::default(),
         },
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -263,7 +263,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     };
     let ProbBuild::Undefined(path) = build_product(
         request,
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -316,7 +316,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
 fn refused(world: &World, claim: &str) -> ProductRefusal {
     match build_product(
         world.request(claim, ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -1727,7 +1727,7 @@ fn an_undefined_state_stops_the_build_with_its_path() {
     let world = World::new(&prob_world::coin(COIN));
     let ProbBuild::Undefined(path) = build_product(
         world.request("Dropped", ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1773,7 +1773,7 @@ fn the_undefined_path_lists_every_step_in_order() {
     let world = World::new(&prob_world::armed_coin(ARMED));
     let ProbBuild::Undefined(path) = build_product(
         world.request("Armed", ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1837,7 +1837,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     );
     let ProbBuild::Undefined(path) = build_product(
         world.request("Ghost", ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1863,7 +1863,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     ));
     let ProbBuild::Undefined(path) = build_product(
         world.request("GhostSteps", ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1894,7 +1894,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     ] {
         let ProbBuild::Undefined(path) = build_product(
             world.request(claim, ModelCheckLimits::default()),
-            &item_exec(&ExactProbLimits::default()),
+            &mut item_exec(&ExactProbLimits::default()),
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
@@ -4380,7 +4380,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let stopped = |limits: ModelCheckLimits| match build_product(
         world.request("NoFault", limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -4397,7 +4397,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     };
     let (product, lower) = partial(build_product(
         world.request("NoFault", states(5)),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -4410,7 +4410,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let pair = World::with_objects(&prob_world::process(BINDINGS), &["p", "q"]);
     let initial_stop = match build_product(
         pair.request("Terminates", states(1)),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -5312,7 +5312,7 @@ fn a_budget_equal_to_the_product_size_completes() {
     let ran = |limits| {
         build_product(
             world.request("NoFault", limits),
-            &item_exec(&ExactProbLimits::default()),
+            &mut item_exec(&ExactProbLimits::default()),
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
@@ -5356,7 +5356,7 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
     };
     let (prefix, lower) = partial(build_product(
         world.request("Terminates", limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -5681,7 +5681,7 @@ fn untimed_exact_admits_edges_before_relation_and_target_construction() {
             limits.limits.max_transitions = max_transitions;
             let result = build_product(
                 world.request(claim, limits),
-                &item_exec(&ExactProbLimits::default()),
+                &mut item_exec(&ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -5717,7 +5717,7 @@ fn untimed_exact_admits_edges_before_relation_and_target_construction() {
     limits.limits.max_transitions = 3;
     let result = build_product(
         world.request("Anyhow", limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -5766,7 +5766,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     reset_product_construction_counts();
     let result = build_product(
         world.request("Reuse", limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -5785,7 +5785,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     reset_product_construction_counts();
     let (product, lower) = partial(build_product(
         world.request("Anyhow", limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -5806,7 +5806,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     limits.limits.max_states = 1;
     let (product, lower) = partial(build_product(
         world.request("Anyhow", limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -5834,7 +5834,7 @@ fn an_mdp_undefined_path_names_the_post_state_taken_at_each_draw() {
     let world = World::new(&prob_world::tossed_coin(TOSS));
     let ProbBuild::Undefined(path) = build_product(
         world.request("Tossed", ModelCheckLimits::default()),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -6936,7 +6936,7 @@ fn digest(build: &ProbBuild) -> (u64, usize) {
 fn digest_of(world: &World, claim: &str, limits: ModelCheckLimits) -> (u64, usize) {
     let build = build_product(
         world.request(claim, limits),
-        &item_exec(&ExactProbLimits::default()),
+        &mut item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -7040,12 +7040,13 @@ fn a_live_storage_bound_refuses_below_the_bytes_the_product_retains() {
         let mut request = world.request("NoFault", ModelCheckLimits::default());
         request.limits.document.storage_bytes = bound;
         let bounds = ItemBounds::new(&request.limits, &cancel);
-        let item = bounds.exec();
+        let mut item = bounds.exec();
+        let item_cancel = item.cancel();
         let result = build_product_with_key_budget(
             request,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &item,
-            &cancel,
+            &mut item,
+            item_cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         (result, item.storage().live())

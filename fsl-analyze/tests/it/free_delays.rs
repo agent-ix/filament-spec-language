@@ -210,7 +210,8 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
         ("Min", Bound::AtLeast(ratio(3, 10)), ratio(1, 4)),
     ] {
         let claim = crate::claims::claim_ref(world.package.checker_record(), name);
-        let item = item_exec(&ExactProbLimits::default());
+        let mut item = item_exec(&ExactProbLimits::default());
+        let cancel = item.cancel();
         let result = fsl_analyze::exact_probabilistic::build_product_with_region_route(
             ProductRequest {
                 subject: ModelSubject {
@@ -220,8 +221,8 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
                 claim,
                 limits: ExactProbLimits::default(),
             },
-            &item,
-            item.cancel(),
+            &mut item,
+            cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .expect("a region build");
@@ -304,7 +305,8 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
         let build = |cap| {
             let mut limits = ExactProbLimits::default();
             limits.model.limits.max_states = cap;
-            let item = item_exec(&limits);
+            let mut item = item_exec(&limits);
+            let cancel = item.cancel();
             fsl_analyze::exact_probabilistic::build_product_with_region_route(
                 ProductRequest {
                     subject: ModelSubject {
@@ -314,8 +316,8 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                     claim,
                     limits,
                 },
-                &item,
-                item.cancel(),
+                &mut item,
+                cancel,
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             )
         };
@@ -330,7 +332,8 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
         );
         let mut limits = ExactProbLimits::default();
         limits.document.storage_bytes = 1;
-        let item = item_exec(&limits);
+        let mut item = item_exec(&limits);
+        let cancel = item.cancel();
         let bytes = fsl_analyze::exact_probabilistic::build_product_with_region_route(
             ProductRequest {
                 subject: ModelSubject {
@@ -340,8 +343,8 @@ fn region_class_rows_stop_at_the_named_state_limit_before_expansion() {
                 claim,
                 limits,
             },
-            &item,
-            item.cancel(),
+            &mut item,
+            cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         assert!(matches!(
