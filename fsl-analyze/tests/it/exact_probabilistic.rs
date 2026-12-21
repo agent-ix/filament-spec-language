@@ -7,7 +7,7 @@ use fsl_analyze::analyze::claim_identity;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, CancelCause, Integer, Rational, StorageBox, Value};
+use filament_exact::{Cancel, CancelCause, Rational, StorageBox, Value};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_analyze::exact_probabilistic::{
@@ -324,7 +324,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
         .expect("the pre-read key is a digital product key");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias, &TestRoot::new().exec())
         .expect("a timed subject");
     assert!(
         !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),
@@ -507,7 +507,8 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
             StatisticalRequestRefusal::MissingConfidence,
         ),
     ] {
-        let settled = settle_statistical_refusal(refusal).expect("request refusal settles");
+        let settled = settle_statistical_refusal(refusal, &FixtureContext::new().exec())
+            .expect("request refusal settles");
         assert!(matches!(
             settled.value(),
             TerminalValue::Unsupported(UnavailabilityCause::StatisticalRequest(actual))
@@ -712,7 +713,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
     let context = FixtureContext::new();
     let expected = ratio(9_999_999, 10_000_000)
         .pow(
-            &Integer::from(1000_i64),
+            &fixture_integer_value(1000),
             context.bounds(),
             context.storage(),
         )
@@ -2982,7 +2983,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits);
     for (bytes, role) in [
         (
             terminal
@@ -3106,7 +3107,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
             world.package.checked().probabilistic_model().claims(),
@@ -3294,8 +3295,7 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
         .terminal()
         .expect("the fair Coin proof settles")
         .exact_certificate()
-        .expect("the independent checker accepted the fair Coin certificate")
-        .clone();
+        .expect("the independent checker accepted the fair Coin certificate");
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec())
         .expect("the checked model is admitted");
     let subject = world.checker();
@@ -3308,10 +3308,9 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
         &system,
         world.claim("FairWait"),
         &item,
-        &genuine,
+        genuine,
         limits,
-        &Cancel::new(),
-        None,
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the claim-shaped value-one candidate has valid local equations and ranks");
     assert!(forged.is_fair_mdp());
@@ -3888,8 +3887,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         &item,
         &exact,
         limits,
-        &Cancel::new(),
-        None,
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the fair-MDP builder accepts the literal exact values");
     assert!(proof.is_fair_mdp());
@@ -3936,7 +3934,8 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     assert_eq!(rank(&u), 0);
     assert_eq!(rank(&g), 0);
     assert_eq!(rank(&f), 0);
-    let mut forged_rank = proof.clone();
+    let mut forged_rank = fsl_replay::read_probability_proof_document(&bytes, limits, &Cancel::new())
+        .expect("the genuine proof reads for independent tampering");
     forged_rank
         .document_mut()
         .ranking
@@ -4926,6 +4925,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
                         _ => panic!("object reference binding"),
                     },
                     instance, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+                .expect("each reference fits fixture limits")
                 .expect("each admitted instance has a reference");
             expected.push(
                 fsl_replay::model_state_product_key(Some(&reference), &model_key)
@@ -5026,6 +5026,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
         for instance in instances.as_slice() {
             let reference = system
                 .written_reference(object.clone(), instance, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+                .expect("the reference fits fixture limits")
                 .expect("binding reference");
             expected.push(
                 fsl_replay::model_state_product_key(Some(&reference), &model_key)
@@ -5111,6 +5112,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
                     _ => panic!("the binding names an object type"),
                 },
                 &instance.as_slice()[0], TestRoot::new().bounds(), TestRoot::new().exec().builder())
+            .expect("the reference fits fixture limits")
             .expect("the admitted instance has a reference");
         let fsl_replay::TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::ExactValue { value, entries, .. },
@@ -5168,8 +5170,9 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
         );
-        let mut omitted = document.clone();
-        omitted = omitted.with_positive_infinity_values(Vec::new());
+        let omitted = fsl_replay::read_probability_proof_document(bytes, limits, &Cancel::new())
+            .expect("the genuine proof reads for independent tampering")
+            .with_positive_infinity_values(Vec::new());
         let omitted =
             fsl_replay::write_probability_proof_document(&omitted, limits, &Cancel::new())
                 .expect("the omitted-marker document has a valid wire shape");
@@ -6131,8 +6134,7 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
         &item,
         &fsl_replay::ExactProbabilityCertificate { values },
         limits,
-        &Cancel::new(),
-        None,
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the vector satisfies the local equations and ranks");
     assert!(proof.is_fair_mdp());
@@ -6314,8 +6316,7 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
             &item,
             &fsl_replay::ExactProbabilityCertificate { values },
             limits,
-            &Cancel::new(),
-            None,
+            &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         )
         .expect("the zero vector satisfies the equations");
         let honest = fsl_replay::write_probability_proof_document(&proof, limits, &Cancel::new())
@@ -6536,8 +6537,7 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
         &item,
         &fsl_replay::ExactProbabilityCertificate { values: rows },
         limits,
-        &Cancel::new(),
-        None,
+        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
     )
     .expect("the vector satisfies the local equations and ranks");
     assert!(proof.is_fair_mdp());
@@ -6637,11 +6637,11 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
         // The exact document and the `lower` value-bounds document of one vector.
         let check = |at_s: (i64, i64), at_u: (i64, i64), at_g: (i64, i64)| {
             let mut values = [(s, at_s), (u, at_u), (g, at_g)]
-                .map(|(state, value)| fsl_replay::ExactProbabilityValue {
+                .into_iter().map(|(state, value)| fsl_replay::ExactProbabilityValue {
                     state: key(state),
                     value: ratio(value.0, value.1),
                 })
-                .to_vec();
+                .collect::<Vec<_>>();
             values.sort_by(|left, right| left.state.cmp(&right.state));
             let proof = fsl_analyze::analyze::probability_proof_document(
                 &system,
@@ -6649,8 +6649,7 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
                 &item,
                 &fsl_replay::ExactProbabilityCertificate { values },
                 limits,
-                &Cancel::new(),
-                None,
+                &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
             )
             .expect("the vector satisfies the local equations and ranks");
             assert!(proof.is_fair_mdp());
@@ -7036,52 +7035,52 @@ fn the_undefined_path_keeps_its_steps_and_keys() {
     );
 }
 
-/// FR-196-AC-9: a working-storage stop returns no default or truncated key.
-/// Under the bound the build needs, the product is the unbounded product and
-/// reserves the same bytes; one byte below it the build is refused with a key
-/// denial that reserved no more than the bound.
+/// FR-196-AC-9: the builder returns a complete product when its live storage
+/// fits and stops with a typed storage refusal when retaining it exceeds the
+/// supplied bound, with no default or truncated key.
 #[trace("TC-631", "FR-196-AC-9")]
 #[test]
-fn a_consumed_key_budget_refuses_below_the_bytes_the_build_needs() {
+fn a_live_storage_bound_refuses_below_the_bytes_the_product_retains() {
     use fsl_analyze::exact_probabilistic::{
-        build_product_with_key_budget, BudgetedProductError::Key,
+        build_product_with_key_budget, BudgetedProductError,
     };
-    use fsl_replay_certificate_check::probability_certificate::{
-        ProbabilityBounds, ProbabilityCheck,
-    };
+    use fsl_engine_probabilistic::exact_probabilistic::ItemBounds;
+    use fsl_foundation::stop_record::StopCause;
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let cancel = Cancel::new();
-    let document_limits = crate::long_run_support::limits();
     let budgeted = |bound: u64| {
-        let bounds = ProbabilityBounds::new(&document_limits, &cancel);
-        let check = ProbabilityCheck::start(&bounds);
-        let mut storage = 0;
-        let mut admission =
-            fsl_replay::ProbabilityKeyAdmission::new(&check, &mut storage, bound, &cancel);
+        let mut request = world.request("NoFault", ModelCheckLimits::default());
+        request.limits.document.storage_bytes = bound;
+        let bounds = ItemBounds::new(&request.limits, &cancel);
+        let item = bounds.exec();
         let result = build_product_with_key_budget(
-            world.request("NoFault", ModelCheckLimits::default()),
+            request,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
+            &item,
             &cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
-        drop(admission);
-        (result, storage)
+        (result, item.storage().live())
     };
-    let (built, all) = budgeted(u64::MAX);
-    let built = built.expect("an unlimited budget builds");
+    let generous = crate::route::STORAGE_BYTES;
+    let (built, all) = budgeted(generous);
+    let built = built.expect("the fixture storage admits the product");
     let plain = digest_of(&world, "NoFault", ModelCheckLimits::default());
     assert_eq!(digest(&built), plain, "a budget leaves the product alone");
-    assert!(all > 0, "the build reserves working bytes");
-    for bound in [all, all.checked_add(1).expect("total fits")] {
-        let (complete, spent) = budgeted(bound);
-        assert_eq!(digest(&complete.expect("sufficient bytes build")), plain);
-        assert_eq!(spent, all);
-    }
+    assert!(all > 0 && all <= generous, "the product retains admitted storage");
     for bound in [0, all / 2, all - 1] {
-        let (result, spent) = budgeted(bound);
-        assert!(matches!(result, Err(Key(_))), "{bound}: {result:?}");
-        assert!(spent <= bound, "{bound}: reserved {spent}");
+        let (result, live) = budgeted(bound);
+        match result {
+            Err(BudgetedProductError::Product(ProductRefusal::Stopped(ProductStop::Record(record)))) => {
+                assert_eq!(record.cause, StopCause::StorageLimit);
+                assert_eq!(record.bound, Some(bound));
+            }
+            Err(BudgetedProductError::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped, .. }),
+            ))) => assert_eq!(stopped, bound),
+            other => panic!("{bound}: expected a storage stop, got {other:?}"),
+        }
+        assert!(live <= bound, "{bound}: retained {live}");
     }
 }
 
@@ -7261,21 +7260,17 @@ fn qsl4434_checker_rejects_a_bound_one_initial_root_misses() {
         let mut limits = world.request("Cost", ModelCheckLimits::default()).limits;
         limits.max_rational_bits = 5;
         let limits =
-            fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+            fsl_replay::ProbabilityDocumentLimits::for_interval(&limits);
         let read =
             fsl_replay::read_value_bounds_probability_proof_document(bytes, limits, &Cancel::new())
                 .expect("readable");
         // The accepted lower rows, restated as evidence for `High` (`>= 15`).
         let high = claim_identity(world.claim("High")).expect("identity");
-        let mut document = read.document.document().clone();
-        document.identity = high.clone();
+        let mut document = read.document;
+        document.document_mut().identity = high.clone();
         let ranking = String::from_utf8_lossy(bytes).contains("\"ranking\"");
         let restated = fsl_replay::write_value_bounds_proof_document(
-            &fsl_replay::assemble_probability_proof_document(
-                document,
-                fsl_replay::ProofProfile::Exact,
-                Vec::new(),
-            ),
+            &document,
             read.side,
             fsl_replay::BoundMembers {
                 ranking,

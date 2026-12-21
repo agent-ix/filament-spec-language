@@ -667,7 +667,7 @@ fn assert_first_tied_undefined_hop(world: &crate::timed_world::World) {
         ratio(1, 1)
     );
     let witness_mass = witness.mass().expect("replayed path-set mass");
-    assert!(witness_mass > &ratio(0, 1));
+    assert!(fixture_less(&ratio(0, 1), witness_mass));
     let post_key: Value = serde_json::from_slice(steps[0].post_key.as_bytes()).unwrap();
     assert_eq!(post_key[7][0], "tied");
     assert_eq!(post_key[7][1].as_array().unwrap().len(), 1);
@@ -784,7 +784,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .find(|draw| {
             matches!(
                 draw.random.as_slice(),
-                [filament_exact::Value::Integer(value)] if value == &Integer::from(0_i64)
+                [filament_exact::Value::Integer(value)] if value == &fixture_integer_value(0)
             )
         })
         .expect("drop(0) removes the bound object");

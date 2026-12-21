@@ -75,7 +75,7 @@ fn stack_safe_recording_deep() {
     .into_bytes();
     let assessed = on_small_stack(move || {
         let package = deep_package(crate::litmus::PROTOCOL_PROFILE, source, DEPTH);
-        assess_recording(&package, &run, Some(&workflow_key()), None)
+        assess_recording(&package, &run, Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
             .expect("the deep recording is readable")
     });
     assert!(

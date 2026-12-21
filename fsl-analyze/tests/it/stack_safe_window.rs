@@ -24,7 +24,6 @@
 //! 150, 300, 500, 1,000 and 2,000 on a 512 KiB stack in the debug profile,
 //! and passes at 20.
 
-use filament_exact::Cancel;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -155,7 +154,7 @@ fn stack_safe_window_deep() {
                 symmetry: Vec::new(),
                 timed_sampling: TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         );
         match outcome {
             Ok(StatisticalOutcome::Completed(verdict)) => {
