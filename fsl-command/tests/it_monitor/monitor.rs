@@ -687,7 +687,6 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
     })
     .expect("a report")
 }
