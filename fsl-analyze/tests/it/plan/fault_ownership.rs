@@ -64,7 +64,7 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
     .unwrap();
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let fixture = FixtureContext::new();
-    let mut budget = read_limits.native_join_budget()
+    let mut budget = read_limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds())
         .with_execution(fixture.bounds(), fixture.storage());
     let admitted = fsl_package::admit_checked_package_with_budget(
         emission.package().bytes(),

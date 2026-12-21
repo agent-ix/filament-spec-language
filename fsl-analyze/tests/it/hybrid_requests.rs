@@ -557,7 +557,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     cancelled.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        run(fsl_package_base::V2ReadLimits::fixture().native_join_budget(), fixture.bounds().cancel()),
+        run(fsl_package_base::V2ReadLimits::fixture().native_join_budget(fixture.bounds()), fixture.bounds().cancel()),
         InputPreparationStop::Cancelled { cause: CancelCause::Requested }
     ));
 }
@@ -901,7 +901,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let dep_file =
         |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
-    let mut setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    let mut setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let dependency = AdmittedDependencyPackage::read(
@@ -949,7 +949,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         let cancel = fixture.bounds().cancel();
         let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
         let budget = fsl_package_base::V2ReadLimits::fixture()
-            .native_join_budget()
+            .native_join_budget(fixture.bounds())
             .with_execution(fixture.bounds(), &storage);
         let descriptor = descriptor_of(&json!({
             "backend": BACKEND, "dynamics": ["hybrid"],
@@ -1014,7 +1014,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let fixture = FixtureContext::new();
     let storage = StorageBudget::new(StorageClass::Builder, 0);
     let mut expected_budget = fsl_package_base::V2ReadLimits::fixture()
-        .native_join_budget()
+        .native_join_budget(fixture.bounds())
         .with_execution(fixture.bounds(), &storage);
     let expected = match read_checked_package_with_budget(
         &dependencies[0].bytes,

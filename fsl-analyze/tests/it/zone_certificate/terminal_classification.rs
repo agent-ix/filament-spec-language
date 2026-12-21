@@ -182,7 +182,7 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
         limits,
     )
     .expect("strict package admission");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identity witnesses");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)

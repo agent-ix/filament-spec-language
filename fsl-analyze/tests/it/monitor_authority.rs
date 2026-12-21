@@ -24,7 +24,7 @@ use crate::monitor_root::{authored, root_of, target, LIMITS};
 
 /// A route with the fixture's finite reader and live storage bounds.
 fn native_budget() -> filament_contract_model::NativeJoinBudget {
-    fsl_package_base::V2ReadLimits::fixture().native_join_budget()
+    fsl_package_base::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
 }
 
 fn bounded_model_step_order(

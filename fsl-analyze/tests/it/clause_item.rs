@@ -219,7 +219,7 @@ fn subject_with_native_budget(world: &World, limits: ClauseExplorationLimits) ->
     let mut input = fsl_analyze::analyze::RunInput::source(&world.package);
     input.model = input.model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(
-            fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
         )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
@@ -817,7 +817,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
             .expect("the strict reader admits the bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
@@ -918,7 +918,7 @@ fn over_package_route(
     let admitted =
         fsl_package::admit_checked_package(&bytes, binding.packages, V2ReadLimits::fixture())
             .expect("the strict reader admits the bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)

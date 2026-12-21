@@ -1039,7 +1039,7 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     let read = fsl_package::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds()),
     )
     .expect("final renamed source rows join natively");
     assert_eq!(read.source_records(), rows);

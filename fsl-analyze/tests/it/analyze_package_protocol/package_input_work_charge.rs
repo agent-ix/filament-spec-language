@@ -35,7 +35,7 @@ fn with_protocol(
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the original bytes strictly admit before input preparation");
-    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &admitted, &mut supply_budget)
         .expect("original identity rows");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut supply_budget)
@@ -91,7 +91,7 @@ fn assert_storage_stop(
 #[trace("FR-255-AC-66")]
 fn small_protocol_input_graph_respects_original_live_storage() {
     with_protocol(|package, _, _, _| {
-        let original = V2ReadLimits::fixture().native_join_budget();
+        let original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let storage = original.storage();
         let bound = storage.bound();
         let graph = run(package, original.bounds(), storage)
@@ -174,7 +174,7 @@ fn assert_input_storage_stop(
 #[trace("FR-255-AC-66")]
 fn small_protocol_complete_input_uses_one_original_storage_owner() {
     with_protocol(|_, bare, packages, _| {
-        let mut original = V2ReadLimits::fixture().native_join_budget();
+        let mut original = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         assert_input_storage_stop(bare, packages, &mut original);
     });
 }
@@ -209,7 +209,7 @@ impl<'a> ProtocolBytes<'a> {
         limits: V2ReadLimits,
         check: impl FnOnce(&BarePackage<'_>, &mut NativeJoinBudget) -> T,
     ) -> T {
-        let mut original = limits.native_join_budget();
+        let mut original = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
         let admitted = fsl_package::admit_checked_package_with_budget(
             self.package,
             packages,

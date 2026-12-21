@@ -70,7 +70,7 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
         V2ReadLimits::fixture(),
     )
     .unwrap();
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
     let bare = BarePackage::new(&admitted)

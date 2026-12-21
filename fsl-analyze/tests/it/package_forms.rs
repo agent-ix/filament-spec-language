@@ -1170,13 +1170,13 @@ fn package_holds_equals_source_holds_where_undefined() {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the strict reader admits the Kernel package's emission");
-    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut rows_budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let rows = fsl_package::identity_rows(&read.emission(), read.admitted(), &mut rows_budget)
         .expect("identity rows join the package");
     let equality =
         fsl_package::equality_witness(&read.emission(), read.admitted(), &mut rows_budget)
             .expect("the emission writes its equality witness");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {

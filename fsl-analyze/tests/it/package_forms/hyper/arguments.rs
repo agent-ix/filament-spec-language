@@ -65,7 +65,7 @@ fn read<T>(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(&bytes, &packages, limits).expect("strict graph");
-    let mut budget = limits.native_join_budget();
+    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
     let identities =
         fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
     let equality =
