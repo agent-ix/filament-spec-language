@@ -783,10 +783,13 @@ fn qsl4498_reward_entries_cover_both_orders_modes_and_single_root_controls() {
                     .map(|phase| ratio(if *phase == 0 { 40 } else { 10 }, 1))
                     .collect::<Vec<_>>();
                 let ceiling = if order == [2] { "Capped" } else { "Ceiling" };
-                for (name, aggregate) in [
-                    ("Floor", values.iter().min().unwrap()),
-                    (ceiling, values.iter().max().unwrap()),
-                ] {
+                let floor = values.iter().fold(&values[0], |best, value| {
+                    if fixture_less(value, best) { value } else { best }
+                });
+                let maximum = values.iter().fold(&values[0], |best, value| {
+                    if fixture_less(best, value) { value } else { best }
+                });
+                for (name, aggregate) in [("Floor", floor), (ceiling, maximum)] {
                     let record = run(&world, name, |limits| limits.max_rational_bits = bits);
                     let (basis, document) = proved(&record);
                     // The single cost-10 control fits the five-bit exact budget;

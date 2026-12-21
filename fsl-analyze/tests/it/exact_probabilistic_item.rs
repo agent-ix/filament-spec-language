@@ -2351,7 +2351,8 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         );
         let item =
             exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
-        let mut context = crate::route::TestRoot::with_cancel(cancel).exec();
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut context = root.exec();
         if let Some(step) = stop_at {
             context = context.stopping_at(StopAtStep {
                 step: NonZeroU64::new(step).expect("dispatch steps are one-based"),

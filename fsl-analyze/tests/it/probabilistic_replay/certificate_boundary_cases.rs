@@ -22,9 +22,9 @@ fn a_genuine_terminal_key_and_state_cannot_replace_the_witness_initial_state() {
         .last()
         .expect("a real target-reaching path");
     assert_ne!(terminal.post_key, original.initial_key);
-    let mut key_only = original.clone();
+    let mut key_only = crate::state_probabilistic_replay::copy_witness(&world, &original);
     key_only.initial_key = terminal.post_key.clone();
-    let mut state_and_key = original.clone();
+    let mut state_and_key = crate::state_probabilistic_replay::copy_witness(&world, &original);
     state_and_key.initial = terminal.post.clone();
     state_and_key.initial_key = terminal.post_key.clone();
     for changed in [key_only, state_and_key] {

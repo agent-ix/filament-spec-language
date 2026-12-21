@@ -4363,10 +4363,10 @@ fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
 }
 
 /// The bound object of each instance of item `index`, in instance order.
-fn bound(result: &StateGraphRun, index: usize) -> Vec<Option<ObjectReference>> {
+fn bound<'a>(result: &'a StateGraphRun, index: usize) -> Vec<Option<&'a ObjectReference>> {
     result.items[index]
         .iter()
-        .map(|instance| copy_bound_reference(&instance.over))
+        .map(|instance| instance.over.as_ref())
         .collect()
 }
 
@@ -4409,14 +4409,16 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
         run(request, &mut graph_output_owner)
     };
     let result = over(AB, 0, &["ReachesTwo", "ReachesThree", "Anything"]);
-    let both = vec![Some(world.reference("a")), Some(world.reference("b"))];
+    let both_owned = vec![world.reference("a"), world.reference("b")];
+    let both = both_owned.iter().map(Some).collect::<Vec<_>>();
     assert_eq!(bound(&result, 0), both);
     assert_eq!(bound(&result, 1), both);
     assert_eq!(bound(&result, 2), vec![None]);
 
     // The same checked claim over a subject whose universe is `{a}`.
     let result = over(&["a"], 1, &["ReachesTwo"]);
-    assert_eq!(bound(&result, 0), vec![Some(world.reference("a"))]);
+    let reference = world.reference("a");
+    assert_eq!(bound(&result, 0), vec![Some(&reference)]);
 
     // An empty universe over an empty snapshot.
 
