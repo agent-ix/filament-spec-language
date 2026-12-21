@@ -224,7 +224,7 @@ fn run_document(
             filament_eval::StorageLimits::default(),
         );
         let clauses = fsl_export::package_clauses(&admitted.package, &exporter)
-            .map_err(|error| producer_error(error, &exporter))?;
+            .map_err(|error| producer_error(error, &exec))?;
         let models = admitted
             .models
             .iter()
@@ -265,7 +265,7 @@ fn run_document(
             ),
             &request.limits.effective(),
         )
-        .map_err(|error| producer_error(error, &exporter))?;
+        .map_err(|error| producer_error(error, &exec))?;
         return finish(
             &request,
             &mapped,
@@ -654,11 +654,7 @@ fn compile_and_map<'a>(
                 &effective,
             )
             .map_err(|error| {
-                let exporter = fsl_replay_spine::route::route_ctx(
-                    intake.bounds(),
-                    filament_eval::StorageLimits::default(),
-                );
-                producer_error(error, &exporter)
+                producer_error(error, &intake.exec())
             })
         },
     )?;
