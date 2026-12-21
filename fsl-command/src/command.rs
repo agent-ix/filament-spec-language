@@ -6214,7 +6214,15 @@ fn check_sources<T>(
         }
         failure => match fsl_replay::spine::refusal_or_fault(failure) {
             Ok(refusal) => spine_failure(*refusal),
-            Err(fault) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault))),
+            Err(fsl_replay::spine::FrontEndStop::Cancelled(cause)) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+            }
+            Err(fsl_replay::spine::FrontEndStop::Kernel(stop)) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+            }
+            Err(fsl_replay::spine::FrontEndStop::Fault(fault)) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+            }
         },
     };
     let parsed = parse_requests
@@ -7464,7 +7472,13 @@ fn prepare_complete_run(
                     libraries.iter().map(|(_, source)| source),
                     *refusal,
                 ),
-                Err(fault) => {
+                Err(fsl_replay::spine::FrontEndStop::Cancelled(cause)) => {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+                }
+                Err(fsl_replay::spine::FrontEndStop::Kernel(stop)) => {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+                }
+                Err(fsl_replay::spine::FrontEndStop::Fault(fault)) => {
                     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
                 }
             },
