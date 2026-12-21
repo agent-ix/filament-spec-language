@@ -75,8 +75,11 @@ fn execute_inner(
     let (file, bytes) = super::native_run::request(inputs, WireFormat::CompileRequest)?
         .ok_or_else(|| Failure::decode("/input/files", "requires one native-compile/1 request"))?;
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
+    let cancel = filament_exact::Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(caller.value, &cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     if require_distinct_packages {
-        require_distinct_model_packages(inputs, file, bytes)?;
+        require_distinct_model_packages(inputs, file, bytes, &exec)?;
     }
     let settings = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
@@ -92,18 +95,22 @@ fn execute_inner(
     }) {
         Ok(outcome) => outcome,
         Err(error) => {
-            let RunCause::Spine(failure) = &error.cause else {
-                return Err(Failure::decode("/request", error.to_string()));
+            let failure = match error.cause {
+                RunCause::NativeStop(stop) => {
+                    return Err(super::kernel_stop_failure(&exec, stop));
+                }
+                RunCause::Spine(failure) => failure,
+                cause => return Err(Failure::decode("/request", format!("{cause:?}"))),
             };
             let fsl_replay::spine::CompileRefusal::Check { refusals } = &failure.refusal else {
-                return Err(Failure::decode("/request", error.to_string()));
+                return Err(Failure::decode("/request", format!("{failure:?}")));
             };
             let located = refusals.head();
             let CheckCause::ProtocolAnchor(cause) = located.refusal.cause.as_ref() else {
-                return Err(Failure::decode("/request", error.to_string()));
+                return Err(Failure::decode("/request", format!("{failure:?}")));
             };
             let ProtocolAnchorCause::MissingRoleType { role, context, .. } = &**cause else {
-                return Err(Failure::decode("/request", error.to_string()));
+                return Err(Failure::decode("/request", format!("{failure:?}")));
             };
             let region = located.region.as_ref().ok_or_else(|| {
                 Failure::decode(
@@ -127,34 +134,59 @@ fn execute_inner(
             });
         }
     };
-    let models = fsl_model_intake::package_input(inputs.models())
-        .map_err(|error| Failure::decode("/request/models", format!("{error:?}")))?;
+    let models = fsl_model_intake::package_input(inputs.models(), &bounds, exec.builder())
+        .map_err(|error| match error {
+            fsl_model_intake::ReadFailure::Stopped(stop) => super::kernel_stop_failure(&exec, stop),
+            error => Failure::decode("/request/models", format!("{error:?}")),
+        })?;
     let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
         .map_err(|error| Failure::decode("/request/models", format!("{error:?}")))?;
-    let limits = caller.spine.imports;
-    let mut budget = limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(fsl_package_base::internal::read_limit_storage_bytes(
-            &limits,
-        ));
+    let limits = caller.spine.imports.with_read_storage_bytes(
+        fsl_package_base::internal::read_limit_storage_bytes(&caller.spine.imports),
+    );
+    let mut budget = limits.native_join_budget();
     let package = fsl_package::admit_checked_package_with_evidence(
         outcome.package_bytes(),
         &evidence,
         limits,
         &mut budget,
     )
-    .map_err(|error| Failure::decode("/package", format!("{error:?}")))?;
-    let occurrences = fsl_package::protocol_occurrence_schemas_from_read(&package)
-        .map_err(|error| Failure::decode("/package", error.to_string()))?;
+    .map_err(|error| {
+        let message = format!("{error:?}");
+        match error.reader_failure {
+            Some(reader_failure) => match *reader_failure {
+                fsl_package::PackageAdmissionReaderFailure::Stopped(stop) => {
+                    super::kernel_stop_failure(&exec, stop)
+                }
+                other => Failure::decode("/package", format!("{other:?}")),
+            },
+            None => Failure::decode("/package", message),
+        }
+    })?;
+    let occurrences =
+        fsl_package::protocol_occurrence_schemas_from_read(&package, &bounds, exec.builder())
+            .map_err(|error| match error {
+                fsl_package::OccurrenceRefusal::Stopped(stop) => {
+                    super::kernel_stop_failure(&exec, stop)
+                }
+                error => Failure::decode("/package", error.to_string()),
+            })?;
     let checked = package.resolved_graph();
     let ids: Vec<_> = checked
         .nodes
         .iter()
         .map(|node| node.node_id.clone())
         .collect();
-    let graph = fsl_package::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
-        .map_err(|error| Failure::decode("/package", error.to_string()))?;
+    let graph = fsl_package::wire_id::WireGraph::with_operand_rows(
+        &ids,
+        &checked.operand_rows,
+        &bounds,
+        exec.builder(),
+    )
+    .map_err(|error| match error {
+        fsl_package::wire_id::WireIdError::Stopped(stop) => super::kernel_stop_failure(&exec, stop),
+        error => Failure::decode("/package", error.to_string()),
+    })?;
     let mut roles = Vec::new();
     for occurrence in occurrences {
         let declaration = graph
@@ -200,6 +232,7 @@ fn require_distinct_model_packages(
     inputs: &Inputs<'_>,
     request_file: &super::InputFile,
     request_bytes: &[u8],
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), Failure> {
     let document = fsl_foundation::unique_json::read(request_bytes)
         .map_err(|message| Failure::decode(&request_file.path, message))?;
@@ -235,8 +268,15 @@ fn require_distinct_model_packages(
                 file.kind == super::InputKind::Model && std::path::Path::new(&file.path) == resolved
             })
             .ok_or_else(|| Failure::decode(&pointer, "does not resolve to a listed model file"))?;
-        let package = fsl_model_intake::package_input(std::iter::once(model_bytes.as_slice()))
-            .map_err(|error| Failure::decode(&pointer, format!("{error:?}")))?;
+        let package = fsl_model_intake::package_input(
+            std::iter::once(model_bytes.as_slice()),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(|error| match error {
+            fsl_model_intake::ReadFailure::Stopped(stop) => super::kernel_stop_failure(exec, stop),
+            error => Failure::decode(&pointer, format!("{error:?}")),
+        })?;
         let mut package_identities = package.keys();
         let identity = package_identities
             .next()

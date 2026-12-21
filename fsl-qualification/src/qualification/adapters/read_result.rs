@@ -37,6 +37,9 @@ pub(super) fn execute(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     // are explicit and unbounded (FR-535 leaves them to the caller).
     let actual = match read_native_run_result_bounded(bytes, NativeRunLimits::UNBOUNDED) {
         Ok(result) => admitted(&result, bytes)?,
+        Err(NativeRunReadError::Stopped(stop)) => {
+            return Err(Failure::unclassified_kernel_stop(stop));
+        }
         Err(error) => refused(&error),
     };
     Ok(Execution {
@@ -79,6 +82,7 @@ fn refused(error: &NativeRunReadError) -> Value {
         NativeRunReadError::Malformed(_)
         | NativeRunReadError::Read(_)
         | NativeRunReadError::WorkingBytes { .. }
+        | NativeRunReadError::Stopped(_)
         | NativeRunReadError::Witness(_)
         | NativeRunReadError::AnalysisKey(
             KeyReadError::Malformed(_) | KeyReadError::UnknownKind(_),
@@ -103,5 +107,6 @@ fn fault(cause: &'static str, message: String) -> Failure {
         cause: Some(cause),
         pointer: String::new(),
         message,
+        stopped: None,
     }
 }

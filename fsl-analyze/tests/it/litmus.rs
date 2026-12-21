@@ -756,8 +756,9 @@ pub(crate) fn field(state: &ModelSimState, population: &str, object: &str, field
     match state.state().populations[&key(population)][object]
         .fields
         .get(&key(&format!("{owner}/{field}")))
+        .map(|value| value.as_ref())
     {
-        Some(value) => match &**value {
+        Some(value) => match value {
             Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
             other => panic!("{object}.{field} is not an integer: {other:?}"),
         },

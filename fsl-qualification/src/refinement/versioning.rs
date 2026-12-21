@@ -269,17 +269,11 @@ pub(crate) fn compare_pair(pair: RevisionPair) -> Result<Vec<CaseEntry>, PairDef
     let prior_reference = reference_of(&prior)?;
     let superseding_reference = reference_of(&superseding)?;
     let cancel = Cancel::new();
-    let bounds = Bounds::new(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
+    let bounds = Bounds::new(fsl_replay_base::limits::default_value_limits(), cancel);
     let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
-    let packages = fsl_model_intake::package_input(
-        packages.iter().map(Vec::as_slice),
-        &bounds,
-        &storage,
-    )
-        .map_err(|refusal| PairDefect::Packages(format!("{refusal:?}")))?;
+    let packages =
+        fsl_model_intake::package_input(packages.iter().map(Vec::as_slice), &bounds, &storage)
+            .map_err(|refusal| PairDefect::Packages(format!("{refusal:?}")))?;
     let dependencies = DependencyInput::new(dependencies)
         .map_err(|error| PairDefect::Dependencies(error.to_string()))?;
     Ok(cases
@@ -478,31 +472,31 @@ fn case_requests(
     let cancel = Cancel::new();
     let bounds = Bounds::new(limits.value, cancel.clone());
     let storage_budget = StorageBudget::new(StorageClass::Builder, u64::MAX);
-    let storage = fsl_foundation::exec::StorageOwner::new(
-        storage_budget,
-        "storage.builder",
-    );
+    let storage = fsl_foundation::exec::StorageOwner::new(storage_budget, "storage.builder");
     let exec = fsl_foundation::exec::Exec::route_root(&bounds, storage);
     let build = |revision: &SourceProvision| {
-        read_clause_run_request(ClauseRequestParts {
-            clocks: Default::default(),
-            source: revision.source(),
-            package_name: super::layering::package_name_of(&revision.identity),
-            packages: packages.clone(),
-            dependencies: dependencies.clone(),
-            observations: observations.clone(),
-            selection: case
-                .file
-                .selection
-                .into_parts()
-                .map_err(|error| at(&error.at, error.reason))?,
-            limits: limits.spine,
-            observation_limits: limits.observation,
-            accounting: limits.value,
-            cancel: cancel.clone(),
-            clocks: Default::default(),
-            ledger: None,
-        }, &exec)
+        read_clause_run_request(
+            ClauseRequestParts {
+                clocks: Default::default(),
+                source: revision.source(),
+                package_name: super::layering::package_name_of(&revision.identity),
+                packages: packages.clone(),
+                dependencies: dependencies.clone(),
+                observations: observations.clone(),
+                selection: case
+                    .file
+                    .selection
+                    .into_parts()
+                    .map_err(|error| at(&error.at, error.reason))?,
+                limits: limits.spine,
+                observation_limits: limits.observation,
+                accounting: limits.value,
+                cancel: cancel.clone(),
+                clocks: Default::default(),
+                ledger: None,
+            },
+            &exec,
+        )
         .map_err(|error| at("selection", format!("{error:?}")))
     };
     let [prior, superseding] = revisions;
