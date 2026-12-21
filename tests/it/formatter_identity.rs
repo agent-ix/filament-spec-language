@@ -87,6 +87,7 @@ mod producer_decimal_fixture;
 mod producer_validation {
     use super::{producer_decimal_fixture as decimal, semantic_models};
     use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
+    use fsl_semantics::model::intake::ReadFailure;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -94,16 +95,23 @@ mod producer_validation {
         fsl_model_intake::parse_document(
             &serde_json::to_vec(document).unwrap(),
             fsl_foundation::IntakeLimits::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the actual producer accepts the base before mutation");
     }
 
     fn refused(document: &Value) -> ModelRefusal {
-        fsl_model_intake::parse_document(
+        match fsl_model_intake::parse_document(
             &serde_json::to_vec(document).unwrap(),
             fsl_foundation::IntakeLimits::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
-        .expect_err("producer-invalid bytes create no neutral package document")
+        .expect_err("producer-invalid bytes create no neutral package document") {
+            ReadFailure::Refused(refusal) => refusal,
+            ReadFailure::Stopped(stop) => panic!("bounded producer fixture stopped: {stop:?}"),
+        }
     }
 
     fn query(parameters: Value) -> Value {
@@ -399,6 +407,8 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
     fsl_model_intake::parse_document(
         &document(parameter.clone()),
         fsl_foundation::IntakeLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the producer fixture admits with its authored policy before mutation");
     parameter
@@ -409,8 +419,16 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
     let refused = fsl_model_intake::parse_document(
         &document(parameter.clone()),
         fsl_foundation::IntakeLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect_err("the actual producer adapter rejects a missing Decimal policy");
+    let refused = match refused {
+        fsl_model_intake::ReadFailure::Refused(refusal) => refusal,
+        fsl_model_intake::ReadFailure::Stopped(stop) => {
+            panic!("bounded producer fixture stopped: {stop:?}")
+        }
+    };
     assert_eq!(refused.code.as_str(), "invalid_model_binding");
     assert!(
         matches!(
@@ -839,7 +857,13 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
         );
     }
     let mut unresolved_generated = 0;
-    for (key, origin, location) in graph.occurrences() {
+    for (key, origin, location) in graph
+        .occurrences(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded occurrence ordering")
+    {
         let node = graph
             .semantic_graph()
             .node(key.clone())
@@ -922,7 +946,11 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     assert_eq!(owner.node(), "ix://example/config-version/ConfigVersion");
     assert_eq!(node.semantic_form(), "object_type");
     let occurrences: Vec<_> = graph
-        .occurrences()
+        .occurrences(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded occurrence ordering")
         .filter(|(key, origin, _)| *key == member && origin.role().as_str() == "type")
         .collect();
     assert_eq!(
@@ -953,7 +981,11 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     assert_eq!(&source[start..start + "true".len()], "true");
 
     let generated_roots: Vec<_> = graph
-        .occurrences()
+        .occurrences(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded occurrence ordering")
         .filter(|(key, origin, _)| *key == member && origin.role().as_str() == "generated")
         .collect();
     assert_eq!(generated_roots.len(), 1, "one selected-model object root");
@@ -1022,7 +1054,13 @@ fn state_generated_occurrences_have_authored_regions() {
     let mut generated_zero = 0;
     let mut operation_references = 0;
     let mut selected_model_roots = 0;
-    for (key, origin, location) in graph.occurrences() {
+    for (key, origin, location) in graph
+        .occurrences(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("bounded occurrence ordering")
+    {
         if origin.role().as_str() != "generated" {
             continue;
         }
@@ -1638,8 +1676,7 @@ fn lifecycle_generated_bodies_keep_format_identity() {
     limits.source.tokens = usize::MAX / 2;
     limits.source.nodes = usize::MAX / 2;
     limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX);
+        .with_input_bytes(u64::MAX);
     compile(&source, limits);
 }
 
@@ -1718,8 +1755,7 @@ fn lifecycle_large_declaration_unit_keeps_format_identity() {
     limits.source.tokens = usize::MAX / 2;
     limits.source.nodes = usize::MAX / 2;
     limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX);
+        .with_input_bytes(u64::MAX);
     limits.package = limits.package.with_output_bytes(u64::MAX);
     crate::support::front_end::emitted_with_authority(
         SourceIdentity::new("agent-ix", "test:lifecycle"),
@@ -1755,8 +1791,7 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     limits.source.tokens = limits.source.tokens.max(bytes);
     limits.source.nodes = limits.source.nodes.max(bytes.saturating_mul(16));
     limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX);
+        .with_input_bytes(u64::MAX);
     limits.package = limits.package.with_output_bytes(u64::MAX);
     if label == "sum" {
         let parsed = fsl_cst::parse(
@@ -1842,8 +1877,7 @@ fn replay_large_source_generator_keeps_format_identity() {
     limits.checking = limits
         .checking
         .with_nodes(1 << 40)
-        .with_input_bytes(1 << 40)
-        .with_work_budget(1 << 40);
+        .with_input_bytes(1 << 40);
     limits.package = limits.package.with_output_bytes(1 << 40);
     crate::support::front_end::emitted_with_authority(
         SourceIdentity::new("agent-ix", "test:replay"),

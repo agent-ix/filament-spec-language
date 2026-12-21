@@ -430,7 +430,12 @@ fn declared_keys(
         .find(|guarantee| guarantee.node() == node)
     {
         let keys = guarantee
-            .slots(PACKAGE)
+            .slots(
+                PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the guarantee slots form within bounds")
             .into_iter()
             .map(|slot| slot.key.map(|key| (key, Vec::new())))
             .collect();

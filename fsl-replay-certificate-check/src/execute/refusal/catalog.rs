@@ -105,6 +105,10 @@ fn native_clause_catalog(
     use fsl_eval::simulation::model::PendingClauseForm as Pending;
     use fsl_package_read::BareClauseFormRefusal as Form;
     use fsl_semantics::source::PackageClauseRefusal as Build;
+    let stopped = |stop: &filament_exact::Stop| {
+        let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+        CatalogCode::new(code.as_str(), cause)
+    };
     match original {
         Pending::Use(Form::Use(error)) => error.catalog_code(),
         Pending::Use(Form::Native(error)) => match error.stop() {
@@ -121,6 +125,17 @@ fn native_clause_catalog(
             Code::RuntimeInvariant.as_str(),
             "reference-execution-unavailable",
         ),
+        Pending::Read(fsl_package_read::BareClauseRefusal::Stopped(stop))
+        | Pending::Build(Build::Stopped(stop))
+        | Pending::Build(Build::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop))) => {
+            stopped(stop)
+        }
+        Pending::Read(fsl_package_read::BareClauseRefusal::Selection(selection)) => {
+            match selection.stop() {
+                Some(stop) => stopped(stop),
+                None => CatalogCode::new("invalid_package", "invalid-value"),
+            }
+        }
         Pending::Build(
             Build::Horizon(limit)
             | Build::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),

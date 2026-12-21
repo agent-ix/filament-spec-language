@@ -66,7 +66,11 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     )
     .expect("the package assembles");
     let _pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(
+            Default::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     declarations
         .check(
@@ -313,7 +317,28 @@ fn a_workload_on_a_source_object_type_is_admitted_with_that_types_operations() {
     let weights: Vec<(&str, String)> = workload
         .operations()
         .iter()
-        .map(|(operation, weight)| (operation.name(), weight.to_string()))
+        .map(|(operation, weight)| {
+            (
+                operation.name(),
+                format!(
+                    "{}/{}",
+                    weight
+                        .numerator()
+                        .to_decimal_text(
+                            fsl_replay_base::test_support::fixture_bounds(),
+                            fsl_replay_base::test_support::fixture_storage(),
+                        )
+                        .unwrap(),
+                    weight
+                        .denominator()
+                        .to_decimal_text(
+                            fsl_replay_base::test_support::fixture_bounds(),
+                            fsl_replay_base::test_support::fixture_storage(),
+                        )
+                        .unwrap(),
+                ),
+            )
+        })
         .collect();
     assert_eq!(
         weights,
@@ -686,11 +711,12 @@ fn check_units_named(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = fsl_semantics::model::intake::admit_units_with_cancel(
+    let selected = fsl_semantics::model::intake::admit_units(
         &selections,
         &inputs,
         ModelNormalizationLimits::default(),
-        &filament_exact::Cancel::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("empty selected models admit");
     let mut declarations = PackageDeclarations::assemble_units(
@@ -699,11 +725,16 @@ fn check_units_named(
         selected,
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the package assembles");
     let _pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(
+            Default::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     declarations
         .check(
@@ -736,7 +767,11 @@ fn the_declarations_of_each_unit_of_a_package_are_emitted_on_its_own_types() {
     let package = check_units(&[("test:first", FIRST_UNIT), ("test:second", SECOND_UNIT)])
         .unwrap_or_else(|refusals| panic!("S3 admits the units: {refusals:?}"));
     let (mut wire, _) = emitted_and_joined(&package);
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
         .expect("each source reference resolves through its holder's operand row");
     let delays = probabilistic(&wire, "delay_distribution");
     assert_eq!(delays.len(), 2);
@@ -825,8 +860,11 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
     ));
     assert!(fsl_semantics::check::random_parameter_node_key(
         random,
-        package.checked().package_name()
+        package.checked().package_name(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
+    .unwrap()
     .is_none());
     let refusal = emit(
         &package,

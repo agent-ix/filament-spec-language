@@ -37,7 +37,12 @@ fn native_reader_admits_a_deep_identity_and_preserves_its_leaf() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let package = checked(SOURCE_WITH_PLAN);
-            let mut plans = emit_verification_plans(&package).expect("checked plan emits");
+            let mut plans = emit_verification_plans(
+                &package,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("checked plan emits");
             let document = deep_document(&mut plans[0], 100_000);
             let decoded = read_verification_plan(&package, document.as_bytes())
                 .expect("native reader admits an input-sized identity");
@@ -63,7 +68,12 @@ fn native_reader_admits_a_deep_identity_and_preserves_its_leaf() {
 #[test]
 fn native_reader_retains_closed_shape_scalars_and_refusal_precedence() {
     let package = checked(SOURCE_WITH_PLAN);
-    let plans = emit_verification_plans(&package).expect("checked plan emits");
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("checked plan emits");
     let value = serde_json::to_value(&plans[0]).expect("shallow plan converts");
     let bytes = serde_json::to_vec(&value).expect("shallow JSON writes");
     assert_eq!(
@@ -114,7 +124,12 @@ fn native_reader_retains_closed_shape_scalars_and_refusal_precedence() {
 #[test]
 fn native_writer_keeps_the_existing_ordered_plan_bytes() {
     let package = checked(SOURCE_WITH_PLAN);
-    let mut plans = emit_verification_plans(&package).expect("checked plan emits");
+    let mut plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("checked plan emits");
     plans[0].nodes[0]
         .claim
         .node
@@ -136,7 +151,12 @@ fn native_writer_keeps_deep_identity_bytes_and_the_generic_boundary_explicit() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let package = checked(SOURCE_WITH_PLAN);
-            let mut plans = emit_verification_plans(&package).expect("checked plan emits");
+            let mut plans = emit_verification_plans(
+                &package,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("checked plan emits");
             let document = deep_document(&mut plans[0], 100_000);
             let decoded = read_verification_plan(&package, document.as_bytes())
                 .expect("native reader accepts deep identity");

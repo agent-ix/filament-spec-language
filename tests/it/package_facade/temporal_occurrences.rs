@@ -160,7 +160,7 @@ fn selections(
 fn emit(
     source_text: &str,
     clocks: impl Fn(&str) -> Option<ClockConfiguration>,
-) -> fsl_package::Emission {
+) -> std::sync::Arc<fsl_package::Emission> {
     let checked = graph(source_text);
     let selections = selections(&checked, clocks);
     let package = CheckedPackage::link(checked);
@@ -248,7 +248,11 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         )
         .expect("the clause emits");
         let mut wire = document(&emission);
-        fsl_package::wire_id::resolve_operand_slots(&mut wire)
+        fsl_package::wire_id::resolve_operand_slots_bounded(
+            &mut wire,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("every operand slot names its emitted node");
         let node = wire["semantic_graph"]["nodes"]
             .as_array()
