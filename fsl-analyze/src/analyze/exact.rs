@@ -797,8 +797,9 @@ fn try_early_bounded_always_refutation(
     // A bounded monitor's decided states are its complete terminal values.
     // The lower completion's synthetic reject sink is a solver device only.
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
-    let mut budget =
-        candidate::CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
+    let mut budget = candidate::CandidateBudget::new(
+        accounting::candidate(accounting, document_limits),
+    );
     let mask_bytes = lower_product
         .states
         .len()
@@ -806,7 +807,7 @@ fn try_early_bounded_always_refutation(
         .saturating_add(product.states.len().saturating_mul(
             2 * std::mem::size_of::<bool>() + std::mem::size_of::<Option<usize>>(),
         ));
-    if let Err(error) = budget.reserve(mask_bytes) {
+    if let Err(error) = budget.reserve(exec, mask_bytes) {
         return Some(document_failure_at_claim(error, subject, claim, exec));
     }
     for state in &product.states {
@@ -3719,7 +3720,8 @@ fn run_product<'a, 'ctx>(
         simulation,
         policy_budget,
         cancel,
-        owner: Some(ProductOwner::Plain(exec)),
+        exec,
+        candidate: None,
         tamper,
         tamper_witness,
     };
@@ -3830,51 +3832,41 @@ struct ProductCx<'a, 'ctx> {
     simulation: ModelSimulationRequest<'a>,
     policy_budget: Budget,
     cancel: &'a Cancel,
-    owner: Option<ProductOwner<'a, 'ctx>>,
+    exec: &'a mut ItemExec<'ctx>,
+    candidate: Option<candidate::CandidateBudget>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
 }
 
-enum ProductOwner<'a, 'ctx> {
-    Plain(&'a mut ItemExec<'ctx>),
-    Funded(candidate::CandidateBudget<'a, 'ctx>),
-}
-
 impl<'a, 'ctx> ProductCx<'a, 'ctx> {
     fn item(&self) -> &ItemExec<'ctx> {
-        match self.owner.as_ref().expect("product owner is present") {
-            ProductOwner::Plain(item) => item,
-            ProductOwner::Funded(candidate) => candidate.item(),
-        }
+        self.exec
     }
 
     fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
-        match self.owner.as_mut().expect("product owner is present") {
-            ProductOwner::Plain(item) => item,
-            ProductOwner::Funded(candidate) => candidate.item_mut(),
-        }
+        self.exec
     }
 
-    fn candidate_mut(&mut self) -> Option<&mut candidate::CandidateBudget<'a, 'ctx>> {
-        match self.owner.as_mut().expect("product owner is present") {
-            ProductOwner::Plain(_) => None,
-            ProductOwner::Funded(candidate) => Some(candidate),
-        }
+    fn candidate_mut(&mut self) -> Option<&mut candidate::CandidateBudget> {
+        self.candidate.as_mut()
     }
 
-    fn certificate_owner(&mut self) -> CertificateOwner<'_, 'a, 'ctx> {
-        match self.owner.as_mut().expect("product owner is present") {
-            ProductOwner::Plain(item) => CertificateOwner::Plain(&**item),
-            ProductOwner::Funded(candidate) => CertificateOwner::Funded(candidate),
+    fn candidate_and_item_mut(&mut self) -> Option<(&mut candidate::CandidateBudget, &mut ItemExec<'ctx>)> {
+        let candidate = self.candidate.as_mut()?;
+        Some((candidate, self.exec))
+    }
+
+    fn certificate_owner(&mut self) -> CertificateOwner<'_, '_, 'ctx> {
+        match self.candidate.as_mut() {
+            Some(candidate) => CertificateOwner::Funded(candidate, self.exec),
+            None => CertificateOwner::Plain(self.exec),
         }
     }
 
     fn fund_candidate(&mut self, limits: ProbabilityDocumentLimits) {
-        let owner = self.owner.take().expect("product owner is present");
-        self.owner = Some(match owner {
-            ProductOwner::Plain(item) => ProductOwner::Funded(candidate::CandidateBudget::new(limits, item)),
-            ProductOwner::Funded(candidate) => ProductOwner::Funded(candidate),
-        });
+        if self.candidate.is_none() {
+            self.candidate = Some(candidate::CandidateBudget::new(limits));
+        }
     }
 
     fn subject<'meter>(&self, meter: &'meter ValueLimits) -> SubjectLimits<'meter> {
@@ -3888,29 +3880,35 @@ impl<'a, 'ctx> ProductCx<'a, 'ctx> {
 /// The context and optional retained-storage budget for one certificate pass.
 /// Funded execution carries both through the same candidate owner.
 enum CertificateOwner<'borrow, 'item, 'ctx> {
-    Plain(&'borrow ItemExec<'ctx>),
-    Funded(&'borrow mut candidate::CandidateBudget<'item, 'ctx>),
+    Plain(&'borrow mut ItemExec<'ctx>),
+    Funded(&'borrow mut candidate::CandidateBudget, &'item mut ItemExec<'ctx>),
 }
 
 impl<'borrow, 'item, 'ctx> CertificateOwner<'borrow, 'item, 'ctx> {
     fn item(&self) -> &ItemExec<'ctx> {
         match self {
             Self::Plain(item) => item,
-            Self::Funded(candidate) => candidate.item(),
+            Self::Funded(_, item) => item,
+        }
+    }
+
+    fn item_mut(&mut self) -> &mut ItemExec<'ctx> {
+        match self {
+            Self::Plain(item) | Self::Funded(_, item) => item,
         }
     }
 
     fn identity(&self) -> Option<filament_semantic_value::identity_limits::IdentityLimits> {
         match self {
             Self::Plain(_) => None,
-            Self::Funded(candidate) => Some(candidate.identity),
+            Self::Funded(candidate, _) => Some(candidate.identity),
         }
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         match self {
             Self::Plain(_) => Ok(()),
-            Self::Funded(candidate) => candidate.reserve(bytes),
+            Self::Funded(candidate, item) => candidate.reserve(item, bytes),
         }
     }
 
@@ -5474,10 +5472,10 @@ fn settle_fair_proved<'s, 'exec>(
                     values.push(ExtRational::Finite(value));
                 }
                 let certificate = {
-                    let Some(candidate_budget) = owner.candidate_mut() else {
+                    let Some((candidate_budget, exec)) = owner.candidate_and_item_mut() else {
                         return Err(ProbabilityDocumentError::Malformed);
                     };
-                    candidate::values(product, bindings, &values, candidate_budget)?
+                    candidate::values(product, bindings, &values, candidate_budget, exec)?
                 };
                 let document = proof_document::probability_proof_document(
                     system,
@@ -5531,9 +5529,9 @@ fn settle_fair_proved<'s, 'exec>(
         }
     }
     if fair_eventual && holds && lower_product.is_none() {
-        let certificate_result = owner
-            .candidate_mut()
-            .map(|budget| candidate::values(product, bindings, values, budget));
+        let certificate_result = owner.candidate_and_item_mut().map(|(budget, item)| {
+            candidate::values(product, bindings, values, budget, item)
+        });
         let Some(certificate_result) = certificate_result else {
             return Some(broken());
         };
@@ -5797,8 +5795,8 @@ fn subsystem_refutation<'item, 'ctx>(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     owner.fund_candidate(document_limits);
-    let budget = owner
-        .candidate_mut()
+    let (budget, item) = owner
+        .candidate_and_item_mut()
         .expect("subsystem refutation is funded");
     subsystem::refute(
         system,
@@ -5813,6 +5811,7 @@ fn subsystem_refutation<'item, 'ctx>(
         cancel,
         subject,
         budget,
+        item,
         tamper,
         accounting,
     )
@@ -6114,8 +6113,8 @@ fn settle_certificate<'exec>(
             owner.certificate_owner(),
         ),
         (Some(_), None) => return broken(),
-        (None, _) => match owner.candidate_mut() {
-            Some(budget) => candidate::values(product, bindings, values, budget),
+        (None, _) => match owner.candidate_and_item_mut() {
+            Some((budget, item)) => candidate::values(product, bindings, values, budget, item),
             None => certificate_of(
                 product,
                 reference,
@@ -6144,12 +6143,12 @@ fn settle_certificate<'exec>(
         tamper(&mut certificate);
     }
     let positive_infinity_values = if expected_reward {
-        let Some(budget) = owner.candidate_mut() else {
+        let Some((budget, item)) = owner.candidate_and_item_mut() else {
             return broken();
         };
-        match candidate::positive_infinity_values(product, bindings, values, budget) {
+        match candidate::positive_infinity_values(product, bindings, values, budget, item) {
             Ok(values) => values,
-            Err(error) => return document_failure_at_claim(error, subject, claim, budget.item()),
+            Err(error) => return document_failure_at_claim(error, subject, claim, item),
         }
     } else {
         Vec::new()
@@ -7177,15 +7176,17 @@ fn bounded_certificate_of(
         let key = match owner.identity() {
             Some(identity) => {
                 let monitor_key = bounded_monitor_key(state, monitor)?;
-                let context = owner.item().ctx();
-                let key = keys::formula_state_key_with_budget(
-                    binding,
-                    &state.model,
-                    &monitor_key,
-                    identity,
-                    &context,
-                )
-                .map_err(|error| candidate::key_refusal(&context, error))?;
+                let key = {
+                    let context = owner.item().ctx();
+                    keys::formula_state_key_with_budget(
+                        binding,
+                        &state.model,
+                        &monitor_key,
+                        identity,
+                        &context,
+                    )
+                    .map_err(|error| candidate::key_refusal(&context, error))?
+                };
                 // The key is retained in the certificate rows, so it counts
                 // against the document's working storage.
                 owner.reserve(key.as_bytes().len())?;
@@ -7196,12 +7197,13 @@ fn bounded_certificate_of(
         owner.reserve(candidate::rational_bytes(value))?;
         entries.push(ExactProbabilityValue {
             state: key,
-            value: arithmetic::copy_boxed(owner.item(), value).map_err(candidate::arithmetic_error)?,
+            value: arithmetic::copy_boxed(owner.item_mut(), value)
+                .map_err(candidate::arithmetic_error)?,
         });
     }
     match owner {
-        CertificateOwner::Funded(candidate) => {
-            candidate::sort(&mut entries, |row| &row.state, candidate.item().cancel())?;
+        CertificateOwner::Funded(_, item) => {
+            candidate::sort(&mut entries, |row| &row.state, item.cancel())?;
         }
         CertificateOwner::Plain(_) => {
             entries.sort_by(|left, right| left.state.cmp(&right.state));
@@ -7808,7 +7810,6 @@ fn replay_fair_refutation(
             }
             let mut budget = candidate::CandidateBudget::new(
                 accounting::candidate(accounting, ProbabilityDocumentLimits::for_exact(limits)),
-                exec,
             );
             return subsystem::refute(
                 system,
@@ -7823,6 +7824,7 @@ fn replay_fair_refutation(
                 cancel,
                 subject,
                 &mut budget,
+                exec,
                 tamper,
                 accounting,
             );
