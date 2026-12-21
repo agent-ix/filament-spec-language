@@ -1147,7 +1147,7 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                accounting: fsl_replay::spine::default_accounting(),
+                accounting: filament_exact::ValueLimits::default(),
                 normalization: Default::default(),
                 observation: Default::default(),
                 emit: fsl_package_base::EmitLimits::fixture(),
