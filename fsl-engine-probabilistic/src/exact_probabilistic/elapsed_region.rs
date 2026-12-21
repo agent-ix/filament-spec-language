@@ -401,7 +401,6 @@ fn choices_with<E>(
     });
     if admitted {
         for row in rows {
-            poll()?;
             result.push(row?);
         }
         Ok(result)
