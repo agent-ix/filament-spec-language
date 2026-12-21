@@ -16,13 +16,12 @@ pub(super) fn original(
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     candidate: &mut CandidateBudget<'_>,
-    exec: &mut EvalContext<'_>,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {
     if !source.dead.is_empty() {
-        candidate.reserve(exec, source.product.states.len())?;
+        candidate.reserve(&mut exec.ctx_mut(), source.product.states.len())?;
         let mut needed = vec![false; source.product.states.len()];
         for state in &source.dead {
             needed[state.index()] = true;
@@ -36,15 +35,15 @@ pub(super) fn original(
             limits,
             document_limits.storage_bytes,
             candidate,
-            exec,
-            cancel,
+            &mut exec.ctx_mut(),
+            exec.cancel(),
         )?;
         if !source.dead.is_empty() {
             return Err(Failure::Unavailable);
         }
     }
     let accepting = source
-        .accepting_components(&*exec, cancel)
+        .accepting_components(exec)
         .map_err(|error| match error {
             crate::exact_probabilistic::FairProductError::Product(error) => {
                 Failure::Numerical(error)
@@ -60,10 +59,10 @@ pub(super) fn original(
         limits,
         document_limits.storage_bytes,
         candidate,
-        exec,
-        cancel,
+        &mut exec.ctx_mut(),
+        exec.cancel(),
     )?;
-    candidate.reserve(exec, source.product.states.len())?;
+    candidate.reserve(&mut exec.ctx_mut(), source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
     for component in &accepting {
         for state in component {
@@ -73,10 +72,7 @@ pub(super) fn original(
     for (state, _) in &source.product.decided {
         target[state.index()] = true;
     }
-    let mut domain = Graph::new(&source.product)?
-        .almost_sure_reach_with_work(&target, &mut || {
-            crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)
-        })?;
+    let mut domain = Graph::new(&source.product, exec)?.almost_sure_reach(&target, exec)?;
     if domain.iter().any(|covered| !*covered) {
         for covered in &mut domain {
             *covered = !*covered;
@@ -90,8 +86,8 @@ pub(super) fn original(
             limits,
             document_limits.storage_bytes,
             candidate,
-            exec,
-            cancel,
+            &mut exec.ctx_mut(),
+            exec.cancel(),
         )? {
             return Err(Failure::Unavailable);
         }
@@ -99,10 +95,8 @@ pub(super) fn original(
         for (state, _) in &source.product.decided {
             target[state.index()] = true;
         }
-        if Graph::new(&source.product)?
-            .almost_sure_reach_with_work(&target, &mut || {
-                crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)
-            })?
+        if Graph::new(&source.product, exec)?
+            .almost_sure_reach(&target, exec)?
             .iter()
             .any(|covered| !*covered)
         {
@@ -110,7 +104,7 @@ pub(super) fn original(
         }
     }
     candidate.reserve(
-        exec,
+        &mut exec.ctx_mut(),
         source
             .product
             .states
@@ -129,7 +123,6 @@ pub(super) fn original(
         &accepting,
         objective,
         accounting::solver(accounting, limits),
-        cancel,
         exec,
     )?)
 }
