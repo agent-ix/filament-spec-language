@@ -591,12 +591,6 @@ pub(super) fn run_bytes(
                                 .map(|source| (source.source.clone(), source.path.clone()))
                         });
                 }
-                let clause_selection = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(request.selection.clone())
-                    }
-                    _ => None,
-                };
                 let clause_output_owner = match batch_selection.as_ref() {
                     fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
                         Some(super::package_run::output_owner(
@@ -617,7 +611,6 @@ pub(super) fn run_bytes(
                 batch_slots.push((
                     slot,
                     call_output.take(),
-                    clause_selection,
                     clause_output_owner,
                     clause_accounting,
                 ));
@@ -670,15 +663,14 @@ pub(super) fn run_bytes(
             return Err(RunCause::ItemsFault);
         }
         for (
-            (slot, call_output, clause_selection, clause_output_owner, clause_accounting),
+            (slot, call_output, clause_output_owner, clause_accounting),
             outcome,
         ) in batch_slots.into_iter().zip(batch.items)
         {
-            let execution = match (outcome, call_output, clause_selection) {
+            let execution = match (outcome, call_output) {
                 (
-                    fsl_replay::spine::ProgramBatchItemResult::Clause(report),
+                    fsl_replay::spine::ProgramBatchItemResult::Clause { report, selection },
                     None,
-                    Some(selection),
                 ) => match clause_output_owner {
                     Some(mut owner) => ItemExecution::Run(Box::new(super::output::clause_report(
                         *report,
@@ -693,7 +685,6 @@ pub(super) fn run_bytes(
                 (
                     fsl_replay::spine::ProgramBatchItemResult::Call(result),
                     Some(call_output),
-                    None,
                 ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
                     |batch_call| {
                         let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
@@ -735,7 +726,6 @@ pub(super) fn run_bytes(
                 ))),
                 (
                     fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
-                    None,
                     None,
                 ) => {
                     use filament_exact::Stop;

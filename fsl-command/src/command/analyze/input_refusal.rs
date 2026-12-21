@@ -178,11 +178,11 @@ pub(in crate::command) fn package_input_refusal(
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
                     return native_join_cause(*failure);
                 }
-                fsl_package::BareSelectionFailure::Stopped(stop) => {
-                    return super::ctx_stop(route_ctx, stop);
-                }
                 failure => failure,
             };
+            if let Some(stop) = failure.stop() {
+                return super::super::ctx_stop(route_ctx, stop.clone());
+            }
             let (code, cause) = match failure.into_view(package) {
                 Ok(view) => {
                     let (code, cause) = view.catalog();
@@ -204,6 +204,9 @@ pub(in crate::command) fn package_input_refusal(
                     fsl_foundation::Code::RuntimeInvariant,
                     "established-invariant-broken",
                 ),
+                Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
+                    return super::super::ctx_stop(route_ctx, stop);
+                }
             };
             RunCause::AnalyzePackage {
                 code,

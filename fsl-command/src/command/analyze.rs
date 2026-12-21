@@ -704,6 +704,11 @@ fn run_package_with<R>(
         invocation,
         source_observation,
     } = *members;
+    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
         package
@@ -742,7 +747,9 @@ fn run_package_with<R>(
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
                 result
-                    .map_err(|failure| package_run_cause(failure, package.package().name()))
+                    .map_err(|failure| {
+                        package_run_cause(failure, package.package().name(), &route_ctx)
+                    })
                     .and_then(|settled| {
                         normalize_then_bind(settled, operation, &items, &documents, &request)
                             .map_err(document_cause)
@@ -779,7 +786,7 @@ fn run_package_with<R>(
         &|index| deadline.item_checkpoint(index),
         invoke,
     )
-    .map_err(|failure| package_run_cause(failure, package.package().name()))
+    .map_err(|failure| package_run_cause(failure, package.package().name(), &route_ctx))
 }
 
 /// A selected clause is distinct from an absent claim name, including when
@@ -794,7 +801,7 @@ fn package_clause_refusal(
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
         PackageClauseRefusal::Stopped(stop) => {
-            return RunCause::AnalyzeOutcomeRead(analyze::AnalyzeReadError::Stopped(stop));
+            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
         }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
@@ -2735,7 +2742,9 @@ fn settle_over_admitted_package<R>(
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
                         let mut settled =
-                            result.map_err(|failure| package_run_cause(failure, &name))?;
+                            result.map_err(|failure| {
+                                package_run_cause(failure, &name, &route_ctx)
+                            })?;
                         settled
                             .bind_effect_decisions(
                                 routed.items.as_deref().unwrap_or_default(),
@@ -2752,7 +2761,11 @@ fn settle_over_admitted_package<R>(
                 Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
                     AdmittedAttempt::Fallback(protocol_ordinals)
                 }
-                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
+                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(
+                    failure,
+                    &name,
+                    &route_ctx,
+                ))),
             }
         },
     )
@@ -2961,6 +2974,11 @@ fn with_settled_items<'u, R>(
 ) -> Result<R> {
     let mut visit = Some(visit);
     let mut protocol_ordinals = std::collections::BTreeMap::new();
+    let route_bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let mut package_route_attempted = false;
     let source_loops = source_has_loop_proofs(package, &routed.subject);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
@@ -2991,7 +3009,7 @@ fn with_settled_items<'u, R>(
             routed.limits,
             settle.cancel,
         ) {
-            protocol_ordinals = source_protocol_control_ordinals(package, &read);
+            protocol_ordinals = source_protocol_control_ordinals(package, &read, &route_ctx)?;
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
@@ -4049,7 +4067,10 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }
-        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::Identity(error) => match super::identity_cause(error) {
+            Ok(cause) => cause,
+            Err(stop) => RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop)),
+        },
         AnalyzeDocumentError::RecordingPreparation(failure) => {
             RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
         }
@@ -4170,12 +4191,9 @@ fn package_loop_proofs_unreadable(
                     route_ctx.bounds(),
                     route_ctx.builder(),
                 ) {
-                    let failure = match failure {
-                        fsl_package::BareSelectionFailure::Stopped(stop) => {
-                            return Err(super::ctx_stop(route_ctx, stop));
-                        }
-                        failure => failure,
-                    };
+                    if let Some(stop) = failure.stop() {
+                        return Err(super::ctx_stop(route_ctx, stop.clone()));
+                    }
                     match loop_proof_projection_requires_fallback(failure) {
                         Ok(()) => unreadable = true,
                         Err(failure) => {

@@ -5053,7 +5053,7 @@ fn compile_outcome_inner(
         if request_call_site(
             request.call_site.as_ref(),
             request.program.sources.len(),
-            &intake,
+            &route_ctx,
         )?
         .is_some()
             && fsl_semantics::library::LibraryName::new(
@@ -7564,7 +7564,7 @@ fn execute_lowering(
             let mut output_owner = package_run::output_owner(emit_output_bytes);
             return output::clause_report(
                 report,
-                &selection,
+                &request.selection,
                 &mut output_owner,
                 accounting,
                 cancel,
