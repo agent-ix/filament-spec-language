@@ -11,9 +11,9 @@ use std::rc::Rc;
 
 use filament_canonical::{Encode, Limits, Writer};
 use filament_exact::{Cancel, CancelCause, StorageLease};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
+use fsl_eval::context::EvalContext;
 use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
 use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
 use fsl_route::ProviderOrigin;
@@ -424,28 +424,27 @@ impl<'a> AnalyzeCompute<'a> {
         } else {
             (None, None)
         };
-        let (observation_storage, observation_records, observation_held) = if has_recording
-            && observe
-        {
-            let (storage, records, held) = self
-                .prepare_recording_observations(
-                    &ctx,
-                    filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "recording_result_observation",
-                    },
-                )
-                .map_err(|error| {
-                    Box::new(RunError::new(
-                        fsl_replay::Operation::Analyze,
-                        RunCause::RecordingResultRead(error),
-                        self.sources.clone(),
-                    ))
-                })?;
-            (storage, records, Some(held))
-        } else {
-            (Vec::new(), Vec::new(), None)
-        };
+        let (observation_storage, observation_records, observation_held) =
+            if has_recording && observe {
+                let (storage, records, held) = self
+                    .prepare_recording_observations(
+                        &ctx,
+                        filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::Package,
+                            form: "recording_result_observation",
+                        },
+                    )
+                    .map_err(|error| {
+                        Box::new(RunError::new(
+                            fsl_replay::Operation::Analyze,
+                            RunCause::RecordingResultRead(error),
+                            self.sources.clone(),
+                        ))
+                    })?;
+                (storage, records, Some(held))
+            } else {
+                (Vec::new(), Vec::new(), None)
+            };
         let settled = match (self.execute)() {
             Ok(settled) => settled,
             Err(cause) => {
