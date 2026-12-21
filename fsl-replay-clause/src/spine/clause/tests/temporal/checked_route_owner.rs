@@ -322,11 +322,10 @@ fn a_value_limited_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
 
     assert!(matches!(outcome(&alone), TemporalVerdict::Holds));
     assert_eq!(format!("{alone:?}"), format!("{alongside:?}"));
-    assert!(
-        matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
-        "{:?}",
-        starved.disposition
-    );
+    let TemporalVerdict::Incomplete(stop) = outcome(&starved) else {
+        panic!("the value limit stops before a truth value: {:?}", starved.disposition);
+    };
+    assert_integer_bits_stop(stop);
     assert_eq!(starved.disposition.truth(), None);
 }
 

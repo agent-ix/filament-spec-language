@@ -403,6 +403,7 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
             ))),
             location: Some(location),
             losses: Vec::new(),
+            stop: None,
             peak_live_occurrences: 0,
         }
     };

@@ -198,7 +198,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         .unwrap()
         .unwrap();
     let (up, down) = keys(world, "AtLeast");
-    let rational = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
+    let rational = |n: i64, d: i64| fixture_rational(n, d);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value,
@@ -1168,11 +1168,10 @@ fn reidentified(
 ) -> ProbabilisticCounterexample {
     let doc = document(found);
     let rational = |value: &Value| {
-        Rational::new(
-            value["numerator"].as_str().unwrap().parse().unwrap(),
-            value["denominator"].as_str().unwrap().parse().unwrap(),
-        )
-        .unwrap()
+        let numerator = fixture_integer(value["numerator"].as_str().unwrap());
+        let denominator = fixture_integer(value["denominator"].as_str().unwrap());
+        Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
+            .expect("fixture rational is admissible")
     };
     let values = doc["values"]
         .as_array()
@@ -1326,7 +1325,7 @@ fn scheduled_long_run(
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let (down, up) = keys(world, name);
-    let rational = |n: i64| Rational::new(Integer::from(n), Integer::from(1i64)).unwrap();
+    let rational = |n: i64| fixture_rational(n, 1);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value,
@@ -1538,7 +1537,7 @@ fn an_every_scheduler_long_run_refutation_is_replayed_over_the_chain_its_policy_
 
     // A randomised row, a choice naming no action and a missing row for a
     // reachable undecided state are each malformed at `policy`.
-    let half = Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap();
+    let half = fixture_rational(1, 2);
     policy_malformed(replay(
         &world,
         &scheduled_long_run(
@@ -1646,7 +1645,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     let (fail_at_start, down) = take(world, &start, "fail");
     let (fail_at_down, _) = take(world, &down, "fail");
     let (up_key, down_key) = (key(&start), key(&down));
-    let zero = Rational::new(Integer::from(0i64), Integer::from(1i64)).unwrap();
+    let zero = fixture_rational(0, 1);
     let row = |state: &ProbabilityProductKey| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value: zero.clone(),
@@ -1791,7 +1790,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
 /// probability 3/4 and the one action it leaves out 1/4.
 fn mixed(optimum: ProductAction, omitted: ProductAction) -> ProbabilisticSchedulerChoice {
     let quarters =
-        |numerator: i64| Rational::new(Integer::from(numerator), Integer::from(4_i64)).unwrap();
+        |numerator: i64| fixture_rational(numerator, 4);
     ProbabilisticSchedulerChoice::Randomized(vec![(optimum, quarters(3)), (omitted, quarters(1))])
 }
 
@@ -1985,11 +1984,11 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
     slow_row.1 = ProbabilisticSchedulerChoice::Randomized(vec![
         (
             call_named(&world, "repair_slow"),
-            Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
+            fixture_rational(1, 2),
         ),
         (
             call_named(&world, "repair_fast"),
-            Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
+            fixture_rational(1, 2),
         ),
     ]);
     assert!(!matches!(

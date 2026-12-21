@@ -17,6 +17,7 @@
 //! ([`Lock::Frozen`]), and a temporal claim does not admit it
 //! ([`Lock::Excluded`]), since its stamps do not diverge.
 
+use fsl_replay_base::test_support::prelude::*;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::cell::RefCell;
 
@@ -41,7 +42,7 @@ const DIVISIONS: [i64; 4] = [1, 2, 3, 4];
 const DEPTH: usize = 8;
 
 pub(super) fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 pub(super) fn whole(value: i64) -> Rational {

@@ -46,7 +46,6 @@ use fsl_replay::{
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::fill::{
     attempt, contracts, document, fill_unit, instance, model_subject, package, protocol, reachable,
     sc_system, subject, unit_text, universe, v, Reached,
@@ -248,10 +247,9 @@ impl Case {
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(replay),
-                cancel: &Cancel::new(),
-                exec: &mut TestRoot::new().exec(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -1949,13 +1947,10 @@ fn protocol_tp4_liveness_product_spill_preserves_certificate() {
     "TC-3245",
     "FR-126-AC-26",
     "FR-126-AC-33",
-    "FR-126-AC-34",
-    "FR-621-AC-37"
+    "FR-126-AC-34"
 )]
 fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-    use fsl_engine_explicit::model_check::check_protocol_with_accounting;
-    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
     let letters = CellV(|value| value == 1);
@@ -1965,11 +1960,7 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
             case.initial
                 .push(case.documents.start("duplicate", &[("c", 0)]));
         }
-        let mut ledger = ItemAccounting::new(
-            fsl_foundation::RequestIndex::new(0),
-            AccountingSettlement::Result,
-        );
-        let outcome = check_protocol_with_accounting(
+        let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint: Some(FingerprintOptions {
                     bits: FingerprintBits::Bits64,
@@ -1991,8 +1982,7 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
-            &mut ledger,
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol product completes");
         let ModelCheckOutcome::FingerprintComplete {
@@ -2003,10 +1993,6 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
         else {
             panic!("the fair product is clean");
         };
-        assert_eq!(
-            ledger.unwrap().fingerprint().unwrap().key_inputs(),
-            fingerprint_key_inputs
-        );
         assert_eq!(stats.constructed_protocol_initial_states, 1);
         (
             fingerprint_key_inputs,

@@ -244,7 +244,7 @@ impl<'a> PackageHyperSubject<'a> {
                 &mut exec,
             ) {
                 Ok(outcome) => outcome,
-                Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+                Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
             };
             let selected_instance = match &outcome {
                 fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
@@ -400,7 +400,7 @@ impl<'a> PackageHyperSubject<'a> {
             &mut *exec,
         ) {
             Ok(run) => run,
-            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
         };
         let proof_bounds = match form
             .proof_bounds

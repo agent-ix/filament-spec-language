@@ -2,8 +2,10 @@
 //! Admitted timed inputs retain the source model's existing forms.
 
 use super::*;
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_replay_base::test_support::prelude::*;
+use crate::route::TestRoot;
 
 pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
     let emission = fsl_package::emit(
@@ -62,23 +64,26 @@ fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("composed package clauses");
     let mut request = world.request();
     request.input = input.input();
-    let package = ModelSystem::new(request).expect("package system");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let package = ModelSystem::new(request, &mut exec).expect("package system");
     let source = world.system();
     for (system, model) in [(&source, "M"), (&package, "test/timed")] {
-        let timed = TimedSystem::new(system, model).expect("timed subject");
-        let initial = timed.initial().expect("initial");
+        let timed = TimedSystem::new(system, model, &exec).expect("timed subject");
+        let initial = timed.initial(&exec).expect("initial");
         assert_eq!(initial.len(), 1);
         for (delay, enabled) in [(0_i64, false), (1, true), (2, true), (3, false)] {
             let state = timed
-                .delay(&initial[0], &Rational::from_integer(Integer::from(delay)))
+                .delay(&initial[0], &fixture_rational(delay, 1), &mut exec)
                 .expect("delay check")
                 .expect("no invariant restricts delay");
             let steps = timed
-                .steps(&state)
+                .steps(&state, &mut exec)
                 .unwrap_or_else(|error| panic!("{model} at {delay}: {error:?}"));
             assert_eq!(!steps.is_empty(), enabled, "{model} at {delay}");
             for (_, next) in steps {
@@ -109,19 +114,22 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("urgency input");
         let mut request = world.request();
         request.input = input.input();
-        let package = ModelSystem::new(request).expect("package system");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let package = ModelSystem::new(request, &mut exec).expect("package system");
         let source = world.system();
         for (system, model) in [(&source, "M"), (&package, "test/timed")] {
-            let timed = TimedSystem::new(system, model).expect("timed subject");
-            let initial = timed.initial().expect("initial");
+            let timed = TimedSystem::new(system, model, &exec).expect("timed subject");
+            let initial = timed.initial(&exec).expect("initial");
             assert_eq!(initial.len(), 1);
             assert!(
                 timed
-                    .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
+                    .delay(&initial[0], &fixture_rational(1, 1), &mut exec)
                     .expect("delay check")
                     .is_none(),
                 "{declaration}: {model}"
@@ -148,14 +156,17 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("slot clock input");
     let mut request = world.request();
     request.input = input.input();
-    let package = ModelSystem::new(request).expect("package system");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let package = ModelSystem::new(request, &mut exec).expect("package system");
     let source = world.system();
-    let source = TimedSystem::new(&source, "M").expect("source timed");
-    let package = TimedSystem::new(&package, "test/timed").expect("package timed");
+    let source = TimedSystem::new(&source, "M", &exec).expect("source timed");
+    let package = TimedSystem::new(&package, "test/timed", &exec).expect("package timed");
     assert_eq!(source.places().len(), 2);
     assert_eq!(package.places().len(), 2);
     for index in 0..2 {
@@ -164,22 +175,22 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
             package.clock_place_identity(index)
         );
     }
-    let initial = package.initial().expect("package initial");
+    let initial = package.initial(&exec).expect("package initial");
     assert_eq!(initial.len(), 1);
     assert_eq!(
         initial[0].clocks().values(),
         &[
-            Rational::from_integer(Integer::from(0_i64)),
-            Rational::from_integer(Integer::from(0_i64))
+            fixture_rational(0, 1),
+            fixture_rational(0, 1)
         ]
     );
     let outcomes = [&source, &package].map(|timed| {
-        let initial = timed.initial().expect("initial slot clocks");
+        let initial = timed.initial(&exec).expect("initial slot clocks");
         let delayed = timed
-            .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
+            .delay(&initial[0], &fixture_rational(1, 1), &mut exec)
             .expect("delay check")
             .expect("delay is admitted");
-        let steps = timed.steps(&delayed).unwrap_or_else(|cause| {
+        let steps = timed.steps(&delayed, &mut exec).unwrap_or_else(|cause| {
             panic!("{} fixed slot reset: {cause:?}", timed.model().model())
         });
         // The frame grants two elements with four data values each.
@@ -188,14 +199,14 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
             assert_eq!(
                 next.clocks().values(),
                 &[
-                    Rational::from_integer(Integer::from(1_i64)),
-                    Rational::from_integer(Integer::from(0_i64)),
+                    fixture_rational(1, 1),
+                    fixture_rational(0, 1),
                 ]
             );
         }
         steps
             .into_iter()
-            .map(|(_, next)| timed.state_key(&next).expect("canonical timed outcome"))
+            .map(|(_, next)| timed.state_key(&next, &exec).expect("canonical timed outcome"))
             .collect::<Vec<_>>()
     });
     assert_eq!(outcomes[0], outcomes[1]);
@@ -214,6 +225,7 @@ fn admitted_tick_input_preserves_its_selected_operation_and_period() {
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("tick input");
     let source = ModelCheckInput::source(&world.package);

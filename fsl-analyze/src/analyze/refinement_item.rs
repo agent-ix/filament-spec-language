@@ -208,6 +208,7 @@ fn run(
             ) else {
                 return Ok(EngineReport::Refused(model_refusal(
                     ModelCheckRefusal::ConcreteProtocolMismatch,
+                    &exec,
                 )));
             };
             let Ok(memory) = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
@@ -216,6 +217,7 @@ fn run(
             ) else {
                 return Ok(EngineReport::Refused(model_refusal(
                     ModelCheckRefusal::ConcreteProtocolMismatch,
+                    &exec,
                 )));
             };
             Some(fsl_replay::ProtocolBindingData {
@@ -266,7 +268,7 @@ fn run(
                 });
                 return Ok(EngineReport::Refinement(Box::new(record), None, None, None));
             }
-            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
         };
         // The checker reads the concrete subject's model input from its package.
         let proof_bounds = form
