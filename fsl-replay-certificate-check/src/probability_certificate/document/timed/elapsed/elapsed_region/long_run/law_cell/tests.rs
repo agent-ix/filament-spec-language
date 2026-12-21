@@ -941,14 +941,6 @@ fn original_ready_fire_membership_retains_spent_prefix_and_first_native_stops() 
     assert_eq!(*budget.storage, spent);
 }
 
-#[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
-#[ignore = "QSL-4939: bounded Cancel no longer supports synchronous observing poll hooks; the paid-work cancellation assertion needs a design replacement."]
-#[test]
-fn original_ready_fire_membership_preserves_late_cancellation_after_paid_staging() {
-    // The bounded Cancel API has no synchronous observer hook for selecting a
-    // precise poll during already-paid staging. QSL-4939 tracks a replacement.
-}
-
 #[trace("FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
 #[test]
 fn original_fire_membership_preserves_strict_rational_time_and_existential_proposals() {

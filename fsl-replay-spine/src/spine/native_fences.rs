@@ -278,6 +278,9 @@ pub fn check_native_fences<W: super::SourceWriter>(
                 if let StageFailure::Cancelled(cause) = failure {
                     return Err(StageFailure::Cancelled(*cause));
                 }
+                if let StageFailure::Stopped(stop) = failure {
+                    return Err(StageFailure::Stopped(stop.clone()));
+                }
                 let (category, diagnostics) = check_category_and_diagnostics(&checked);
                 result.category = category;
                 for diagnostic in &diagnostics {

@@ -687,10 +687,22 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         ),
     ] {
         let actual = run(offered, &Cancel::new());
-        assert!(
-            matches!(actual,Err(fsl_replay::ProbabilityDocumentError::Limit { limit,.. }) if limit==expected),
-            "{expected:?}: {actual:?}"
-        );
+        if expected == fsl_replay::ProbabilityDocumentLimit::RationalBits {
+            assert!(
+                matches!(
+                    actual,
+                    Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
+                        if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                            && stop.setting.as_deref() == Some("value.integer_bits")
+                ),
+                "{expected:?}: {actual:?}"
+            );
+        } else {
+            assert!(
+                matches!(actual,Err(fsl_replay::ProbabilityDocumentError::Limit { limit,.. }) if limit==expected),
+                "{expected:?}: {actual:?}"
+            );
+        }
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);

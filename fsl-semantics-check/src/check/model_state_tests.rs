@@ -425,7 +425,9 @@ mod retained_owner_tests {
         assert!(matches!(
             result,
             Err(RetainedModelFailure::Stopped(
-                filament_exact::Stop::Cancelled { .. }
+                filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }
             ))
         ));
         assert_eq!(

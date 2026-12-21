@@ -433,12 +433,15 @@ fn read_back<'a>(
     Ok(IdentityRead::Own(admitted, library))
 }
 
+#[implements("FR-621-AC-31")]
 fn import_refusal(refusal: ImportViewRefusal) -> ClauseRootRefusal {
     match refusal {
         ImportViewRefusal::Read { refusal, .. } => match *refusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 ClauseRootRefusal::Limit(limit)
             }
+            StageFailure::Cancelled(cause) => ClauseRootRefusal::Cancelled(cause),
+            StageFailure::Stopped(stop) => ClauseRootRefusal::Stopped(stop),
             other => ClauseRootRefusal::Package(format!("{other:?}")),
         },
         other => ClauseRootRefusal::Package(format!("{other:?}")),

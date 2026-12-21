@@ -105,9 +105,3 @@ fn task_key_comparison_observes_original_cancellation() {
         ))
     ));
 }
-
-#[test]
-// QSL-4939: the old per-operation callback count is not exposed by route polling.
-#[ignore = "QSL-4939: callback-count cancellation is not observable through bounded route polling"]
-#[trace("FR-940-AC-67", "FR-940-AC-76")]
-fn task_key_comparison_observes_deadline_inside_key_comparison_callback() {}

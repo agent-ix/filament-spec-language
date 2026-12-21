@@ -2503,6 +2503,7 @@ pub(super) fn row_of_check(
                 IncompleteCause::TimedOut
                 | IncompleteCause::Cancelled { .. }
                 | IncompleteCause::Stopped { .. }
+                | IncompleteCause::KernelStopped(_)
                 | IncompleteCause::ResourceExhausted
                 | IncompleteCause::UnresolvedDynamics
                 | IncompleteCause::CertificateUnchecked
@@ -2829,6 +2830,33 @@ mod family_incomplete_settlement_tests {
         assert!(actual.value_path.is_none());
         assert!(actual.source.is_none());
     }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn kernel_stopped_certificate_is_incomplete_without_a_limit_row() {
+        let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound: 4,
+            requested: Needed::Exact(5),
+        });
+        let context = context(0);
+        let row = row_of_check(
+            Ok(TemporalCertificateCheck::Stopped(IncompleteCause::KernelStopped(
+                stop.clone(),
+            ))),
+            || panic!("a kernel-stopped certificate cannot be accepted"),
+            &context,
+        )
+        .expect("a stopped certificate needs no further native construction");
+
+        assert_eq!(row.limit_reached, None);
+        assert_eq!(row.execution, Execution::ResourceIncomplete);
+        assert!(matches!(
+            row.value,
+            TerminalValue::Incomplete(IncompleteCause::KernelStopped(actual)) if actual == stop
+        ));
+    }
+
     #[trace("FR-259-AC-7", "FR-259-AC-8")]
     #[test]
     fn checker_identity_resources_never_settle_certified_or_failed() {

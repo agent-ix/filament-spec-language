@@ -863,7 +863,7 @@ pub mod spine {
         ExtractionPosition, ExtractionRecord, ExtractionRegion, ExtractionSegment,
         ExtractionSegments, ExtractionSpan, FairnessGranularityRead, FairnessKindRead,
         FairnessOperationRead, FairnessRead, FenceCheckCause, FieldValue, FieldsView,
-        FiniteWindowAssessment, FormatMarker, FrameSelectionWire, FrontEndFailure,
+        FiniteWindowAssessment, FormatMarker, FrameSelectionWire, FrontEndFailure, FrontEndStop,
         FrontEndFailurePayload, FunctionSelectionWire, GuardRead, IdentityEncodingRefusal,
         ImportRefusal, IndeterminateReasonRead, InvalidClock, ItemRunOutcome, KindAvailability,
         Label, Labelled, LateCutoff, LateInputs, Located, LocatedCheckRefusal, LowerBoundaryWire,

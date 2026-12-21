@@ -14,12 +14,13 @@ pub(super) fn with_timed_system(
     with_bare(world, |bare| {
         // A supplied trace authenticates stamps separately. Executing a guard
         // requires the dense tables and their original model data.
+        let context = crate::ctx();
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &world.packages,
             super::ModelNormalizationLimits::default(),
-            crate::shared_bounds(),
-            &crate::builder(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("dense model input");
         let mut request = model_request(world, &["c"], 1_000_000);

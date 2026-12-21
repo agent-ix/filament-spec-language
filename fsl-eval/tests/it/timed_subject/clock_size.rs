@@ -35,12 +35,13 @@ fn with_routes<R: Eq + std::fmt::Debug>(
         &check,
     );
     with_bare(world, |bare| {
+        let context = crate::ctx();
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
-            crate::shared_bounds(),
-            &crate::builder(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("the strict package supplies the clock-size subject");
         let package = run(
@@ -279,12 +280,13 @@ fn clock_size_selected_inner_lower_bound_without_maximum() {
         &mut crate::ctx(),
     ));
     with_bare(&empty, |bare| {
+        let context = crate::ctx();
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &empty.packages,
             ModelNormalizationLimits::default(),
-            crate::shared_bounds(),
-            &crate::builder(),
+            context.bounds(),
+            context.builder(),
         )
         .unwrap();
         refuse(ModelSystem::new(
@@ -561,12 +563,13 @@ fn clock_size_missing_selected_record_shape_refuses_at_the_nested_member() {
         &mut crate::ctx(),
     ));
     with_bare(&world, |bare| {
+        let context = crate::ctx();
         let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
-            crate::shared_bounds(),
-            &crate::builder(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("strict package admission precedes snapshot admission");
         assert_refusal(ModelSystem::new(

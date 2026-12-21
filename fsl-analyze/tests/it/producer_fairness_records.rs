@@ -8,7 +8,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::timed_world;
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
 use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use fsl_analyze::analyze::{
     admit_fair_profile, fairness_records, long_run_document, long_run_subject,
@@ -407,7 +407,8 @@ fn long_run_subject_refusals() {
     let stopped = FixtureContext::new().with_deadline();
     assert!(matches!(
         read(&fair, "Growth", stopped.bounds().cancel()),
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        Err(ProbabilityDocumentError::Stopped(ref stop))
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }
 

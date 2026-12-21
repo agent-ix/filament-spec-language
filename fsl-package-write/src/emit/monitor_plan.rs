@@ -354,6 +354,7 @@ fn formula_nodes(
 /// fact rows, temporal binding rows, omissions) is carried onto the returned
 /// emission, re-keyed to the nodes this writer renames, so a consumer of the
 /// plan root never rebuilds or re-acquires them.
+#[implements("FR-277-AC-4")]
 pub fn emit_monitor_plan_over(
     retained: &Emission,
     identity: fsl_semantics::library::LibraryName,
@@ -384,6 +385,9 @@ pub fn emit_monitor_plan_over(
                 fsl_package_base::EmitRefusal::OutputLimit(limit)
             }
             StageFailure::Cancelled(cause) => fsl_package_base::EmitRefusal::Cancelled { cause },
+            StageFailure::Stopped(stop) => {
+                fsl_package_base::EmitRefusal::Stopped(Box::new(stop))
+            }
             // The reader's own internal fault is a broken invariant.
             StageFailure::Fault(_) => invariant("the base package does not read back"),
         }

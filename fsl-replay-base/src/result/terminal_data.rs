@@ -2,7 +2,7 @@
 //! Plain terminal-result data shared by engine owners.
 
 use crate::limits::statistical_limits::StatisticalLimit;
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{CancelCause, Integer, Rational, Stop};
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request
@@ -217,9 +217,7 @@ pub enum IncompleteCause {
     /// The same original cause retained by its shared predicate outcome.
     RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
     /// An already shared native cause moved from the producing request.
-    SharedFamilySemanticIncomplete(
-        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
-    ),
+    SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -233,6 +231,9 @@ pub enum IncompleteCause {
         /// The common stop record.
         stop: Box<fsl_foundation::stop_record::StopRecord>,
     },
+    /// The original kernel stop when it cannot be represented by the common
+    /// route stop record. It remains incomplete and is never a verdict.
+    KernelStopped(Stop),
     /// The run exhausted a configured resource bound before completing.
     ResourceExhausted,
     /// FR-127: an EN-1 run reached one of its named limits before it

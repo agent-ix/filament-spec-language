@@ -151,7 +151,13 @@ fn front_end(failure: fsl_replay::spine::FrontEndFailure) -> PlanRootRefusal {
             refusal,
             pointer: None,
         },
-        Err(fault) => ReplayRefusal::Fault(fault),
+        Err(fsl_replay::spine::FrontEndStop::Cancelled(cause)) => {
+            ReplayRefusal::ValueMaterialization(Stop::Cancelled { cause })
+        }
+        Err(fsl_replay::spine::FrontEndStop::Kernel(stop)) => {
+            ReplayRefusal::ValueMaterialization(stop)
+        }
+        Err(fsl_replay::spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
     }))
 }
 
@@ -346,5 +352,71 @@ fn entry_failure(error: crate::monitor_entries::EntryError) -> PlanRootRefusal {
             PlanRootRefusal::Plan(refusal.into())
         }
         crate::monitor_entries::EntryError::Stopped(stop) => PlanRootRefusal::Stopped(stop),
+    }
+}
+
+#[cfg(test)]
+mod front_end_stop_adapter_tests {
+    use super::{front_end, PlanRootRefusal};
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    use filament_semantic_value::catalog::Category;
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_replay::spine::FrontEndFailure;
+    use ix_trace_rs::trace;
+
+    fn refusal(failure: FrontEndFailure) -> Box<fsl_replay::ReplayRefusal> {
+        let PlanRootRefusal::FrontEnd(refusal) = front_end(failure) else {
+            panic!("a front-end failure remains a front-end refusal");
+        };
+        refusal
+    }
+
+    #[test]
+    #[trace("FR-276-AC-5", "FR-286-AC-5")]
+    fn cancelled_front_end_failure_is_an_incomplete_cancellation() {
+        let failure: FrontEndFailure = StageFailure::Cancelled(CancelCause::Deadline);
+        let refusal = refusal(failure);
+
+        assert!(matches!(
+            refusal.as_ref(),
+            fsl_replay::ReplayRefusal::ValueMaterialization(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })
+        ));
+        assert_eq!(refusal.code().category(), Category::Incomplete);
+    }
+
+    #[test]
+    #[trace("FR-277-AC-4")]
+    fn unrecordable_physical_stop_is_an_incomplete_raw_stop() {
+        let stop = Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Exact(37),
+        });
+        let failure: FrontEndFailure = StageFailure::Stopped(stop.clone());
+        let refusal = refusal(failure);
+
+        assert!(matches!(
+            refusal.as_ref(),
+            fsl_replay::ReplayRefusal::ValueMaterialization(actual) if actual == &stop
+        ));
+        assert_eq!(refusal.code().category(), Category::Incomplete);
+    }
+
+    #[test]
+    fn front_end_fault_remains_a_fault() {
+        let failure: FrontEndFailure = StageFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "monitor-test",
+                "front-end-fault",
+            ),
+        );
+        let refusal = refusal(failure);
+
+        assert!(matches!(
+            refusal.as_ref(),
+            fsl_replay::ReplayRefusal::Fault(fault)
+                if fault.invariant() == "front-end-fault"
+        ));
+        assert_eq!(refusal.code().category(), Category::InternalFailure);
     }
 }

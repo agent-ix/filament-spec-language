@@ -74,6 +74,7 @@ pub(crate) struct Compiled {
 }
 
 /// The compile adapter keeps bounded Stops distinct until the corpus boundary.
+#[derive(Debug)]
 pub(crate) enum CompileFailure {
     /// The dependency list could not be admitted.
     DependencyInput(String),
@@ -131,9 +132,9 @@ pub(crate) fn compile(
         ),
         &fixture.exec(),
     )
-    .map_err(|refusal| match refusal.as_ref() {
-        ReplayRefusal::Stopped(_) => CompileFailure::Stopped(refusal),
-        _ => CompileFailure::Refused(refusal.code().as_str().to_owned()),
+    .map_err(|refusal| match refusal {
+        ReplayRefusal::Stopped(_) => CompileFailure::Stopped(Box::new(refusal)),
+        refusal => CompileFailure::Refused(refusal.code().as_str().to_owned()),
     })?;
     let document: serde_json::Value = serde_json::from_slice(compiled.package().bytes())
         .map_err(|error| format!("emitted package is not JSON: {error}"))?;
@@ -165,7 +166,8 @@ pub(crate) fn compile(
 }
 
 fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, FrontEndFailure> {
-    let input = dependency_input(dependencies)?;
+    let input = dependency_input(dependencies)
+        .expect("the admitted case dependencies form a dependency input");
     let identity = source_identity(source);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();

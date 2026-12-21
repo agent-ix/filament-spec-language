@@ -3338,12 +3338,6 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
             .collect(),
     )
     .expect("the selected foreign owner");
-    let cancelled = Cancel::new();
-    cancelled.cancel(CancelCause::Requested);
-    let replay_stop = crate::route::TestRoot::with_cancel(&cancelled)
-        .exec()
-        .poll()
-        .expect_err("the replay context observes cancellation");
     let record = transact(&mut instance, |native| {
         settle_state_graph(
             native,
@@ -3354,7 +3348,12 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
                     world.claim("ReachesTwo"),
                     &[],
                 ),
-                replay: Err(fsl_replay::ReplayRefusal::Stopped(replay_stop)),
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "unresolved-claim-has-no-replay",
+                    ),
+                )),
             },
             &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
