@@ -1854,7 +1854,7 @@ fn execute_inner(
                     fsl_package::IdentityFileRefusal::Rows(rows) => rows
                         .stop()
                         .cloned()
-                        .map(|stop| route_stop(&route, stop))
+                        .map(|stop| route_stop(&route_ctx, stop))
                         .unwrap_or_else(|| {
                             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                                 filament_semantic_value::catalog::InternalFault::new(
@@ -1877,7 +1877,7 @@ fn execute_inner(
                 .map(|rows| rows.to_bytes(bare.package(), budget.bounds(), budget.storage()))
                 .transpose()
                 .map_err(|original| match original {
-                    fsl_package::EqualityFileRefusal::Stopped(stop) => route_stop(&route, stop),
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => route_stop(&route_ctx, stop),
                     other => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
                             "package-plan",
@@ -2120,7 +2120,7 @@ fn execute_inner(
                     AdmissionFailure::Fault(fault) => {
                         RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
                     }
-                    AdmissionFailure::Stopped(stop) => route_stop(&route, stop),
+                    AdmissionFailure::Stopped(stop) => route_stop(&route_ctx, stop),
                 }
             })?
     } else {
