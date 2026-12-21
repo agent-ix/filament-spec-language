@@ -892,10 +892,14 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             sequence_authority: "none".into(),
         },
     );
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let refused = fsl_replay::replay(fsl_replay::ReplayJob {
@@ -906,7 +910,9 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         )
     })
     .expect_err("a selection naming no temporal declaration is surplus");

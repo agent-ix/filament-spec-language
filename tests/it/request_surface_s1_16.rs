@@ -4817,6 +4817,8 @@ fn package_window_adapter_controls(
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(directory.join("handoff/equality.json")).unwrap(),
         package,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("the real equality rows read");
     let bare = fsl_package::BarePackage::new(package)
@@ -4828,14 +4830,16 @@ fn package_window_adapter_controls(
             &mut budget,
         )
         .expect("the one bounded join admits the caller's actual witnesses");
-    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let packages = fsl_semantics::model::intake::ModelPackageInput::default();
-    let model = fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.model)
-        .expect("the admitted record package supplies its own type world")
-        .with_reference_budget(
-            std::sync::Arc::clone(&native_join_budget),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
+    let model = fsl_eval::simulation::model::PackageModelInput::of_bounded(
+        &bare, &packages, limits.model, budget.bounds(), budget.storage(),
+    )
+    .expect("the admitted record package supplies its own type world");
+    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let model = model.with_reference_budget(
+        std::sync::Arc::clone(&native_join_budget),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     assert!(std::sync::Arc::ptr_eq(
         model.input().reference_budget().unwrap().0,
         &native_join_budget,
@@ -5785,67 +5789,54 @@ fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
     }
 }
 
-/// FR-255-AC-31: a clause run over a model under the caller's one-byte
-/// `emit.output_bytes` ceiling stops at output, retaining the output-byte
-/// counters in the typed refusal and their sum on the wire.
+/// A clause run over a model stops when the caller cannot fund its native
+/// result writer and refunds partial output storage on the refusal.
 #[test]
-#[trace("FR-255-AC-31", "FR-255-AC-68")]
-fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
+#[trace("FSpec-FR-331-AC-87")]
+fn a_clause_run_over_a_model_propagates_the_callers_storage_stop() {
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::identity_text::WireLimits;
+    use fsl_replay::spine::{write_clause_run_result_for_with_admission, NativeRunResultError};
+
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], true);
     let clause = low_over_a_snapshot(directory.path());
-    let one_byte = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
     let path = directory.path().join("request.json");
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")}, "clause": clause}});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
-        overrides: fsl_command::command::RequestOverrides {
-            limits: Some(&one_byte),
-            ..Default::default()
-        },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
-    })
+    let request = fsl_command::command::read_clause_run_request(&path).unwrap();
+    let cancel = request.cancel.clone();
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &cancel);
+    let (report, selection) =
+        fsl_replay::spine::run_clause_with_cancel_and_selection(request, &cancel).unwrap();
+    let limits = OutputAdmissionLimits {
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+    };
+    let storage = StorageBudget::new(StorageClass::Builder, 1);
+    let refusal = write_clause_run_result_for_with_admission(
+        &report,
+        Some(&selection),
+        None,
+        &mut OutputAdmission::new(limits),
+        &WireLimits::new(&bounds, &storage),
+    )
     .err()
-    .expect("clause output exceeds one byte");
-    let code = error.category().exit_code();
-    let value = error.value().unwrap();
-    assert_eq!(code, 22, "{value}");
-    assert_eq!(value["stage"].as_str(), Some("output"), "{value}");
-    assert_eq!(value["basis"].as_str(), Some("unavailable"), "{value}");
-    assert_eq!(
-        value["code"].as_str(),
-        Some("stage_limit_exceeded"),
-        "{value}"
+    .expect("the native writer cannot keep its result in one byte");
+    assert!(
+        matches!(
+            refusal,
+            NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 1,
+                ..
+            })),
+        ),
+        "{refusal:?}",
     );
-    assert_eq!(
-        value["cause"].as_str(),
-        Some("output-bytes-exceeded"),
-        "{value}"
-    );
-    let fsl_command::command::RunCause::ClauseOutput(output) = &error.cause else {
-        panic!("{error:?}");
-    };
-    let fsl_replay::spine::NativeRunResultError::Witness(codec) = &**output else {
-        panic!("{error:?}");
-    };
-    let Some(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-        limit: 1,
-        consumed: 0,
-        requested,
-    }) = codec.output_admission_failure()
-    else {
-        panic!("{error:?}");
-    };
-    assert!(*requested > 1);
-    assert_eq!(
-        value["details"],
-        json!({
-            "kind": "output-bytes-exceeded", "setting": "emit.output_bytes",
-            "bound": "1", "actual": requested.to_string(),
-        })
-    );
+    assert_eq!(storage.live(), 0);
 }
 
 /// FR-255-AC-32: a call's snapshot is admitted under the caller's

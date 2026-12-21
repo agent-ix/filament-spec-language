@@ -601,26 +601,21 @@ impl AdmittedPackageRead<'_> {
             budget.bounds(),
             budget.storage(),
         )
-        .map_err(|stop| {
-            let rows =
-                crate::row_ledger::stopped("reader-evaluation-view-source-nodes")(stop.clone());
-            match limits.native_join_limits().refusal(rows, &budget) {
-                Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                None => ViewFailure::Stopped(stop),
-            }
-        })?;
+        .map_err(ViewFailure::Stopped)?;
         if !within {
             return Err(ViewFailure::ReaderSourceMismatch(InternalFault::new(
                 "FR-390",
                 "reader-evaluation-view-retains-source-nodes",
             )));
         }
-        let exhausted = |native: filament_contract_model::ExactTypeProjectionError,
+        let exhausted = |mut native: filament_contract_model::ExactTypeProjectionError,
                          budget: &filament_contract_model::NativeJoinBudget| {
-            let stop = native.stop.clone();
+            if let Some(stop) = native.stop.take() {
+                return ViewFailure::Stopped(stop);
+            }
             match limits.native_join_limits().refusal(native, budget) {
                 Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                None => stop.map_or_else(fault, ViewFailure::Stopped),
+                None => fault(),
             }
         };
         let witness = |refusal: crate::bare::IdentityWitnessRefusal| {
@@ -637,11 +632,14 @@ impl AdmittedPackageRead<'_> {
                 return Err(exhausted(*native, &budget));
             }
             Err(WitnessSupplyFailure::Rows(rows)) => {
-                let stop = rows.stop().cloned();
-                return Err(match limits.native_join_limits().refusal(rows, &budget) {
-                    Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                    None => stop.map_or_else(fault, ViewFailure::Stopped),
-                });
+                let rows = match rows.into_stop() {
+                    Ok(stop) => return Err(ViewFailure::Stopped(stop)),
+                    Err(rows) => rows,
+                };
+                return Err(limits
+                    .native_join_limits()
+                    .refusal(rows, &budget)
+                    .map_or_else(fault, |denial| ViewFailure::Exhausted(Box::new(denial))));
             }
             Err(WitnessSupplyFailure::Fault) => return Err(fault()),
         };
@@ -650,8 +648,11 @@ impl AdmittedPackageRead<'_> {
         };
         let identities = supplied
             .validate_and_rebind(&self.read.admitted, &mut budget)
-            .map_err(|refusal| {
+            .map_err(|mut refusal| {
                 use filament_contract_model::ExactTypeProjectionErrorCode as Code;
+                if let Some(stop) = refusal.stop.take() {
+                    return ViewFailure::Stopped(stop);
+                }
                 match refusal.code {
                     Code::ExhaustedWork | Code::Stopped => exhausted(refusal, &budget),
                     Code::ForeignNode
@@ -693,9 +694,12 @@ impl AdmittedPackageRead<'_> {
             PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),
             PackageRefusal::Fault(fault) => ViewFailure::Fault(fault),
             PackageRefusal::Exhausted(native) => {
-                match limits.native_join_limits().refusal(native, &budget) {
-                    Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                    None => fault(),
+                match native.into_stop() {
+                    Ok(stop) => ViewFailure::Stopped(stop),
+                    Err(native) => limits
+                        .native_join_limits()
+                        .refusal(native, &budget)
+                        .map_or_else(fault, |denial| ViewFailure::Exhausted(Box::new(denial))),
                 }
             }
         })?;
