@@ -727,7 +727,7 @@ impl ClauseDisposition {
     pub fn take_stop(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
         let Self::ArgumentRefusal(refusal) = self else {
             return None;
         };
@@ -745,8 +745,8 @@ impl ClauseDisposition {
             RunRefusal::Stopped(record) => Ok(record),
             RunRefusal::Cancelled(cause) => ctx
                 .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
-                .map_err(|_| InternalFault::new("clause", "a-cancellation-is-portable")),
-            _ => Err(InternalFault::new("clause", "taken-disposition")),
+                .map_err(|not_a_stop| Box::new(RunRefusal::KernelStop(not_a_stop.0))),
+            refusal => Err(Box::new(refusal)),
         })
     }
 
