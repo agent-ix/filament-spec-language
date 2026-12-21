@@ -339,7 +339,7 @@ fn value_bounds_certificates_are_accepted() {
                 ..
             },
             ..
-        } if value.value() == &filament_exact::Rational::from_integer(1_i64.into())
+        } if super::fixture_compare_rationals(value.value(), &super::fixture_rational(1, 1)).is_eq()
     ));
     let doc = document(&partial);
     assert_eq!(doc["kind"], "lower");
@@ -379,7 +379,7 @@ fn value_bounds_certificates_are_accepted() {
                 ..
             },
             ..
-        } if value.value() == &filament_exact::Rational::new(3_i64.into(), 5_i64.into()).unwrap()
+        } if super::fixture_compare_rationals(value.value(), &super::fixture_rational(3, 5)).is_eq()
     ));
 }
 

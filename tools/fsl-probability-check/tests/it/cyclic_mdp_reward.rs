@@ -236,7 +236,7 @@ fn assert_mixed_native_proof(
     };
     assert_eq!(
         value.value(),
-        &filament_exact::Rational::from_integer(1_i64.into())
+        &super::fixture_rational(1, 1)
     );
     let doc = document(request);
     let rows = doc["values"].as_array().unwrap();
