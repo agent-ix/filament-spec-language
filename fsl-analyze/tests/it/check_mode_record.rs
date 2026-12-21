@@ -59,7 +59,7 @@ fn a_kernel_compile_writes_a_kernel_checked_handoff() {
             "check_mode": mode,
             "output": {"package": "out.package.json"},
             "handoff": {"directory": "handoff", "package_name": "counter",
-                "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}}});
+                "native_join": {"storage": 16_777_216}}}});
         let path = ws.write("compile.json", compile.to_string().as_bytes());
         let outcome =
             fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path));
