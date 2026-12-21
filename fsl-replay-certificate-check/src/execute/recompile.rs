@@ -256,6 +256,7 @@ mod unit {
                     refusal,
                     pointer: None,
                 },
+                Err(spine::FrontEndStop::Kernel(stop)) => super::stopped(exec, stop),
                 Err(fault) => ReplayRefusal::Fault(fault),
             },
         }
@@ -1084,6 +1085,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
                 refusal,
                 pointer: None,
             },
+            Err(spine::FrontEndStop::Kernel(stop)) => stopped(exec, stop),
             Err(fault) => ReplayRefusal::Fault(fault),
         },
     };
