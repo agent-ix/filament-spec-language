@@ -49,7 +49,10 @@ use fsl_qualification::test_support::fspec_standard::{self, Settled};
 
 const RUNNER: &str = "state-core";
 const ROOT: &str = "proposals/state-core/fixtures/";
-const RETIRED_NODE_FUEL_CASE: &str = "boundary/exhausted-evaluation";
+const RETIRED_ACCOUNTING_CASES: [&str; 2] = [
+    "boundary/exhausted-evaluation",
+    "typing/graph-budget-is-not-depth-bound",
+];
 const FILES: [&str; 5] = [
     "typing-cases.json",
     "state-cases.json",
@@ -1430,7 +1433,7 @@ fn runner_for(file: &str) -> Runner {
 }
 
 /// Each executable case, keyed `file/id`, and what running it gave.
-/// The zero node fuel case depends on a retired setting.
+/// The two cases depend on retired accounting settings.
 /// The verbatim published sources are two more cases, keyed `source/<file>`.
 fn run_all(files: &[File]) -> Vec<(String, Settled)> {
     let mut results = Vec::new();
@@ -1439,7 +1442,7 @@ fn run_all(files: &[File]) -> Vec<(String, Settled)> {
         for case in &file.cases {
             let id = id_of(case).unwrap_or("?");
             let input = format!("{}/{id}", file.name);
-            if input == RETIRED_NODE_FUEL_CASE {
+            if RETIRED_ACCOUNTING_CASES.contains(&input.as_str()) {
                 continue;
             }
             let settled = run(case, &input).unwrap_or_else(Settled::Error);
@@ -1605,7 +1608,7 @@ fn unreachable_unknown_name_is_still_refused_as_ill_typed() {
 }
 
 /// The suite covers each published fixture case with an executable adapter once.
-/// The published inventory still includes the retired fuel case.
+/// The published inventory still includes both retired accounting cases.
 #[trace("FR-350-AC-22")]
 #[test]
 fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
@@ -1628,8 +1631,10 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
         .filter(|id| !id.starts_with("source/"))
         .collect();
     let mut listed: Vec<&str> = outcome.listed.iter().map(String::as_str).collect();
-    assert!(listed.contains(&RETIRED_NODE_FUEL_CASE));
-    listed.retain(|id| *id != RETIRED_NODE_FUEL_CASE);
+    for retired in RETIRED_ACCOUNTING_CASES {
+        assert!(listed.contains(&retired));
+        listed.retain(|id| *id != retired);
+    }
     ran.sort_unstable();
     listed.sort_unstable();
     assert_eq!(
