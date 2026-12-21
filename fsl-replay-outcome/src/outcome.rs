@@ -5537,18 +5537,19 @@ impl OutcomeDocumentRead {
     }
 
     /// Resolve accounting references in the request's own or named dependency
-    /// graph, under the reading route's native owner and identity limits.
+    /// graph, under the reading route's bounds and live storage owner.
     ///
     /// # Errors
-    /// Returns the exact item scope/reference refusal; a node's package does not select a graph.
+    /// The outer error is the route's stop. The inner error is the exact item
+    /// scope or reference refusal; a node's package does not select a graph.
     #[implements("FR-621-AC-38")]
     pub fn validate_accounting_references(
         &self,
         own: &fsl_package_base::wire_id::WireGraph,
         dependencies: &BTreeMap<String, fsl_package_base::wire_id::WireGraph>,
-        native: &filament_contract_model::NativeJoinBudget,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-    ) -> Result<(), OutcomeReadError> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<(), OutcomeReadError>, filament_exact::Stop> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
                 continue;
@@ -5556,29 +5557,34 @@ impl OutcomeDocumentRead {
             let item = &self.items[position];
             let graph = match item.get("package") {
                 Some(serde_json::Value::String(package)) => {
-                    dependencies.get(package).ok_or_else(|| {
-                        OutcomeReadError::Schema(LocatedReason::new(
+                    let Some(graph) = dependencies.get(package) else {
+                        return Ok(Err(OutcomeReadError::Schema(LocatedReason::new(
                             format!("/items/{position}/package"),
                             "accounting names an unknown dependency graph".to_owned(),
-                        ))
-                    })?
+                        ))));
+                    };
+                    graph
                 }
                 Some(_) => {
-                    return Err(OutcomeReadError::Schema(LocatedReason::new(
+                    return Ok(Err(OutcomeReadError::Schema(LocatedReason::new(
                         format!("/items/{position}/package"),
                         "an item package names a dependency".to_owned(),
-                    )));
+                    ))));
                 }
                 None => own,
             };
-            accounting.validate_references_in(graph, native, identity).map_err(|error| {
-                OutcomeReadError::Schema(LocatedReason::new(
-                    format!("/items/{position}/accounting"),
-                    error.to_string(),
-                ))
-            })?;
+            match accounting.validate_references_in(graph, bounds, storage) {
+                Ok(()) => {}
+                Err(accounting::AccountingReadError::Stopped(stop)) => return Err(stop),
+                Err(error) => {
+                    return Ok(Err(OutcomeReadError::Schema(LocatedReason::new(
+                        format!("/items/{position}/accounting"),
+                        error.to_string(),
+                    ))))
+                }
+            }
         }
-        Ok(())
+        Ok(Ok(()))
     }
     /// Build and validate a settled `prove` document through the published
     /// outcome schema. Source and package settlement share this constructor.
@@ -7393,21 +7399,21 @@ mod tests {
         };
         let dependency = WireGraph::new([&held], &bounds, &storage).expect("a dependency graph");
         let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
-        let native = filament_contract_model::NativeJoinBudget::new(100, 1_000_000);
-        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-
         document(json!({"request_index": 0, "package": "dep"}))
-            .validate_accounting_references(&own, &dependencies, &native, identity)
+            .validate_accounting_references(&own, &dependencies, &bounds, &storage)
+            .expect("the bounded reference validation runs")
             .expect("the reference resolves in the named dependency graph");
         let own_scope = document(json!({"request_index": 0}))
-            .validate_accounting_references(&own, &dependencies, &native, identity)
+            .validate_accounting_references(&own, &dependencies, &bounds, &storage)
+            .expect("the bounded reference validation runs")
             .expect_err("the own graph has no node at the held index");
         assert!(matches!(
             own_scope,
             OutcomeReadError::Schema(ref located) if located.at == "/items/0/accounting"
         ));
         let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
-            .validate_accounting_references(&own, &dependencies, &native, identity)
+            .validate_accounting_references(&own, &dependencies, &bounds, &storage)
+            .expect("the bounded reference validation runs")
             .expect_err("an unnamed dependency graph is refused");
         assert!(matches!(
             unknown,

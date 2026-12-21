@@ -136,16 +136,27 @@ pub(super) fn execute(
                 .map(|clause| clause.identity.clone())
             {
                 identity
-            } else if let Some(row) = bare.clause_names().iter().find(|row| row.name.as_ref() == name) {
+            } else if let Some(row) = bare
+                .clause_names()
+                .iter()
+                .find(|row| row.name.as_ref() == name)
+            {
                 bare.node_key(&row.declaration, &bounds, &storage)
                     .map_err(super::super::bare_stop)?
-                    .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?
+                    .ok_or_else(|| {
+                        super::super::model_based_test::refuse("clause", "unknown-member")
+                    })?
             } else if let Some(function) = bare.value_function(name) {
                 bare.node_key(&function.node, &bounds, &storage)
                     .map_err(super::super::bare_stop)?
-                    .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?
+                    .ok_or_else(|| {
+                        super::super::model_based_test::refuse("clause", "unknown-member")
+                    })?
             } else {
-                return Err(super::super::model_based_test::refuse("clause", "unknown-member"));
+                return Err(super::super::model_based_test::refuse(
+                    "clause",
+                    "unknown-member",
+                ));
             }
         }
     };

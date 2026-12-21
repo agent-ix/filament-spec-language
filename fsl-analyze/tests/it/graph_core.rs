@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use crate::route::TestRoot;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -13,9 +14,11 @@ use fsl_analyze::model_check::{
     PropertyComponent, RetainedGraph,
 };
 use fsl_analyze::model_check::{RetainedTransitionSystem, StateRebuildError};
+use fsl_engine_kernel::model_check::graph::ReconstructionError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, ExplorationLimits, Footprint, Limit, Location, OfferedReductions,
-    Outcome, TransitionSystem,
+    Expansion, ExpansionStop, ExplorationLimits, Footprint, InitialStream, Limit, Location,
+    OfferedReductions, Outcome, Plain, TransitionSystem,
 };
 use ix_trace_rs::trace;
 
@@ -50,7 +53,7 @@ impl Model {
     }
 }
 
-const STOP: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
+const STOP: CatalogCode = fsl_foundation::diagnostic::ALLOCATION_FAILED;
 
 impl TransitionSystem for Model {
     type State = usize;
@@ -60,20 +63,20 @@ impl TransitionSystem for Model {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().copied().map(Ok))
     }
     fn key(&self, state: &usize) -> usize {
         *state
     }
-    fn successors(&self, state: &usize) -> Result<Expansion<String, usize, usize>, ExpansionStop> {
+    fn successors(
+        &self,
+        state: &usize,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Expansion<String, usize, usize>, ExpansionStop> {
         self.expansions.fetch_add(1, Ordering::SeqCst);
         if self.stop == Some(*state) {
-            return Err(ExpansionStop {
-                allocation_requested: None,
-                cause: STOP,
-                limit: None,
-            });
+            return Err(ExpansionStop::allocation(1));
         }
         Ok(Expansion {
             successors: self.edges.get(state).cloned().unwrap_or_default(),
@@ -89,7 +92,11 @@ impl TransitionSystem for Model {
     }
 
     /// A transition writes the field that carries its name.
-    fn footprint(&self, transition: &String) -> Option<Result<Footprint, ExpansionStop>> {
+    fn footprint(
+        &self,
+        transition: &String,
+        _ctx: &EvalContext<'_>,
+    ) -> Option<Result<Footprint, ExpansionStop>> {
         let written = Location::AnyField {
             field: DeclarationKey {
                 package: "toy".to_owned(),
@@ -113,7 +120,11 @@ fn retained_state_reconstruction_does_not_repeat_successor_expansion() {
     let graph = run(&model);
     let expansions = model.expansions.load(Ordering::SeqCst);
     let restored = graph
-        .state_at(&model, ProductStateId::from_index(2))
+        .state_at(
+            &model,
+            ProductStateId::from_index(2),
+            &TestRoot::new().exec(),
+        )
         .expect("the retained metadata restores the target state");
     assert_eq!(restored, 2);
     assert_eq!(model.expansions.load(Ordering::SeqCst), expansions);
@@ -122,11 +133,19 @@ fn retained_state_reconstruction_does_not_repeat_successor_expansion() {
 impl RetainedTransitionSystem for Model {
     type Reconstruction = usize;
 
-    fn reconstruction(&self, state: &usize) -> Result<usize, filament_canonical::Error> {
+    fn reconstruction(
+        &self,
+        state: &usize,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<usize, ReconstructionError> {
         Ok(*state)
     }
 
-    fn restore(&self, reconstruction: &usize) -> Result<usize, StateRebuildError> {
+    fn restore(
+        &self,
+        reconstruction: &usize,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<usize, StateRebuildError> {
         Ok(*reconstruction)
     }
 }
@@ -138,6 +157,7 @@ fn run(model: &Model) -> Graph {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(matches!(result.outcome, Outcome::Exhaustive(_)));
@@ -307,7 +327,15 @@ fn inclusive_caps_complete_exact_graphs_and_preserve_partial_edges() {
         max_states: 2,
         max_transitions: 3,
     };
-    let exact = retain(&model, limits, IdentityLimits::default(), None, || false).unwrap();
+    let exact = retain(
+        &model,
+        limits,
+        IdentityLimits::default(),
+        None,
+        || false,
+        &mut TestRoot::new().exec(),
+    )
+    .unwrap();
     assert!(
         matches!(exact.outcome, Outcome::Exhaustive(stats) if stats.states == 2 && stats.transitions == 3 && stats.depth == 1)
     );
@@ -317,6 +345,7 @@ fn inclusive_caps_complete_exact_graphs_and_preserve_partial_edges() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(matches!(
@@ -338,6 +367,7 @@ fn inclusive_caps_complete_exact_graphs_and_preserve_partial_edges() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -356,6 +386,7 @@ fn horizon_retains_closing_edges_from_states_below_the_bound() {
         IdentityLimits::default(),
         Some(2),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -372,6 +403,7 @@ fn horizon_retains_closing_edges_from_states_below_the_bound() {
         IdentityLimits::default(),
         Some(0),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(matches!(
@@ -392,6 +424,7 @@ fn initial_caps_and_empty_initial_set_are_explicit() {
             IdentityLimits::default(),
             None,
             || false,
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
         assert_eq!(result.graph.states().len(), cap);
@@ -405,6 +438,7 @@ fn initial_caps_and_empty_initial_set_are_explicit() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -426,6 +460,7 @@ fn cancellation_and_model_stops_preserve_frontier_and_findings() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     let expected: Vec<_> = stopped.graph.states()[1..]
@@ -451,6 +486,7 @@ fn cancellation_and_model_stops_preserve_frontier_and_findings() {
         IdentityLimits::default(),
         None,
         || true,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -484,11 +520,7 @@ impl PropertyComponent<Model> for Property {
         target: &usize,
     ) -> Result<Vec<u8>, ExpansionStop> {
         if self.stop {
-            return Err(ExpansionStop {
-                allocation_requested: None,
-                cause: STOP,
-                limit: None,
-            });
+            return Err(ExpansionStop::allocation(1));
         }
         Ok(match (*state, target % 3 == 2) {
             (0, false) => vec![1, 0],
@@ -549,16 +581,19 @@ fn product_delegates_the_footprint_hook_and_the_stutter_edge_has_none() {
     for name in ["a", "b"] {
         let transition = name.to_owned();
         assert_eq!(
-            product.footprint(&ProductTransition::Model(transition.clone())),
-            model.footprint(&transition),
+            product.footprint(
+                &ProductTransition::Model(transition.clone()),
+                &TestRoot::new().exec()
+            ),
+            model.footprint(&transition, &TestRoot::new().exec()),
         );
         assert!(matches!(
-            product.footprint(&ProductTransition::Model(transition)),
+            product.footprint(&ProductTransition::Model(transition), &TestRoot::new().exec()),
             Some(Ok(footprint)) if !footprint.writes.is_empty()
         ));
     }
     assert_eq!(
-        product.footprint(&ProductTransition::TerminalStutter),
+        product.footprint(&ProductTransition::TerminalStutter, &TestRoot::new().exec()),
         Some(Ok(Footprint::default()))
     );
 }
@@ -578,6 +613,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     let graph = &result.graph;
@@ -590,7 +626,11 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
         .enumerate()
         .map(|(index, _)| {
             let state = graph
-                .state_at(&product, ProductStateId::from_index(index))
+                .state_at(
+                    &product,
+                    ProductStateId::from_index(index),
+                    &TestRoot::new().exec(),
+                )
                 .expect("the product path replays");
             (state.model, state.property)
         })
@@ -609,10 +649,10 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
     let mut actual_edges = BTreeMap::new();
     for edge in graph.edges() {
         let source = graph
-            .state_at(&product, edge.source)
+            .state_at(&product, edge.source, &TestRoot::new().exec())
             .expect("source replays");
         let target = graph
-            .state_at(&product, edge.target)
+            .state_at(&product, edge.target, &TestRoot::new().exec())
             .expect("target replays");
         let ProductTransition::Model(identity) = graph.transition(edge).expect("transition id")
         else {
@@ -649,7 +689,8 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
             ExplorationLimits::default(),
             IdentityLimits::default(),
             None,
-            || false
+            || false,
+            &mut TestRoot::new().exec(),
         )
         .unwrap()
     );
@@ -665,6 +706,7 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(bounded.graph.edges().is_empty());
@@ -684,6 +726,7 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert_eq!(infinite.graph.edges().len(), 3);
@@ -697,11 +740,11 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
         .map(|edge| {
             let source = infinite
                 .graph
-                .state_at(&infinite_product, edge.source)
+                .state_at(&infinite_product, edge.source, &TestRoot::new().exec())
                 .expect("source replays");
             let target = infinite
                 .graph
-                .state_at(&infinite_product, edge.target)
+                .state_at(&infinite_product, edge.target, &TestRoot::new().exec())
                 .expect("target replays");
             (source.property, target.property)
         })
@@ -753,6 +796,7 @@ fn property_stops_propagate_without_retaining_a_partial_product_expansion() {
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -776,6 +820,7 @@ fn canonical_encoding_failures_are_typed_errors() {
         IdentityLimits::default().with_input_bytes(2),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap_err();
     assert!(matches!(
@@ -788,7 +833,8 @@ fn canonical_encoding_failures_are_typed_errors() {
         ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
-        || false
+        || false,
+        &mut TestRoot::new().exec(),
     )
     .is_err());
 }
@@ -899,6 +945,7 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
         IdentityLimits::default(),
         None,
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap()
     .graph;
@@ -909,7 +956,11 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
             .enumerate()
             .map(|(index, _)| {
                 let state = graph
-                    .state_at(&product, ProductStateId::from_index(index))
+                    .state_at(
+                        &product,
+                        ProductStateId::from_index(index),
+                        &TestRoot::new().exec(),
+                    )
                     .expect("the product path replays");
                 (state.model, state.property)
             })
@@ -928,7 +979,7 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
         };
         assert_eq!(
             &graph
-                .state_at(&product, edge.target)
+                .state_at(&product, edge.target, &TestRoot::new().exec())
                 .expect("the product path replays")
                 .property,
             identity

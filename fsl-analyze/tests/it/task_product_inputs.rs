@@ -182,9 +182,11 @@ fn admitted_task_product_retains_original_exhausted_check_work_bound() {
 
 #[trace("FR-940-AC-76")]
 #[test]
-fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
+fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop};
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    use fsl_replay_base::test_support::FixtureContext;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let world = crate::timed_world::world(
@@ -218,82 +220,91 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
             &mut original,
         )
         .expect("authentic task identity supply");
-    let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default())
-        .expect("task model input");
+    let owner = PackageModelInput::of(
+        &bare,
+        source.packages,
+        ModelNormalizationLimits::default(),
+        &mut original,
+    )
+    .expect("task model input");
     let input = owner.input();
     let selected = bare
         .package()
         .schedulability_claims()
         .map(|claim| (claim.declaration().clone(), claim.occurrence().ordinal))
         .collect::<std::collections::BTreeSet<_>>();
-    for cause in [
-        filament_exact::CancelCause::Requested,
-        filament_exact::CancelCause::Deadline,
-    ] {
-        let cancel = filament_exact::Cancel::new();
-        cancel.cancel(cause);
-        let before = original.consumed();
+    let storage = original.storage();
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let fixture = match cause {
+            CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(cause);
+                FixtureContext::new().with_cancel(cancel)
+            }
+            CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
+        let stopped = V2ReadLimits::fixture()
+            .native_join_budget()
+            .with_execution(fixture.bounds(), storage);
+        let before = storage.live();
         let refusal = bare.task_product_input_for_claims(
             owner.refinement_model(),
             input.operations,
             &selected,
-            Some(&mut original),
-            &cancel,
+            &stopped,
         );
         assert!(
-            matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(fsl_package::input_preparation::InputPreparationStop::Native(filament_contract_model::CheckedTraversalBudgetError::Cancelled { cause: actual, .. }))) if actual == cause)
+            matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(Stop::Cancelled { cause: actual })) if actual == cause)
         );
         assert_eq!(
-            original.consumed(),
+            storage.live(),
             before,
-            "cancelled input grants or consumes no new allowance"
+            "cancelled input retains no new live storage"
         );
     }
-    let before = original.consumed();
     let tasks = bare
         .task_product_input_for_claims(
             owner.refinement_model(),
             input.operations,
             &selected,
-            Some(&mut original),
-            &filament_exact::Cancel::new(),
+            &original,
         )
         .expect("same retained task input under the original allowance");
     for collection in &tasks {
         for claim in collection.claims() {
-            let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
-                .expect("retained claim occurrence");
+            let occurrence =
+                fsl_semantics::source::schedule_claim_occurrence(claim, original.bounds(), storage)
+                    .expect("retained occurrence within original bounds")
+                    .expect("retained claim occurrence");
             assert_eq!(Some(collection), input.task_sets_for(&occurrence));
         }
     }
-    assert!(
-        original.consumed().work > before.work,
-        "task preparation advances the original cumulative meter"
-    );
-    let mut exhausted = filament_contract_model::NativeJoinBudget::new(1, 1_000_000);
+    let bound = storage.bound();
+    let held = storage
+        .reserve(bound - storage.live())
+        .expect("hold remaining live storage");
     let refusal = bare.task_product_input_for_claims(
         owner.refinement_model(),
         input.operations,
         &selected,
-        Some(&mut exhausted),
-        &filament_exact::Cancel::new(),
+        &original,
     );
-    let Err(fsl_package::TaskInputRefusal::Preparation(
-        fsl_package::input_preparation::InputPreparationStop::Native(
-            filament_contract_model::CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                ..
-            },
-        ),
-    )) = refusal
-    else {
-        panic!("task preparation must stop at the original one-unit allowance");
-    };
-    assert_eq!(bound, 1);
-    assert_eq!(u128::from(paid.work) + denied.amount, 2);
-    assert_eq!(exhausted.consumed().work, 1);
+    assert!(
+        matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound: actual, .. }),
+    )) if actual == bound)
+    );
+    assert_eq!(storage.live(), bound);
+    drop(held);
+    let retried = bare
+        .task_product_input_for_claims(
+            owner.refinement_model(),
+            input.operations,
+            &selected,
+            &original,
+        )
+        .expect("released storage admits the same original tasks");
+    assert_eq!(retried, tasks);
 }
 
 #[trace("FR-940-AC-76")]

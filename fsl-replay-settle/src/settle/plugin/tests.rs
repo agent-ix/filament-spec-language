@@ -157,7 +157,9 @@ fn read_cause(value: &Value) -> Result<InconclusiveCause, PluginResultRefusal> {
 }
 
 fn read_assignments(value: &Value) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {
-    read_plugin_assignments(value).expect("fixture assignment read is not stopped")
+    let context = FixtureContext::new();
+    read_plugin_assignments(value, context.bounds(), context.storage())
+        .expect("fixture assignment read is not stopped")
 }
 
 #[trace("TC-774", "FR-290-AC-18")]

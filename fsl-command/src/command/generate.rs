@@ -889,6 +889,28 @@ impl GeneratePackageItemError {
                     ),
                 );
             }
+            Some(filament_exact::Stop::Physical(_)) => {
+                return GenerateSettlement::from_diagnostic(
+                    GenerateTerminal::Incomplete,
+                    fsl_replay::outcome::OutcomeDiagnostic::new(
+                        None,
+                        fsl_foundation::Code::ResourceExhausted.as_str(),
+                        None,
+                        self.to_string(),
+                    ),
+                );
+            }
+            Some(filament_exact::Stop::Semantic(_)) => {
+                return GenerateSettlement::from_diagnostic(
+                    GenerateTerminal::Refusal,
+                    fsl_replay::outcome::OutcomeDiagnostic::new(
+                        Some("established-invariant-broken"),
+                        fsl_foundation::Code::RuntimeInvariant.as_str(),
+                        None,
+                        self.to_string(),
+                    ),
+                );
+            }
             _ => {}
         }
         let allocation = matches!(

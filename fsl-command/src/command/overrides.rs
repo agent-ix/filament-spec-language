@@ -205,8 +205,8 @@ enum StageSettings {
 
 impl Reads {
     #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
-    fn accepts(self, setting: Setting) -> bool {
-        if VALUE_SETTINGS.contains(&setting) {
+    fn accepts(self, setting: Setting, is_value: bool) -> bool {
+        if is_value {
             return self.accounting;
         }
         if setting == Setting::EvaluationDeadlineMs {
@@ -237,7 +237,8 @@ pub fn accepted_settings(route: RunRoute) -> Vec<Setting> {
     Setting::ALL
         .iter()
         .copied()
-        .filter(|name| reads.accepts(*name))
+        .chain(VALUE_SETTINGS)
+        .filter(|setting| reads.accepts(*setting, VALUE_SETTINGS.contains(setting)))
         .collect()
 }
 
@@ -422,15 +423,10 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     let named = accounting
         .into_iter()
         .flatten()
-        .map(|(name, _)| *name)
-        .chain(
-            limits
-                .into_iter()
-                .flatten()
-                .map(|(name, _)| *name),
-        );
-    for name in named {
-        if !reads.accepts(name) {
+        .map(|(name, _)| (*name, true))
+        .chain(limits.into_iter().flatten().map(|(name, _)| (*name, false)));
+    for (name, is_value) in named {
+        if !reads.accepts(name, is_value) {
             return Err(unapplied(route, name.name()));
         }
     }

@@ -1381,7 +1381,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_under(run.into(), None)
+    run_clause_under(run.into(), None).map(|(report, _)| report)
 }
 
 /// Execute a clause with the cancellation handle supplied at route intake.
@@ -1391,13 +1391,22 @@ pub fn run_clause_with_cancel<'a>(
     run: impl Into<ClauseRun<'a>>,
     cancel: &Cancel,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_retaining_selection(run, cancel).map(|(report, _)| report)
+}
+
+/// Execute a clause and return the original selection for result writing.
+#[implements("FR-276-AC-7", "FR-267-AC-17")]
+pub fn run_clause_retaining_selection<'a>(
+    run: impl Into<ClauseRun<'a>>,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     run_clause_under(run.into(), Some(cancel))
 }
 
 fn run_clause_under(
     run: ClauseRun<'_>,
     cancel: Option<&Cancel>,
-) -> Result<ClauseRunReport, ClauseRunRefusal> {
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseRun {
         request,
         temporal_selections,
@@ -1411,7 +1420,7 @@ fn run_clause_under(
         };
         let mut binding = None;
         let mut report = run_compiling(
-            request,
+            &request,
             temporal_selections,
             false,
             None,
@@ -1431,7 +1440,7 @@ fn run_clause_under(
     if let Some(out) = source_map {
         *out = emitted_map;
     }
-    Ok(report)
+    Ok((report, request.selection))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1441,7 +1450,7 @@ pub(crate) fn run_clause_with_function_modes(
     function_modes: &BTreeMap<String, filament_semantic_value::checking::CheckMode>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     run_clause_reading(
-        request,
+        &request,
         temporal_selections,
         false,
         Some(function_modes),
@@ -1461,12 +1470,12 @@ pub(crate) fn run_clause_with_function_modes(
 pub fn run_temporal_valuation(
     request: ClauseRunRequest,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_reading(request, &[], true, None, None, None)
+    run_clause_reading(&request, &[], true, None, None, None)
 }
 
 /// Read the temporal valuation under the route's cancellation handle.
 pub fn run_temporal_valuation_with_cancel(
-    request: ClauseRunRequest,
+    request: &ClauseRunRequest,
     cancel: &Cancel,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     run_clause_reading(request, &[], true, None, None, Some(cancel))
@@ -1483,12 +1492,12 @@ pub fn run_temporal_behaviours(
     initial: &DocumentRef,
     max_steps: usize,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_reading(request, &[], true, None, Some((initial, max_steps)), None)
+    run_clause_reading(&request, &[], true, None, Some((initial, max_steps)), None)
 }
 
 /// Read model behaviours under the route's cancellation handle.
 pub fn run_temporal_behaviours_with_cancel(
-    request: ClauseRunRequest,
+    request: &ClauseRunRequest,
     initial: &DocumentRef,
     max_steps: usize,
     cancel: &Cancel,
@@ -1504,7 +1513,7 @@ pub fn run_temporal_behaviours_with_cancel(
 }
 
 fn run_clause_reading(
-    request: ClauseRunRequest,
+    request: &ClauseRunRequest,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
@@ -1554,7 +1563,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-194-AC-3")]
 #[implements("FR-105-AC-21")]
 fn run_compiling(
-    request: ClauseRunRequest,
+    request: &ClauseRunRequest,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
@@ -1761,8 +1770,8 @@ fn run_compiling(
             ),
         }));
     }
-    match request.selection {
-        ClauseRunSelection::Clause(ref selection) => {
+    match &request.selection {
+        ClauseRunSelection::Clause(selection) => {
             let Some(clause) = package.checked().state_clause(&selection.name) else {
                 return Ok(run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
@@ -1771,8 +1780,8 @@ fn run_compiling(
             Ok(check_clause(&run, clause, selection, &mut ctx))
         }
         ClauseRunSelection::ClauseWithPath {
-            ref selection,
-            ref snapshot_path,
+            selection,
+            snapshot_path,
         } => {
             let Some(clause) = package.checked().state_clause(&selection.name) else {
                 return Ok(run.report(ClauseDisposition::MissingName {
@@ -1788,10 +1797,10 @@ fn run_compiling(
             ))
         }
         ClauseRunSelection::Function {
-            ref name,
-            ref arguments,
-            ref snapshot,
-            ref snapshot_path,
+            name,
+            arguments,
+            snapshot,
+            snapshot_path,
         } => run_function(
             &run,
             models.models(),
@@ -1802,21 +1811,21 @@ fn run_compiling(
             &mut ctx,
         ),
         ClauseRunSelection::CanonicalFunction {
-            ref name,
-            ref arguments,
-            ref snapshot,
+            name,
+            arguments,
+            snapshot,
             supplied,
         } => Ok(run_canonical_function(
-            &run, &models, name, arguments, snapshot, supplied, &mut ctx,
+            &run, &models, name, arguments, snapshot, *supplied, &mut ctx,
         )),
         ClauseRunSelection::Frame {
-            ref operation,
-            ref invocation,
+            operation,
+            invocation,
         } => Ok(run_frame(&run, operation, invocation, &mut ctx)),
         ClauseRunSelection::SampledTemporal {
-            ref name,
-            ref trace,
-            ref ledger,
+            name,
+            trace,
+            ledger,
         } => {
             let Some(admitted_package) = admitted_package.as_deref() else {
                 return Ok(report(ClauseDisposition::EvaluateFault(
@@ -1845,10 +1854,10 @@ fn run_compiling(
             ))
         }
         ClauseRunSelection::Temporal {
-            ref name,
-            ref trace,
-            ref over,
-            ref ledger,
+            name,
+            trace,
+            over,
+            ledger,
         } => {
             let Some(admitted_package) = admitted_package.as_deref() else {
                 return Ok(report(ClauseDisposition::EvaluateFault(

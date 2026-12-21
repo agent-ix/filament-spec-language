@@ -361,7 +361,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                 .iter()
                 .zip(request.items())
                 .map(|(target, item)| {
-                    let mut verdict = self.verdict.clone();
+                    let mut verdict = crate::provider_test_support::copy_verdict(&self.verdict);
                     // A provider that refutes a contract claim names that claim as
                     // the one the counterexample violates.
                     if let (
@@ -534,14 +534,18 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         .find(|clause| clause.name() == "Wrong")
         .expect("the clause Wrong is checked");
     let claim = fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
-    let request = select_contract(&package, &claim).map(|selected| ContractRequest {
-        package: Some(&package),
-        input: None,
-        claim: selected,
-        subject: subject.simulation,
-        abstract_subject: None,
-        max_cases: None,
-    });
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let request = select_contract(&package, &claim, exec.route())
+        .expect("bounded claim selection")
+        .map(|selected| ContractRequest {
+            package: Some(&package),
+            input: None,
+            claim: selected,
+            subject: subject.simulation,
+            abstract_subject: None,
+            max_cases: None,
+        });
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -555,14 +559,16 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
             &claim,
             request,
             &[],
+            crate::route::value_limits(),
         )],
-        &filament_exact::Cancel::new(),
+        root.bounds().cancel(),
+        &exec,
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package);
+    let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package, &exec);
     let mut wire = found
         .first()
         .and_then(|found| found.wire.clone().ok())

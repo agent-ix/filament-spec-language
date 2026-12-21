@@ -7,7 +7,7 @@ use filament_exact::Value;
 use fsl_definitional_reference::{
     ReferenceFiniteState, ReferenceModel, ReferenceObject, ReferenceOperation,
 };
-use fsl_replay_base::test_support::fixture_integer_value;
+use fsl_replay_base::test_support::{fixture_integer_value, fixture_key, fixture_object_reference, prelude::FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::graph_world::World;
@@ -38,7 +38,7 @@ fn verdict(
     let objects = [ReferenceObject {
         id: key.to_owned(),
         type_name: type_name.to_owned(),
-        reference: reference.clone(),
+        reference: Value::Reference(world.reference(key)),
     }];
     let operations: Vec<_> = operations
         .iter()
@@ -176,11 +176,15 @@ fn checked(unit: &str, document: &[u8]) -> fsl_semantics::check::SourceCheckedGr
     .expect("the source is within parser limits");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("the source builds as a unit");
-    let packages = fsl_model_intake::package_input([document]).expect("the model package");
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input([document], fixture.bounds(), fixture.storage())
+        .expect("the model package");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the model is admitted");
     fsl_semantics::check::PackageDeclarations::assemble(
@@ -218,19 +222,24 @@ fn framed_coin() -> crate::prob_world::Model {
 fn framed_successors(
     graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Result<Vec<String>, fsl_definitional_reference::ReferenceRefusal> {
-    use filament_exact::{NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId};
+    use filament_exact::{EffectiveId, PathSegment, UniverseId};
     let clause = graph
         .checked()
         .state_clause("Any")
         .expect("the postcondition");
-    let receiver = Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
-                .expect("a receiver identity"),
-        ),
-        clause.context().clone(),
-        ObjectId::new("c").expect("a non-empty object id"),
-    ));
+    let fixture = FixtureContext::new();
+    let owner = clause.context().checked_owner_effective_type(fixture.bounds(), fixture.storage())
+        .expect("the coin context fits the fixture bounds");
+    let context = EffectiveId::construct(
+        owner.as_ref(),
+        clause.context().original().clone(),
+        fixture.bounds(),
+        fixture.storage(),
+    ).expect("the coin context retains its original identity");
+    let node = fixture_key("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0);
+    let universe = UniverseId::construct(node, fixture.bounds(), fixture.storage())
+        .expect("a receiver identity");
+    let receiver = Value::Reference(fixture_object_reference(universe, context, "c"));
     let bits = || {
         vec![
             Value::Integer(fixture_integer_value(i128::from(0_i64))),

@@ -275,8 +275,10 @@ pub(in crate::command) fn preparation_cause(
             limit.setting()
         ),
         None => match failure.stop() {
-            Some(InputPreparationStop::Cancelled { cause }) => {
-                format!("{failure}; cancelled: {cause:?}")
+            Some(InputPreparationStop::Cancelled { cause, .. }) => {
+                return RunCause::SpineRun(Box::new(
+                    fsl_replay::spine::RunRefusal::Cancelled(*cause),
+                ));
             }
             _ => failure.to_string(),
         },

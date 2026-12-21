@@ -9,7 +9,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use super::{no_samples, run};
+use super::{copy_path, no_samples, run};
 use crate::graph_world::{game_world, CAN_STILL_WIN};
 
 /// R-54: over the game `Start -(play)-> Mid -(win)-> Won` and
@@ -68,7 +68,7 @@ fn r54_a_trap_forged_for_a_true_always_possible_claim_is_not_reproduced() {
         .replay_evidence(
             world.claim("Guarded"),
             GraphEvidence::Trap {
-                stem: stem.clone(),
+                stem: copy_path(stem),
                 closure: TrapClosure::StateGraph,
                 over: vec![over],
             },

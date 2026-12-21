@@ -99,6 +99,14 @@ pub(super) fn run_bytes(
     if selections.is_empty() {
         return Err(refused("selections", "must not be empty"));
     }
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        settle.cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let observation_keys = items
         .get("observations")
         .and_then(Value::as_object)
@@ -422,6 +430,7 @@ pub(super) fn run_bytes(
                     result,
                     Some(&package_id),
                     Some(value_invariant_output_owner(input.accounting, overrides)?),
+                    &route_ctx,
                 ))
             } else {
                 let prepared = prepare_value_invariants(
@@ -675,7 +684,8 @@ pub(super) fn run_bytes(
                         *report,
                         &selection,
                         &mut owner,
-                        clause_accounting.unwrap_or_else(fsl_replay_base::limits::default_value_limits),
+                        clause_accounting
+                            .unwrap_or_else(fsl_replay_base::limits::default_value_limits),
                         settle.cancel,
                     ))),
                     None => return Err(RunCause::ItemsFault),
@@ -746,6 +756,7 @@ pub(super) fn run_bytes(
                             accounting.as_ref(),
                             overrides,
                         )?),
+                        &route_ctx,
                     );
                     match item {
                         Err(cause) if !item_limit => return Err(cause),
@@ -946,6 +957,7 @@ fn prepare_value_invariants(
         compilation: fsl_replay::spine::ProgramCompilationRequest {
             source: source.source().identity().clone(),
             path: source.source().path().to_owned(),
+            value_limits: overrides.accounting_over(super::call_accounting(&accounting)),
             bytes: source.source().text().as_bytes().to_vec(),
             package_name: super::package_name(source.source().identity()),
             packages: inputs.packages,
@@ -979,6 +991,7 @@ fn compilation_from_clause(
     Ok(fsl_replay::spine::ProgramCompilationRequest {
         source: identity.clone(),
         path: path.clone(),
+        value_limits: request.accounting,
         bytes: bytes.clone(),
         package_name: request.package_name.clone(),
         packages: request.packages.clone(),
@@ -995,6 +1008,7 @@ fn compilation_from_function(
     fsl_replay::spine::ProgramCompilationRequest {
         source: input.source.identity().clone(),
         path: input.source.path().to_owned(),
+        value_limits: input.call.accounting,
         bytes: input.source.text().as_bytes().to_vec(),
         package_name: input.package_name.clone(),
         packages: input.packages.clone(),
@@ -1029,6 +1043,7 @@ fn value_invariant_items(
     >,
     package_id: Option<&filament_contract_model::ContractSourceV1>,
     mut output_owner: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Vec<Value>, u8)> {
     use fsl_semantics::model::observation::AdmissionFailure;
     match result {
@@ -1054,7 +1069,9 @@ fn value_invariant_items(
             let exit = match outcome.evaluation.outcome {
                 fsl_eval::value::ValueInvariantOutcome::True => 0,
                 fsl_eval::value::ValueInvariantOutcome::False => 10,
-                fsl_eval::value::ValueInvariantOutcome::Incomplete(_) => 22,
+                fsl_eval::value::ValueInvariantOutcome::Stopped { stop, .. } => {
+                    return Err(super::ctx_stop(route_ctx, stop));
+                }
             };
             Ok((values, exit))
         }
@@ -1076,7 +1093,7 @@ fn value_invariant_items(
             Ok((vec![json!({"result": result})], exit))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Stopped(stop)) => {
-            Err(super::bare_stop(stop))
+            Err(super::ctx_stop(route_ctx, stop))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),
@@ -1095,7 +1112,7 @@ fn value_invariant_items(
         }),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Storage { stop, .. },
-        )) => Err(super::bare_stop(stop)),
+        )) => Err(super::ctx_stop(route_ctx, stop)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),

@@ -1038,14 +1038,19 @@ impl<W: Serialize> AccountingRecord<W> {
     pub fn validate_references_in(
         &self,
         graph: &fsl_package_base::wire_id::WireGraph,
-        native: &filament_contract_model::NativeJoinBudget,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), AccountingReadError> {
         let value = serde_json::to_value(self)?;
         validate_native_node_shapes(&value)?;
-        graph
-            .structural_value_accounted(&value, native, identity, native.bounds().cancel())
-            .map_err(|error| AccountingReadError::Graph(Box::new(error)))?;
+        use fsl_package_base::wire_id::BoundedWireGraphError;
+        let structural = graph
+            .structural_value_bounded(&value, bounds, storage)
+            .map_err(|error| match error {
+                BoundedWireGraphError::Stop(stop) => AccountingReadError::Stopped(stop),
+                BoundedWireGraphError::Graph(error) => AccountingReadError::Graph(Box::new(error)),
+            })?;
+        fsl_foundation::node_wire::discard_node_json(structural);
         Ok(())
     }
 }
@@ -1053,10 +1058,12 @@ impl<W: Serialize> AccountingRecord<W> {
 /// Strict accounting admission failure, preserving the actual member error.
 #[derive(Debug, thiserror::Error)]
 pub enum AccountingReadError {
-    /// The selected native graph could not resolve a held reference, or its
-    /// original native owner stopped the resolution.
+    /// The selected native graph could not resolve a held reference.
     #[error("invalid accounting reference: {0}")]
     Graph(Box<fsl_package_base::wire_id::WireGraphError>),
+    /// The route stopped during reference validation.
+    #[error("accounting reference validation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A member is missing, unknown or has the wrong wire type.
     #[error(transparent)]
     Member(#[from] serde_json::Error),

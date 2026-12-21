@@ -32,6 +32,26 @@ fn options(bound: u64, form: RenderForm) -> ViewQueryOptions {
 type Failure = InspectFailure<QueryCause>;
 type Plain<'a> = QuerySubject<'a, (), (), (), ()>;
 
+fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    NodeKey::construct(
+        package.to_owned(),
+        path,
+        ordinal,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture key is admitted")
+}
+
+fn node_key_text(key: &NodeKey) -> String {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    fsl_foundation::node_wire::node_key_to_text(key, fixture.bounds(), fixture.storage())
+        .expect("fixture key text is admitted")
+        .as_str()
+        .to_owned()
+}
+
 fn run<S, T, F, R>(
     subject: QuerySubject<'_, S, T, F, R>,
     bound: u64,
@@ -96,12 +116,14 @@ where
     assert_eq!(one_short.omitted.len(), 1);
     let again = unbounded(make(), total - 1);
     let context = FixtureContext::new();
-    let document = |result: &ViewResult| {
-        result
+    assert_eq!(
+        one_short
             .document(context.bounds(), context.storage())
-            .expect("the frontier document projects within bounds")
-    };
-    assert_eq!(document(&one_short), document(&again));
+            .expect("the frontier document projects within bounds"),
+        again
+            .document(context.bounds(), context.storage())
+            .expect("the repeated frontier document projects within bounds")
+    );
 }
 
 fn leaked_package() -> (
