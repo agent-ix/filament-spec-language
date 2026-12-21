@@ -170,12 +170,7 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut candidate =
         CandidateBudget::new(accounting::candidate(accounting, document_limits), route);
-    let grid = match kernel::derive_grid(
-        &timed,
-        claim,
-        &limits,
-        candidate.admission(),
-    ) {
+    let grid = match kernel::derive_grid(&timed, claim, &limits, candidate.admission()) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject, route),
     };
@@ -294,12 +289,7 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         .iter()
         .map(|part| (&part.source.product, &part.solution))
         .collect::<Vec<_>>();
-    let fairness = match fairness_records::fair_records(
-        &system,
-        claim,
-        document_limits,
-        route,
-    ) {
+    let fairness = match fairness_records::fair_records(&system, claim, document_limits, route) {
         Ok(fairness) => fairness,
         Err(error) => return document_failure(error, subject, route),
     };
@@ -440,26 +430,30 @@ fn holds(
     exec: &ItemExec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     match bound {
-        Bound::AtLeast(threshold) => crate::analyze::exact::arithmetic::compare(exec, value, threshold)
-            .map(|ordering| ordering != std::cmp::Ordering::Less)
-            .map_err(|failure| match failure {
-                crate::exact_probabilistic::Fail::Stopped(record) => {
-                    ProbabilityDocumentError::Stopped(record)
-                }
-                crate::exact_probabilistic::Fail::Kernel(stop) => {
-                    ProbabilityDocumentError::Kernel(stop)
-                }
-            }),
-        Bound::AtMost(threshold) => crate::analyze::exact::arithmetic::compare(exec, value, threshold)
-            .map(|ordering| ordering != std::cmp::Ordering::Greater)
-            .map_err(|failure| match failure {
-                crate::exact_probabilistic::Fail::Stopped(record) => {
-                    ProbabilityDocumentError::Stopped(record)
-                }
-                crate::exact_probabilistic::Fail::Kernel(stop) => {
-                    ProbabilityDocumentError::Kernel(stop)
-                }
-            }),
+        Bound::AtLeast(threshold) => {
+            crate::analyze::exact::arithmetic::compare(exec, value, threshold)
+                .map(|ordering| ordering != std::cmp::Ordering::Less)
+                .map_err(|failure| match failure {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })
+        }
+        Bound::AtMost(threshold) => {
+            crate::analyze::exact::arithmetic::compare(exec, value, threshold)
+                .map(|ordering| ordering != std::cmp::Ordering::Greater)
+                .map_err(|failure| match failure {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(stop) => {
+                        ProbabilityDocumentError::Kernel(stop)
+                    }
+                })
+        }
     }
 }
 #[implements("FR-196-AC-31", "FR-920-AC-11")]

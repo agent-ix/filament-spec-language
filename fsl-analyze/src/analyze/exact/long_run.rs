@@ -160,9 +160,7 @@ pub(super) fn run<'item: 'exec, 'exec>(
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
-            Ok((ProbBuild::Partial { .. }, _)) => {
-                return max_states_limit(&limits, subject, exec)
-            }
+            Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject, exec),
             Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
@@ -342,9 +340,7 @@ pub(super) fn run<'item: 'exec, 'exec>(
     let (initial, value) = match worst_initial_value(&product, &solution.values, bound, exec) {
         Ok(Some((initial, ExtRational::Finite(value)))) => (initial, value),
         Ok(_) => return broken(),
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-            return super::stopped(&record)
-        }
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return super::stopped(&record),
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
     let ordering = match bound {
@@ -845,9 +841,7 @@ fn every_scheduler(
     };
     let comparison = match super::arithmetic::compare(exec, induced, threshold) {
         Ok(comparison) => comparison,
-        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
-            return super::stopped(&record)
-        }
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => return super::stopped(&record),
         Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
     };
     let refutes = match bound {
