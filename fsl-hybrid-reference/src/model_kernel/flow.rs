@@ -42,7 +42,11 @@ fn constant<'a>(
             },
             ConstantTask::Negate => {
                 let value = match values.pop().expect("constant operand") {
-                    Some(value) => Some(resources.numbers().rational_arithmetic(RationalArithmetic::Negate(&value))?),
+                    Some(value) => Some(
+                        resources
+                            .numbers()
+                            .rational_arithmetic(RationalArithmetic::Negate(&value))?,
+                    ),
                     None => None,
                 };
                 values.push(value);
@@ -131,20 +135,25 @@ fn poly_of_inner<'a>(
         match task {
             PolyTask::Read(cursor) => match source.head(cursor, resources)? {
                 Head::Node(Instruction::Number(value)) => {
-                    values.push(Some(polynomial::canonical(vec![value])))
+                    values.push(Some(polynomial::canonical(vec![value], resources)?))
                 }
                 Head::Node(Instruction::Variable(index)) => values.push(
-                    solved.get(index).and_then(Option::as_ref)
-                        .map(|polynomial| polynomial.iter().map(|coefficient| resources.numbers().copy_rational(coefficient)).collect::<Result<Vec<_>, _>>())
-                        .transpose()?
+                    solved
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .map(|polynomial| {
+                            polynomial
+                                .iter()
+                                .map(|coefficient| resources.numbers().copy_rational(coefficient))
+                                .collect::<Result<Vec<_>, _>>()
+                        })
+                        .transpose()?,
                 ),
                 Head::Node(Instruction::Negate(value)) => {
                     pending.push(PolyTask::Negate);
                     pending.push(PolyTask::Read(value));
                 }
-                Head::Node(Instruction::Ranged(value, ..)) => {
-                    pending.push(PolyTask::Read(value))
-                }
+                Head::Node(Instruction::Ranged(value, ..)) => pending.push(PolyTask::Read(value)),
                 Head::Node(Instruction::Arithmetic(ArithmeticOp::Div, left, right)) => {
                     let Some(divisor) = constant(source, right, resources)? else {
                         values.push(None);
@@ -155,7 +164,9 @@ fn poly_of_inner<'a>(
                         continue;
                     }
                     let one = resources.numbers().from_integer(&Integer::one())?;
-                    let inverse = resources.numbers().rational_arithmetic(RationalArithmetic::Divide(&one, &divisor))?;
+                    let inverse = resources
+                        .numbers()
+                        .rational_arithmetic(RationalArithmetic::Divide(&one, &divisor))?;
                     pending.push(PolyTask::Divide(inverse));
                     pending.push(PolyTask::Read(left));
                 }
@@ -221,24 +232,40 @@ fn solution_inner<'a>(
 ) -> Result<Option<Vec<Vec<Rational>>>, Stop> {
     let mut reads = Vec::with_capacity(rates.len());
     for rate in rates {
+        resources.poll()?;
         let Some(dependencies) = dependencies(source, *rate, resources)? else {
             return Ok(None);
         };
-        if dependencies.iter().any(|index| *index >= rates.len()) {
-            return Ok(None);
+        for index in &dependencies {
+            resources.poll()?;
+            if *index >= rates.len() {
+                return Ok(None);
+            }
         }
         reads.push(dependencies);
     }
-    let mut solved = (0..rates.len()).map(|_| None).collect::<Vec<Option<Vec<Rational>>>>();
+    let mut solved = (0..rates.len())
+        .map(|_| None)
+        .collect::<Vec<Option<Vec<Rational>>>>();
     let mut placed = vec![false; rates.len()];
     for _ in 0..rates.len() {
         resources.poll()?;
-        let Some(next) = (0..rates.len()).find(|index| {
-            !placed[*index]
-                && reads[*index]
-                    .iter()
-                    .all(|dependency| *dependency != *index && placed[*dependency])
-        }) else {
+        let mut next = None;
+        'candidate: for index in 0..rates.len() {
+            resources.poll()?;
+            if placed[index] {
+                continue;
+            }
+            for dependency in &reads[index] {
+                resources.poll()?;
+                if *dependency == index || !placed[*dependency] {
+                    continue 'candidate;
+                }
+            }
+            next = Some(index);
+            break;
+        }
+        let Some(next) = next else {
             return Ok(None);
         };
         let rate = poly_of(source, rates[next], &solved, resources)?
@@ -274,9 +301,16 @@ fn guard_instants_inner<'a>(
     solution: &[Vec<Rational>],
     resources: &Resources<'_>,
 ) -> Result<Option<Vec<Rational>>, Stop> {
-    let solved = solution.iter().map(|polynomial| {
-        polynomial.iter().map(|coefficient| resources.numbers().copy_rational(coefficient)).collect::<Result<Vec<_>, _>>().map(Some)
-    }).collect::<Result<Vec<_>, _>>()?;
+    let solved = solution
+        .iter()
+        .map(|polynomial| {
+            polynomial
+                .iter()
+                .map(|coefficient| resources.numbers().copy_rational(coefficient))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut pending = vec![guard];
     let mut result = Vec::new();
     while let Some(cursor) = pending.pop() {
@@ -310,7 +344,13 @@ fn guard_instants_inner<'a>(
     }
     for index in 1..result.len() {
         let mut at = index;
-        while at > 0 && resources.numbers().compare(&result[at], &result[at - 1], filament_exact::OrderingOperator::Less)? {
+        while at > 0
+            && resources.numbers().compare(
+                &result[at],
+                &result[at - 1],
+                filament_exact::OrderingOperator::Less,
+            )?
+        {
             result.swap(at, at - 1);
             at -= 1;
         }
