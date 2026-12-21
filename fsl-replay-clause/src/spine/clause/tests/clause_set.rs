@@ -78,6 +78,11 @@ pub(super) fn documents() -> Documents {
     }
 }
 
+fn fixture_name(value: &str) -> QualifiedName {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    QualifiedName::unqualified(value, fixture.bounds(), fixture.storage()).expect("fixture name")
+}
+
 /// `clause` admitted by FR-106 over `selection`.
 pub(super) fn admit(
     unit: &Unit,
@@ -85,7 +90,11 @@ pub(super) fn admit(
     clause: &str,
     selection: ClauseSelection,
 ) -> AdmittedObservations {
-    let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let packages = fsl_model_intake::package_input(
+        [unit.domain_document.as_slice()], context.bounds(), context.builder(),
+    ).unwrap();
     let graph = unit.compiled.package.checker_record();
     let declaration = graph
         .checked()
@@ -94,14 +103,14 @@ pub(super) fn admit(
     admit_clause_observations(
         graph,
         declaration,
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &Provisions {
-            snapshots: &documents.snapshots,
-            invocations: &documents.invocations,
+        crate::spine::clause::ObservationSources {
+            packages: &packages,
+            model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            provisions: &Provisions { snapshots: &documents.snapshots, invocations: &documents.invocations },
+            observation_limits: ObservationLimits::default(),
         },
         &selection,
-        ObservationLimits::default(),
+        &context,
     )
     .expect("the observations admit")
 }
@@ -118,7 +127,9 @@ fn over(
         .map(|name| {
             let selection = config_version_invocation_selection(name, invocation.clone());
             (
-                QualifiedName::unqualified(*name).unwrap(),
+                {
+                    fixture_name(name)
+                },
                 admit(unit, documents, name, selection),
             )
         })
@@ -128,12 +139,22 @@ fn over(
 fn evaluate(
     unit: &Unit,
     set: &[(QualifiedName, AdmittedObservations)],
-    work_units: u64,
+    _work_units: u64,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
     let borrowed: Vec<_> = set.iter().map(|(name, o)| (name.clone(), o)).collect();
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    evaluate_with_context(unit, &borrowed, &mut context)
+}
+
+fn evaluate_with_context(
+    unit: &Unit,
+    borrowed: &[(QualifiedName, &AdmittedObservations)],
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> Result<ClauseSetEvaluation, CallFailure> {
     unit.compiled
         .package
-        .evaluate_clause_set(&borrowed, default_accounting(work_units))
+        .evaluate_clause_set(borrowed, context)
 }
 
 /// The entries as (name, completed Boolean or none).
@@ -222,7 +243,7 @@ fn a_set_orders_its_entries_by_kind_then_name_and_stops_at_the_first_false_preco
     let current = docs.current();
     let mut set = over(&unit, &docs, &up34, &["UpdateRaises", "UpdateAllowed"]);
     set.push((
-        QualifiedName::unqualified("NoCycle").unwrap(),
+        fixture_name("NoCycle"),
         admit(
             &unit,
             &docs,
@@ -241,28 +262,29 @@ fn a_set_orders_its_entries_by_kind_then_name_and_stops_at_the_first_false_preco
 /// TC-1039 step 4.
 #[trace("TC-1039", "FR-107-AC-15")]
 #[test]
-fn a_set_stops_at_an_incomplete_clause_and_an_empty_set_is_true() {
+fn a_deadline_stops_a_clause_set_and_an_empty_set_is_true() {
     let unit = unit();
     let mut docs = documents();
     let up12 = docs.invocation("up12", 1, 2);
     let names = ["UpdateAllowed", "UpdateRaises"];
     let set = over(&unit, &docs, &up12, &names);
 
-    let exhausted = evaluate(&unit, &set, 0).unwrap();
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_deadline();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let borrowed: Vec<_> = set.iter().map(|(name, observations)| (name.clone(), observations)).collect();
+    let exhausted = evaluate_with_context(&unit, &borrowed, &mut context).unwrap();
     assert_eq!(exhausted.results.len(), 1);
     assert_eq!(
         exhausted.results[0].name.render_double_colon(),
         "UpdateAllowed"
     );
-    // The denied charge is `resource_exhausted`/`insufficient-next-charge`:
-    // the first work-units charge against a zero budget.
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(denied)) =
+    let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+        cause: filament_exact::CancelCause::Deadline,
+    })) =
         &exhausted.results[0].evaluation.evaluation.outcome
     else {
-        panic!("a zero work budget leaves the clause incomplete");
+        panic!("a cancelled route stops the clause set with its deadline cause");
     };
-    assert_eq!(denied.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(denied.limit, 0);
     assert_eq!(exhausted.outcome, ClauseSetOutcome::Incomplete);
 
     let empty = evaluate(&unit, &[], UNLIMITED).unwrap();
@@ -293,18 +315,15 @@ fn a_set_naming_an_unknown_clause_or_mismatched_observations_is_refused_whole() 
     let raises = over(&unit, &docs, &up12, &["UpdateRaises"]);
 
     let unknown = vec![
-        allowed[0].clone(),
-        (
-            QualifiedName::unqualified("sameIdentity").unwrap(),
-            allowed[0].1.clone(),
-        ),
+        (allowed[0].0.clone(), admit(&unit, &docs, "UpdateAllowed", config_version_invocation_selection("UpdateAllowed", up12.clone()))),
+        (fixture_name("sameIdentity"), admit(&unit, &docs, "UpdateAllowed", config_version_invocation_selection("UpdateAllowed", up12.clone()))),
     ];
     assert!(matches!(
         evaluate(&unit, &unknown, UNLIMITED),
         Err(CallFailure::Input(InputRefusal::UnknownClause(name))) if name == "sameIdentity"
     ));
 
-    let mismatched = vec![(allowed[0].0.clone(), raises[0].1.clone())];
+    let mismatched = vec![(allowed[0].0.clone(), admit(&unit, &docs, "UpdateRaises", config_version_invocation_selection("UpdateRaises", up12.clone())))];
     assert!(matches!(
         evaluate(&unit, &mismatched, UNLIMITED),
         Err(CallFailure::Input(InputRefusal::ObservationsMismatch))
@@ -320,7 +339,10 @@ fn a_set_naming_a_clause_twice_is_refused_naming_it() {
     let mut docs = documents();
     let up12 = docs.invocation("up12", 1, 2);
     let allowed = over(&unit, &docs, &up12, &["UpdateAllowed"]);
-    let twice = vec![allowed[0].clone(), allowed[0].clone()];
+    let twice = vec![
+        (allowed[0].0.clone(), admit(&unit, &docs, "UpdateAllowed", config_version_invocation_selection("UpdateAllowed", up12.clone()))),
+        (allowed[0].0.clone(), admit(&unit, &docs, "UpdateAllowed", config_version_invocation_selection("UpdateAllowed", up12.clone()))),
+    ];
     assert!(matches!(
         evaluate(&unit, &twice, UNLIMITED),
         Err(CallFailure::Input(InputRefusal::DuplicateClause(name))) if name == "UpdateAllowed"

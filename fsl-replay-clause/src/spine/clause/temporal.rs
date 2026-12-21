@@ -4378,6 +4378,7 @@ fn verdict_view(outcome: TemporalOutcomeView) -> TemporalVerdict {
 #[cfg(test)]
 mod package_admission_tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use filament_eval::{
         CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure,
     };
@@ -4387,12 +4388,7 @@ mod package_admission_tests {
     #[ix_trace_rs::trace("TC-3019", "FR-1039")]
     #[test]
     fn package_call_admission_retains_typed_locus_without_wire_locus() {
-        let node = filament_exact::NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("Low".into())],
-            1,
-        )
-        .expect("a clause node key");
+        let node = fsl_replay_base::test_support::fixture_node(1);
         for locus in [
             CallAdmissionLocus::Package,
             CallAdmissionLocus::Node(node),
@@ -4422,8 +4418,16 @@ mod package_admission_tests {
                 } else {
                     CallAdmissionFailure::Refused(admission)
                 };
+                let fixture = FixtureContext::new();
+                let ctx = fsl_replay_spine::route::route_ctx(
+                    fixture.bounds(),
+                    filament_eval::StorageLimits::default(),
+                );
                 let report = disposition_report(
-                    package_call_disposition(CallFailure::Admission(Box::new(failure.clone()))),
+                    package_call_disposition(
+                        CallFailure::Admission(Box::new(failure.clone())),
+                        &ctx,
+                    ),
                     ClauseRunUsage::default(),
                 );
                 let ClauseDisposition::PackageAdmission(retained) = &report.disposition else {

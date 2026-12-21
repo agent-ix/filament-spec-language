@@ -254,24 +254,28 @@ mod tests {
     fn range_violation_precedes_an_in_crate_fault() {
         let fault = InternalFault::new("S6a", "checked-program-invariant");
         let observed = filament_exact::Integer::from(-1_i64);
-        let object_type = filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("agent-ix/config-version", "ConfigVersion"),
+        let object_type = fsl_replay_base::test_support::fixture_effective(31);
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
         );
         let range_violation = OutOfRange {
-            object: filament_exact::ObjectReference::new(
-                filament_exact::UniverseId::new(fsl_replay_base::test_support::fixture_node(1)),
+            object: fsl_replay_base::test_support::fixture_object_reference(
+                fsl_replay_base::test_support::fixture_universe(1),
                 object_type.clone(),
-                filament_exact::ObjectId::new("child").unwrap(),
+                "child",
             ),
             field: filament_semantic_value::declaration::FieldRef::new(
                 object_type,
                 "versionNumber",
             ),
             index: None,
-            range: filament_exact::IntegerInterval::new(
+            range: filament_exact::IntegerInterval::construct(
                 filament_exact::Integer::from(0_i64),
                 filament_exact::Integer::from(1000_i64),
+                &bounds,
+                &storage,
             )
             .unwrap(),
             observed,
