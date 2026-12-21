@@ -669,9 +669,9 @@ fn a_written_path_pair_reads_back_and_replays() {
         .replay_evidence(
             world.claim("InOneWay"),
             GraphEvidence::PathPair {
-                stem: stem.clone(),
-                first: first.clone(),
-                second: second.clone(),
+                stem: copy_path(stem),
+                first: copy_steps(first),
+                second: copy_steps(second),
                 over: vec![over],
             },
             &["j"],

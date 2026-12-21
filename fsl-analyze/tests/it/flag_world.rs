@@ -30,9 +30,9 @@ use std::collections::BTreeMap;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Value};
-use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::translate;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -323,7 +323,12 @@ impl World {
             &format!("{}{}", subject.contracts(), clause(over, fairness, formula)),
         );
         let (package, clauses) = checked(&domain, &text);
-        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [domain.document.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let mut documents = ModelDocuments {
             document: domain.document,
             packages,
@@ -443,7 +448,11 @@ impl World {
     /// The model state at each position of `counterexample`, read by
     /// re-executing its steps from its initial state.
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
-        let system = ModelSystem::new(self.model_subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+        let system = ModelSystem::new(
+            self.model_subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let mut current = system
             .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
@@ -512,14 +521,10 @@ struct AllTrue {
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
         let evaluator_clause = clause;
-        let atoms = translate(
-            evaluator_clause,
-            1 << 20,
-            Cancel::new(),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = translate(evaluator_clause, 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         let [atom] = atoms.as_slice() else {
             panic!("one `holds` atom");
         };

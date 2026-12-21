@@ -10,6 +10,7 @@
 use fsl_eval::simulation::model::{TaskProductState, TaskProductSystem, TimedSystem};
 use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_foundation::Setting;
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -251,8 +252,8 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         .expect("t3's first missed deadline is explicit");
     assert_eq!((miss.identity.task.as_str(), miss.identity.job), ("t3", 0));
     assert_eq!(
-        miss.state.jobs()[0].service,
-        crate::zone_support::exact(3, 1)
+        &*miss.state.jobs()[0].service,
+        &crate::zone_support::exact(3, 1)
     );
 }
 
@@ -358,10 +359,10 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
         .map(|(task, slots)| {
             let (kind, interarrival) = match task.arrival() {
                 filament_checked::model::task::Arrival::Periodic { period } => {
-                    ("periodic", period.clone())
+                    ("periodic", period.fixture_copy())
                 }
                 filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
-                    ("sporadic", min_interarrival.clone())
+                    ("sporadic", min_interarrival.fixture_copy())
                 }
             };
             (
@@ -369,11 +370,11 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
                 task.name().to_owned(),
                 kind,
                 interarrival,
-                task.deadline().clone(),
-                task.jitter().clone(),
+                task.deadline().fixture_copy(),
+                task.jitter().fixture_copy(),
                 match task.wcet() {
-                    filament_checked::model::task::Wcet::Single(work) => Some(work.clone()),
-                    filament_checked::model::task::Wcet::Dual { lo, .. } => Some(lo.clone()),
+                    filament_checked::model::task::Wcet::Single(work) => Some(work.fixture_copy()),
+                    filament_checked::model::task::Wcet::Dual { lo, .. } => Some(lo.fixture_copy()),
                 },
                 slots.max_jobs,
             )
@@ -963,6 +964,7 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
             &[world.package.checker_record().source().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut crate::route::TestRoot::new().exec(),
         );
         let claims: Vec<_> = resolved
             .iter()

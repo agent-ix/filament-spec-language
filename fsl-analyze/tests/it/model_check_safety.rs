@@ -477,7 +477,13 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         },
         stutter_closure: false,
         certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(
+                    subject,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("the fixture proof bounds fit")
+            },
             &world.subject(&["a", "b"]),
             &temporal_clock_selections,
             &ModelCheckItem::Clause {
@@ -489,6 +495,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
+        value: crate::route::value_limits(),
         clocks: fsl_replay::SettlementClockSelection::Configured(temporal_clock_selections.clone()),
         replay: Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
@@ -1760,7 +1767,13 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(
+                subject,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("the fixture proof bounds fit")
+        },
         &world.subject(&["c"]),
         &temporal_clock_selections,
         &ModelCheckItem::Clause {
