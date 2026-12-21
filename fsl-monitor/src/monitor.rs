@@ -10,7 +10,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use filament_canonical::{Node, NodeRef};
-use filament_exact::{Cancel, Value, ValueType};
+use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure, Staged};
 use fsl_foundation::source::Source;
@@ -565,14 +565,15 @@ pub fn monitor(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
     limits: &MonitorLimits,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
+    monitor_with_evaluator(run_package_temporal, package, request, limits, context)
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
 /// `Document` or `Typed` trace.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
+pub type TraceEvaluator =
+    for<'r, 'ctx> fn(&PackageTemporalRequest<'r>, &mut fsl_eval::context::EvalContext<'ctx>) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
 /// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
@@ -584,11 +585,8 @@ pub fn monitor_with_evaluator(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
     limits: &MonitorLimits,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    let route_bounds =
-        fsl_replay_spine::route::route_bounds(fsl_foundation::default_value_limits(), cancel);
-    let route_context = fsl_replay_spine::route::route_ctx(&route_bounds, Default::default());
     let document;
     let input = match &request.trace {
         MonitorTrace::Document(bytes) => {
@@ -604,13 +602,12 @@ pub fn monitor_with_evaluator(
         MonitorTrace::Typed(input) => Some(*input),
         MonitorTrace::Samples { .. } => None,
     };
-    let runs = Runs {
+    let mut runs = Runs {
         evaluator,
         package,
         request,
         limits,
-        cancel,
-        context: &route_context,
+        context,
     };
     let mut records = Vec::with_capacity(request.clauses.len());
     match input {
@@ -637,18 +634,17 @@ pub fn monitor_with_evaluator(
 }
 
 /// One request's inputs, shared by the stages of [`monitor`].
-pub(crate) struct Runs<'a> {
+pub(crate) struct Runs<'r, 'ctx, 'a> {
     evaluator: TraceEvaluator,
-    package: &'a CheckedPackage,
-    request: &'a MonitorRequest<'a>,
-    limits: &'a MonitorLimits,
-    cancel: &'a Cancel,
-    context: &'a fsl_eval::context::EvalContext<'a>,
+    package: &'r CheckedPackage,
+    request: &'r MonitorRequest<'a>,
+    limits: &'r MonitorLimits,
+    context: &'r mut fsl_eval::context::EvalContext<'ctx>,
 }
 
-impl Runs<'_> {
+impl Runs<'_, '_, '_> {
     fn cancelled(&self) -> Result<(), Failure> {
-        match self.cancel.cause() {
+        match self.context.bounds().cancel().cause() {
             Some(cause) => Err(StageFailure::Cancelled(cause)),
             None => Ok(()),
         }
@@ -683,7 +679,7 @@ impl Runs<'_> {
             self.request.temporal_selections,
             self.request.packages,
             &SpineLimits::default(),
-            self.cancel,
+            self.context.bounds().cancel(),
         )
         .map_err(|failure| Self::emission_failure(&self.request.clauses, failure, &first.name))?;
         for clause in &self.request.clauses {
@@ -846,7 +842,7 @@ impl Runs<'_> {
     #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
     #[implements("FR-255-AC-62")]
     fn trace_run(
-        &self,
+        &mut self,
         clause: &MonitorClause,
         input: &TraceInput,
         authentication: Option<&PackageAuthentication>,
@@ -875,7 +871,6 @@ impl Runs<'_> {
             model_limits: self.limits.clause.model,
             snapshots: self.request.snapshots,
             observation_limits: self.limits.clause.observation,
-            accounting: self.limits.clause.accounting,
             name: &clause.name,
             trace: input,
             over,
@@ -886,8 +881,7 @@ impl Runs<'_> {
                 max_window_values: self.limits.clause.max_window_values,
                 covered_positions: self.limits.clause.covered_positions,
             },
-            cancel: self.cancel,
-        });
+        }, self.context);
         self.cancelled()?;
         Ok(report)
     }
@@ -910,9 +904,9 @@ impl Runs<'_> {
             name: &clause.name,
             subject,
             samples,
-            accounting: self.limits.clause.accounting,
+            accounting: *self.context.bounds().limits(),
             max_window_values: self.limits.clause.max_window_values,
-            cancel: self.cancel,
+            cancel: self.context.bounds().cancel(),
         });
         self.cancelled()?;
         Ok(report)

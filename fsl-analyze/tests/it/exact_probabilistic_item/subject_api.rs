@@ -44,8 +44,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         let foreign_item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut foreign_witness = crate::state_probabilistic_replay::copy_witness(&world, witness);
         foreign_witness.item = foreign_item.clone();
-        let on_each_limits =
-            fsl_replay::ProbabilityDocumentLimits::for_exact(&limits);
+        let on_each_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&limits);
         assert!(
             matches!(
                 subject
@@ -130,9 +129,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
                         claims,
                         item,
                         witness,
-                        fsl_replay::ProbabilityDocumentLimits::for_exact(
-                            &limits,
-                        ),
+                        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits,),
                         8,
                         &Cancel::new(),
                     )
@@ -148,9 +145,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
                         claims,
                         item,
                         witness,
-                        fsl_replay::ProbabilityDocumentLimits::for_exact(
-                            &limits,
-                        ),
+                        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits,),
                         8,
                         &Cancel::new(),
                         None,

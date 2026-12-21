@@ -10,18 +10,17 @@
 //! every status, `null` where the status gives it no value, with every
 //! value in FSpec FR-181's typed value form.
 
-use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
-use std::collections::BTreeSet;
-use std::num::NonZeroU64;
-
 use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop, StorageBudget};
 use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
 };
+use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 
 /// The pointer of the `synthesis` member in a `native-run/1` document.
 pub const NATIVE_RUN_POINTER: &str = "/request/synthesis";
@@ -38,9 +37,6 @@ pub struct PlanRequest {
     pub policy: Vec<String>,
     /// The planner limits in force, defaults filled.
     pub limits: PlanSearchLimits,
-    /// The I2 reader work bound the request states (`i2.work_units`); the
-    /// published default applies when absent (FSpec FR-805-AC-13).
-    pub i2_work_units: Option<NonZeroU64>,
     /// The wall-clock deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// A hybrid plan's exact positive dwell grid (FSpec FR-819).
@@ -97,12 +93,11 @@ pub enum PlanRequestReadError {
     Stopped(Stop),
 }
 
-const MEMBERS: [&str; 7] = [
+const MEMBERS: [&str; 6] = [
     "declaration",
     "initial",
     "policy",
     "limits",
-    "i2",
     "deadline_ms",
     "dwell_grid",
 ];
@@ -186,7 +181,6 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/limits", PlanRequestCause::WrongValueKind)),
         }
-        let i2_work_units = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
@@ -212,7 +206,6 @@ impl PlanRequest {
             initial,
             policy,
             limits,
-            i2_work_units,
             deadline_ms,
             dwell_grid,
         })
@@ -245,39 +238,6 @@ impl PlanRequest {
 /// An RFC 6901 reference token.
 fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
-}
-
-/// Read the optional `i2` member: an object whose only member is `work_units`
-/// (FSpec FR-805-AC-13), a positive integer bound on the I2 reader's work.
-///
-/// # Errors
-/// [`PlanRequestRefusal`] at `<pointer>/i2` or the member's own pointer.
-#[implements("FSpec-FR-805-AC-13")]
-fn read_i2(
-    object: &Map<String, Value>,
-    pointer: &str,
-) -> Result<Option<NonZeroU64>, PlanRequestRefusal> {
-    let refuse = |path: String, cause| PlanRequestRefusal {
-        pointer: format!("{pointer}{path}"),
-        cause,
-    };
-    let Some(member) = object.get("i2") else {
-        return Ok(None);
-    };
-    let Value::Object(members) = member else {
-        return Err(refuse("/i2".to_owned(), PlanRequestCause::WrongValueKind));
-    };
-    if let Some(unknown) = members.keys().find(|key| key.as_str() != "work_units") {
-        return Err(refuse(
-            format!("/i2/{}", escape(unknown)),
-            PlanRequestCause::UnknownMember,
-        ));
-    }
-    members
-        .get("work_units")
-        .map(positive)
-        .transpose()
-        .map_err(|cause| refuse("/i2/work_units".to_owned(), cause))
 }
 
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801
@@ -669,20 +629,10 @@ fn cause_member(
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
         PlanStopCause::SharedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(
-                &cause,
-                output_owner.as_deref_mut(),
-                bounds,
-                storage,
-            )?
+            family_incomplete_member(&cause, output_owner.as_deref_mut(), bounds, storage)?
         }
         PlanStopCause::FamilySemanticIncomplete(cause) => {
-            family_incomplete_member(
-                &cause,
-                output_owner.as_deref_mut(),
-                bounds,
-                storage,
-            )?
+            family_incomplete_member(&cause, output_owner.as_deref_mut(), bounds, storage)?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
             family_incomplete_member(cause.cause(), output_owner, bounds, storage)?
@@ -733,7 +683,10 @@ mod tests {
     use serde_json::{json, Value};
 
     fn route(fixture: &FixtureContext) -> EvalContext<'_> {
-        fsl_replay_spine::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default())
+        fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        )
     }
 
     /// The carrier boundary does not encode a native constructor failure as a plan limit.
@@ -751,9 +704,9 @@ mod tests {
             })
         };
         let cause = |error| cause_member(PlanStopCause::NativeFailure(Box::new(error)), None, &ctx);
-        let returned = cause(PlanSearchError::Expansion(Box::new(ExpansionStop::from_stop(
-            allocation(),
-        ))));
+        let returned = cause(PlanSearchError::Expansion(Box::new(
+            ExpansionStop::from_stop(allocation()),
+        )));
         let Err(PlanSearchError::Expansion(stop)) = returned else {
             panic!("expected the original expansion stop: {returned:?}");
         };

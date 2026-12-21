@@ -279,12 +279,16 @@ pub(super) fn run(
         retained_positions: limits.retained_positions,
         observation_input_bytes: limits.clause.observation.document_bytes,
     };
-    let value = limits.clause.accounting;
+    let value = fsl_foundation::value_limits(|setting| {
+        caller
+            .value_entries()
+            .find_map(|(candidate, bound)| (candidate == setting).then_some(bound))
+            .or_else(|| setting.default_bound())
+            .unwrap_or(0)
+    });
     let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
-    let mut route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let mut route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let routed = RoutedItems {
         bounds: route_ctx.bounds().clone(),
         storage: route_ctx.builder().clone(),

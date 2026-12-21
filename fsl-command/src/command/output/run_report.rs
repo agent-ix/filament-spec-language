@@ -75,7 +75,7 @@ pub(super) fn spine_run_document(
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
             value: value
                 .form(route_ctx.bounds(), route_ctx.builder())
-                .map_err(|stop| super::super::ctx_stop(route_ctx, stop))?,
+                .map_err(RunCause::NativeStop)?,
         },
         CallOutcome::Refused(CallRefusal::Record {
             code,

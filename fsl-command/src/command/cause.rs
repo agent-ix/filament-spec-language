@@ -151,7 +151,9 @@ impl RunCause {
     #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
-            Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+            Self::NativeStop(stop) => {
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+            }
             Self::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
                 Code::from_code(CatalogCoded::catalog_code(error.as_ref()).code())
@@ -420,31 +422,16 @@ impl RunError {
                 ])
             }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
-                let locus = match limit.locus().map(super::outcome_locus).transpose() {
-                    Ok(locus) => locus,
-                    Err(RunCause::SpineRun(refusal)) => {
-                        return OutcomeDocument::from_run_refusal(operation, &refusal);
-                    }
-                    Err(RunCause::NativeConstruction { requested, location }) => {
-                        return OutcomeDocument::native_allocation(
-                            operation,
-                            requested,
-                            location.as_ref(),
-                        );
-                    }
-                    Err(cause) => {
-                        return OutcomeDocument::new(
-                            operation,
-                            None,
-                            filament_semantic_value::catalog::Category::InternalFailure,
-                        )
-                        .with_diagnostics(vec![OutcomeDiagnostic::new(
-                            Some("established-invariant-broken"),
-                            Code::RuntimeInvariant.as_str(),
-                            None,
-                            cause.to_string(),
-                        )]);
-                    }
+                let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                let locus = match limit.locus() {
+                    Some(locus) => match fsl_replay::OutcomeLocus::of(locus, bounds, storage) {
+                        Ok(locus) => Some(locus),
+                        Err(stop) => {
+                            return RunError::unlocated(operation, super::bare_stop(stop))
+                                .outcome_document();
+                        }
+                    },
+                    None => None,
                 };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(

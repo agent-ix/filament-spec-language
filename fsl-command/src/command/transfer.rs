@@ -217,9 +217,6 @@ impl Transfer<'_> {
                     ) => super::analyze::analyze_document_cause(error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
-                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(self.ctx, stop)
-                            }
                             fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
                                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => RunCause::TransferSelection {
@@ -300,19 +297,21 @@ impl Transfer<'_> {
                 },
             )
             .collect::<Result<Vec<_>>>()?;
+        super::package_run::output_owner()
+            .admit_projected_nodes(1)
+            .map_err(RunCause::PlanOutputAdmission)?;
+        let node = fsl_foundation::node_wire::node_key_to_json(
+            result.refinement_node(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(|stop| super::ctx_stop(self.ctx, stop))?;
         let document = wire::RefinementTransferDocument {
             format: fsl_replay::spine::Label::new(),
             refinement_transfer: wire::RefinementTransferRecord {
                 refinement: wire::refinement_transfer_result::RefinementFact {
                     name: result.refinement_name().to_owned(),
-                    node: fsl_foundation::node_wire::node_key_to_text(
-                        result.refinement_node(),
-                        context.bounds(),
-                        context.builder(),
-                    )
-                    .map_err(|stop| super::ctx_stop(&context, stop))?
-                    .as_str()
-                    .to_owned(),
+                    node,
                     step_for_step: result.step_for_step().clone(),
                 },
                 transfers,
@@ -320,11 +319,7 @@ impl Transfer<'_> {
         };
         Ok(RunResult {
             exit_code: result.exit_code(),
-            value: NativeResult::transfer_document(
-                &document,
-                self.ctx,
-                &mut super::package_run::output_owner(),
-            )?,
+            value: NativeResult::transfer_document(&document)?,
             outcome: None,
             requirements: None,
             sources: super::super::Sources::default(),

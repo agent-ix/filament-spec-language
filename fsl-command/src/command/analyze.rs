@@ -31,10 +31,10 @@ use crate::replay_request::RequestDefect;
 #[cfg(test)]
 use deadline::with_deadline;
 use deadline::with_route_deadline;
+pub(super) use input_refusal::input_stop_cause;
 pub(super) use input_refusal::package_input_refusal;
 pub(super) use input_refusal::package_run_cause;
 pub(super) use input_refusal::preparation_cause;
-pub(super) use input_refusal::input_stop_cause;
 mod input_refusal;
 use execution::normalize_then_bind;
 
@@ -143,7 +143,6 @@ mod dependency_join_cause_tests {
         assert_eq!((cause, pointer), (None, None));
         assert!(message.contains("`dep`"), "{message}");
         assert!(!message.contains("stage_limit_exceeded"), "{message}");
-
     }
 
     #[trace("FR-940-AC-76")]
@@ -679,10 +678,8 @@ fn run_package_with<R>(
         source_observation,
     } = *members;
     let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &route_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
         package
@@ -718,10 +715,8 @@ fn run_package_with<R>(
         source_observation,
     };
     let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &route_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
@@ -1063,10 +1058,8 @@ mod package_intake_tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let form = fsl_semantics::check::PackageClauseForm {
             name: "C".to_owned(),
             span: Span { start: 0, end: 0 },
@@ -2771,11 +2764,9 @@ fn settle_over_admitted_package<R>(
                 Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
                     AdmittedAttempt::Fallback(protocol_ordinals)
                 }
-                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(
-                    failure,
-                    &name,
-                    route_ctx,
-                ))),
+                Err(failure) => {
+                    AdmittedAttempt::Settled(Err(package_run_cause(failure, &name, route_ctx)))
+                }
             }
         },
     )
@@ -2828,11 +2819,7 @@ pub(super) fn over_admitted_package<R>(
     };
     // The package program refuses a loop proof it cannot project as a finished
     // item, where the source settlement runs it: that request keeps the source.
-    match package_loop_proofs_unreadable(
-        &bare,
-        routed.items.as_deref(),
-        route_ctx,
-    ) {
+    match package_loop_proofs_unreadable(&bare, routed.items.as_deref(), route_ctx) {
         Ok(true) => return AdmittedAttempt::Fallback(protocol_ordinals),
         Ok(false) => {}
         Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
@@ -2985,10 +2972,8 @@ fn with_settled_items<'u, R>(
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
     let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
-    let mut route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let mut route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut visit = Some(visit);
     let mut protocol_ordinals = std::collections::BTreeMap::new();
     let mut package_route_attempted = false;
@@ -3292,17 +3277,13 @@ fn admit_package<'d>(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let supplied = super::package_input_from_selected_models(
-        &intake,
-        &request.models,
-        &documents,
-    )
-    .map_err(|cause| match cause {
-        RunCause::ClauseRequest { member, reason } if member == "models" => {
-            RunCause::AnalyzeRequest { member, reason }
-        }
-        cause => cause,
-    })?;
+    let supplied = super::package_input_from_selected_models(&intake, &request.models, &documents)
+        .map_err(|cause| match cause {
+            RunCause::ClauseRequest { member, reason } if member == "models" => {
+                RunCause::AnalyzeRequest { member, reason }
+            }
+            cause => cause,
+        })?;
     let model_sources = request
         .models
         .iter()
@@ -4206,12 +4187,9 @@ fn package_loop_proofs_unreadable(
                 });
             };
             for kind in [ProtocolProofKind::Invariant, ProtocolProofKind::Variant] {
-                if let Err(failure) = bare.select_protocol_proof(
-                    &key,
-                    kind,
-                    route_ctx.bounds(),
-                    route_ctx.builder(),
-                ) {
+                if let Err(failure) =
+                    bare.select_protocol_proof(&key, kind, route_ctx.bounds(), route_ctx.builder())
+                {
                     if let Some(stop) = failure.stop() {
                         return Err(super::ctx_stop(route_ctx, stop.clone()));
                     }

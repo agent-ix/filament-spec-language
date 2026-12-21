@@ -78,15 +78,13 @@ impl ReplayFailure {
             &self.refusal,
             ReplayRefusal::Stopped(record)
                 if matches!(record.cause, fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline)
-        )
-            && matches!(
-                self.outcome
-                    .diagnostics()
-                    .first()
-                    .and_then(OutcomeDiagnostic::locus),
-                Some(OutcomeLocus::Input { .. })
-            )
-        {
+        ) && matches!(
+            self.outcome
+                .diagnostics()
+                .first()
+                .and_then(OutcomeDiagnostic::locus),
+            Some(OutcomeLocus::Input { .. })
+        ) {
             return OutcomeDocument::new(
                 fsl_replay::Operation::Replay,
                 None,

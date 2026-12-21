@@ -749,8 +749,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             });
         }
         HybridCandidateSearch::Feasible {
-            value: Err(cause),
-            ..
+            value: Err(cause), ..
         } => {
             return Err(super::ctx_stop(
                 &ctx,
