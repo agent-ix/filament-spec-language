@@ -30,6 +30,7 @@ use fsl_replay::{
     ModelTraceSubject, ModelTraceValue, ReplayLimits, ReplayRefusal, ResultLabel,
     TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 use crate::counter::{
@@ -111,11 +112,11 @@ fn package_handoff(fixture: &Fixture) -> (fsl_replay::ReplayRequestWire, Vec<u8>
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
         .expect("identity rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
         .expect("identities.json");
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
         .expect("equality rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
         .expect("equality.json");
     let mut wire = request(
         &fixture.package,
@@ -400,7 +401,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
     )
     .expect("the liveness run completes");
     let payload = match outcome {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("the activation guard refutes the clause: {other:?}"),
     };
     assert_eq!(payload.prefix.len(), 3);
@@ -485,7 +486,7 @@ fn a_lasso_that_does_not_close_or_does_not_stutter_at_a_terminal_state_refuses()
     let payload = found(&fixture, is_three);
     assert_eq!(payload.prefix.len(), 1, "the free loop is `setTo(0)` alone");
 
-    let mut open = payload.clone();
+    let mut open = payload.fixture_copy();
     open.prefix.pop();
     let (cause, code, tag) = refusal(replay_with(&fixture, open));
     assert_eq!(cause, ModelTraceRefusal::LoopOpen { entry: 0, steps: 0 });
@@ -503,7 +504,7 @@ fn a_lasso_that_does_not_close_or_does_not_stutter_at_a_terminal_state_refuses()
     assert_eq!(cause, ModelTraceRefusal::LoopOpen { entry: 0, steps: 3 });
     assert_eq!((code, tag), (Code::InvalidRuntimeInput, "invalid-value"));
 
-    let mut stutter = payload.clone();
+    let mut stutter = payload.fixture_copy();
     stutter.prefix.clear();
     stutter.lasso = Some(fsl_replay::Lasso {
         entry: 0,
@@ -687,8 +688,6 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 fixture.temporal_clock_selections.clone(),
             ),
             reading: None,
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &fixture.package,
                 &fixture.unit,
@@ -698,9 +697,10 @@ fn a_liveness_violation_settles_refuted_through_replay() {
             )),
         },
         &mut output_owner,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
-    let prefix = (output_owner.work_units(), output_owner.output_bytes());
+    let prefix = output_owner.output_bytes();
     let record = settled.record();
     assert!(matches!(
         (record.value()).native_value(),
@@ -732,10 +732,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         original_witness
     );
     assert_eq!(*stats, original_stats);
-    assert_eq!(
-        (output_owner.work_units(), output_owner.output_bytes()),
-        prefix
-    );
+    assert_eq!(output_owner.output_bytes(), prefix);
 
     let mut outcome = outcome;
     let ModelCheckOutcome::Violated { counterexample, .. } = &mut outcome else {
@@ -769,8 +766,6 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 fixture.temporal_clock_selections.clone(),
             ),
             reading: None,
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             replay: Ok(crate::model_settle_support::source_trace_data(
                 &fixture.package,
                 &fixture.unit,
@@ -780,6 +775,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
             )),
         },
         &mut output_owner,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -828,7 +824,11 @@ fn an_authored_clauses_undefined_evaluation_replays() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let payload = found_from_checked(&fixture);
-    let fsl_replay::CounterexampleKind::UndefinedEvaluation(claimed) = payload.kind.clone() else {
+    let fsl_replay::CounterexampleKind::UndefinedEvaluation(claimed) = payload
+        .kind
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("fixture kind copies within limits")
+    else {
         panic!("expected an undefined evaluation: {payload:?}");
     };
     assert_eq!(claimed.site.position, 2);
@@ -857,7 +857,7 @@ fn an_authored_clauses_undefined_evaluation_replays() {
         other => panic!("expected an inconclusive disagreement, got {other:?}"),
     };
     let moved = |edit: &dyn Fn(&mut UndefinedEvaluation)| {
-        let mut payload = payload.clone();
+        let mut payload = payload.fixture_copy();
         let fsl_replay::CounterexampleKind::UndefinedEvaluation(evaluation) = &mut payload.kind
         else {
             panic!("an undefined evaluation");
@@ -872,7 +872,7 @@ fn an_authored_clauses_undefined_evaluation_replays() {
     parity(moved(&|evaluation| {
         evaluation.cause = UndefinedCause::Kernel(filament_exact::Undefined::IeeeNotFinite)
     }));
-    let mut truncated = payload.clone();
+    let mut truncated = payload.fixture_copy();
     truncated.prefix.truncate(1);
     parity(truncated);
 }
@@ -902,7 +902,11 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let at_guard = found_from_checked(&fixture);
-    let fsl_replay::CounterexampleKind::UndefinedEvaluation(guard) = at_guard.kind.clone() else {
+    let fsl_replay::CounterexampleKind::UndefinedEvaluation(guard) = at_guard
+        .kind
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("fixture kind copies within limits")
+    else {
         panic!("expected an undefined guard: {at_guard:?}");
     };
     assert_eq!(guard.site.position, 0);
@@ -916,7 +920,11 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let at_atom = found_from_checked(&partial);
-    let fsl_replay::CounterexampleKind::UndefinedEvaluation(atom) = at_atom.kind.clone() else {
+    let fsl_replay::CounterexampleKind::UndefinedEvaluation(atom) = at_atom
+        .kind
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("fixture kind copies within limits")
+    else {
         panic!("expected an undefined atom: {at_atom:?}");
     };
     assert_eq!(atom.site.position, 0);
@@ -947,8 +955,12 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
         ));
     };
     let with = |payload: &TemporalCounterexample, evaluation: &UndefinedEvaluation| {
-        let mut payload = payload.clone();
-        payload.kind = fsl_replay::CounterexampleKind::UndefinedEvaluation(evaluation.clone());
+        let mut payload = payload.fixture_copy();
+        payload.kind = fsl_replay::CounterexampleKind::UndefinedEvaluation(
+            evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("fixture evaluation copies within limits"),
+        );
         payload
     };
     // A defined letter: the guard is the position's undefined evaluation.
@@ -1096,6 +1108,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
             &fixture.keys,
         )
         .simulation,
+        &mut TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
@@ -1176,9 +1189,9 @@ fn an_untimed_counterexample_carries_no_delay() {
     assert_eq!(payload.final_delay, None);
     assert_eq!(reproduced(replay_with(&safety, &payload)), Some(2));
 
-    let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-    let mut delayed = payload.clone();
-    delayed.prefix[1].delay = Some(zero.clone());
+    let zero = fixture_rational(0, 1);
+    let mut delayed = payload.fixture_copy();
+    delayed.prefix[1].delay = Some(zero.fixture_copy());
     {
         use fsl_replay::FamilyPayload;
         let delay = std::mem::size_of::<Option<filament_exact::Rational>>();

@@ -2,7 +2,6 @@
 //! The refinement-liveness drivers that `refinement_liveness` and the isolated
 //! `refinement_liveness_cx1` binary share.
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSimulationRequest;
@@ -13,12 +12,12 @@ use fsl_replay::{
 };
 use fsl_semantics::model::observation::DocumentRef;
 
-use crate::refinement_aux::{World as AuxWorld, UNLIMITED as AUX_UNLIMITED};
+use crate::refinement_aux::World as AuxWorld;
 
 pub(crate) fn check_aux(world: &AuxWorld<'_>) -> RefinementOutcome {
     run(
         &world.refinement(),
-        world.concrete_request(AUX_UNLIMITED),
+        world.concrete_request(),
         world.package(),
         world.abstract_initials(),
     )
@@ -51,6 +50,8 @@ pub(crate) fn run_with_spill(
     spill_memory_ceiling_bytes: Option<u64>,
     fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
 ) -> RefinementOutcome {
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
     check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -68,8 +69,7 @@ pub(crate) fn run_with_spill(
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
-        &mut crate::route::TestRoot::new().exec(),
+        &mut ctx,
     )
     .expect("the refinement is checked")
 }
@@ -102,13 +102,15 @@ pub(crate) fn replayed(
     world: &AuxWorld<'_>,
     payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
 ) -> RefinementTraceSettlement {
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
             subject: fsl_replay::SimulationCertificateRequest {
                 concrete_protocol_binding: None,
                 abstract_protocol_binding: None,
                 concrete: fsl_analyze::analyze::checked_subject(
-                    &world.concrete_request(AUX_UNLIMITED),
+                    &world.concrete_request(),
                     Vec::new(),
                 )
                 .expect("the native concrete subject"),
@@ -119,7 +121,7 @@ pub(crate) fn replayed(
             retained: None,
         },
         payload,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut ctx,
     )
     .expect("the trace replays")
 }

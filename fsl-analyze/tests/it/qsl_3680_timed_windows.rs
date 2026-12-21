@@ -8,18 +8,24 @@ use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_eval::model_subject::ModelSubject;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_effective, fixture_object_reference, fixture_storage,
+    fixture_universe, prelude::*,
+};
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod timed_probability_checker;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed_world::World {
@@ -139,7 +145,7 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
     );
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: output_limits.subject.emit.output_bytes,
         },
     );
@@ -172,7 +178,12 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
     let integer = |name: &str| -> Option<Integer> {
         Some(Integer::from(row[name].as_str()?.parse::<i64>().ok()?))
     };
-    Rational::new(integer("numerator")?, integer("denominator")?).ok()
+    Rational::from_parts(
+        &integer("numerator")?,
+        &integer("denominator")?,
+        fixture_bounds(),
+        fixture_storage(),
+    ).ok()
 }
 
 fn settled_record(
@@ -193,14 +204,14 @@ fn settled_record(
         panic!("{context}: unexpected exact result {word}: {record:#?}");
     }
     let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
-        Some(evidence.value.clone())
+        Some(evidence.value.fixture_copy())
     } else if let Some(value) = subsystem_value(record) {
         Some(value)
     } else {
         record
             .probabilistic_counterexample
             .as_ref()
-            .map(|witness| ratio(1, 1).sub(witness.mass().expect("a witness mass")))
+            .map(|witness| fixture_sub(&ratio(1, 1), witness.mass().expect("a witness mass")))
     };
     (word, value)
 }
@@ -224,12 +235,8 @@ fn refuted(value: Rational) -> (String, Option<Rational>) {
 #[trace("FR-204-AC-57")]
 #[test]
 fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
-    use filament_exact::{
-        EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
-        UniverseId,
-    };
     use fsl_analyze::exact_probabilistic::{
-        build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ProbEdge,
+        build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ItemExec, ProbEdge,
         ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedObjective,
     };
     use fsl_eval::simulation::model::ScheduledIdentity;
@@ -260,27 +267,23 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     let zero_root = ids[2];
     let one_root = ids[3];
     prefix.initial = vec![(0, None, initial)];
-    let identity = ScheduledIdentity {
+    let identity = || ScheduledIdentity {
         operation: "fixture::choose".to_owned(),
-        receiver: ObjectReference::new(
-            UniverseId::new(
-                NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 0)
-                    .expect("universe key"),
-            ),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Call")),
-            ObjectId::new("c").expect("object key"),
-        ),
+        receiver: fixture_object_reference(fixture_universe(1), fixture_effective(2), "c"),
         arguments: Vec::new(),
     };
+    let root = route::TestRoot::new();
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    let item = ItemExec::new(root.exec(), limits.max_state_edge_visits);
     let edge = |from, choice, to| ProbEdge {
         from,
         choice,
         action: None,
         draw: None,
         to,
-        probability: ratio(1, 1),
-        elapsed: ratio(0, 1),
-        rewards: Vec::new(),
+        probability: item.integer(1).expect("unit probability"),
+        elapsed: item.integer(0).expect("zero elapsed time"),
+        rewards: item.boxed(Vec::new()).expect("an empty reward list"),
     };
     prefix.edges = vec![
         edge(initial, ProductAction::UnitDelay, initial),
@@ -289,7 +292,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
             row,
             ProductAction::FreeDelays(vec![FreeDelayRow {
                 given: Vec::new(),
-                free: vec![(identity.clone(), fsl_replay::FreeDelay::Tick(0))],
+                free: vec![(identity(), fsl_replay::FreeDelay::Tick(0))],
             }]),
             zero_root,
         ),
@@ -297,7 +300,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
             row,
             ProductAction::FreeDelays(vec![FreeDelayRow {
                 given: Vec::new(),
-                free: vec![(identity, fsl_replay::FreeDelay::Tick(1))],
+                free: vec![(identity(), fsl_replay::FreeDelay::Tick(1))],
             }]),
             one_root,
         ),
@@ -306,19 +309,22 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     ];
     let (reset, terminal) = build_reset_process_for_test(
         &prefix,
-        &[(zero_root, ratio(0, 1)), (one_root, ratio(1, 1))],
+        &[
+            (zero_root, item.integer(0).expect("zero activation value")),
+            (one_root, item.integer(1).expect("unit activation value")),
+        ],
+        &item,
     )
     .expect("reset construction succeeds")
     .expect("activation is reachable");
-    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     for (objective, expected, choice) in [
         (UnboundedObjective::Min, ratio(0, 1), 1),
         (UnboundedObjective::Max, ratio(1, 1), 2),
     ] {
         let (values, policy) =
-            decide_reset_process_for_test(&reset, &terminal, objective, &limits, &Cancel::new())
+            decide_reset_process_for_test(&reset, &terminal, objective, &limits, &item)
                 .expect("the reset process has a proper exact optimum");
-        assert_eq!(values[initial.index()], expected);
+        assert_eq!(&*values[initial.index()], &expected);
         assert_eq!(policy[initial.index()], Some(1));
         assert_eq!(policy[row.index()], Some(choice - 1));
         assert!(matches!(
@@ -378,7 +384,6 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let envelope: Json = serde_json::from_slice(document).expect("certificate JSON");
     let roots = envelope["roots"].as_array().expect("instance roots");
     assert_eq!(roots.len(), 2, "{envelope:#}");
-    let mut values = Vec::new();
     let mut value_positions = Vec::new();
     let mut instances = Vec::new();
     for root in roots {
@@ -387,19 +392,23 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
         assert_eq!(activations.len(), 1, "{root:#}");
         let activated_at_initial = activations[0]["key"] == root["initial"];
         let row = &root["reset"]["value"];
-        let numerator = Integer::from(row["numerator"].as_str().unwrap().parse::<i64>().unwrap());
-        let denominator =
-            Integer::from(row["denominator"].as_str().unwrap().parse::<i64>().unwrap());
-        let value = Rational::new(numerator, denominator).expect("nonzero denominator");
-        values.push(value.clone());
+        let numerator = row["numerator"].as_str().unwrap().parse::<i64>().unwrap();
+        let denominator = row["denominator"].as_str().unwrap().parse::<i64>().unwrap();
+        let value = fixture_rational(numerator, denominator);
         value_positions.push((value, activated_at_initial));
     }
     instances.sort_by_key(|instance| instance.to_string());
     instances.dedup();
     assert_eq!(instances.len(), 2, "{envelope:#}");
-    values.sort();
-    assert_eq!(values, vec![ratio(0, 1), ratio(1, 1)], "{envelope:#}");
-    value_positions.sort_by(|left, right| left.0.cmp(&right.0));
+    value_positions.sort_by(|left, right| {
+        if fixture_less(&left.0, &right.0) {
+            std::cmp::Ordering::Less
+        } else if fixture_less(&right.0, &left.0) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
     assert_eq!(
         value_positions,
         vec![(ratio(0, 1), false), (ratio(1, 1), true)],
@@ -417,6 +426,7 @@ fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 4096,
         edges: 65_536,
         scalar_bits: 1 << 20,
+        state_edge_visits: 1_000_000,
     }
 }
 
