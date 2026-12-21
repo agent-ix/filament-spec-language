@@ -340,10 +340,7 @@ fn count_out_of_domain_names_its_cause() {
     assert_eq!(refusal.code().as_str(), "undefined_expression");
     assert_eq!(refusal.cause(), Some("unproved-range"));
     assert_eq!(refusal.code().category().exit_code(), 20);
-    assert!(
-        compile("Int[0, 2]").is_ok(),
-        "a domain holding [0, 2] proves the count"
-    );
+    compile("Int[0, 2]").expect("a domain holding [0, 2] proves the count");
 }
 
 fn assert_path_option(

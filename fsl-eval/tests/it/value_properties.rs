@@ -68,7 +68,7 @@ use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_proptest_policy as prop;
 use fsl_proptest_policy::value::VALUE_HEADER;
-use fsl_semantics::check::SemanticCheckRefusal;
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use proptest::prelude::{any, BoxedStrategy, Just, Strategy};
@@ -2249,13 +2249,32 @@ fn near_miss_is_never_evaluated_to_a_value() {
                     miss.source
                 );
             }
-            if let Ok(package) = compile(&miss.source, CheckMode::Kernel) {
-                kernel_runs.set(kernel_runs.get() + 1);
-                proptest::prop_assert!(
-                    evaluate(&package, &[]).is_err(),
-                    "a value for {}",
-                    miss.source
-                );
+            match compile(&miss.source, CheckMode::Kernel) {
+                Ok(package) => {
+                    kernel_runs.set(kernel_runs.get() + 1);
+                    proptest::prop_assert!(
+                        evaluate(&package, &[]).is_err(),
+                        "a value for {}",
+                        miss.source
+                    );
+                }
+                Err(Failure::Refused(refusals)) => {
+                    for refusal in refusals {
+                        let stop = match *refusal.cause {
+                            CheckCause::Stopped(stop) => stop,
+                            CheckCause::TypeCheckStorage(stop) => Stop::Physical(stop),
+                            _ => continue,
+                        };
+                        return Err(TestCaseError::fail(format!("{stop:?}\n{}", miss.source)));
+                    }
+                }
+                Err(other) => {
+                    return Err(TestCaseError::fail(format!(
+                        "refused before the checker: {}\n{}",
+                        other.text(),
+                        miss.source
+                    )));
+                }
             }
             Ok(())
         },

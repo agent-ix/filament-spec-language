@@ -1060,7 +1060,7 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
         match (&parsed, &causes) {
             (Ok(_), Ok(_)) => {}
             (Err(ReadFailure::Stopped(stop)), _) | (_, Err(ReadFailure::Stopped(stop))) => {
-                panic!("{id}: the published intake vector must parse to completion: {stop:?}");
+                std::panic::panic_any(stop);
             }
             (Err(ReadFailure::Refused(summary)), Err(ReadFailure::Refused(causes))) => {
                 match causes.iter().next() {
@@ -1087,7 +1087,7 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
         }
         let semantic = match &parsed {
             Err(ReadFailure::Refused(refusal)) => Err(vec![refusal.clone()]),
-            Err(ReadFailure::Stopped(stop)) => panic!("{id}: package reading stopped: {stop:?}"),
+            Err(ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
             Ok(input) => {
                 let read = fsl_semantics::model::intake::admit(
                     "acme/orders",
@@ -1121,7 +1121,7 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                             panic!("published intake vector must complete: {incomplete:?}")
                         }
                         NormalizeOutcome::Stopped(stop) => {
-                            panic!("{id}: normalization stopped: {stop:?}")
+                            std::panic::panic_any(stop)
                         }
                     }
                 })

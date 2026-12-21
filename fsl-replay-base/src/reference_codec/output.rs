@@ -112,7 +112,9 @@ impl ReferenceOutputError {
     #[doc(hidden)]
     pub fn stop(&self) -> Option<&filament_exact::Stop> {
         match self {
-            Self::Catalog(fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop)) => Some(stop),
+            Self::Catalog(fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(
+                stop,
+            )) => Some(stop),
             Self::Codec(cause) => super::refusal::reference_stop(cause),
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
@@ -122,8 +124,13 @@ impl ReferenceOutputError {
                     _ => None,
                 }
             }
-            Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable
-            | Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
+            Self::Catalog(_)
+            | Self::UseSource(_)
+            | Self::UseForm(_)
+            | Self::BudgetUnavailable
+            | Self::ZoneWire(_)
+            | Self::TaskShape(_)
+            | Self::TaskWire(_) => None,
         }
     }
 }
@@ -162,10 +169,7 @@ pub fn with_model_output_context<T>(
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
             fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(
-                source,
-                model,
-                bounds,
-                storage,
+                source, model, bounds, storage,
             )?
         } else {
             let owner =
@@ -370,7 +374,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     /// multi-model tuple does not select one model as another's authority.
     ///
     /// # Errors
-    /// Original caller work/storage, cancellation and complete byte refusals.
+    /// Original caller bounds, storage, cancellation and complete byte refusals.
     #[implements("FR-277-AC-14")]
     pub fn retain_completed_output(
         &mut self,

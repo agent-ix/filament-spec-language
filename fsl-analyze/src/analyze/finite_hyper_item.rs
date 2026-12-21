@@ -116,18 +116,6 @@ pub(super) fn item<'a>(
             };
             let types = package.checked().scope().types();
             let enums = package.checked().scope().enums();
-            let supplied_run = match filament_semantic_value::supplied_stop::SuppliedRun::new(
-                filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-                exec.bounds().clone(),
-                exec.builder().clone(),
-            ) {
-                Ok(run) => std::sync::Mutex::new(run),
-                Err(_) => {
-                    return EngineReport::Refused(Refusal::Incomplete(
-                        fsl_replay::IncompleteCause::ResourceExhausted,
-                    ));
-                }
-            };
             let record_fields: Vec<_> = expression
                 .term()
                 .parameters()
@@ -179,7 +167,6 @@ pub(super) fn item<'a>(
                         &ValueType::Composite(form.clause.record().clone()),
                         types,
                         enums,
-                        &supplied_run,
                         exec.route(),
                     ) {
                         Ok(value) => value,
@@ -563,6 +550,25 @@ fn canonical_read_refusal(refusal: fsl_replay::spine::RunRefusal) -> Refusal {
     if let Some(source) = refusal.cancel_cause() {
         return Refusal::Incomplete(IncompleteCause::Cancelled { source });
     }
+    let refusal = match refusal {
+        fsl_replay::spine::RunRefusal::Stopped(stop) => {
+            return Refusal::Incomplete(IncompleteCause::Stopped { stop });
+        }
+        fsl_replay::spine::RunRefusal::KernelStop(stop) => {
+            if let Some(requested) =
+                fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(&stop)
+            {
+                return Refusal::Allocation {
+                    requested,
+                    location: None,
+                };
+            }
+            return Refusal::ReplayMaterialization(Box::new(
+                fsl_replay::ReplayRefusal::ValueMaterialization(stop),
+            ));
+        }
+        other => other,
+    };
 
     let category = refusal.category();
     let code = refusal.code();

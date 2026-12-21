@@ -281,15 +281,22 @@ mod tests {
             .expect("record");
         assert_eq!(cancelled.cause, StopCause::Deadline);
 
-        for other in [
-            Stop::Semantic(SemanticStop::IntegerSpelling),
-            Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 }),
-            Stop::Physical(PhysicalStop::Capacity {
+        assert!(matches!(
+            exec.stop_record(Stop::Semantic(SemanticStop::IntegerSpelling)),
+            Err(NotAStop(Stop::Semantic(SemanticStop::IntegerSpelling)))
+        ));
+        assert!(matches!(
+            exec.stop_record(Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 })),
+            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 })))
+        ));
+        assert!(matches!(
+            exec.stop_record(Stop::Physical(PhysicalStop::Capacity {
                 requested: Needed::Unrepresentable,
-            }),
-        ] {
-            assert_eq!(exec.stop_record(other.clone()), Err(NotAStop(other)));
-        }
+            })),
+            Err(NotAStop(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })))
+        ));
     }
 
     #[test]

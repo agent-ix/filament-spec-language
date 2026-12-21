@@ -520,7 +520,7 @@ mod tests {
             panic!("a physical stop remains incomplete and carries the raw stop")
         };
         assert_eq!(actual, stop);
-        assert_eq!(refusal.code(), crate::Code::ResourceExhausted);
+        assert_eq!(refusal.code(), fsl_foundation::Code::ResourceExhausted);
         assert_eq!(refusal.cause(), Some("reservation-size-overflow"));
         assert_eq!(
             crate::proof_result::IncompleteCauseExt::measured_bytes(

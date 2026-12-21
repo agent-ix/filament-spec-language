@@ -96,7 +96,7 @@ pub(crate) type World = crate::shared_world::World<RoutingExtra>;
 
 fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    shared_world::declarations(
+    let declarations = match shared_world::declarations(
         source,
         &UnitSource {
             authority: "agent-ix",
@@ -107,9 +107,12 @@ fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRe
         &ModelDocuments::without_models().packages,
         OperationClauses::Unparsed,
         Vec::new(),
-    )
-    .expect("the unit assembles")
-    .check(
+    ) {
+        Ok(declarations) => declarations,
+        Err(shared_world::UnitFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(failure) => panic!("the unit assembles: {failure:?}"),
+    };
+    declarations.check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,

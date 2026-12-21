@@ -498,7 +498,7 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
             (0, Ok(copied)) => assert_eq!(copied, bytes),
             (1, Err(error)) => assert!(storage_stop(&error, bound, spent)),
             (3, Err(error)) => assert!(interrupted(&error, StopCause::Deadline)),
-            (_, result) => panic!("the original copy denial survives: {result:?}"),
+            (_, result) => std::panic::panic_any(result),
         }
         // PORT-JUDGEMENT: the bytes a view spent were read after the view
         // dropped; its leases are released then, so they are read while it
@@ -556,7 +556,7 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
             (0, Ok(None)) => assert_eq!(known.get(&7), Some(&11)),
             (1, Err(error)) => assert!(storage_stop(&error, 23, 23 + record)),
             (3, Err(error)) => assert!(interrupted(&error, StopCause::Deadline)),
-            (_, result) => panic!("the original record-owner denial survives: {result:?}"),
+            (_, result) => std::panic::panic_any(result),
         }
         if case != 0 {
             assert!(known.is_empty());
@@ -728,7 +728,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
             match (case, error) {
                 (2, error) => assert!(storage_stop_at(&error, prefix), "{error:?}"),
                 (4 | 5, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
-                (_, error) => panic!("the original law-owner refusal survives: {error:?}"),
+                    (_, error) => std::panic::panic_any(error),
             }
         }
         assert!(builder.source.product.edges.is_empty());
@@ -980,7 +980,7 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
                 match (case, error) {
                     (1, error) => assert!(storage_stop_at(&error, 23), "{error:?}"),
                     (3, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
-                    (_, error) => panic!("the original transition refusal survives: {error:?}"),
+                    (_, error) => std::panic::panic_any(error),
                 }
             }
             assert!(builder
@@ -1107,7 +1107,7 @@ fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_gr
                 match (case, error) {
                     (0, error) => assert!(storage_stop_at(&error, 23), "{error:?}"),
                     (2, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
-                    (_, error) => panic!("the original capacity refusal survives: {error:?}"),
+                    (_, error) => std::panic::panic_any(error),
                 }
             }
         assert_eq!((rows.len(), rows.capacity()), (0, 0));

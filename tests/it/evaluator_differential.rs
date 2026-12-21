@@ -14,7 +14,7 @@ use super::evaluator_harness::runner::{
     completed_integer, run_bundles, AdmittedSet, NoStdSide, StdSide,
 };
 use super::evaluator_harness::{
-    bundle_bytes, checked_in_dir, fixed_records, generated_records, generator,
+    bundle_bytes, checked_in_dir, fixed_records, generated_records, generator, RecordFailure,
 };
 
 /// Rewrites the checked-in bundle from the authored cases when
@@ -40,7 +40,7 @@ fn lines(report: &filament_eval_corpus::Report) -> String {
         .join("\n")
 }
 
-/// The checked-in bundle is exactly the 22 authored fixed cases, byte for
+/// The checked-in bundle is exactly the 19 authored fixed cases, byte for
 /// byte, and loads and admits whole.
 #[test]
 #[trace("FR-402-AC-8")]
@@ -53,7 +53,7 @@ fn checked_in_bundle_is_the_authored_fixed_cases() {
         "regenerate with EVALUATOR_CORPUS_WRITE=1"
     );
     let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
-    assert_eq!(bundle.cases.len(), 22);
+    assert_eq!(bundle.cases.len(), 19);
     AdmittedSet::admit(&[bundle]).expect("every checked-in case admits");
 }
 
@@ -115,7 +115,7 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
 fn corpus_cases_give_equal_outcomes() {
     let report = run_bundles(&[("checked-in", checked_in_dir().as_path())], &no_std)
         .expect("the checked-in bundle loads and admits");
-    assert_eq!(report.cases_run, 22);
+    assert_eq!(report.cases_run, 19);
     assert!(report.passed(), "{}", lines(&report));
 }
 
@@ -203,7 +203,7 @@ fn an_external_bundle_can_reuse_a_case_id() {
         &no_std,
     )
     .expect("both bundles load and admit");
-    assert_eq!(report.cases_run, 23);
+    assert_eq!(report.cases_run, 20);
     let divergence = report
         .divergences
         .iter()
@@ -224,10 +224,17 @@ fn an_external_bundle_can_reuse_a_case_id() {
 #[test]
 #[trace("FR-402-AC-8")]
 fn every_generated_unit_compiles() {
-    let refused: Vec<String> = generator::cases()
-        .iter()
-        .filter_map(|spec| spec.try_record().err())
-        .collect();
+    let mut refused = Vec::new();
+    for spec in generator::cases() {
+        if let Err(error) = spec.try_record() {
+            match error {
+                RecordFailure::Stopped(stop) => {
+                    std::panic::panic_any(*stop)
+                }
+                RecordFailure::Other(error) => refused.push(error),
+            }
+        }
+    }
     assert!(
         refused.is_empty(),
         "{} refused:\n{}",

@@ -145,12 +145,11 @@ pub(crate) fn checked_with_mode(
     mode: CheckMode,
 ) -> Arc<CheckedPackage> {
     let fixture = FixtureContext::new();
-    let packages = fsl_model_intake::package_input(
+    let packages = crate::shared_world::package_input_or_panic(fsl_model_intake::package_input(
         [domain.document.as_slice()],
         fixture.bounds(),
         fixture.storage(),
-    )
-    .expect("the fixture's domain package admits");
+    ));
     let declarations = shared_world::declarations(
         text,
         &UnitSource {

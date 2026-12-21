@@ -39,10 +39,10 @@ use crate::timed_world::{document, world, World, DENSE};
 #[path = "../support/zone_search_fixtures.rs"]
 mod zone_search_fixtures;
 pub(crate) use zone_search_fixtures::{
-    assert_edges_cover, check, claim, claim_occurrence, claim_with, deadlock, deadlock_result,
-    deadlock_with, operation, operations, proved, request, rpc, rpc_claim, rpc_document,
-    rpc_document_with, rpc_model, rpc_variant, ticker, ticker_with, violated, Certificate,
-    Checkable, Outcome, INFINITE, SUBJECT, TIMED,
+    assert_edges_cover, check, claim, claim_occurrence, claim_result, claim_with,
+    claim_with_result, deadlock, deadlock_result, deadlock_with, operation, operations, proved,
+    request, rpc, rpc_claim, rpc_document, rpc_document_with, rpc_model, rpc_variant, ticker,
+    ticker_with, violated, Certificate, Checkable, Outcome, INFINITE, SUBJECT, TIMED,
 };
 
 /// Rebuild the first authored claim from the original world, independently of the proof.
@@ -116,7 +116,7 @@ pub(crate) fn time_lock_item_with(
         },
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("EN-6 takes the item")
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
 }
 
 pub(crate) fn delays(counterexample: &TemporalCounterexample) -> Vec<Rational> {
@@ -1405,7 +1405,7 @@ pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
         },
         &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("EN-6 takes the claim")
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
 }
 
 /// FR-242-AC-3: over ADR-026 §11's `Rpc` (TC-697's fixture), `always
