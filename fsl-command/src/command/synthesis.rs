@@ -42,11 +42,10 @@ impl Default for SearchLimits {
 }
 
 impl SearchLimits {
-    fn cancellation(&self) -> Option<StopCause> {
+    fn cancellation(&self) -> Option<filament_exact::CancelCause> {
         self.cancel
             .as_ref()
             .and_then(filament_exact::Cancel::cause)
-            .map(StopCause::Cancelled)
     }
 
     /// The limit that stops the run once `work` units are spent, before any
@@ -61,7 +60,7 @@ impl SearchLimits {
     /// The limit that stops the search before the next candidate is evaluated.
     fn stop_before(&self, visited: u64, work: u64) -> Option<StopCause> {
         if let Some(cause) = self.cancellation() {
-            return Some(cause);
+            return Some(StopCause::Cancelled(cause));
         }
         if let Some(maximum) = self.max_candidates.filter(|maximum| visited >= *maximum) {
             return Some(StopCause::Candidates(maximum));
@@ -133,39 +132,27 @@ impl From<super::RunCause> for Halt {
     }
 }
 
-/// What a kernel stop does to the run: a cancellation or the deadline and
-/// every bound stop the run as `incomplete`, keeping the record `at` holds of
-/// where it stopped; a semantic refusal or a physical failure refuses it.
+/// Keep kernel Stops on the error path; only search caps produce incomplete
+/// synthesis outcomes.
 fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord>) -> Halt {
     use filament_exact::PhysicalStop;
-    match stop {
-        Stop::Cancelled { cause } => Halt::Stop(StopCause::Cancelled(cause)),
-        other => match ctx.portable_stop(other, at) {
-            Ok(record) => match record.cause {
-                RecordCause::Cancelled => {
-                    Halt::Stop(StopCause::Cancelled(filament_exact::CancelCause::Requested))
-                }
-                RecordCause::Deadline => {
-                    Halt::Stop(StopCause::Cancelled(filament_exact::CancelCause::Deadline))
-                }
-                cause => Halt::Stop(StopCause::Bound {
-                    limit: cause.as_str(),
-                    value: record.bound.unwrap_or_default(),
-                    setting: record.setting.unwrap_or_default(),
-                }),
-            },
-            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
-                PhysicalStop::Allocation { requested_bytes },
-            ))) => Halt::from(super::RunCause::NativeConstruction {
-                requested: requested_bytes,
-                location: None,
-            }),
-            Err(fsl_foundation::stop_record::NotAStop(refused_stop)) => Halt::from(refused(
-                "/request/synthesis",
-                format!("checked synthesis expression did not complete: {refused_stop:?}"),
-            )),
-        },
+    match ctx.portable_stop(stop.clone(), at) {
+        Ok(_) => Halt::from(super::ctx_stop(ctx, stop)),
+        Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes },
+        ))) => Halt::from(super::RunCause::NativeConstruction {
+            requested: requested_bytes,
+            location: None,
+        }),
+        Err(fsl_foundation::stop_record::NotAStop(refused_stop)) => Halt::from(refused(
+            "/request/synthesis",
+            format!("checked synthesis expression did not complete: {refused_stop:?}"),
+        )),
     }
+}
+
+fn cancellation_failure(ctx: &EvalContext<'_>, cause: filament_exact::CancelCause) -> super::RunCause {
+    super::ctx_stop(ctx, Stop::Cancelled { cause })
 }
 
 /// What a candidate construction failure does to the run: a kernel stop as
@@ -599,7 +586,10 @@ fn search_domain(
         }
         let candidate = order.next();
         if let Some(cause) = limits.cancellation() {
-            return result(SearchDisposition::Incomplete(cause), visited);
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
         }
         let Some(candidate) = candidate else {
             break;
@@ -615,7 +605,10 @@ fn search_domain(
         visited = visited.saturating_add(1);
         let evaluated = satisfies(&candidate);
         if let Some(cause) = limits.cancellation() {
-            return result(SearchDisposition::Incomplete(cause), visited);
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
         }
         let accepted = match evaluated {
             Ok(accepted) => accepted,
@@ -664,7 +657,10 @@ fn rank_by_objective(
         }
         let candidate = domain.next();
         if let Some(cause) = limits.cancellation() {
-            return Ok(Ranking::Stopped { cause, work: done });
+            return Ok(Ranking::Stopped {
+                cause: StopCause::Cancelled(cause),
+                work: done,
+            });
         }
         let Some(candidate) = candidate else {
             break;
@@ -680,7 +676,7 @@ fn rank_by_objective(
         let evaluated = evaluator.objective(&candidate);
         if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
-                cause,
+                cause: StopCause::Cancelled(cause),
                 work: done.saturating_add(1),
             });
         }
@@ -817,13 +813,21 @@ fn run_value_synthesis(
         limits.max_work.unwrap_or(DEFAULT_MAX_WORK),
     );
     if let Some(cause) = limits.stop_before(0, 0) {
-        document.status = "incomplete".to_owned();
-        return Ok((document.with_cause(cause.into_value()), 22));
+        match cause {
+            StopCause::Cancelled(cause) => {
+                let ctx = run.ctx.borrow();
+                return Err(cancellation_failure(&ctx, cause));
+            }
+            cause => {
+                document.status = "incomplete".to_owned();
+                return Ok((document.with_cause(cause.into_value()), 22));
+            }
+        }
     }
     let candidates = run.candidates();
     if let Some(cause) = limits.cancellation() {
-        document.status = "incomplete".to_owned();
-        return Ok((document.with_cause(cause.into_value()), 22));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let candidates = match candidates {
         Ok(candidates) => candidates,
@@ -843,12 +847,18 @@ fn run_value_synthesis(
                         .map(|entry| Ok((entry.candidate, Some(entry.key))));
                     (Box::new(order), spent)
                 }
-                Ranking::Stopped { cause, work } => {
-                    document.explored.work = work;
-                    document.status = "incomplete".to_owned();
-                    document = document.with_cause(cause.into_value());
-                    return Ok((document, 22));
-                }
+                Ranking::Stopped { cause, work } => match cause {
+                    StopCause::Cancelled(cause) => {
+                        let ctx = run.ctx.borrow();
+                        return Err(cancellation_failure(&ctx, cause));
+                    }
+                    cause => {
+                        document.explored.work = work;
+                        document.status = "incomplete".to_owned();
+                        document = document.with_cause(cause.into_value());
+                        return Ok((document, 22));
+                    }
+                },
             }
         }
         _ => (candidates, 0),
@@ -869,11 +879,17 @@ fn run_value_synthesis(
             document.status = "no-candidate".to_owned();
             return Ok((document, 10));
         }
-        SearchDisposition::Incomplete(cause) => {
-            document.status = "incomplete".to_owned();
-            document = document.with_cause(cause.into_value());
-            return Ok((document, 22));
-        }
+        SearchDisposition::Incomplete(cause) => match cause {
+            StopCause::Cancelled(cause) => {
+                let ctx = run.ctx.borrow();
+                return Err(cancellation_failure(&ctx, cause));
+            }
+            cause => {
+                document.status = "incomplete".to_owned();
+                document = document.with_cause(cause.into_value());
+                return Ok((document, 22));
+            }
+        },
         SearchDisposition::Candidate(value, ranked_key) => (value, ranked_key),
     };
     document.status = "candidate".to_owned();
@@ -916,14 +932,16 @@ fn run_value_synthesis(
         }));
     }
     if let Some(cause) = limits.cancellation() {
-        return Ok(unchecked(document, cause));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let checked = {
         let ctx = run.ctx.borrow();
         check_candidate(checker, &value, searched_objective, &ctx)
     };
     if let Some(cause) = limits.cancellation() {
-        return Ok(unchecked(document, cause));
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
     let verdict = match checked {
         Ok(verdict) => verdict,
@@ -1134,14 +1152,6 @@ impl Requested {
 /// The execution context of one synthesis evaluation route over `bounds`.
 fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
     fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
-}
-
-/// The value limits a value synthesis states for itself.
-fn value_limits(selection: &Selection) -> RequestLimits {
-    RequestLimits {
-        value_limits: fsl_replay_base::limits::default_value_limits(),
-        observation: None,
-    }
 }
 
 /// Run the native-run/1 synthesis selection when present.
@@ -1448,7 +1458,7 @@ pub(super) fn run_bytes(
     let selection = requested.value(settle.cancel).map_err(after_package_read)?;
     let value = effective_limits(
         RunRoute::ValueSynthesis,
-        value_limits(&selection),
+        RequestLimits::default(),
         overrides,
     )?
     .value;
@@ -1672,7 +1682,7 @@ fn run_package_synthesis(
     let selection = requested.value(cancel).map_err(after_package_read)?;
     let value = effective_limits(
         RunRoute::PackageSynthesis,
-        value_limits(&selection),
+        RequestLimits::default(),
         overrides,
     )?
     .value;

@@ -1594,6 +1594,19 @@ mod tests {
     use super::{closed_members, invocation_ref, MEMBERS};
     use ix_trace_rs::trace;
 
+    fn exact_integer_text(value: &filament_exact::Integer) -> String {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        crate::bounded::integer_text(value, exec.bounds(), exec.storage().budget())
+            .expect("fixture integer fits the route defaults")
+            .as_str()
+            .to_owned()
+    }
+
     /// FR-862-AC-1: every missing member is named at once, the pointer
     /// naming the first.
     #[test]
@@ -1795,7 +1808,7 @@ mod tests {
                 let fsl_replay::WitnessValue::ExactInteger(value) = current else {
                     panic!("the leaf remains an exact integer");
                 };
-                assert_eq!(value.to_string(), "9007199254740993");
+                assert_eq!(exact_integer_text(value), "9007199254740993");
                 // Both the corpus JSON guard and the native witness release
                 // their complete deep trees on this same small stack.
                 drop(witness);

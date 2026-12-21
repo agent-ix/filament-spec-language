@@ -541,7 +541,13 @@ fn check_universal_atoms_and_certificate<'a>(
     .collect();
     let selected = fsl_analyze::analyze::document::SubjectSelection::default_over(&snapshots);
     let binding = selected.binding(packages, &snapshots);
-    let input = PackageModelInput::of(bare, packages, ModelNormalizationLimits::default(), budget)
+    let input = PackageModelInput::of_bounded(
+        bare,
+        packages,
+        ModelNormalizationLimits::default(),
+        budget.bounds(),
+        budget.storage(),
+    )
         .expect("source-free input");
     let simulation = ModelSimulationRequest {
         input: input.input(),

@@ -264,7 +264,7 @@ pub(super) enum SpineOutcome {
         value: String,
         setting: &'static str,
     },
-    /// A semantic family cause, distinct from meter exhaustion and
+    /// A semantic family cause, distinct from bounded execution stops and
     /// relationship incompleteness.
     #[serde(rename = "incomplete")]
     FamilyIncomplete {

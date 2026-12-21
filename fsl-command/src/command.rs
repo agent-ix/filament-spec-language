@@ -159,8 +159,8 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    let function = crate::bounded::identifier(function.to_owned(), bounds, storage)
-        .map_err(stop_cause)?;
+    let function =
+        crate::bounded::identifier(function.to_owned(), bounds, storage).map_err(stop_cause)?;
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
     }
@@ -2100,9 +2100,7 @@ fn recording_native_prefix_details(
         }
         Prefix::Stopped { stop, .. }
         | Prefix::Key(Key::Stopped(stop))
-        | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => {
-            kernel_stop_details(stop)
-        }
+        | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => kernel_stop_details(stop),
         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
         | Prefix::Expansion(Expansion::Key(Key::Encoding(EncodingRefusal::Allocation {
             requested,
@@ -2293,9 +2291,7 @@ impl RunError {
                     CatalogCoded::catalog_fields(error.as_ref())
                         .unwrap_or_default()
                         .into_iter()
-                        .map(|(name, value)| {
-                            (name.to_owned(), serde_json::Value::String(value))
-                        }),
+                        .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value))),
                 );
                 fields.insert(
                     "original".to_owned(),
@@ -2318,18 +2314,16 @@ impl RunError {
                     None,
                     filament_semantic_value::catalog::Category::Incomplete,
                 )
-                .with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        format!("bounded command operation stopped: {stop:?}"),
-                    )
-                    .with_details(Some(serde_json::Map::from_iter([(
-                        "stop".to_owned(),
-                        serde_json::Value::String(format!("{stop:?}")),
-                    )]))),
-                ])
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some(cause),
+                    code.as_str(),
+                    None,
+                    format!("bounded command operation stopped: {stop:?}"),
+                )
+                .with_details(Some(serde_json::Map::from_iter([(
+                    "stop".to_owned(),
+                    serde_json::Value::String(format!("{stop:?}")),
+                )])))])
             }
             RunCause::InputCancelled { cause, operand } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
@@ -2711,11 +2705,11 @@ impl RunError {
                         request,
                     ) => {
                         let details = match request.as_ref() {
-                            fsl_replay::planner::RequestRefusal::Cancelled(cause) => Some(
-                                kernel_stop_details(&filament_exact::Stop::Cancelled {
+                            fsl_replay::planner::RequestRefusal::Cancelled(cause) => {
+                                Some(kernel_stop_details(&filament_exact::Stop::Cancelled {
                                     cause: *cause,
-                                }),
-                            ),
+                                }))
+                            }
                             fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
                                 Some(kernel_stop_details(stop))
                             }
@@ -5077,7 +5071,7 @@ fn compile_outcome_inner(
                 route_ctx.builder(),
                 |stop| ctx_stop(&route_ctx, stop),
             )?
-                .is_some()
+            .is_some()
             && fsl_semantics::library::LibraryName::new(
                 request.program.sources[0].identity.identity.as_str(),
             )
@@ -5919,15 +5913,13 @@ fn complete_sources(
             );
             let document = fsl_replay::OutcomeDocument::from_package(&result);
             let emitted = result.map_err(failure)?.into_value();
-            if let Some(selection) =
-                request_call_site(
-                    request.call_site.as_ref(),
-                    sources.len(),
-                    route_ctx.bounds(),
-                    route_ctx.builder(),
-                    |stop| ctx_stop(route_ctx, stop),
-                )?
-            {
+            if let Some(selection) = request_call_site(
+                request.call_site.as_ref(),
+                sources.len(),
+                route_ctx.bounds(),
+                route_ctx.builder(),
+                |stop| ctx_stop(route_ctx, stop),
+            )? {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(
                     &checked,
@@ -6694,7 +6686,6 @@ impl RequestOverrides<'_> {
         }
         limits
     }
-
 }
 
 #[implements("FR-640-AC-14")]
@@ -6967,14 +6958,14 @@ fn prepare_run_bytes_with_sources(
             fsl_replay_base::limits::default_value_limits(),
             cancel,
         );
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
-        model_based_test::decode(member, ctx.bounds(), ctx.builder()).map_err(|error| match error {
-            model_based_test::DecodeError::Request(cause) => cause,
-            model_based_test::DecodeError::Stop(stop) => ctx_stop(&ctx, stop),
-        })?;
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        model_based_test::decode(member, ctx.bounds(), ctx.builder()).map_err(
+            |error| match error {
+                model_based_test::DecodeError::Request(cause) => cause,
+                model_based_test::DecodeError::Stop(stop) => ctx_stop(&ctx, stop),
+            },
+        )?;
         overrides::refuse_request_clocks(overrides::RunRoute::ModelBasedTest, &request.clocks)?;
     }
     if request.tl_lowering.is_some() && request.model_based_test.is_some() {
@@ -7625,10 +7616,14 @@ fn execute_lowering(
     let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (report, selection) = match &behaviours {
-        Some((initial, max_steps)) => fsl_replay::spine::run_temporal_behaviours_with_cancel_and_selection(
-            request, initial, *max_steps, cancel,
-        ),
-        None => fsl_replay::spine::run_temporal_valuation_with_cancel_and_selection(request, cancel),
+        Some((initial, max_steps)) => {
+            fsl_replay::spine::run_temporal_behaviours_with_cancel_and_selection(
+                request, initial, *max_steps, cancel,
+            )
+        }
+        None => {
+            fsl_replay::spine::run_temporal_valuation_with_cancel_and_selection(request, cancel)
+        }
     }
     .map_err(|error| RunCause::ClauseRequest {
         member: "tl_lowering".to_owned(),
@@ -7800,10 +7795,8 @@ fn execute_prepared(
         )
     };
     let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.

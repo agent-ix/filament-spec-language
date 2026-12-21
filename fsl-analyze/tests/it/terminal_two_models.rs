@@ -330,11 +330,12 @@ fn package_state_graph_value(
     assert_eq!(selections.len(), 2, "two selected model identities");
     assert_ne!(selections[0].identity, selections[1].identity);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &world.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the strict package read reconstructs model and claim inputs");
     let checked = world
@@ -746,11 +747,12 @@ fn two_models_read_their_terminals_in_selection_identity_order_on_both_routes() 
         let world = two_models(&terminals);
         let handoff = handoff(&world);
         let bare = handoff.bare();
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package route reads both terminals");
         let over_source = ModelSystem::new(
@@ -832,11 +834,12 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     };
     let handoff = handoff(&world);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &world.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads both terminals");
     let package_item = || {
@@ -1162,11 +1165,12 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
         };
         let handoff = handoff_package(&world.package, &world.packages);
         let bare = handoff.bare();
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package route reads both terminal nodes");
         let package_item = || {
@@ -1259,11 +1263,12 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     };
     let handoff = handoff_package(&world.package, &world.packages);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &world.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads both terminal nodes");
     let package_item = || {
@@ -1389,11 +1394,12 @@ fn deadlock_outcome<'w>(
     .expect("the derived target is formed");
     let handoff = handoff_package(package, packages);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads the terminal nodes");
     let package_item = PackageDeadlockSubject::new(
@@ -1646,11 +1652,12 @@ fn settled_records(
     };
     let handoff = handoff_package(&world.package, &world.packages);
     let bare = handoff.bare();
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &world.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package route reads the terminal nodes");
     let items = [

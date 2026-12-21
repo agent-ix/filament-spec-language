@@ -1433,14 +1433,32 @@ fn a_timed_witness_with_another_binding_is_refused() {
         let bound = witness.binding.take().expect("the claim binds `c`");
         assert_eq!(bound.object().as_str(), "c");
         refused("unbound", witness);
-        witness.binding = Some(fixture_object_reference(
-            bound.universe().clone(),
-            bound.object_type().clone(),
-            "other",
-        ));
+        let fixture = FixtureContext::new();
+        let declared = bound.object_type();
+        let owner = declared
+            .checked_owner_effective_type(fixture.bounds(), fixture.storage())
+            .expect("the original bound type's owner fits");
+        let declared = filament_exact::EffectiveId::construct(
+            owner.as_ref(),
+            declared.original().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original bound type fits");
+        let universe = filament_exact::UniverseId::construct(
+            bound.universe().root_type().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original bound universe fits");
+        witness.binding = Some(fixture_object_reference(universe, declared, "other"));
         refused("other object", witness);
+        witness.instance = Some(
+            bound
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the original bound object fits"),
+        );
         witness.binding = Some(bound);
-        witness.instance = witness.binding.clone();
         refused("named instance", witness);
         witness.instance = None;
     });

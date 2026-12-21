@@ -1698,11 +1698,12 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
             &mut admission,
         )
         .expect("the same admitted package owns the supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        &mut admission,
+        admission.bounds(),
+        admission.storage(),
     )
     .expect("the native package input");
     let mut package = case.subject(&selected);

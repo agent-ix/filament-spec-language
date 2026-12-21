@@ -536,8 +536,13 @@ const REPLAY: &[Entry] = &[
     required(crate::replay_request::MEMBERS[8], Shape::Leaf("{}")),
     required(crate::replay_request::MEMBERS[9], Shape::Leaf("{}")),
     required(crate::replay_request::MEMBERS[10], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[11], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[12], Shape::Leaf("[]")),
+    required(crate::replay_request::MEMBERS[11], Shape::Leaf("[]")),
+    required(
+        crate::replay_request::MEMBERS[12],
+        Shape::Leaf(
+            "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
+        ),
+    ),
     // A function target replayed from an input names the invocation it replays.
     Entry::Conditional(field("invocation", Shape::Leaf(REPLAY_INVOCATION))),
     Entry::Conditional(field(

@@ -69,11 +69,12 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
             &mut budget,
         )
         .expect("authentic source-free task supply");
-    let owner = PackageModelInput::of(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         source.packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("each admitted claim prepares its own native task premises");
     let input = owner.input();

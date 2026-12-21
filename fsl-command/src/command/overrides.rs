@@ -418,10 +418,7 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    let named = limits
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| *name);
+    let named = limits.into_iter().flatten().map(|(name, _)| *name);
     for name in named {
         if !reads.accepts(name) {
             return Err(unapplied(route, name.name()));

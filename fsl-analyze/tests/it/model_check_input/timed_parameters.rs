@@ -71,11 +71,12 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
         );
         let handoff = super::timed_forms::admitted(&world);
         let bare = bare(&handoff);
-        let owner = PackageModelInput::of(
+        let owner = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("admitted Clock parameter input");
         let root = crate::route::TestRoot::new();

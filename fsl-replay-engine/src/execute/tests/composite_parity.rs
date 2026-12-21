@@ -294,7 +294,7 @@ impl Unit {
             operator,
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds,
-            limits: UNLIMITED,
+            limits: fsl_replay_base::limits::default_value_limits(),
         }
     }
 
@@ -525,7 +525,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
     };
     let tight = || ValueLimits {
         value_occurrences: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
 
     // F-2: a native stop settles `GeneratedFault` with no admission and no
@@ -533,7 +533,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
     // refinement ceiling: an artifact fault is never hidden.
     for native in native_stop("the run stopped") {
         for (limits, refinement) in [
-            (UNLIMITED, Refinement::Exhausted),
+            (fsl_replay_base::limits::default_value_limits(), Refinement::Exhausted),
             (tight(), Refinement::CeilingReached),
         ] {
             let (left, right) = two();
@@ -1257,7 +1257,7 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
     let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
     let tight = ValueLimits {
         value_occurrences: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
 
     let mut cases: Vec<(CompositeParityClaim, FalsifiedParity)> = vec![
@@ -1649,7 +1649,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     let base = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), agreeing);
     let tight = || ValueLimits {
         value_occurrences: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     type Scenario<'a> =
         Box<dyn Fn(&mut ReplayRequestWire, &mut CompositeParityClaim, &mut FalsifiedParity) + 'a>;

@@ -121,14 +121,12 @@ fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
         package_fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let mut budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget()
-        .with_execution(package_ctx.bounds(), package_ctx.builder());
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         world.request().packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        package_ctx.bounds(),
+        package_ctx.builder(),
     )
     .expect("strict admitted package retains the original family body");
     let mut request = world.request();

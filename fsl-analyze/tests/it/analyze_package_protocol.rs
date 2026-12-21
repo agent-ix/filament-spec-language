@@ -266,11 +266,12 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("package model");
     let mut model = crate::fill::model_subject(
@@ -1020,7 +1021,12 @@ fn package_until_roles_preserve_predicate_enabledness() {
                                     system
                                         .model()
                                         .reference_model()
-                                        .object_reference(&crate::fill::key("Cell"), object)
+                                        .object_reference(
+                                            &crate::fill::key("Cell"),
+                                            object,
+                                            fixture_bounds(),
+                                            fixture_storage(),
+                                        )
                                         .expect("worker reference"),
                                 );
                             }
@@ -2524,11 +2530,12 @@ fn with_capacity_subjects(
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("strict native supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("native input");
     let mut package = copy_capacity_subject(&source);
@@ -4656,11 +4663,12 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the package supply admits");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package model admits");
     let mut model = documents

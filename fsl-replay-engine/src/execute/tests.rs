@@ -17,7 +17,7 @@ use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use crate::replay_execution::{
     declaration_key, input, name, parameter, proved, request, small, spine, typed_input,
-    AUTHORITY, IDENTITY, MODEL_PROFILE, PROFILE, UNLIMITED,
+    AUTHORITY, IDENTITY, MODEL_PROFILE, PROFILE,
 };
 
 use super::recompile::{
@@ -1063,7 +1063,7 @@ fn tc_444_disagreement_inputs_refuse_without_source_observation() {
     let mut starved = small(7);
     starved.value_limits = ValueLimits {
         integer_bits: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     function_replay_refuses_without_source_observation(starved);
 }
@@ -1575,7 +1575,7 @@ fn tc_444_a_non_predicate_refuses() {
     );
     starved.value_limits = ValueLimits {
         integer_bits: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     let refused = match function_control(starved) {
         Err(refused) => refused,
@@ -1597,7 +1597,7 @@ fn tc_444_a_non_predicate_refuses() {
     );
     public_request.value_limits = ValueLimits {
         integer_bits: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     function_replay_refuses_without_source_observation(public_request);
 }
@@ -3151,7 +3151,7 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
     let mut starved = parity("inc", 3);
     starved.value_limits = ValueLimits {
         integer_bits: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     let report = replay_generated(starved, integer(4), ReplayLimits::default());
     assert!(
@@ -3192,7 +3192,7 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
     let mut starved = parity("inc", 3);
     starved.value_limits = ValueLimits {
         integer_bits: 0,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
     let mut stale = parity("inc", 3);
     stale.package = crate::package_mutation_fixture::mutate_raw_package(&stale.package, |package| {
@@ -3390,7 +3390,7 @@ mod operator_arm {
             occurrence: test_origin("expression", 0),
             obligation_kind: "bounded_shadow".to_owned(),
             result_range: range(-150, 150),
-            limits: UNLIMITED,
+            limits: fsl_replay_base::limits::default_value_limits(),
             generated,
         }
     }
@@ -3625,7 +3625,7 @@ mod operator_arm {
             let mut starved = claim(add(2, 1), native);
             starved.limits = ValueLimits {
                 integer_bits: 0,
-                ..UNLIMITED
+                ..fsl_replay_base::limits::default_value_limits()
             };
             let report = replayed(starved);
             assert!(
@@ -3755,7 +3755,7 @@ mod operator_arm {
         let mut starved = claim(add(2, 1), completed(3));
         starved.limits = ValueLimits {
             integer_bits: 0,
-            ..UNLIMITED
+            ..fsl_replay_base::limits::default_value_limits()
         };
         let report = replayed(starved);
         assert!(matches!(
@@ -3903,7 +3903,7 @@ mod operator_arm {
         let mut starved = claim(add(2, 1), completed(3));
         starved.limits = ValueLimits {
             integer_bits: 0,
-            ..UNLIMITED
+            ..fsl_replay_base::limits::default_value_limits()
         };
         let mut missing_node = claim(add(2, 1), completed(3));
         missing_node.node = fsl_replay_base::test_support::fixture_node(1);
@@ -3955,7 +3955,7 @@ mod operator_arm {
         let mut other_limits = claim(add(41, 1), completed(42));
         other_limits.limits = ValueLimits {
             integer_bits: 7,
-            ..UNLIMITED
+            ..fsl_replay_base::limits::default_value_limits()
         };
         let mut other_outcome = claim(add(41, 1), completed(42));
         other_outcome.generated = completed(43);

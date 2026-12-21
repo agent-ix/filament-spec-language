@@ -84,11 +84,12 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
     let start = documents.start("start", &[("c", 0)]);
     let subject = counter::subject(&source, &documents, vec![start], &["c"]);
     with_package(&source, &documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package builder reads the same unit");
         let source_input = ModelCheckInput::source(&source);
@@ -147,11 +148,12 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
     );
     let subject = world.subject();
     with_package(&world.package, &world.documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("both selected model tables read");
         let occurrence = occurrence(package, "Equal");
@@ -221,11 +223,12 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("two selected models admit");
         let occurrence = occurrence(package, "Possible");
@@ -332,11 +335,12 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("both models admit");
         let package_clause = owned

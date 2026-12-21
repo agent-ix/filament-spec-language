@@ -91,7 +91,7 @@ fn explicit_state_graph_certificate_uses_a_typed_adapter() {
                     &world,
                     AB,
                     "ReachesTwo",
-                    over.clone(),
+                    copy_bound_reference(&over),
                     changed,
                     &ModelCheckLimits::default(),
                 ),
