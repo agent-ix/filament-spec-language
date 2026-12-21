@@ -470,7 +470,8 @@ mod tests {
             ],
             None,
         );
-        let inventory = Inventory::derive(&found, PACKAGE.as_bytes()).unwrap();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let inventory = Inventory::derive(&found, PACKAGE.as_bytes(), &fixture.exec()).unwrap();
         let wire: serde_json::Value = serde_json::from_str(PACKAGE).unwrap();
         let expected: CheckedNodeId =
             serde_json::from_value(wire["semantic_graph"]["nodes"][0]["node_id"].clone()).unwrap();
@@ -497,8 +498,9 @@ mod tests {
     #[test]
     fn a_node_the_package_does_not_hold_is_unnameable() {
         let found = outcome(vec![requirement("boolean")], None);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         assert_eq!(
-            unnameable(Inventory::derive(&found, PACKAGE.as_bytes())),
+            unnameable(Inventory::derive(&found, PACKAGE.as_bytes(), &fixture.exec())),
             "requirement node in the package"
         );
     }
@@ -516,8 +518,9 @@ mod tests {
             stopped.completeness(),
             SourceInventoryCompleteness::Incomplete(_)
         ));
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         assert_eq!(
-            unnameable(Inventory::derive(&stopped, PACKAGE.as_bytes())),
+            unnameable(Inventory::derive(&stopped, PACKAGE.as_bytes(), &fixture.exec())),
             "a complete inventory"
         );
     }
@@ -529,8 +532,9 @@ mod tests {
             vec![obligation(SourcePendingObligationKind::Presence)],
             None,
         );
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         assert_eq!(
-            unnameable(Inventory::derive(&found, PACKAGE.as_bytes())),
+            unnameable(Inventory::derive(&found, PACKAGE.as_bytes(), &fixture.exec())),
             "capability kind of an obligation"
         );
     }
