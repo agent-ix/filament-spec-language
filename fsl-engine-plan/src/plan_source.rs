@@ -76,6 +76,7 @@ pub trait PlanOperations<R> {
     /// Make a bounded copy of a canonical step key retained by the search.
     fn copy_step_key(
         &self,
+        rules: &R,
         ctx: &EvalContext<'_>,
         key: &Self::StepKey,
     ) -> Result<Self::StepKey, Self::Stop>;

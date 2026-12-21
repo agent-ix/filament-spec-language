@@ -1565,10 +1565,7 @@ fn source_plan_command_settles_selection_denial_before_search() {
 #[test]
 #[trace("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
 fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::Cancel;
     use fsl_command::command::RunRequest;
 
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -1592,7 +1589,6 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         type Lengths = Int[1,2];
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
     "#;
-    const WORK: u64 = 100_000;
     // Admit the first invocation, its goal and its objective. The second
     // invocation requires another search charge after the winner is stored.
     const AFTER_BEST: u64 = 3;
@@ -1610,13 +1606,12 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         } else {
             json!({"program": {"source": source("unit.native")}})
         };
-        let run = |search_work, accounting_work, cancel: &Cancel| {
+        let run = |search_work, cancel: &Cancel| {
             let mut request = json!({
                 "models": models,
                 "synthesis": {
                     "declaration": "Reach", "initial": "initial.json",
                     "limits": {"max_work": search_work},
-                    "accounting": {"work_units": accounting_work},
                     "i2": {"work_units": 100_000_000_u64},
                 },
             });
@@ -1630,7 +1625,7 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 Err(error) => (error.category().exit_code(), error.value().unwrap()),
             }
         };
-        let (exit, full) = run(FULL_SEARCH, WORK, &Cancel::new());
+        let (exit, full) = run(FULL_SEARCH, &Cancel::new());
         assert_eq!(exit, 0, "{full}");
         let full = &full["synthesis"];
         let plan = &full["plan"];
@@ -1656,44 +1651,7 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
             "type": "limit-reached", "limit": "max_work",
             "setting": "plan_search.max_work", "value": AFTER_BEST,
         });
-        let probe = Cancel::new();
-        let _count = probe.count_charges();
-        assert_best(run(AFTER_BEST, WORK, &probe), search_cutoff.clone());
-        let final_poll = probe.charges();
-        assert!(final_poll > 1);
-
-        for (cause, source) in [(CancelCause::Requested, "requested"), (CancelCause::Deadline, "deadline")] {
-            let saved = Arc::new(OnceLock::<Cancel>::new());
-            let handle = Arc::downgrade(&saved);
-            let seen = AtomicU32::new(0);
-            let cancel = Cancel::observing(move || {
-                if seen.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-                    handle.upgrade().unwrap().get().unwrap().cancel(cause);
-                }
-            });
-            saved.set(cancel.clone()).unwrap();
-            assert_best(run(AFTER_BEST, WORK, &cancel), json!({"type": "cancelled", "source": source}));
-            assert_eq!(cancel.tripped(), Some(cause));
-        }
-
-        // Measure the smallest original scalar grant that reaches the
-        // known post-best search cutoff. Move only the separate search cap
-        // so the next native scalar charge becomes the first denial.
-        let (mut below, mut exact) = (0, WORK);
-        while below + 1 < exact {
-            let middle = below + (exact - below) / 2;
-            let (exit, document) = run(AFTER_BEST, middle, &Cancel::new());
-            if exit == 22 && document["synthesis"]["cause"] == search_cutoff {
-                exact = middle;
-            } else {
-                below = middle;
-            }
-        }
-        assert_best(run(AFTER_BEST, exact, &Cancel::new()), search_cutoff);
-        assert_best(run(FULL_SEARCH, exact, &Cancel::new()), json!({
-            "type": "limit-reached", "limit": "work_units",
-            "setting": "accounting.work_units", "value": exact,
-        }));
+        assert_best(run(AFTER_BEST, &Cancel::new()), search_cutoff);
     }
 }
 

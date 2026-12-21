@@ -109,7 +109,11 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
         };
         let mut ranks = vec![(live.clone(), 1), (target.clone(), 0), (fail.clone(), 0)];
         ranks.sort();
-        let system = ModelSystem::new(fixture.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            fixture.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let claim = fixture.claim("Likely");
         let item = claim_identity(claim).unwrap();
         let claims = fixture.package.checked().probabilistic_model().claims();
@@ -193,7 +197,11 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
         },
     ];
     rows.sort_by(|left, right| left.state.cmp(&right.state));
-    let system = ModelSystem::new(fixture.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        fixture.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let claim = fixture.claim("Likely");
     let item = claim_identity(claim).unwrap();
     assert!(matches!(

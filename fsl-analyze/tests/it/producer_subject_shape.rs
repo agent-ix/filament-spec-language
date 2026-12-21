@@ -43,7 +43,11 @@ fn read(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     acyclic_model_graph_with_identity(&system, limits, cancel, identity)
 }
 
@@ -52,10 +56,18 @@ fn read(
 fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
     let cancel = Cancel::new();
     let terminating = link();
-    let system = ModelSystem::new(terminating.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        terminating.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     assert!(acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel).unwrap());
     let world = health();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     assert!(!acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel).unwrap());
 }
 
@@ -64,7 +76,11 @@ fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
 fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
     let cancel = Cancel::new();
     let world = link();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let read = |states, edges| acyclic_model_graph(&system, &limits(states, edges), &cancel);
     assert!(read(LINK_STATES, LINK_EDGES).unwrap());
     assert!(

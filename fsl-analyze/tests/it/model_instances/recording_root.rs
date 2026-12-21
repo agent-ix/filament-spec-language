@@ -65,8 +65,8 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
     let source = world
         .subject(compiled.checked(), selected.clone())
         .simulation;
-    let source_system =
-        ModelSystem::new(source, &mut TestRoot::new().exec()).expect("actual source model with split member types");
+    let source_system = ModelSystem::new(source, &mut TestRoot::new().exec())
+        .expect("actual source model with split member types");
     inspect("source", &source_system, &source_cancel);
 
     let mut native = NativeJoinBudget::new(WORK, STORAGE);
@@ -80,18 +80,10 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
         .through_original_operation(),
     )
     .expect("the same original source emits its package");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        compiled.admitted(),
-        &mut native,
-    )
-    .unwrap();
-    let equality = fsl_package::equality_witness(
-        &emission,
-        compiled.admitted(),
-        &mut native,
-    )
-    .unwrap();
+    let identities =
+        fsl_package::identity_rows(&emission, compiled.admitted(), &mut native).unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, compiled.admitted(), &mut native).unwrap();
     let bare = BarePackage::new(compiled.admitted())
         .with_supply(
             BareSupply {
@@ -113,8 +105,8 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
     assert!(packaged.source_package().is_none());
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path("handoff/sources")).unwrap();
-    let package_system =
-        ModelSystem::new(packaged, &mut TestRoot::new().exec()).expect("actual package model with split member types");
+    let package_system = ModelSystem::new(packaged, &mut TestRoot::new().exec())
+        .expect("actual package model with split member types");
     inspect("package", &package_system, &package_cancel);
 }
 
@@ -129,7 +121,10 @@ fn held(system: &ModelSystem<'_>, population: &str, object_type: &str) -> Object
             &ModelInstance {
                 population: key(population),
                 key: "shared".to_owned(),
-            }, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+            },
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
         .unwrap()
 }
 
@@ -152,7 +147,10 @@ fn foreign_root() -> ObjectReference {
             &ModelInstance {
                 population: crate::fill::key("cells"),
                 key: "shared".to_owned(),
-            }, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+            },
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
         .unwrap()
 }
 
@@ -173,16 +171,8 @@ fn recording_root_membership_disambiguates_actual_split_types_and_rejects_foreig
             switch.object_type(),
             "actual admitted member types differ"
         );
-        assert_eq!(
-            member(system, cancel, &lamp),
-            Ok(true),
-            "{route}"
-        );
-        assert_eq!(
-            member(system, cancel, &switch),
-            Ok(true),
-            "{route}"
-        );
+        assert_eq!(member(system, cancel, &lamp), Ok(true), "{route}");
+        assert_eq!(member(system, cancel, &switch), Ok(true), "{route}");
         let actual = system.reference_model();
         let outside = actual.object_reference(&key("Other"), "outside").unwrap();
         let base = actual.object_reference(&key("Thing"), "shared").unwrap();

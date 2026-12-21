@@ -7,7 +7,7 @@
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{NodeKey, Rational};
+use filament_exact::{Bounds, DecimalText, NodeKey, Stop, StorageBudget};
 use fsl_package_base::wire_id::structural_id;
 use fsl_semantics::source::ModelTimeSource;
 
@@ -42,6 +42,8 @@ pub enum ModelStepOrderRefusalCode {
     MissingTickOperation,
     /// The canonical encoder refused its finite allowance or value.
     Encoding,
+    /// Integer text or another bounded route operation stopped.
+    Stopped,
 }
 
 impl ModelStepOrderRefusalCode {
@@ -64,6 +66,7 @@ impl ModelStepOrderRefusalCode {
             Self::MissingTimeSource => "missing_time_source",
             Self::MissingTickOperation => "missing_tick_operation",
             Self::Encoding => "encoding",
+            Self::Stopped => "stopped",
         }
     }
 
@@ -85,12 +88,15 @@ pub struct ModelStepOrderRefusal {
     /// Original canonical encoder refusal, when encoding failed.
     #[source]
     pub encoding: Option<Error>,
+    /// The bounded route stop, when integer text or a route operation stopped.
+    pub stop: Option<Stop>,
 }
 
 pub(super) fn refuse(code: ModelStepOrderRefusalCode) -> ModelStepOrderRefusal {
     ModelStepOrderRefusal {
         code,
         encoding: None,
+        stop: None,
     }
 }
 
@@ -247,8 +253,10 @@ impl PlanRoot {
     pub fn model_step_order(
         &self,
         limits: Limits,
+        bounds: &Bounds,
+        storage: &mut StorageBudget,
     ) -> Result<ModelStepOrder, ModelStepOrderRefusal> {
-        self.model_step_order_with_period(limits, None)
+        self.model_step_order_with_period(limits, None, bounds, storage)
     }
 
     pub(super) fn model_step_order_with_period_charged(
@@ -261,7 +269,13 @@ impl PlanRoot {
         if matches!(source.source, TimeSourceKind::Tick { .. }) && admitted_period.is_none() {
             return Err(super::PlanAuthorityRefusal::FinalEmission);
         }
-        let value = order_value(source, admitted_period, |key| budget.node_id(key))?;
+        let period = match &source.source {
+            TimeSourceKind::Dense => None,
+            TimeSourceKind::Tick { .. } => Some(PeriodEncoding::Admitted(
+                admitted_period.expect("tick source requires its admitted period"),
+            )),
+        };
+        let value = order_value(source, period, |key| budget.node_id(key))?;
         charge::encode(&value, limits, budget)
     }
 
@@ -271,24 +285,50 @@ impl PlanRoot {
         &self,
         limits: Limits,
         admitted_period: Option<&filament_contract_model::CheckedRational>,
+        bounds: &Bounds,
+        storage: &mut StorageBudget,
     ) -> Result<ModelStepOrder, ModelStepOrderRefusal> {
         let (_, source, _) = selected_time_source(self)?;
-        let value = order_value::<_, ModelStepOrderRefusal>(source, admitted_period, |key| {
-            Ok(OriginalNode(key))
-        })?;
+        let period = match &source.source {
+            TimeSourceKind::Dense => None,
+            TimeSourceKind::Tick { period, .. } => match admitted_period {
+                Some(admitted) => Some(PeriodEncoding::Admitted(admitted)),
+                None => Some(PeriodEncoding::Kernel {
+                    numerator: period
+                        .numerator()
+                        .to_decimal_text(bounds, storage)
+                        .map_err(stopped)?,
+                    denominator: period
+                        .denominator()
+                        .to_decimal_text(bounds, storage)
+                        .map_err(stopped)?,
+                }),
+            },
+        };
+        let value =
+            order_value::<_, ModelStepOrderRefusal>(source, period, |key| Ok(OriginalNode(key)))?;
         let bytes = filament_canonical::to_vec(&value, limits).map_err(|encoding| {
             ModelStepOrderRefusal {
                 code: ModelStepOrderRefusalCode::Encoding,
                 encoding: Some(encoding),
+                stop: None,
             }
         })?;
         Ok(ModelStepOrder { bytes })
     }
 }
 
+fn stopped(stop: Stop) -> ModelStepOrderRefusal {
+    ModelStepOrderRefusal {
+        code: ModelStepOrderRefusalCode::Stopped,
+        encoding: None,
+        stop: Some(stop),
+    }
+}
+
 fn order_value<'a, Node, Error>(
     source: &'a ModelTimeSource,
-    admitted_period: Option<&'a filament_contract_model::CheckedRational>,
+    encoded_period: Option<PeriodEncoding<'a>>,
     mut convert: impl FnMut(&'a NodeKey) -> Result<Node, Error>,
 ) -> Result<OrderValue<'a, Node>, Error>
 where
@@ -296,13 +336,13 @@ where
 {
     let kind = match &source.source {
         TimeSourceKind::Dense => SourceEncoding::Dense,
-        TimeSourceKind::Tick { period, .. } => SourceEncoding::Tick {
+        TimeSourceKind::Tick { .. } => SourceEncoding::Tick {
             operation: source
                 .tick_operation_anchor
                 .as_ref()
                 .ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingTickOperation))?,
-            period: admitted_period
-                .map_or(PeriodEncoding::Kernel(period), PeriodEncoding::Admitted),
+            period: encoded_period
+                .unwrap_or_else(|| unreachable!("tick source has a prepared period")),
         },
     };
     let model = convert(&source.model_node)?;
@@ -340,7 +380,10 @@ enum SourceEncoding<'a, Node> {
 }
 
 enum PeriodEncoding<'a> {
-    Kernel(&'a Rational),
+    Kernel {
+        numerator: DecimalText,
+        denominator: DecimalText,
+    },
     Admitted(&'a filament_contract_model::CheckedRational),
 }
 
@@ -379,15 +422,15 @@ impl<Node: Encode> Encode for OrderValue<'_, Node> {
                 writer.begin_object()?;
                 writer.name("numerator")?;
                 match period {
-                    PeriodEncoding::Kernel(value) => {
-                        writer.string(&value.numerator().to_string())?
+                    PeriodEncoding::Kernel { numerator, .. } => {
+                        writer.string(numerator.as_str())?
                     }
                     PeriodEncoding::Admitted(value) => writer.string(&value.numerator)?,
                 }
                 writer.name("denominator")?;
                 match period {
-                    PeriodEncoding::Kernel(value) => {
-                        writer.string(&value.denominator().to_string())?
+                    PeriodEncoding::Kernel { denominator, .. } => {
+                        writer.string(denominator.as_str())?
                     }
                     PeriodEncoding::Admitted(value) => writer.string(&value.denominator)?,
                 }

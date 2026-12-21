@@ -115,7 +115,11 @@ struct Golden<'a> {
     accepts: bool,
 }
 fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>) -> Vec<u8> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim(name))
         .unwrap()
         .unwrap()

@@ -92,8 +92,16 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
     }
     assert_eq!(left.closure().state, right.closure().state);
     assert_eq!(left.closure().producer, right.closure().producer);
-    assert_eq!(left.closure().premises.len(), right.closure().premises.len());
-    for (left, right) in left.closure().premises.iter().zip(&right.closure().premises) {
+    assert_eq!(
+        left.closure().premises.len(),
+        right.closure().premises.len()
+    );
+    for (left, right) in left
+        .closure()
+        .premises
+        .iter()
+        .zip(&right.closure().premises)
+    {
         assert_eq!(left.kind, right.kind);
         assert_eq!(left.instance, right.instance);
         assert_eq!(left.node, right.node);
@@ -382,7 +390,11 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .clone()
         .with_reference_budget(Arc::clone(&budget.0), budget.1);
     let cancel = filament_exact::Cancel::new();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("genuine selected model");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("genuine selected model");
     model.cancel_plan_with(&cancel);
     let system = ProtocolSystem::new(model, &subject, Sc)
         .expect("genuine on-each protocol")
@@ -480,7 +492,10 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("the actual first causal prefix");
     assert!(first.owner_refusal().is_none());
     assert!(first.evidence_refusal().is_none());
-    assert!(prefixes[0].obligations().iter().any(|row| row.witness == [1]));
+    assert!(prefixes[0]
+        .obligations()
+        .iter()
+        .any(|row| row.witness == [1]));
     assert!(prefixes[0]
         .obligations()
         .iter()
@@ -529,7 +544,10 @@ fn empty_on_each_selection_binds_no_instance_and_supplies_no_lifecycle_authority
         let assessment =
             assess_recording(&package, run.to_string().as_bytes(), None, bindings).unwrap();
         assert_eq!(assessment.global().label, "inconclusive");
-        assert_eq!(assessment.global().cause.as_deref(), Some("incomplete-input"));
+        assert_eq!(
+            assessment.global().cause.as_deref(),
+            Some("incomplete-input")
+        );
         assert!(!assessment.global().complete);
         assert!(assessment
             .obligations()
@@ -801,7 +819,8 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global().label, "proved",
+        assessed.global().label,
+        "proved",
         "{:#?}",
         assessed.obligations()
     );
@@ -821,7 +840,8 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global().label, "inconclusive",
+        assessed.global().label,
+        "inconclusive",
         "{:#?}",
         assessed.obligations()
     );
@@ -868,7 +888,8 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
     let assessed =
         assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
     assert_eq!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -902,7 +923,8 @@ fn an_empty_closed_recording_does_not_prove_vacuously() {
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global().label, "proved",
+        assessed.global().label,
+        "proved",
         "{:#?}",
         assessed.obligations()
     );
@@ -931,7 +953,8 @@ fn an_incomplete_closure_is_admitted_and_keeps_closure_pending() {
     .expect("incomplete is an admitted closure state");
     assert_eq!(assessed.closure().state, "incomplete");
     assert_eq!(
-        assessed.global().label, "inconclusive",
+        assessed.global().label,
+        "inconclusive",
         "{:#?}",
         assessed.obligations()
     );
@@ -1007,7 +1030,8 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         ]
     );
     assert_eq!(
-        assessed.global().label, "inconclusive",
+        assessed.global().label,
+        "inconclusive",
         "{:#?}",
         assessed.obligations()
     );
@@ -1231,7 +1255,8 @@ fn two_cases_of_one_choice_are_not_a_single_decision() {
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -1309,7 +1334,8 @@ fn a_closed_path_does_not_require_actions_in_an_unselected_case() {
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -2574,11 +2600,7 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
     );
 }
 
-#[trace(
-    "FR-895-AC-47",
-    "FR-895-AC-51",
-    "FR-990-AC-17"
-)]
+#[trace("FR-895-AC-47", "FR-895-AC-51", "FR-990-AC-17")]
 #[test]
 fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_selected_commit() {
     let source = PAY.replace("commit never;", "commit Main::Committed;")
@@ -2975,7 +2997,8 @@ fn mixed_cases_across_repeat_iterations_remain_pending() {
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );

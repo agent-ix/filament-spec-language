@@ -46,10 +46,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use fsl_eval::context::EvalContext;
 use crate::counter::CONTRACT;
 use crate::model_settle_support::{envelope_at, request};
 use crate::model_world::{self, Atom, Clause, Letters, World, BOUNDED, INFINITE};
+use fsl_eval::context::EvalContext;
 
 const ORIGIN: &str = "on origin";
 
@@ -287,14 +287,10 @@ struct CountingLetters {
 
 impl CountingLetters {
     fn new(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Self {
-        let atoms = translate(
-            &clause,
-            1 << 20,
-            Cancel::new(),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = translate(&clause, 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         Self {
             atoms,
             evaluations: Mutex::new(BTreeMap::new()),
@@ -616,8 +612,11 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
                 formula,
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"]).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let mut states = vec![system
             .initial_states()
             .expect("the fixture native initial domain constructs")[0]
@@ -733,8 +732,11 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
 
     let world = counter_with_make();
     let keys = ["c", "d", "z"];
-    let system =
-        ModelSystem::new(world.subject(&keys).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let [node] = world.package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
@@ -815,8 +817,11 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
 fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let world = counter_with_make();
     let keys = ["c", "d", "z"];
-    let system =
-        ModelSystem::new(world.subject(&keys).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
     let (transition, _) = system
         .successors(
@@ -1253,8 +1258,11 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 formula: "always holds(c.value <= 2)",
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"]).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         let instance = ModelInstance {
@@ -1337,8 +1345,11 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 formula,
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"]).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system
             .clause_letters(node)
@@ -1407,19 +1418,18 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
             formula: "always holds(true)",
         }],
     );
-    let system = ModelSystem::new(por_world.subject(&["c"]).simulation)
-        .expect("the subject admits");
+    let system = ModelSystem::new(
+        por_world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &por_world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node)
         .expect("the production letters build");
     let evaluator_clause = node.clause();
-    let automaton = translate(
-        &evaluator_clause,
-        1 << 20,
-        Cancel::new(),
-    )
-    .expect("the clause translates");
+    let automaton =
+        translate(&evaluator_clause, 1 << 20, Cancel::new()).expect("the clause translates");
     let source_atoms: Vec<_> = automaton
         .atoms()
         .iter()
@@ -1888,8 +1898,11 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     );
     let keys = ["c", "d"];
     let node = &built.package.checked().temporal_clauses()[0];
-    let system =
-        ModelSystem::new(built.subject(&keys).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        built.subject(&keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let letters = system.clause_letters(node).expect("the clause has letters");
     let selections = crate::fill::tcb_01_event_position_selection(&built.package);
     let outcome = check_model(

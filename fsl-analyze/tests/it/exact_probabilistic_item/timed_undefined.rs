@@ -329,7 +329,11 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     let every_undefined = every
         .undefined()
         .expect("Every has a checked undefined path");
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        world.request(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
     let initial = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
@@ -522,9 +526,19 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
     let post: Value = serde_json::from_slice(step.post_key.as_bytes()).unwrap();
     assert!(post[7].is_null(), "the unique winner leaves no tied member");
 
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec()).unwrap();
-    let initial = system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap().remove(0);
-    let actions = system.actions(&initial, &mut crate::route::TestRoot::new().exec()).unwrap().unwrap();
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        world.request(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     let keep = actions
         .iter()
         .find(|action| action.identity.operation == AA_KEEP_OPERATION)
@@ -718,8 +732,11 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         &body,
     );
     let claim = crate::claims::claim_ref(world.package.checker_record(), "FirstUndefined");
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
-        .expect("the tied timed model admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        world.request(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the tied timed model admits");
     assert!(
         system.source_package().is_some(),
         "the replay package is retained"
@@ -1109,7 +1126,11 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         .remove(0);
     let workload_decl = system.input().probabilistic.workload("Even").unwrap();
     let returning = system
-        .weighted_steps(&initial, workload_decl, &mut crate::route::TestRoot::new().exec())
+        .weighted_steps(
+            &initial,
+            workload_decl,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .unwrap()
         .unwrap()
         .into_iter()

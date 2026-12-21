@@ -559,13 +559,14 @@ fn compare_key_prefix<R, O: PlanOperations<R>>(
 
 fn copy_key_prefix<R, O: PlanOperations<R>>(
     ops: &O,
+    rules: &R,
     ctx: &EvalContext<'_>,
     keys: &[(O::StepKey, Option<u64>)],
 ) -> Result<Vec<(O::StepKey, Option<u64>)>, O::Stop> {
     let mut copied = Vec::new();
     fsl_eval::automaton::grow_policy_storage(&mut copied, keys.len(), ctx)?;
     for (key, ordinal) in keys {
-        copied.push((ops.copy_step_key(ctx, key)?, *ordinal));
+        copied.push((ops.copy_step_key(rules, ctx, key)?, *ordinal));
     }
     Ok(copied)
 }
@@ -2007,8 +2008,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .and_then(|scenario| scenario.outcomes.first())
             .map(|outcome| outcome.monitors.clone())
             .unwrap_or_default();
-        let mut prefix = copy_key_prefix::<R, O>(self.ops, self.ctx, &self.nodes[parent].prefix)
-            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
+        let mut prefix =
+            copy_key_prefix::<R, O>(self.ops, &*self.rules, self.ctx, &self.nodes[parent].prefix)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
         prefix.push(step_key);
         let (accumulated, cost) = if self.kind == ObjectiveKind::StepSum {
             let (states, steps) = self

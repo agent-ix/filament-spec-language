@@ -27,7 +27,11 @@ pub(crate) fn replay(
     provenance: &StatisticalProvenance,
     witness: &SampledWitness,
 ) -> Result<SampledWitnessReplay, SampledWitnessRefusal> {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let cancel = Cancel::new();
     let checked = world.claim(claim);
     let ProbScheduler::Workload(name) = &checked.scheduler() else {

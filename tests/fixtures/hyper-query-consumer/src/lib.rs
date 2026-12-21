@@ -33,8 +33,9 @@ pub fn reissued<'a>(
 pub fn identified_query(
     request: HyperQueryRequest<'_>,
     kind: SmtQueryKind,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(HyperProductIdentity, HyperQuery), SmtEncodingRefusal> {
-    let identity = HyperProductIdentity::of(&request)?;
+    let identity = HyperProductIdentity::of(&request, ctx)?;
     let query = encode_hyper_query(request, kind)?;
     Ok((identity, query))
 }
@@ -58,6 +59,7 @@ mod tests {
     fn the_hyper_query_types_and_calls_are_named_from_fsl_replay() {
         let _identity: fn(
             &HyperQueryRequest<'_>,
+            &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<HyperProductIdentity, SmtEncodingRefusal> = HyperProductIdentity::of;
         let _encode: fn(
             HyperQueryRequest<'_>,
@@ -66,6 +68,7 @@ mod tests {
         let _identified: fn(
             HyperQueryRequest<'_>,
             SmtQueryKind,
+            &mut fsl_eval::context::EvalContext<'_>,
         )
             -> Result<(HyperProductIdentity, HyperQuery), SmtEncodingRefusal> = identified_query;
         let _subjects: fn(&HyperProductIdentity) -> &[SubjectIdentity] = subjects;

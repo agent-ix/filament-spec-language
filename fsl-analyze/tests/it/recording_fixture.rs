@@ -188,7 +188,11 @@ fn origin_prefix(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone()).ok()?;
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .ok()?;
     let system = ProtocolSystem::new(model, &subject, Sc).ok()?;
     let initial = system.try_initial().ok()?.into_iter().next()?;
     let mut prefix = Vec::new();
@@ -522,8 +526,11 @@ pub(crate) fn litmus_root(
     let checked = crate::litmus::package_called("analyze-unit", source);
     let documents = crate::litmus::Documents::new();
     let subject = documents.subject(&checked, protocol, &[]);
-    let system =
-        ModelSystem::new(subject.model.simulation).expect("the selected litmus model is admitted");
+    let system = ModelSystem::new(
+        subject.model.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the selected litmus model is admitted");
     caller_root(
         &system,
         &crate::litmus::key(object_type),
@@ -548,8 +555,11 @@ pub(crate) fn fill_root(source: &str, protocol: &str, over: &str) -> Value {
     let mut documents = crate::fill::documents();
     let initial = documents.start("recording-fixture", &[(over, 0)]);
     let subject = crate::fill::subject(&checked, &documents, vec![initial], protocol, over);
-    let system =
-        ModelSystem::new(subject.model.simulation).expect("the selected fill model is admitted");
+    let system = ModelSystem::new(
+        subject.model.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the selected fill model is admitted");
     caller_root(
         &system,
         &crate::fill::key("Cell"),

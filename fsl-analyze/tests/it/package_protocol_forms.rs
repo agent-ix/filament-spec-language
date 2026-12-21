@@ -210,14 +210,22 @@ fn with_graphs(
     let case = crate::protocol_system::Case::new(body, &[0]);
     with_case_routes(&case, protocol, |source, package, _| {
         let source_system = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("source model"),
             source,
             Sc,
         )
         .expect("source protocol")
         .with_max_live_instances(2);
         let package_system = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("package model"),
             package,
             Sc,
         )
@@ -1031,12 +1039,20 @@ fn unenumerable_activation_records_preserve_the_source_refusal() {
         let case = crate::protocol_system::Case::new(&body, &[0]);
         with_case_routes(&case, "R", |source, package, _| {
             let source = ProtocolSystem::new(
-                ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+                ModelSystem::new(
+                    source.model.simulation.clone(),
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("source model"),
                 source,
                 Sc,
             );
             let package = ProtocolSystem::new_package(
-                ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+                ModelSystem::new(
+                    package.model.simulation.clone(),
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("package model"),
                 package,
                 Sc,
             );
@@ -1358,7 +1374,11 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
     let case = crate::protocol_system::Case::new(&body, &[0]);
     with_case_routes(&case, "Pay", |source, package, _| {
         let from_source = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("source model"),
             source,
             Sc,
         )
@@ -1366,7 +1386,11 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
         .fairness_set(&[])
         .expect("the source set builds");
         let from_package = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("package model"),
             package,
             Sc,
         )
@@ -1401,7 +1425,11 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
     let case = crate::protocol_system::Case::new(&body, &[0]);
     with_case_routes(&case, "Chatter", |source, package, _| {
         let source_system = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("source model"),
             source,
             Sc,
         )
@@ -1414,7 +1442,11 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
             fsl_eval::simulation::protocol::ProtocolTarget::Branch { branch, .. } if branch == "s"
         )));
         let package_system = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("package model"),
             package,
             Sc,
         )

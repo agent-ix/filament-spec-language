@@ -388,7 +388,10 @@ fn a_named_time_lock_item_keeps_the_hyper_subjects_distinct_deadlock_item() {
             unreachable!("the request settled at least three items");
         };
         assert_eq!(hyper["claim_name"], "Equal", "{document}");
-        assert_eq!(hyper["request"]["temporal"]["item_kind"], "formula", "{document}");
+        assert_eq!(
+            hyper["request"]["temporal"]["item_kind"], "formula",
+            "{document}"
+        );
         assert_eq!(label(hyper), hyper_result, "{document}");
         if hyper_result == "unsupported" {
             assert_eq!(
@@ -397,7 +400,10 @@ fn a_named_time_lock_item_keeps_the_hyper_subjects_distinct_deadlock_item() {
             );
         }
         assert_eq!(label(time_lock), "proved", "{document}");
-        assert_eq!(time_lock["record"]["certification"], "certified", "{document}");
+        assert_eq!(
+            time_lock["record"]["certification"], "certified",
+            "{document}"
+        );
         assert_eq!(
             time_lock["request"]["claim"], deadlock["request"]["claim"],
             "{document}"
@@ -548,10 +554,16 @@ fn check_universal_atoms_and_certificate<'a>(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let package_system = ModelSystem::new(simulation.clone()).expect("package system");
+    let package_system = ModelSystem::new(
+        simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("package system");
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
-    let source_system = ModelSystem::new(source_simulation).expect("source system");
+    let source_system =
+        ModelSystem::new(source_simulation, &mut crate::route::TestRoot::new().exec())
+            .expect("source system");
     let package_letters = CheckedHyperLetters::for_evaluator(
         bare,
         evaluator_clause,

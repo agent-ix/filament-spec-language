@@ -73,7 +73,11 @@ fn encoded(key: &ProbabilityProductKey) -> String {
 /// The complete product keys of the initial state and of the other model
 /// state, reached by one call.
 fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProductKey) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
@@ -104,7 +108,11 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
 
 /// The scheduled identity of `call(ok)` at the initial state.
 fn call(world: &World, ok: bool) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0];
@@ -139,7 +147,11 @@ fn call(world: &World, ok: bool) -> ProductAction {
 
 /// Resolve a named operation in the reachable, one-step `Avail2` chain.
 fn call_named(world: &World, name: &str) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let mut states = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -192,7 +204,11 @@ fn call_named(world: &World, name: &str) -> ProductAction {
 }
 
 fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
     let binding = claim_binding(&system, world.claim("AtLeast"))
         .unwrap()
@@ -457,7 +473,6 @@ fn certificate_rejected(
     assert_eq!(actual.as_bytes(), at.as_bytes());
     assert!(record.probabilistic_counterexample.is_none());
 }
-
 
 #[trace("TC-3156", "FR-202-AC-31")]
 #[test]
@@ -944,7 +959,11 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
     let found = evidence(&record);
     let doc = document(&found);
     let s = found.initial_key.clone();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim("Event"))
         .unwrap()
         .unwrap();
@@ -1322,7 +1341,11 @@ fn scheduled_long_run(
     // The evidence of the chain that stays up (value 1) rather than down (0).
     stays_up: bool,
 ) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let (down, up) = keys(world, name);
     let rational = |n: i64| fixture_rational(n, 1);
@@ -1417,7 +1440,11 @@ fn scheduled_long_run(
 
 /// The scheduled identity of the call that keeps the up state up.
 fn call_staying_up(world: &World) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0];
@@ -1607,7 +1634,11 @@ fn take(
     state: &fsl_eval::simulation::model::ModelSimState,
     op: &str,
 ) -> (ProductAction, fsl_eval::simulation::model::ModelSimState) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let action = system
         .actions(state)
         .unwrap()
@@ -1625,7 +1656,11 @@ fn take(
 /// A scheduler witness that fails the service at once and forever: one
 /// component, the down state, of value 0.
 fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
@@ -1719,7 +1754,11 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
     // bottom component and never taken: the induced chain is unfair, so the
     // witness is rejected at the initial state.
     let (up, _) = {
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let binding = claim_binding(&system, world.claim("Weak"))
             .unwrap()
             .unwrap();
@@ -1748,7 +1787,11 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
     // value (1/4) is below 1/2 (k = 1 gives exactly 1/2).
     let record = refuted(&world, "Weak");
     let found = evidence(&record);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let binding = claim_binding(&system, world.claim("Weak"))
         .unwrap()
         .unwrap();

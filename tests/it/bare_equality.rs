@@ -30,12 +30,15 @@ fn read(request: &CheckedHandoffRequest, bytes: &[u8]) -> Box<CheckedPackageV2> 
 
 /// The key of the protocol node `first ... last` declares.
 fn node_key(package: &CheckedPackageV2, first: &str, last: &str) -> NodeKey {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let ids = fsl_package::wire_id::WireGraph::new(
         package
             .resolved_graph()
             .nodes
             .iter()
             .map(|node| &node.node_id),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("wire ids");
     let node = package

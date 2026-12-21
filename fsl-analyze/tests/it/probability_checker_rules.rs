@@ -60,7 +60,11 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         &Cancel::new(),
     )
     .unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let state0 = system.try_initial().unwrap().remove(0);
     let actions0 = system.actions(&state0).unwrap().unwrap();
     let a = actions0
@@ -232,7 +236,11 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::TransitionSystem;
     let world = weighted_nested(true);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = system.try_initial().unwrap().remove(0);
     let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Low"))
         .unwrap()

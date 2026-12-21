@@ -484,9 +484,11 @@ fn qsl4498_long_run_exact_entries_keep_both_roots_in_both_modes() {
                 let record = run(&world, name, |_| {});
                 let (basis, _) = proved(&record);
                 assert_entries(basis, &values, &aggregate, true);
-                let system =
-                    fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
-                        .expect("the initial binding is independently admitted");
+                let system = fsl_eval::simulation::model::ModelSystem::new(
+                    world.subject().simulation,
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("the initial binding is independently admitted");
                 let binding = claim_binding(&system, world.claim(name))
                     .expect("one binding")
                     .expect("the claim has its authored over binding")
@@ -590,7 +592,11 @@ fn a_cyclic_until_witness_naming_a_satisfying_initial_state_misses_the_threshold
             checker.replay_witness(&witness.item, &witness, &limits, &Cancel::new()),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let good = system
             .try_initial()
             .unwrap()

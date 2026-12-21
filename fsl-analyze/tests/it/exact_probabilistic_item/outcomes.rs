@@ -132,7 +132,11 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
         "weight Coin::drop = 1; weight Coin::keep = 0;",
     );
     let world = World::new(&model);
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
 
     for claim in ["LongRun", "Reward"] {
