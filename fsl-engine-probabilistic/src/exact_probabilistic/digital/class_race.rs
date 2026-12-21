@@ -14,7 +14,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
     fn admit_class_bytes(&self, retained: u64) -> Step<()> {
-        if self.caller_admission().is_some() {
+        if item_owner_admission(&self.owner).is_some() {
             return self.check_working_bytes(retained);
         }
         if self
