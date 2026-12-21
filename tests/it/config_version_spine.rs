@@ -882,28 +882,14 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312-AC-6: the clause-run value-limits object accepts defaults and all
-/// eight explicit fields.
+/// The clause-run wire has no clause-level `accounting` member. Value limits
+/// are selected by the caller, so the removed request shape is rejected.
 #[trace("TC-891", "FR-312-AC-6")]
 #[test]
-fn clause_run_value_limits_object_accepts_defaults_and_all_fields() {
+fn clause_run_reader_rejects_retired_accounting_member() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("accounting-object");
+    let path = directory.path().join("value-limits-object");
     build(&path, Case::Healthy);
-
-    let defaults = current_clause_request();
-    std::fs::write(
-        path.join("request.json"),
-        serde_json::to_vec(&defaults).unwrap(),
-    )
-    .unwrap();
-    let decoded_defaults =
-        fsl_command::command::read_clause_run_request(&path.join("request.json"))
-            .expect("omitted accounting uses the published defaults");
-    assert_eq!(
-        decoded_defaults.accounting,
-        fsl_replay_base::limits::default_value_limits()
-    );
 
     let mut request = current_clause_request();
     request["request"]["clause"]["accounting"] = json!({
@@ -921,22 +907,8 @@ fn clause_run_value_limits_object_accepts_defaults_and_all_fields() {
         serde_json::to_vec(&request).unwrap(),
     )
     .unwrap();
-    let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"))
-        .expect("the closed value-bounds object is accepted");
-    assert_eq!(
-        decoded.accounting,
-        filament_exact::ValueLimits {
-            integer_bits: 1,
-            decimal_digits: 2,
-            scale_expansion: 3,
-            text_input_bytes: 4,
-            text_scalars: 5,
-            normalized_scalars: 6,
-            unit_edges: 7,
-            value_occurrences: 8,
-        }
-    );
-
+    let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"));
+    assert!(decoded.is_err(), "retired clause.accounting must be rejected");
 }
 
 /// FR-312: the function-argument adapter diagnoses an invalid deep form by
@@ -1261,11 +1233,11 @@ fn clause_run_reader_distinguishes_pre_and_invocation_roles() {
 }
 
 /// FR-312-AC-4 / FR-267: every reached spine stage remains a clause report
-/// on stdout, including selection and admission refusals and value-limit
-/// incompleteness.
+/// on stdout, including selection and admission refusals and an observation
+/// input-byte stop.
 #[trace("TC-891", "FR-312-AC-4", "FR-267-AC-9")]
 #[test]
-fn clause_run_command_reports_select_admit_and_value_limit_incomplete_classes() {
+fn clause_run_command_reports_select_admit_and_observation_limit_incomplete_classes() {
     let directory = tempfile::tempdir().unwrap();
     type StageCase = (
         Case,
@@ -1296,11 +1268,13 @@ fn clause_run_command_reports_select_admit_and_value_limit_incomplete_classes() 
         ),
         (
             Case::Healthy,
-            |v: &mut Value| v["request"]["clause"]["accounting"]["integer_bits"] = json!(1),
-            "evaluate",
-            None,
+            |v: &mut Value| {
+                v["request"]["clause"]["observation_limits"] = json!({"document_bytes": 1})
+            },
+            "admit",
+            Some("stage_limit_exceeded"),
             22,
-            Some("integer_bits"),
+            Some("observation.input_bytes"),
         ),
     ];
     for &(case, edit, stage, code, exit, incomplete_limit) in cases {
@@ -1322,8 +1296,10 @@ fn clause_run_command_reports_select_admit_and_value_limit_incomplete_classes() 
         );
         if let Some(limit) = incomplete_limit {
             assert_eq!(value["disposition"]["category"], "incomplete");
-            assert_eq!(value["disposition"]["outcome"]["kind"], "incomplete");
-            assert_eq!(value["disposition"]["outcome"]["limit"], limit);
+            assert_eq!(
+                value["disposition"]["refusal"]["fields"]["setting"],
+                limit
+            );
         }
         assert_eq!(value["basis"], "unavailable");
     }
