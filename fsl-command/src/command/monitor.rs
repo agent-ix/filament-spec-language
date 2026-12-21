@@ -766,8 +766,8 @@ fn read_inputs(
             "step" | "event" | "sample" | "position"
         ) && package
             .checker_record()
-            .time_unit_scale(&target.unit)
-            .is_none()
+            .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
+            .is_err()
     }) {
         return Err(invalid_target("invalid MonitorTarget"));
     }
