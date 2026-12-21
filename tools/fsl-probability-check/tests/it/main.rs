@@ -17,8 +17,28 @@ pub(crate) fn fixture_compare_rationals(
             builder_bytes: 1 << 28,
         },
     );
-    left.compare(right, context.bounds(), context.builder())
-        .expect("the small fixture rationals compare within bounds")
+    let operands = filament_exact::OrderedOperands::Rationals(left, right);
+    if filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Less,
+        operands,
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the small fixture rationals compare within bounds")
+    {
+        std::cmp::Ordering::Less
+    } else if filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Greater,
+        operands,
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the small fixture rationals compare within bounds")
+    {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
 }
 
 pub(crate) fn fixture_copy_rational(value: &filament_exact::Rational) -> filament_exact::Rational {
@@ -120,7 +140,7 @@ pub(crate) fn fixture_rational(numerator: i64, denominator: i64) -> filament_exa
 pub(crate) fn fixture_rational_order(
     left: &filament_exact::Rational,
     right: &filament_exact::Rational,
-    operator: filament_exact::numeric::OrderingOperator,
+    operator: filament_exact::OrderingOperator,
 ) -> filament_exact::Outcome<bool> {
     let bounds = filament_exact::Bounds::new(
         filament_exact::ValueLimits {
