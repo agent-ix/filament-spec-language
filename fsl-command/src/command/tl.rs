@@ -399,7 +399,7 @@ pub(super) fn lower_over_package(
             storage: run.context.builder(),
         },
     )
-    .map_err(|error| tl_cause_with_context(error, route_ctx))
+    .map_err(|error| tl_cause_with_context(error, run.context))
     .map(PackageLowered::Record)
 }
 
