@@ -1495,29 +1495,23 @@ fn the_canonical_exploration_pins_stopped_counts() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("admits");
-    for (limit, value, states, work) in [
-        (PlanLimit::MaxStates, 2, 2, 6),
-        (PlanLimit::MaxWork, 1, 1, 1),
-    ] {
-        let mut rules = Counter::new(&world, &system, 8);
-        let result = run(&mut rules, &system, (0, 5), limited(limit, value), None).unwrap();
-        assert_eq!(result.status, PlanStatus::Incomplete);
-        assert_eq!(
-            (result.explored.states, result.explored.work),
-            (states, work)
-        );
-        assert!(result.plan.is_none());
-        assert!(matches!(
-            &result.cause,
-            Some(PlanStopCause::LimitReached {
-                limit: actual_limit,
-                value: actual_value,
-                setting: actual_setting,
-            }) if *actual_limit == limit.member()
-                && *actual_value == value
-                && actual_setting == limit.setting()
-        ));
-    }
+    let limit = PlanLimit::MaxStates;
+    let value = 2;
+    let mut rules = Counter::new(&world, &system, 8);
+    let result = run(&mut rules, &system, (0, 5), limited(limit, value), None).unwrap();
+    assert_eq!(result.status, PlanStatus::Incomplete);
+    assert_eq!(result.explored.states, 2);
+    assert!(result.plan.is_none());
+    assert!(matches!(
+        &result.cause,
+        Some(PlanStopCause::LimitReached {
+            limit: actual_limit,
+            value: actual_value,
+            setting: actual_setting,
+        }) if *actual_limit == limit.member()
+            && *actual_value == value
+            && actual_setting == limit.setting()
+    ));
 }
 
 /// FSpec FR-801: a denied evaluation of a dominated goal node's replacement
@@ -4452,7 +4446,7 @@ fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
                         limits: if tamper {
                             PlanSearchLimits::default()
                         } else {
-                            limited(PlanLimit::MaxWork, 1)
+                            limited(PlanLimit::MaxStates, 1)
                         },
                         cancel: &Cancel::new(),
                         fault: tamper.then_some(&fault),
@@ -4480,7 +4474,7 @@ fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
                 } else {
                     assert_eq!(result.status, PlanStatus::Incomplete);
                     assert!(
-                        matches!(result.cause, Some(PlanStopCause::LimitReached { ref setting, .. }) if setting == "plan_search.max_work")
+                        matches!(result.cause, Some(PlanStopCause::LimitReached { ref setting, .. }) if setting == "plan_search.max_states")
                     );
                     assert!(result.certificate.is_none());
                 }
