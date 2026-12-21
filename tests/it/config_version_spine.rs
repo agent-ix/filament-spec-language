@@ -882,13 +882,13 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312-AC-6: the clause-run value-limits object accepts defaults and all
-/// eight explicit fields.
+/// FR-312-AC-6: the clause-run value-limits object accepts the omitted
+/// defaults and all eight explicit fields.
 #[trace("TC-891", "FR-312-AC-6")]
 #[test]
 fn clause_run_value_limits_object_accepts_defaults_and_all_fields() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("accounting-object");
+    let path = directory.path().join("value-limits-object");
     build(&path, Case::Healthy);
 
     let defaults = current_clause_request();
@@ -899,7 +899,7 @@ fn clause_run_value_limits_object_accepts_defaults_and_all_fields() {
     .unwrap();
     let decoded_defaults =
         fsl_command::command::read_clause_run_request(&path.join("request.json"))
-            .expect("omitted accounting uses the published defaults");
+            .expect("omitted value limits use the published defaults");
     assert_eq!(
         decoded_defaults.accounting,
         fsl_replay_base::limits::default_value_limits()

@@ -468,16 +468,18 @@ fn private_tc465_identity(document: Vec<u8>) {
 fn private_state_source_identity(document: Vec<u8>, body: &str) {
     let declarations = semantic_models::admit_and_assemble_with_body(&document, body)
         .expect("the original private TC465 fixture assembles");
+    let cancel = filament_exact::Cancel::new();
     let graph = declarations
-        .check(
+        .check_with_cancel(
             CheckMode::Linked,
             filament_semantic_value::checking::CheckingLimits::default(),
             &crate::reward_evaluator::ZeroRewardEvaluator,
+            &cancel,
         )
         .unwrap_or_else(|refusals| panic!("original private TC465 S3: {refusals:?}"));
     let original = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).cancel(&cancel),
     )
     .unwrap_or_else(|refusal| panic!("original private TC465 public S4: {refusal:?}"));
     assert!(
@@ -558,6 +560,7 @@ private_argument_cases! {
 fn protocol_attempt_identity(declarations: &str) {
     let text = format!("{}{declarations}\n", protocol_attempt_fixture::HEADER);
     let compile = |text: &str, revision: &str| {
+        let cancel = filament_exact::Cancel::new();
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
@@ -579,15 +582,16 @@ fn protocol_attempt_identity(declarations: &str) {
         )
         .expect("the actual original SelectedModel resolves the protocol");
         let graph = declarations
-            .check(
+            .check_with_cancel(
                 CheckMode::Linked,
                 filament_semantic_value::checking::CheckingLimits::default(),
                 &crate::reward_evaluator::ZeroRewardEvaluator,
+                &cancel,
             )
             .unwrap_or_else(|refusals| panic!("{revision}: protocol S3 refuses: {refusals:?}"));
         let emission = fsl_package::emit(
             &fsl_package::CheckedPackage::link(graph),
-            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).cancel(&cancel),
         )
         .unwrap_or_else(|refusal| panic!("{revision}: protocol public S4 refuses: {refusal:?}"));
         assert!(emission.omitted().is_empty(), "protocol S4 omissions");
@@ -805,12 +809,14 @@ fn state_fixture(case: usize) -> (Vec<u8>, String) {
 
 fn state_fixture_identity(case: usize) {
     let (document, body) = state_fixture(case);
+    let cancel = filament_exact::Cancel::new();
     let graph = semantic_models::admit_and_assemble_with_body(&document, &body)
         .expect("the owning original state fixture assembles")
-        .check(
+        .check_with_cancel(
             CheckMode::Linked,
             filament_semantic_value::checking::CheckingLimits::default(),
             &crate::reward_evaluator::ZeroRewardEvaluator,
+            &cancel,
         )
         .unwrap_or_else(|refusals| panic!("state fixture {case}: original S3: {refusals:?}"));
     if case == 13 {
@@ -819,7 +825,7 @@ fn state_fixture_identity(case: usize) {
     }
     let original = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).cancel(&cancel),
     )
     .unwrap_or_else(|refusal| panic!("state fixture {case}: original public S4: {refusal:?}"));
     assert!(
@@ -1039,12 +1045,14 @@ fn state_generated_occurrences_have_authored_regions() {
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let (document, body) = state_fixture(0);
     let (source, _) = semantic_models::config_unit_with_body(&document, &body);
+    let cancel = filament_exact::Cancel::new();
     let graph = semantic_models::admit_and_assemble_with_body(&document, &body)
         .unwrap()
-        .check(
+        .check_with_cancel(
             CheckMode::Linked,
             filament_semantic_value::checking::CheckingLimits::default(),
             &crate::reward_evaluator::ZeroRewardEvaluator,
+            &cancel,
         )
         .expect("the original three clauses check before emission");
     let authored_names = ["ParentOrder", "NoCycle", "VersionUnchanged"];
@@ -1147,7 +1155,7 @@ fn state_generated_occurrences_have_authored_regions() {
     );
     let original = fsl_package::emit(
         &fsl_package::CheckedPackage::link(graph),
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).cancel(&cancel),
     )
     .expect("actual public S4 requires all original occurrences to be located");
     assert!(original.omitted().is_empty());
@@ -1286,6 +1294,7 @@ fn ieee_fixture_identity(text: &str) {
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
     let compile = |text: &str, revision: &str| {
+        let cancel = filament_exact::Cancel::new();
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
@@ -1308,15 +1317,16 @@ fn ieee_fixture_identity(text: &str) {
         let definition = DefinitionRole::IeeeProfile.reference();
         declarations.ieee_profile = Some(admit_ieee_profile(&[definition], &[]).unwrap());
         let graph = declarations
-            .check(
+            .check_with_cancel(
                 CheckMode::Linked,
                 filament_semantic_value::checking::CheckingLimits::default(),
                 &crate::reward_evaluator::ZeroRewardEvaluator,
+                &cancel,
             )
             .expect("the owning IEEE profile admits the fixture");
         let emission = fsl_package::emit(
             &fsl_package::CheckedPackage::link(graph),
-            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).cancel(&cancel),
         )
         .unwrap();
         assert!(

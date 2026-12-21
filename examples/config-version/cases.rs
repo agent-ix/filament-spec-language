@@ -149,7 +149,7 @@ cases! {
         ..PARENT_CASE
     },
     MissingModel => CaseSpec { id: "missing-model", include_model: false, ..PARENT_CASE },
-    ValueLimit => CaseSpec { id: "value-limit-stop", integer_bits: Some(0), ..PARENT_CASE },
+    ValueLimit => CaseSpec { id: "value-limit-stop", integer_bits: Some(1), ..PARENT_CASE },
     Unchanged => CaseSpec {
         id: "unchanged-version", clause: ADVANCES,
         input: Input::Update { pre: HEALTHY, post: HEALTHY, result: false },

@@ -88,8 +88,6 @@ fn the_fixture_parses_to_an_admissible_source_and_a_success_document() {
                         "used": syntax.cst().tokens().len().to_string()},
                     {"setting": "s1.nodes", "bound": limits.nodes.to_string(),
                         "used": syntax.cst().nodes().len().to_string()},
-                    {"setting": "s1.work_units", "bound": syntax.parser_work().budget.to_string(),
-                        "used": syntax.parser_work().steps.to_string()},
                 ],
             }
         })

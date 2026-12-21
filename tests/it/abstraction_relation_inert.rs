@@ -28,7 +28,7 @@ use crate::support::config_version_spine::{cases::CASES, spine};
 /// FR-304-AC-1's relation over the ConfigVersion package: an object binding
 /// with a field, the `config_history` population and `attemptUpdate`.
 const RELATION: &str = "abstraction A using v {\n\
-    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };\n\
     population Config::config_history to \"store::history\";\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
     }\n";
@@ -217,7 +217,7 @@ fn a_relation_changes_no_clause_disposition() {
 fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     let base = graph_of(&spine::unit_text());
     let source_relation = "abstraction A using v {\n\
-        type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+        type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };\n\
         }\n";
     let text = format!(
         "{}function bump using v(c: Config::ConfigVersion): Integer pure {{ \
