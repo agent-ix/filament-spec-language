@@ -20,13 +20,7 @@ fn both_case(
     recording: &Value,
     check: impl Fn(&RecordingAssessment),
 ) {
-    both_subject(
-        &case.checked,
-        &case.subject(name),
-        name,
-        recording,
-        check,
-    );
+    both_subject(&case.checked, &case.subject(name), name, recording, check);
 }
 
 fn both_subject(
@@ -41,8 +35,13 @@ fn both_subject(
         let cancel = original.lock().unwrap().bounds().cancel().clone();
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let source = assess_recording(
-            checked, bytes.as_bytes(), Some(&workflow_key()), None, &mut root.exec(),
-        ).unwrap();
+            checked,
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &mut root.exec(),
+        )
+        .unwrap();
         let package = recording_assessment_package(
             input,
             name,
@@ -249,26 +248,33 @@ fn exact_requirement_selection_uses_original_storage_stop_and_cancel() {
             let owner = original.lock().unwrap();
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
-        let occupied = storage.reserve(storage.bound() - storage.live())
+        let occupied = storage
+            .reserve(storage.bound() - storage.live())
             .expect("all remaining storage is live");
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
             panic!("the original storage owner must stop selection");
         };
         let Some(NativeProtocolPrefixRefusal::Stopped {
-            stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
+            stop:
+                Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    bound, requested, ..
+                }),
             locus: Some(locus),
         }) = refusal.native_prefix()
         else {
             panic!("retain the original live-storage limit: {refusal:?}");
         };
         assert_eq!(*bound, storage.bound());
-        assert!(matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound));
+        assert!(
+            matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound)
+        );
         assert_eq!(locus.form, "recording-package-metadata");
         assert_eq!(storage.live(), storage.bound());
         drop(occupied);
         assert!(Protocol::package(input, "Flow", &root.exec())
-            .expect("released storage admits the selection").is_some());
+            .expect("released storage admits the selection")
+            .is_some());
     });
     with_package_input(&case, "Flow", |input, original| {
         let cancel = original.lock().unwrap().bounds().cancel().clone();
@@ -280,7 +286,9 @@ fn exact_requirement_selection_uses_original_storage_stop_and_cancel() {
         assert!(matches!(
             refusal.native_prefix(),
             Some(NativeProtocolPrefixRefusal::Stopped {
-                stop: Stop::Cancelled { cause: CancelCause::Requested },
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Requested
+                },
                 ..
             })
         ));
@@ -375,22 +383,26 @@ fn package_metadata_preserves_original_storage_denial() {
         };
         // The six controls, metadata rows and text in Flow need 306 bytes.
         let available = 305;
-        let occupied = storage.reserve(storage.bound() - storage.live() - available)
+        let occupied = storage
+            .reserve(storage.bound() - storage.live() - available)
             .expect("earlier live storage leaves the short metadata allowance");
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let before = storage.live();
         let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
             panic!("one byte short must stop metadata admission");
         };
-        assert!(matches!(
-            refusal.native_prefix(),
-            Some(NativeProtocolPrefixRefusal::Stopped {
-                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
-                locus: Some(locus),
-            }) if *bound == storage.bound()
-                && *requested == Needed::Exact(storage.bound() + 1)
-                && locus.form == "recording-package-metadata"
-        ), "{refusal:?}");
+        assert!(
+            matches!(
+                refusal.native_prefix(),
+                Some(NativeProtocolPrefixRefusal::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
+                    locus: Some(locus),
+                }) if *bound == storage.bound()
+                    && *requested == Needed::Exact(storage.bound() + 1)
+                    && locus.form == "recording-package-metadata"
+            ),
+            "{refusal:?}"
+        );
         assert_eq!(storage.live(), before);
         drop(occupied);
     });
@@ -408,12 +420,14 @@ fn package_metadata_admits_exact_live_storage() {
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
         let available = 306;
-        let occupied = storage.reserve(storage.bound() - storage.live() - available)
+        let occupied = storage
+            .reserve(storage.bound() - storage.live() - available)
             .expect("leave exactly enough live storage for Flow's metadata");
         let before = storage.live();
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let admitted = Protocol::package(input, "Flow", &root.exec())
-            .expect("the exact metadata storage fits").expect("Flow is supported");
+            .expect("the exact metadata storage fits")
+            .expect("Flow is supported");
         assert_eq!(storage.live(), storage.bound());
         drop(admitted);
         assert_eq!(storage.live(), before);
@@ -436,36 +450,45 @@ fn repeat_metadata_retains_earlier_live_storage() {
     with_package_input(&case, "Flow", |input, original| {
         let form = input.evaluator.package_protocol("Flow").unwrap();
         assert_eq!(
-            form.controls.iter().filter(|control| {
-                control.operation == fsl_package::protocol_view::ControlOperation::Repeat
-            }).count(), 1,
+            form.controls
+                .iter()
+                .filter(|control| {
+                    control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+                })
+                .count(),
+            1,
         );
         let (storage, cancel) = {
             let owner = original.lock().unwrap();
             (owner.storage().clone(), owner.bounds().cancel().clone())
         };
         let prior = storage.live();
-        let occupied = storage.reserve(storage.bound() - prior - 483)
+        let occupied = storage
+            .reserve(storage.bound() - prior - 483)
             .expect("earlier live storage leaves one byte too few for repeat metadata");
         let before = storage.live();
         let root = crate::route::TestRoot::with_cancel(&cancel);
         let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
             panic!("repeat metadata must reserve its storage");
         };
-        assert!(matches!(
-            refusal.native_prefix(),
-            Some(NativeProtocolPrefixRefusal::Stopped {
-                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
-                locus: Some(locus),
-            }) if *bound == storage.bound()
-                && *requested == Needed::Exact(storage.bound() + 1)
-                && locus.form == "recording-package-metadata"
-        ), "{refusal:?}");
+        assert!(
+            matches!(
+                refusal.native_prefix(),
+                Some(NativeProtocolPrefixRefusal::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
+                    locus: Some(locus),
+                }) if *bound == storage.bound()
+                    && *requested == Needed::Exact(storage.bound() + 1)
+                    && locus.form == "recording-package-metadata"
+            ),
+            "{refusal:?}"
+        );
         assert_eq!(storage.live(), before);
         drop(occupied);
         assert_eq!(storage.live(), prior);
         let admitted = Protocol::package(input, "Flow", &root.exec())
-            .expect("released storage permits the repeat").expect("Flow is supported");
+            .expect("released storage permits the repeat")
+            .expect("Flow is supported");
         assert!(storage.live() > prior);
         drop(admitted);
         assert_eq!(storage.live(), prior);
@@ -651,29 +674,23 @@ fn admitted_package_compensation_preserves_interleaved_attempts_and_recovery() {
                 recovery,
                 compensation_attempt("comp-2", "timed-out", Some("comp-1"))
             ]));
-            both_subject(
-                checked,
-                subject,
-                "Pay",
-                &recording,
-                |assessment| {
-                    let row = assessment
-                        .obligations()
-                        .iter()
-                        .find(|row| row.obligation.kind == "compensation")
-                        .unwrap();
-                    assert_eq!(row.witness, [0, 1, 2, 3]);
-                    assert_eq!(row.verdict, RecordingVerdict::Violated);
-                    assert_eq!(row.violations, ["retry-bound-exceeded"]);
-                    let attempts = row.attempt_outcomes.as_ref().unwrap();
-                    assert_eq!(
-                        serde_json::to_value(attempts).unwrap(),
-                        json!([
-                            {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
-                        ])
-                    );
-                },
-            );
+            both_subject(checked, subject, "Pay", &recording, |assessment| {
+                let row = assessment
+                    .obligations()
+                    .iter()
+                    .find(|row| row.obligation.kind == "compensation")
+                    .unwrap();
+                assert_eq!(row.witness, [0, 1, 2, 3]);
+                assert_eq!(row.verdict, RecordingVerdict::Violated);
+                assert_eq!(row.violations, ["retry-bound-exceeded"]);
+                let attempts = row.attempt_outcomes.as_ref().unwrap();
+                assert_eq!(
+                    serde_json::to_value(attempts).unwrap(),
+                    json!([
+                        {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
+                    ])
+                );
+            });
         },
     );
 }
@@ -715,36 +732,30 @@ fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
                 compensation_attempt("comp-1", "successful", None),
                 recovery
             ]));
-            both_subject(
-                checked,
-                subject,
-                "Pay",
-                &recording,
-                |assessment| {
-                    let effects = assessment
-                        .facts()
-                        .iter()
-                        .filter_map(|fact| match fact {
-                            RecordingFact::DuplicateBusinessEffect {
-                                business_effect_keys,
-                                ..
-                            } => Some(business_effect_keys),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
-                    let row = assessment
-                        .obligations()
-                        .iter()
-                        .find(|row| row.obligation.kind == "compensation")
-                        .unwrap();
-                    assert_eq!(row.witness, [0, 2, 3]);
-                    assert_eq!(
-                        serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
-                        json!([{"observation":2,"outcome":"successful"}])
-                    );
-                },
-            );
+            both_subject(checked, subject, "Pay", &recording, |assessment| {
+                let effects = assessment
+                    .facts()
+                    .iter()
+                    .filter_map(|fact| match fact {
+                        RecordingFact::DuplicateBusinessEffect {
+                            business_effect_keys,
+                            ..
+                        } => Some(business_effect_keys),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
+                let row = assessment
+                    .obligations()
+                    .iter()
+                    .find(|row| row.obligation.kind == "compensation")
+                    .unwrap();
+                assert_eq!(row.witness, [0, 2, 3]);
+                assert_eq!(
+                    serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
+                    json!([{"observation":2,"outcome":"successful"}])
+                );
+            });
         },
     );
 }
@@ -984,10 +995,13 @@ fn a_timed_requirement_refuses_a_finite_recording_without_progress() {
     let case = sample_requirement("timed", "eventually[0 s, 5 s] holds(a.ok)");
     let run = sample_run("closed").to_string();
     let source = assess_recording(
-        &case.checked, run.as_bytes(), Some(&workflow_key()), None,
+        &case.checked,
+        run.as_bytes(),
+        Some(&workflow_key()),
+        None,
         &mut crate::route::TestRoot::new().exec(),
     )
-        .expect_err("the samples carry no time progress");
+    .expect_err("the samples carry no time progress");
     assert_eq!(source.code().code(), "invalid_runtime_input");
     assert_eq!(source.code().cause(), "invalid-value");
     assert!(source.to_string().contains("Seen"), "{source}");

@@ -2,16 +2,14 @@
 //! Original-subject bounded prefixes; no imported native state or counterexample.
 
 use super::*;
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::CancelCause;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_engine_protocol::protocol_analysis::with_producer_native_protocol_prefix;
 use fsl_eval::simulation::{model::ReferenceBudget, InitialStream};
 use fsl_replay::protocol_analysis::{
-    admit_native_protocol_json_ownership, admit_native_protocol_work,
-    admit_recording_read_work, native_protocol_recording_root_matches,
+    admit_native_protocol_json_ownership, admit_native_protocol_work, admit_recording_read_work,
+    native_protocol_recording_root_matches,
 };
 use fsl_replay::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, SeparatingWitnessRecordWire,
@@ -47,10 +45,7 @@ fn world() -> World {
         &[0, 1],
     )
 }
-fn original<'a>(
-    world: &'a World,
-    budget: Option<&ReferenceBudget>,
-) -> ProtocolSystem<'a, Sc> {
+fn original<'a>(world: &'a World, budget: Option<&ReferenceBudget>) -> ProtocolSystem<'a, Sc> {
     let mut subject = world.subject();
     if let Some((budget, identity)) = budget {
         subject.model.simulation.input = subject
@@ -65,14 +60,12 @@ fn original<'a>(
         Some((budget, _)) => budget.lock().expect("original owner").bounds().clone(),
         None => fixture.bounds().clone(),
     };
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
-        .expect("real fixture model");
-    let mut system = ProtocolSystem::new(model, &subject, Sc, &mut ctx)
-        .expect("real fixture protocol");
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let model =
+        ModelSystem::new(subject.model.simulation.clone(), &mut ctx).expect("real fixture model");
+    let mut system =
+        ProtocolSystem::new(model, &subject, Sc, &mut ctx).expect("real fixture protocol");
     if let Some((_, identity)) = budget {
         system = system.with_identity_limits(*identity);
     }
@@ -83,10 +76,8 @@ fn raw_step(
     initial: usize,
 ) -> (Json, fsl_eval::simulation::StateKey) {
     let bounds = original_fixture_bounds(system);
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut stream = system.initial_iter();
     for _ in 0..initial {
         let _ = stream.next_with(&mut ctx).expect("preceding genuine root");
@@ -95,7 +86,9 @@ fn raw_step(
         .next_with(&mut ctx)
         .expect("selected genuine root")
         .expect("root admitted");
-    let expansion = system.successors(&state, &mut ctx).expect("native expansion");
+    let expansion = system
+        .successors(&state, &mut ctx)
+        .expect("native expansion");
     let (transition, next) = expansion
         .successors
         .into_iter()
@@ -118,7 +111,10 @@ fn raw_step(
     (raw, key)
 }
 fn original_fixture_bounds(system: &ProtocolSystem<'_, Sc>) -> filament_exact::Bounds {
-    let (owner, _) = system.model().input().reference_budget()
+    let (owner, _) = system
+        .model()
+        .input()
+        .reference_budget()
         .expect("original native owner");
     owner.lock().expect("original owner").bounds().clone()
 }
@@ -131,19 +127,31 @@ fn read(raw: &Json) -> fsl_replay::ProtocolWireStep {
 fn native_prefix_native_step_wire_bytes_are_pinned() {
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let (raw, _) = raw_step(&system, 0);
     let step = read(&raw);
-    let bytes =
-        with_producer_native_protocol_prefix(&system, &allowance, 0, &[step], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |prefix| {
+    let bytes = with_producer_native_protocol_prefix(
+        &system,
+        &allowance,
+        0,
+        &[step],
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        |prefix| {
             let transition = prefix.transition(0).expect("matched native transition");
             let wire = fsl_replay::shared_wire::protocol_transition_wire(transition)
                 .expect("the native transition has its existing wire spelling");
             filament_canonical::to_vec(&wire, filament_canonical::Limits::new(8_000_000))
                 .expect("the native transition wire has canonical bytes")
-        })
-        .expect("the original native prefix matches its own transition");
+        },
+    )
+    .expect("the original native prefix matches its own transition");
     assert_eq!(
         bytes,
         br#"{"arguments":[],"node":"Main/Work","operation":"{\"node\":\"ix://test/fill/Cell/touch\",\"package\":\"test/fill\"}","receiver":{"identity":"63","object_type":{"original":{"node":"ix://test/fill/Cell","package":"test/fill"},"owner_effective_type":null},"type":"reference","universe":{"ordinal":0,"package":"test/fill","path":["model","object_type","ix://test/fill/Cell"]}},"step":"attempt","thread":{"instance":"0","steps":[],"type":"thread-path"},"type":"protocol-transition"}"#,
@@ -156,7 +164,13 @@ fn native_prefix_native_step_wire_bytes_are_pinned() {
 fn native_prefix_uses_original_numeric_initial_and_full_post_key() {
     let world = world();
     let original_budget = budget(VISITS, STORAGE);
-    let cancel = original_budget.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = original_budget
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&original_budget));
     for selected in 0..2 {
         with_producer_native_protocol_prefix(
@@ -194,7 +208,14 @@ fn native_prefix_uses_original_numeric_initial_and_full_post_key() {
     )
     .expect("all three genuine native members match");
     assert!(matches!(
-        with_producer_native_protocol_prefix(&system, &original_budget, 2, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| ()),
+        with_producer_native_protocol_prefix(
+            &system,
+            &original_budget,
+            2,
+            &[],
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            |_| ()
+        ),
         Err(NativeProtocolPrefixRefusal::Initial { index: 2 })
     ));
 }
@@ -284,7 +305,13 @@ fn finish_counterexample_replays_native_summary() {
         fsl_replay::ModelTraceObservation::Reproduced { .. }
     ));
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let native = |document: &Json| {
         let steps = document["prefix"]
@@ -294,7 +321,14 @@ fn finish_counterexample_replays_native_summary() {
             .map(read)
             .collect::<Vec<_>>();
         [
-            with_producer_native_protocol_prefix(&system, &allowance, 0, &steps, &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| ()),
+            with_producer_native_protocol_prefix(
+                &system,
+                &allowance,
+                0,
+                &steps,
+                &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+                |_| (),
+            ),
             fsl_replay::with_native_protocol_prefix(
                 &system,
                 &allowance,
@@ -342,7 +376,13 @@ fn finish_counterexample_replays_native_summary() {
 fn native_prefix_refuses_transition_send_presence_and_full_post_state_mismatch() {
     let world = world();
     let original_budget = budget(VISITS, STORAGE);
-    let cancel = original_budget.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = original_budget
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&original_budget));
     let (raw, _) = raw_step(&system, 0);
     let mut wrong_transition = raw.clone();
@@ -352,12 +392,11 @@ fn native_prefix_refuses_transition_send_presence_and_full_post_state_mismatch()
     wrong_record["send_record"] = Json::Null;
     let mut wrong_post = raw.clone();
     let bounds = original_fixture_bounds(&system);
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut stream = system.initial_iter();
-    stream.next_with(&mut ctx)
+    stream
+        .next_with(&mut ctx)
         .expect("first root")
         .expect("real root");
     let other = stream
@@ -386,17 +425,37 @@ fn native_prefix_refuses_transition_send_presence_and_full_post_state_mismatch()
 fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
     let world = world();
     let original_budget = budget(VISITS, STORAGE);
-    let cancel = original_budget.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = original_budget
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&original_budget));
     let foreign = budget(VISITS, STORAGE);
     assert!(matches!(
-        with_producer_native_protocol_prefix(&system, &foreign, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| ()),
+        with_producer_native_protocol_prefix(
+            &system,
+            &foreign,
+            0,
+            &[],
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            |_| ()
+        ),
         Err(NativeProtocolPrefixRefusal::ForeignBudget)
     ));
     let mut foreign_ceiling = original_budget.clone();
     foreign_ceiling.1.input_bytes -= 1;
     assert!(matches!(
-        with_producer_native_protocol_prefix(&system, &foreign_ceiling, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| ()),
+        with_producer_native_protocol_prefix(
+            &system,
+            &foreign_ceiling,
+            0,
+            &[],
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            |_| ()
+        ),
         Err(NativeProtocolPrefixRefusal::IdentityPolicy { .. })
     ));
     assert!(matches!(
@@ -412,11 +471,18 @@ fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
     ));
     let absent = original(&world, None);
     assert!(matches!(
-        with_producer_native_protocol_prefix(&absent, &original_budget, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| ()),
+        with_producer_native_protocol_prefix(
+            &absent,
+            &original_budget,
+            0,
+            &[],
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            |_| ()
+        ),
         Err(NativeProtocolPrefixRefusal::MissingBudget)
     ));
-    let different_system = original(&world, Some(&original_budget))
-        .with_identity_limits(IdentityLimits {
+    let different_system =
+        original(&world, Some(&original_budget)).with_identity_limits(IdentityLimits {
             input_bytes: original_budget.1.input_bytes - 1,
         });
     assert!(matches!(
@@ -437,11 +503,14 @@ fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
         .input
         .clone()
         .with_reference_budget(Arc::clone(&original_budget.0), original_budget.1);
-    let bounds = original_budget.0.lock().expect("original owner").bounds().clone();
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let bounds = original_budget
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .clone();
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
         .expect("actual selected model");
     let selected_tso = ProtocolSystem::new(model, &subject, Tso::default(), &mut ctx)
@@ -468,7 +537,13 @@ fn native_prefix_preserves_requested_and_deadline_causes() {
     let world = world();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let original_budget = budget(VISITS, STORAGE);
-        let cancel = original_budget.0.lock().expect("original owner").bounds().cancel().clone();
+        let cancel = original_budget
+            .0
+            .lock()
+            .expect("original owner")
+            .bounds()
+            .cancel()
+            .clone();
         let system = original(&world, Some(&original_budget));
         let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let fixture = if cause == CancelCause::Deadline {
@@ -489,15 +564,28 @@ fn native_prefix_preserves_requested_and_deadline_causes() {
 fn native_prefix_drops_ledger_guards_before_callback() {
     let world = world();
     let original_budget = budget(VISITS, STORAGE);
-    let cancel = original_budget.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = original_budget
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&original_budget));
-    with_producer_native_protocol_prefix(&system, &original_budget, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |prefix| {
-        assert!(prefix.checkpoint(0).is_some());
-        let _guard = original_budget
-            .0
-            .try_lock()
-            .expect("prefix callback reacquires actual ledger");
-    })
+    with_producer_native_protocol_prefix(
+        &system,
+        &original_budget,
+        0,
+        &[],
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        |prefix| {
+            assert!(prefix.checkpoint(0).is_some());
+            let _guard = original_budget
+                .0
+                .try_lock()
+                .expect("prefix callback reacquires actual ledger");
+        },
+    )
     .expect("short original-ledger guards");
 }
 
@@ -513,8 +601,7 @@ fn native_prefix_respects_live_storage_of_original_route() {
     let storage = ctx.builder().clone();
     let allowance = (
         Arc::new(Mutex::new(
-            NativeJoinBudget::new(u64::MAX, storage.bound())
-                .with_execution(ctx.bounds(), &storage),
+            NativeJoinBudget::new(u64::MAX, storage.bound()).with_execution(ctx.bounds(), &storage),
         )),
         IdentityLimits {
             input_bytes: 8_000_000,
@@ -527,8 +614,8 @@ fn native_prefix_respects_live_storage_of_original_route() {
         .input
         .clone()
         .with_reference_budget(Arc::clone(&allowance.0), allowance.1);
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
-        .expect("real fixture model");
+    let model =
+        ModelSystem::new(subject.model.simulation.clone(), &mut ctx).expect("real fixture model");
     let system = ProtocolSystem::new(model, &subject, Sc, &mut ctx)
         .expect("real fixture protocol")
         .with_identity_limits(allowance.1);
@@ -560,7 +647,13 @@ fn native_prefix_respects_live_storage_of_original_route() {
 fn native_prefix_original_poison_is_a_typed_stop() {
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let handle = Arc::clone(&allowance.0);
     assert!(std::thread::spawn(move || {
@@ -571,9 +664,14 @@ fn native_prefix_original_poison_is_a_typed_stop() {
     .is_err());
     cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |_| panic!(
-            "poisoned prefix unavailable"
-        )),
+        with_producer_native_protocol_prefix(
+            &system,
+            &allowance,
+            0,
+            &[],
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            |_| panic!("poisoned prefix unavailable")
+        ),
         Err(NativeProtocolPrefixRefusal::Poisoned)
     ));
 }
@@ -584,7 +682,13 @@ fn native_prefix_stopped_route_preserves_cause() {
     let world = world();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let allowance = budget(VISITS, STORAGE);
-        let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+        let cancel = allowance
+            .0
+            .lock()
+            .expect("original owner")
+            .bounds()
+            .cancel()
+            .clone();
         let system = original(&world, Some(&allowance));
         let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let fixture = if cause == CancelCause::Deadline {
@@ -594,10 +698,11 @@ fn native_prefix_stopped_route_preserves_cause() {
             fixture
         };
         let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage());
-        let refusal = with_producer_native_protocol_prefix(
-            &system, &allowance, 0, &[], &mut ctx,
-            |_| panic!("cancelled route confers no prefix"),
-        ).expect_err("the stopped route cannot expose the prefix");
+        let refusal =
+            with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &mut ctx, |_| {
+                panic!("cancelled route confers no prefix")
+            })
+            .expect_err("the stopped route cannot expose the prefix");
         assert_eq!(refusal.cancellation(), Some(cause));
     }
 }
@@ -649,7 +754,13 @@ fn with_source_and_genuine_package_native(
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     let world = world();
     let source_budget = budget(VISITS, STORAGE);
-    let cancel = source_budget.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = source_budget
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let source = original(&world, Some(&source_budget));
     let emission = fsl_package::emit(
         &world.package,
@@ -670,7 +781,8 @@ fn with_source_and_genuine_package_native(
     .expect("authentic admitted-package bytes; no source runtime fallback");
     let package_budget = budget(VISITS, STORAGE);
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, STORAGE);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, STORAGE);
     *package_budget.0.lock().expect("original package owner") =
         NativeJoinBudget::new(VISITS, STORAGE).with_execution(fixture.bounds(), &storage);
     let identities = fsl_package::identity_rows(
@@ -712,13 +824,16 @@ fn with_source_and_genuine_package_native(
     )
     .expect("actual selected package memory");
     assert!(native.model.simulation.source_package().is_none());
-    let bounds = package_budget.0.lock().expect("original package owner").bounds().clone();
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
-    let model = ModelSystem::new(native.model.simulation.clone(), &mut ctx)
-        .expect("actual package model");
+    let bounds = package_budget
+        .0
+        .lock()
+        .expect("original package owner")
+        .bounds()
+        .clone();
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let model =
+        ModelSystem::new(native.model.simulation.clone(), &mut ctx).expect("actual package model");
     let package = ProtocolSystem::new_package(model, &native, Sc, &mut ctx)
         .expect("actual package protocol")
         .with_identity_limits(package_budget.1);
@@ -755,10 +870,7 @@ fn with_source_and_genuine_package_native(
 // fixture. No state is imported into the prefix factory.
 fn raw_path_to_business_effect(system: &ProtocolSystem<'_, Sc>) -> (Vec<Json>, u64) {
     let bounds = original_fixture_bounds(system);
-    let ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (reached, _) = crate::fill::reachable_with_workers(
         system,
         std::num::NonZeroUsize::new(1).expect("one fixture worker"),
@@ -910,7 +1022,13 @@ fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
 fn native_prefix_path_comparison_keeps_original_thread_wire_and_rejects_foreign_fields() {
     let world = World::new(&pay_by_role("scope"), &["c"], &[0]);
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let (raw, origin) = raw_path_to_business_effect(&system);
     let steps = raw.iter().map(read).collect::<Vec<_>>();
@@ -977,15 +1095,19 @@ fn native_prefix_path_comparison_keeps_original_callback_allowance_and_cancellat
     let world = World::new(&pay_by_role("scope"), &["c"], &[0]);
     for stop in 1..4 {
         let allowance = budget(VISITS, STORAGE);
-        let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+        let cancel = allowance
+            .0
+            .lock()
+            .expect("original owner")
+            .bounds()
+            .cancel()
+            .clone();
         let system = original(&world, Some(&allowance));
         let (raw, origin) = raw_path_to_business_effect(&system);
         let steps = raw.iter().map(read).collect::<Vec<_>>();
         let bounds = allowance.0.lock().expect("original owner").bounds().clone();
-        let mut ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let mut ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let storage = ctx.builder().clone();
         let result = with_producer_native_protocol_prefix(
             &system,
@@ -995,8 +1117,11 @@ fn native_prefix_path_comparison_keeps_original_callback_allowance_and_cancellat
             &mut ctx,
             |prefix| {
                 let _held = if stop == 1 {
-                    Some(storage.reserve(storage.bound() - storage.live())
-                        .expect("reserve remaining original callback storage"))
+                    Some(
+                        storage
+                            .reserve(storage.bound() - storage.live())
+                            .expect("reserve remaining original callback storage"),
+                    )
                 } else {
                     cancel.cancel(if stop == 2 {
                         CancelCause::Requested
@@ -1013,23 +1138,30 @@ fn native_prefix_path_comparison_keeps_original_callback_allowance_and_cancellat
             },
         );
         match stop {
-            1 => assert!(
-                matches!(result, Err(NativeProtocolPrefixRefusal::Stopped {
-                    stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+            1 => assert!(matches!(
+                result,
+                Err(NativeProtocolPrefixRefusal::Stopped {
+                    stop: filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    ),
                     ..
-                }))
-            ),
+                })
+            )),
             2 => assert!(matches!(
                 result,
                 Err(NativeProtocolPrefixRefusal::Stopped {
-                    stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
+                    stop: filament_exact::Stop::Cancelled {
+                        cause: CancelCause::Requested
+                    },
                     ..
                 })
             )),
             _ => assert!(matches!(
                 result,
                 Err(NativeProtocolPrefixRefusal::Stopped {
-                    stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline },
+                    stop: filament_exact::Stop::Cancelled {
+                        cause: CancelCause::Deadline
+                    },
                     ..
                 })
             )),
@@ -1053,7 +1185,13 @@ fn native_prefix_codec_original_records_registration_and_reference_collection() 
     );
     let world = World::new(&body, &["c"], &[0]);
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let (raw, origin) = raw_path_to_business_effect(&system);
     let steps = raw.iter().map(read).collect::<Vec<_>>();
@@ -1163,26 +1301,53 @@ fn native_prefix_codec_checks_original_owner_before_work() {
 fn native_prefix_codec_same_scope_admission_latches_cancel_before_capacity() {
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
-    let result =
-        with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |prefix| {
+    let result = with_producer_native_protocol_prefix(
+        &system,
+        &allowance,
+        0,
+        &[],
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        |prefix| {
             let mut list = Vec::<u64>::new();
             cancel.cancel(CancelCause::Requested);
             assert!(matches!(
                 prefix.reserve_items(&mut list, 1),
-                Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested }, .. })
+                Err(NativeProtocolPrefixRefusal::Stopped {
+                    stop: filament_exact::Stop::Cancelled {
+                        cause: CancelCause::Requested
+                    },
+                    ..
+                })
             ));
             assert_eq!(list.capacity(), 0, "no allocation after original stop");
             assert!(matches!(
                 prefix.admit_owned_storage(1),
-                Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested }, .. })
+                Err(NativeProtocolPrefixRefusal::Stopped {
+                    stop: filament_exact::Stop::Cancelled {
+                        cause: CancelCause::Requested
+                    },
+                    ..
+                })
             ));
-        });
+        },
+    );
     assert!(
         matches!(
             result,
-            Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested }, .. })
+            Err(NativeProtocolPrefixRefusal::Stopped {
+                stop: filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Requested
+                },
+                ..
+            })
         ),
         "ignored callback refusal remains latched"
     );
@@ -1193,7 +1358,13 @@ fn native_prefix_codec_same_scope_admission_latches_cancel_before_capacity() {
 fn native_prefix_reader_owned_step_preserves_original_shape_key_and_payload_ownership() {
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let (mut raw, expected_key) = raw_step(&system, 0);
     raw["send_record"] =
@@ -1247,10 +1418,7 @@ fn native_prefix_reader_malformed_parity_and_storage_before_diagnostic() {
     let allowance = budget(VISITS, STORAGE);
     let system = original(&world, Some(&allowance));
     let bounds = allowance.0.lock().expect("original owner").bounds().clone();
-    let ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let valid =
         serde_json::json!({"transition":{"type":"protocol-transition"},"post_state":{"key":"W10"}});
     let mut unknown = valid.clone();
@@ -1358,16 +1526,14 @@ fn native_prefix_reader_malformed_parity_and_storage_before_diagnostic() {
         locus,
     )
     .expect_err("diagnostic bytes must be admitted before formatting");
-    assert!(
-        matches!(denied, NativeProtocolPrefixRefusal::Stopped {
+    assert!(matches!(denied, NativeProtocolPrefixRefusal::Stopped {
             stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
                 bound: 0,
                 requested: filament_exact::Needed::Exact(needed),
                 ..
             }),
             locus: Some(actual),
-        } if needed == ("/p/3".len() + 1 + name.len()) as u64 && actual == locus)
-    );
+        } if needed == ("/p/3".len() + 1 + name.len()) as u64 && actual == locus));
 }
 
 #[test]
@@ -1381,13 +1547,16 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
     }
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let bounds = allowance.0.lock().expect("original owner").bounds().clone();
-    let ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let keys = world
         .package
         .checked()
@@ -1439,12 +1608,10 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
     let denied =
         fsl_replay::read_native_protocol_node_key(&system, &allowance, &short, &text, locus)
             .expect_err("original live storage before parser");
-    assert!(
-        matches!(denied, NativeProtocolPrefixRefusal::Stopped {
+    assert!(matches!(denied, NativeProtocolPrefixRefusal::Stopped {
             stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
             locus: Some(actual),
-        } if actual == locus)
-    );
+        } if actual == locus));
     assert!(matches!(
         fsl_replay::project_native_protocol_output(
             &system,
@@ -1462,10 +1629,17 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
             locus: Some(actual),
         }) if actual == locus
     ));
-    let _deadline = FixtureContext::new().with_cancel(cancel.clone()).with_deadline();
+    let _deadline = FixtureContext::new()
+        .with_cancel(cancel.clone())
+        .with_deadline();
     assert!(matches!(
         fsl_replay::read_native_protocol_node_key(&system, &allowance, &ctx, &text, locus),
-        Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
+        Err(NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            },
+            ..
+        })
     ));
 }
 
@@ -1474,7 +1648,13 @@ fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
 fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let payload: Json = serde_json::from_str(r#"{"record":[123456789012345678901234567890,"actual retained field"],"clock":{"seen":true}}"#).expect("original owned JSON fields");
     let original_text = payload["record"][1]
@@ -1491,19 +1671,26 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         .expect("original pre-prefix logical payload ownership");
     admit_recording_read_work(&allowance, &cancel, locus)
         .expect("resource-only contextual read requires no reconstructed system");
-    with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |prefix| {
-        prefix
-            .admit_json_ownership(&payload)
-            .expect("same callback scope, no new ledger");
-        assert_eq!(
-            payload["record"][1]
-                .as_str()
-                .expect("still owned by input")
-                .as_ptr(),
-            original_text,
-            "metadata admission neither moves nor clones JSON"
-        );
-    })
+    with_producer_native_protocol_prefix(
+        &system,
+        &allowance,
+        0,
+        &[],
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        |prefix| {
+            prefix
+                .admit_json_ownership(&payload)
+                .expect("same callback scope, no new ledger");
+            assert_eq!(
+                payload["record"][1]
+                    .as_str()
+                    .expect("still owned by input")
+                    .as_ptr(),
+                original_text,
+                "metadata admission neither moves nor clones JSON"
+            );
+        },
+    )
     .expect("authentic callback owner");
     let bounds = allowance.0.lock().expect("original owner").bounds().clone();
     let short = fsl_replay_spine::route::route_ctx(
@@ -1513,9 +1700,8 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
             ..filament_eval::StorageLimits::default()
         },
     );
-    let denied =
-        admit_native_protocol_json_ownership(&system, &allowance, &short, &payload, locus)
-            .expect_err("original live storage bounds payload inspection and transfer");
+    let denied = admit_native_protocol_json_ownership(&system, &allowance, &short, &payload, locus)
+        .expect_err("original live storage bounds payload inspection and transfer");
     assert!(matches!(
         denied,
         NativeProtocolPrefixRefusal::Stopped {
@@ -1528,14 +1714,26 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         admit_native_protocol_json_ownership(&system, &foreign, &ctx, &payload, locus),
         Err(NativeProtocolPrefixRefusal::ForeignBudget)
     );
-    let deadline = FixtureContext::new().with_cancel(cancel.clone()).with_deadline();
+    let deadline = FixtureContext::new()
+        .with_cancel(cancel.clone())
+        .with_deadline();
     assert!(matches!(
         admit_recording_read_work(&allowance, deadline.bounds().cancel(), locus),
-        Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
+        Err(NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            },
+            ..
+        })
     ));
     assert!(matches!(
         admit_native_protocol_json_ownership(&system, &allowance, &ctx, &payload, locus),
-        Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
+        Err(NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            },
+            ..
+        })
     ));
 }
 
@@ -1543,7 +1741,13 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
 #[trace("FR-895-AC-57", "FR-895-AC-58")]
 fn native_prefix_recording_read_clone_preserves_owned_numeric_families_and_controls() {
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     // This is an already-owned immutable input. Its numbers were constructed
     // by the original input owner, before resource-only materialization.
     let original: Json = serde_json::from_str(r#"{"numbers":[0,-1,18446744073709551615,-9223372036854775808,123456789012345678901234567890.125e+99,1.2300e-99999,-0,1E+009],"plain":"original owned result"}"#).expect("actual owned numeric families");
@@ -1595,10 +1799,17 @@ fn native_prefix_recording_read_clone_preserves_owned_numeric_families_and_contr
             locus: Some(actual),
         } if actual == locus
     ));
-    let _deadline = FixtureContext::new().with_cancel(cancel.clone()).with_deadline();
+    let _deadline = FixtureContext::new()
+        .with_cancel(cancel.clone())
+        .with_deadline();
     assert!(matches!(
         fsl_replay::clone_recording_read_json(&allowance, &ctx, &original, locus),
-        Err(NativeProtocolPrefixRefusal::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, .. })
+        Err(NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            },
+            ..
+        })
     ));
 }
 
@@ -1611,53 +1822,66 @@ fn native_prefix_supplied_value_bridge_compares_typed_native_records() {
     );
     let world = World::new(&body, &["c"], &[0]);
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let (raw, _) = raw_path_to_business_effect(&system);
     let steps = raw.iter().map(read).collect::<Vec<_>>();
-    with_producer_native_protocol_prefix(&system, &allowance, 0, &steps, &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |prefix| {
-        let index = (0..prefix.len())
-            .find(|&index| {
+    with_producer_native_protocol_prefix(
+        &system,
+        &allowance,
+        0,
+        &steps,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        |prefix| {
+            let index = (0..prefix.len())
+                .find(|&index| {
+                    prefix
+                        .transition(index)
+                        .is_some_and(|transition| transition.node() == Some("Main/Numeric"))
+                })
+                .expect("authored numeric event");
+            let actual = prefix
+                .transition(index)
+                .expect("matched event")
+                .record_encoding()
+                .expect("genuine retained record");
+            let two = filament_exact::Value::Integer(fixture_integer_value(i128::from(2_i64)));
+            let three = filament_exact::Value::Integer(fixture_integer_value(i128::from(3_i64)));
+            assert!(prefix
+                .supplied_value_matches(actual, &two)
+                .expect("same typed integer"));
+            assert!(!prefix
+                .supplied_value_matches(actual, &three)
+                .expect("different mathematical value"));
+            assert!(!prefix
+                .supplied_value_matches(actual, &filament_exact::Value::Boolean(true))
+                .expect("typed distinction"));
+            assert_eq!(
                 prefix
-                    .transition(index)
-                    .is_some_and(|transition| transition.node() == Some("Main/Numeric"))
-            })
-            .expect("authored numeric event");
-        let actual = prefix
-            .transition(index)
-            .expect("matched event")
-            .record_encoding()
-            .expect("genuine retained record");
-        let two = filament_exact::Value::Integer(fixture_integer_value(i128::from(2_i64)));
-        let three = filament_exact::Value::Integer(fixture_integer_value(i128::from(3_i64)));
-        assert!(prefix
-            .supplied_value_matches(actual, &two)
-            .expect("same typed integer"));
-        assert!(!prefix
-            .supplied_value_matches(actual, &three)
-            .expect("different mathematical value"));
-        assert!(!prefix
-            .supplied_value_matches(actual, &filament_exact::Value::Boolean(true))
-            .expect("typed distinction"));
-        assert_eq!(
-            prefix
-                .bound_supplied_value_matches(index, &two)
-                .expect("actual original binder"),
-            Some(true)
-        );
-        assert_eq!(
-            prefix
-                .bound_supplied_value_matches(index, &three)
-                .expect("different binder value"),
-            Some(false)
-        );
-        assert_eq!(
-            prefix
-                .bound_supplied_value_matches(prefix.len(), &two)
-                .expect("no invented binder"),
-            None
-        );
-    })
+                    .bound_supplied_value_matches(index, &two)
+                    .expect("actual original binder"),
+                Some(true)
+            );
+            assert_eq!(
+                prefix
+                    .bound_supplied_value_matches(index, &three)
+                    .expect("different binder value"),
+                Some(false)
+            );
+            assert_eq!(
+                prefix
+                    .bound_supplied_value_matches(prefix.len(), &two)
+                    .expect("no invented binder"),
+                None
+            );
+        },
+    )
     .expect("original typed bridge");
 }
 
@@ -1666,7 +1890,13 @@ fn native_prefix_supplied_value_bridge_compares_typed_native_records() {
 fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects_spoofs() {
     let world = world();
     let allowance = budget(VISITS, STORAGE);
-    let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+    let cancel = allowance
+        .0
+        .lock()
+        .expect("original owner")
+        .bounds()
+        .cancel()
+        .clone();
     let system = original(&world, Some(&allowance));
     let model = system.model();
     let declared = model
@@ -1676,61 +1906,73 @@ fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects
         .type_identity(&crate::fill::key("Idle"))
         .expect("original unrelated Idle universe");
     let bounds = original_fixture_bounds(&system);
-    let ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let expected = model
         .object_reference(&crate::fill::key("Cell"), "c", &ctx)
         .expect("original authored member oracle");
-    with_producer_native_protocol_prefix(&system, &allowance, 0, &[], &mut crate::route::TestRoot::with_cancel(&cancel).exec(), |prefix| {
-        assert_eq!(
-            prefix
-                .recording_reference(
-                    &fsl_semantics::model::key::PopulationKey::decode(
-                        "ix://test/fill/cells".to_owned(),
+    with_producer_native_protocol_prefix(
+        &system,
+        &allowance,
+        0,
+        &[],
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        |prefix| {
+            assert_eq!(
+                prefix
+                    .recording_reference(
+                        &fsl_semantics::model::key::PopulationKey::decode(
+                            "ix://test/fill/cells".to_owned(),
+                        ),
+                        "c",
+                        &declared,
+                    )
+                    .expect("original membership"),
+                Some(expected)
+            );
+            for (population, key, object_type) in [
+                (
+                    fsl_semantics::model::key::PopulationKey::decode("cells".to_owned()),
+                    "c",
+                    &declared,
+                ),
+                (
+                    fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://foreign/cells".to_owned(),
                     ),
                     "c",
                     &declared,
-                )
-                .expect("original membership"),
-            Some(expected)
-        );
-        for (population, key, object_type) in [
-            (
-                fsl_semantics::model::key::PopulationKey::decode("cells".to_owned()),
-                "c",
-                &declared,
-            ),
-            (
-                fsl_semantics::model::key::PopulationKey::decode("ix://foreign/cells".to_owned()),
-                "c",
-                &declared,
-            ),
-            (
-                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/cells".to_owned()),
-                "foreign",
-                &declared,
-            ),
-            (
-                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/cells".to_owned()),
-                "c",
-                &unrelated,
-            ),
-            (
-                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/idles".to_owned()),
-                "c",
-                &declared,
-            ),
-        ] {
-            assert_eq!(
-                prefix
-                    .recording_reference(&population, key, object_type)
-                    .expect("typed nonmembership"),
-                None
-            );
-        }
-    })
+                ),
+                (
+                    fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://test/fill/cells".to_owned(),
+                    ),
+                    "foreign",
+                    &declared,
+                ),
+                (
+                    fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://test/fill/cells".to_owned(),
+                    ),
+                    "c",
+                    &unrelated,
+                ),
+                (
+                    fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://test/fill/idles".to_owned(),
+                    ),
+                    "c",
+                    &declared,
+                ),
+            ] {
+                assert_eq!(
+                    prefix
+                        .recording_reference(&population, key, object_type)
+                        .expect("typed nonmembership"),
+                    None
+                );
+            }
+        },
+    )
     .expect("authentic model resolver");
 }
 
@@ -1741,7 +1983,13 @@ fn native_prefix_supplied_value_bridge_keeps_original_storage_and_cancel() {
     for reference in [false, true] {
         for stop in 1..4 {
             let allowance = budget(VISITS, STORAGE);
-            let cancel = allowance.0.lock().expect("original owner").bounds().cancel().clone();
+            let cancel = allowance
+                .0
+                .lock()
+                .expect("original owner")
+                .bounds()
+                .cancel()
+                .clone();
             let system = original(&world, Some(&allowance));
             let declared = system
                 .model()
@@ -1762,8 +2010,11 @@ fn native_prefix_supplied_value_bridge_keeps_original_storage_and_cancel() {
                 &mut ctx,
                 |prefix| {
                     let _held = if stop == 1 {
-                        Some(storage.reserve(storage.bound() - storage.live())
-                            .expect("reserve remaining original callback storage"))
+                        Some(
+                            storage
+                                .reserve(storage.bound() - storage.live())
+                                .expect("reserve remaining original callback storage"),
+                        )
                     } else {
                         cancel.cancel(if stop == 2 {
                             CancelCause::Requested
@@ -1801,23 +2052,30 @@ fn native_prefix_supplied_value_bridge_keeps_original_storage_and_cancel() {
                 },
             );
             match stop {
-                1 => assert!(
-                    matches!(result, Err(NativeProtocolPrefixRefusal::Stopped {
-                        stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+                1 => assert!(matches!(
+                    result,
+                    Err(NativeProtocolPrefixRefusal::Stopped {
+                        stop: filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                        ),
                         ..
-                    }))
-                ),
+                    })
+                )),
                 2 => assert!(matches!(
                     result,
                     Err(NativeProtocolPrefixRefusal::Stopped {
-                        stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
+                        stop: filament_exact::Stop::Cancelled {
+                            cause: CancelCause::Requested
+                        },
                         ..
                     })
                 )),
                 _ => assert!(matches!(
                     result,
                     Err(NativeProtocolPrefixRefusal::Stopped {
-                        stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline },
+                        stop: filament_exact::Stop::Cancelled {
+                            cause: CancelCause::Deadline
+                        },
                         ..
                     })
                 )),
@@ -1837,10 +2095,7 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
     };
     let allowance = budget(VISITS, STORAGE);
     let bounds = allowance.0.lock().expect("original owner").bounds().clone();
-    let ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let actual = fsl_replay::materialize_recording_read_json(
         &allowance, &ctx, text, 8_000_000, &original, locus,
     )
@@ -1917,7 +2172,9 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
     assert!(matches!(
         error,
         NativeProtocolPrefixRefusal::Stopped {
-            stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+            stop: filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            ),
             ..
         }
     ));
@@ -1941,7 +2198,13 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
     );
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let fresh = budget(VISITS, STORAGE);
-        let token = fresh.0.lock().expect("original owner").bounds().cancel().clone();
+        let token = fresh
+            .0
+            .lock()
+            .expect("original owner")
+            .bounds()
+            .cancel()
+            .clone();
         let fixture = FixtureContext::new().with_cancel(token.clone());
         let fixture = if cause == CancelCause::Deadline {
             fixture.with_deadline()
@@ -1960,71 +2223,70 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
 #[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-58")]
 fn native_prefix_node_text_source_package_roundtrip_and_live_storage() {
     with_source_and_genuine_package_native(
-            |source, source_budget, package, package_budget, _, world, package_key| {
-                let source_key = world
-                    .package
-                    .checked()
-                    .protocol_node_keys("R")
-                    .expect("original checked control keys")
-                    .nodes()
-                    .values()
-                    .find(|key| *key == package_key)
-                    .expect("genuine emitted package control retains its original source key");
-                let expected = serde_json::to_string(&fsl_foundation::node_wire::WireNodeId(
-                    source_key.clone(),
-                ))
-                .expect("existing shared node wire fixture outside new owner boundary");
-                let locus = NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(9),
-                    form: "original-deciding-element-node-text",
-                };
-                let cases = [
-                    (source, source_budget, source_key),
-                    (package, package_budget, package_key),
-                ];
-                for (system, allowance, key) in cases {
-                    let bounds = allowance.0.lock().expect("original owner").bounds().clone();
-                    let ctx = fsl_replay_spine::route::route_ctx(
-                        &bounds,
-                        filament_eval::StorageLimits::default(),
-                    );
-                    let actual = fsl_replay::project_native_protocol_node_text(
-                        system, allowance, &ctx, key, locus,
+        |source, source_budget, package, package_budget, _, world, package_key| {
+            let source_key = world
+                .package
+                .checked()
+                .protocol_node_keys("R")
+                .expect("original checked control keys")
+                .nodes()
+                .values()
+                .find(|key| *key == package_key)
+                .expect("genuine emitted package control retains its original source key");
+            let expected =
+                serde_json::to_string(&fsl_foundation::node_wire::WireNodeId(source_key.clone()))
+                    .expect("existing shared node wire fixture outside new owner boundary");
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(9),
+                form: "original-deciding-element-node-text",
+            };
+            let cases = [
+                (source, source_budget, source_key),
+                (package, package_budget, package_key),
+            ];
+            for (system, allowance, key) in cases {
+                let bounds = allowance.0.lock().expect("original owner").bounds().clone();
+                let ctx = fsl_replay_spine::route::route_ctx(
+                    &bounds,
+                    filament_eval::StorageLimits::default(),
+                );
+                let actual = fsl_replay::project_native_protocol_node_text(
+                    system, allowance, &ctx, key, locus,
+                )
+                .expect("funded original node text");
+                assert_eq!(actual, expected);
+                assert_eq!(
+                    fsl_replay::read_native_protocol_node_key(
+                        system, allowance, &ctx, &actual, locus
                     )
-                    .expect("funded original node text");
-                    assert_eq!(actual, expected);
-                    assert_eq!(
-                        fsl_replay::read_native_protocol_node_key(
-                            system, allowance, &ctx, &actual, locus
-                        )
-                        .expect("original sibling node reader roundtrip"),
-                        *key
-                    );
-                    let storage = ctx.builder();
-                    let held = storage.reserve(storage.bound() - storage.live())
-                        .expect("reserve remaining live bytes");
-                    let failure = fsl_replay::project_native_protocol_node_text(
-                        system, allowance, &ctx, key, locus,
-                    )
-                    .expect_err("the codec cannot build a node while the original storage is full");
-                    assert!(
-                        matches!(failure, NativeProtocolPrefixRefusal::Stopped {
+                    .expect("original sibling node reader roundtrip"),
+                    *key
+                );
+                let storage = ctx.builder();
+                let held = storage
+                    .reserve(storage.bound() - storage.live())
+                    .expect("reserve remaining live bytes");
+                let failure = fsl_replay::project_native_protocol_node_text(
+                    system, allowance, &ctx, key, locus,
+                )
+                .expect_err("the codec cannot build a node while the original storage is full");
+                assert!(matches!(failure, NativeProtocolPrefixRefusal::Stopped {
                             stop: filament_exact::Stop::Physical(
                                 filament_exact::PhysicalStop::WorkspaceLimit { .. }
                             ),
                             locus: Some(actual),
-                        } if actual == locus)
-                    );
-                    drop(held);
-                    assert_eq!(
-                        fsl_replay::project_native_protocol_node_text(
-                            system, allowance, &ctx, key, locus,
-                        ).expect("the codec resumes after storage is released"),
-                        actual,
-                    );
-                }
-            },
-        );
+                        } if actual == locus));
+                drop(held);
+                assert_eq!(
+                    fsl_replay::project_native_protocol_node_text(
+                        system, allowance, &ctx, key, locus,
+                    )
+                    .expect("the codec resumes after storage is released"),
+                    actual,
+                );
+            }
+        },
+    );
 }
 
 #[test]
@@ -2033,7 +2295,12 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
     use fsl_replay::protocol_analysis::AssessedRootDraft;
     with_source_and_genuine_package_native(
         |source, source_budget, package, package_budget, _, world, key| {
-            let source_bounds = source_budget.0.lock().expect("source owner").bounds().clone();
+            let source_bounds = source_budget
+                .0
+                .lock()
+                .expect("source owner")
+                .bounds()
+                .clone();
             let source_ctx = fsl_replay_spine::route::route_ctx(
                 &source_bounds,
                 filament_eval::StorageLimits::default(),
@@ -2056,10 +2323,8 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                 serde_json::to_string(&fsl_foundation::node_wire::WireNodeId(source_key.clone()))
                     .expect("existing original structural node codec");
             let fixture = FixtureContext::new();
-            let wire_limits = fsl_foundation::identity_text::WireLimits::new(
-                fixture.bounds(),
-                fixture.storage(),
-            );
+            let wire_limits =
+                fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
             for (system, allowance) in [(source, source_budget), (package, package_budget)] {
                 let bounds = allowance.0.lock().expect("original owner").bounds().clone();
                 let ctx = fsl_replay_spine::route::route_ctx(
@@ -2083,14 +2348,14 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             authority: observed.authority.clone(),
                             identity: observed.identity.clone(),
                         }),
-                        object: Some(reference.checked_copy(fixture.bounds(), fixture.storage()).expect("fixture reference fits")),
+                        object: Some(reference.clone()),
                     };
                     let expected_path = fsl_replay::RuntimeValuePath {
                         observation: draft
                             .observation
                             .clone()
                             .expect("authored caller observation"),
-                        subject: fsl_replay::ValuePathSubject::Object(reference.checked_copy(fixture.bounds(), fixture.storage()).expect("fixture reference fits")),
+                        subject: fsl_replay::ValuePathSubject::Object(reference.clone()),
                         steps: Vec::new(),
                     };
                     let path_json = |path: &fsl_replay::RuntimeValuePath| {
@@ -2098,7 +2363,8 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             path,
                             Some(&mut fsl_foundation::budget::OutputAdmission::new(
                                 fsl_foundation::budget::OutputAdmissionLimits {
-                                    work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+                                    work_units:
+                                        fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                                     output_bytes: 16_777_216,
                                 },
                             )),
@@ -2109,13 +2375,15 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                     for position in [Some(1), None] {
                         // Optional position is a representation check; eligibility
                         // for closed absence belongs to the native assessment.
-                        let (owned, _root_storage) = fsl_replay::protocol_analysis::copy_assessed_root_funded(
-                            &draft, system, allowance, &bounds, locus,
-                        )
-                        .unwrap();
+                        let (owned, _root_storage) =
+                            fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                                &draft, system, allowance, &bounds, locus,
+                            )
+                            .unwrap();
                         let deciding = fsl_replay::project_native_protocol_node_text(
                             system, allowance, &ctx, key, locus,
-                        ).expect("the checked deciding node has native wire text");
+                        )
+                        .expect("the checked deciding node has native wire text");
                         // This fixture exercises the public representation codec
                         // for both optional-position forms.
                         let record = fsl_replay::SeparatingWitnessRecord {
@@ -2179,56 +2447,60 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
 fn recording_root_witness_codec_respects_original_live_storage() {
     use fsl_replay::protocol_analysis::AssessedRootDraft;
     with_source_and_genuine_package_native(
-            |source, source_budget, package, package_budget, _, world, _| {
-                let source_bounds = source_budget.0.lock().expect("source owner").bounds().clone();
-                let source_ctx = fsl_replay_spine::route::route_ctx(
-                    &source_bounds,
-                    filament_eval::StorageLimits::default(),
-                );
-                let reference = source
-                    .model()
-                    .object_reference(&crate::fill::key("Cell"), "c", &source_ctx)
-                    .unwrap();
-                let observed = &world.initial[0];
-                let draft = AssessedRootDraft {
-                    observation: Some(fsl_replay::ObservationIdentity {
-                        authority: observed.authority.clone(),
-                        identity: observed.identity.clone(),
-                    }),
-                    object: Some(reference),
+        |source, source_budget, package, package_budget, _, world, _| {
+            let source_bounds = source_budget
+                .0
+                .lock()
+                .expect("source owner")
+                .bounds()
+                .clone();
+            let source_ctx = fsl_replay_spine::route::route_ctx(
+                &source_bounds,
+                filament_eval::StorageLimits::default(),
+            );
+            let reference = source
+                .model()
+                .object_reference(&crate::fill::key("Cell"), "c", &source_ctx)
+                .unwrap();
+            let observed = &world.initial[0];
+            let draft = AssessedRootDraft {
+                observation: Some(fsl_replay::ObservationIdentity {
+                    authority: observed.authority.clone(),
+                    identity: observed.identity.clone(),
+                }),
+                object: Some(reference),
+            };
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(11),
+                form: "recording-caller-root-witness",
+            };
+            let cases = [(source, source_budget), (package, package_budget)];
+            for (system, allowance) in cases {
+                let (bounds, storage) = {
+                    let owner = allowance.0.lock().expect("original native owner");
+                    (owner.bounds().clone(), owner.storage().clone())
                 };
-                let locus = NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(11),
-                    form: "recording-caller-root-witness",
-                };
-                let cases = [(source, source_budget), (package, package_budget)];
-                for (system, allowance) in cases {
-                    let (bounds, storage) = {
-                        let owner = allowance.0.lock().expect("original native owner");
-                        (owner.bounds().clone(), owner.storage().clone())
-                    };
-                    let held = storage.reserve(storage.bound() - storage.live())
-                        .expect("reserve remaining live bytes");
-                    let error = fsl_replay::protocol_analysis::copy_assessed_root_funded(
-                        &draft, system, allowance, &bounds, locus,
-                    )
-                    .unwrap_err();
-                    assert!(
-                        matches!(error, NativeProtocolPrefixRefusal::Stopped {
+                let held = storage
+                    .reserve(storage.bound() - storage.live())
+                    .expect("reserve remaining live bytes");
+                let error = fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                    &draft, system, allowance, &bounds, locus,
+                )
+                .unwrap_err();
+                assert!(matches!(error, NativeProtocolPrefixRefusal::Stopped {
                             stop: filament_exact::Stop::Physical(
                                 filament_exact::PhysicalStop::WorkspaceLimit { .. }
                             ),
                             locus: Some(actual),
-                        } if actual == locus)
-                    );
-                    drop(held);
-                    let (copied, _lease) =
-                        fsl_replay::protocol_analysis::copy_assessed_root_funded(
-                            &draft, system, allowance, &bounds, locus,
-                        ).expect("live storage is available after releasing the original lease");
-                    assert_eq!(copied.observation, draft.observation);
-                    assert_eq!(copied.object, draft.object);
-                }
-            },
-        );
+                        } if actual == locus));
+                drop(held);
+                let (copied, _lease) = fsl_replay::protocol_analysis::copy_assessed_root_funded(
+                    &draft, system, allowance, &bounds, locus,
+                )
+                .expect("live storage is available after releasing the original lease");
+                assert_eq!(copied.observation, draft.observation);
+                assert_eq!(copied.object, draft.object);
+            }
+        },
+    );
 }

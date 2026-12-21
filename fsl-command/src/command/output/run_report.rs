@@ -16,7 +16,6 @@ pub(super) fn spine_run_document(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
@@ -72,7 +71,7 @@ pub(super) fn spine_run_document(
     let outcome = match outcome {
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
             value: value
-                .form(route_ctx.bounds(), route_ctx.builder())
+                .form(exec.bounds(), exec.storage().budget())
                 .map_err(RunCause::NativeStop)?,
         },
         CallOutcome::Refused(CallRefusal::Record {

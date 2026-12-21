@@ -32,6 +32,9 @@ pub(super) enum PlanInputError {
     /// The checked claim's package name is empty.
     #[error(transparent)]
     Library(#[from] fsl_semantics::library::InvalidLibraryName),
+    /// The bounded identity construction stopped before a selection existed.
+    #[error("bounded checked-claim identity construction stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// A closed fixture transport. Nested semantic values use their existing owners'
@@ -112,6 +115,8 @@ impl PlanInput {
     #[implements("FR-1062-AC-2")]
     pub(super) fn checked_selection(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(SourceIdentity, MonitorSubject), PlanInputError> {
         let CheckedClaimInput(package, node, occurrence, clause) = &self.checked_claim;
         let role = match occurrence.role {
@@ -123,7 +128,10 @@ impl PlanInput {
             CheckedOccurrenceRole::Generated => "generated",
         };
         let package = LibraryName::new(package.as_str())?;
-        let origin = Origin::new(Role::new(role), occurrence.ordinal);
+        let role =
+            Role::construct(role.to_owned(), bounds, storage).map_err(PlanInputError::Stopped)?;
+        let origin = Origin::construct(role, occurrence.ordinal, bounds, storage)
+            .map_err(PlanInputError::Stopped)?;
         Ok((
             SourceIdentity::new(&self.checked_source.0, &self.checked_source.1),
             MonitorSubject::new(

@@ -49,8 +49,13 @@ fn applications_of(function: &str, identity: &str) -> Vec<Value> {
     let bytes = producer_bytes(Path::new("quantity-negation.native"), &source, &[]);
     read_back(&bytes, &[]);
     let mut wire: Value = serde_json::from_slice(&bytes).expect("JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("every operand slot names a row entry");
     let mut found = Vec::new();
     applications(&wire, identity, &mut found);
     found.into_iter().cloned().collect()

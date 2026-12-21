@@ -88,8 +88,11 @@ fn admit<R>(
     let progress = ingress!(read(&input.progress));
     let events = ingress!(input.events.as_str().map(read).transpose());
     let (checked_source, checked_claim) = ingress!(input
-        .checked_selection()
-        .map_err(|error| Failure::decode("/fixture/checked_claim", error)));
+        .checked_selection(bounds, storage)
+        .map_err(|error| match error {
+            input::PlanInputError::Stopped(stop) => Failure::unclassified_kernel_stop(stop),
+            error => Failure::decode("/fixture/checked_claim", error),
+        }));
     let package = ingress!(LibraryName::new(&input.package)
         .map_err(|error| Failure::decode("/fixture/package", error.to_string())));
     let packages = match ingress!(Ok(fsl_model_intake::package_input(
@@ -273,7 +276,7 @@ pub(super) fn with_settlement<R>(
             Err(failure) => settle(Err(failure), None, Some(storage)),
             Ok(native) => {
                 let projected = panic_to_tool(|| {
-                    super::runtime_authority_observation::observe(&native, bounds, storage).map(
+                    super::runtime_authority_observation::observe(&native, &bounds, storage).map(
                         |actual| Execution {
                             actual,
                             bytes: None,

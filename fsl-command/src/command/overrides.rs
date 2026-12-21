@@ -10,7 +10,7 @@ use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_foundation::{Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::CallerLimits;
-use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::limits::{default_value_limits, ValueLimitsExt};
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -450,6 +450,22 @@ pub(super) fn item_limits(overrides: &RequestOverrides<'_>) -> AnalyzeLimits {
     analyze_limits(
         AnalyzeLimits::published(DeadlineSupply::Unbounded),
         overrides,
+    )
+}
+
+/// Apply the caller's named value settings to the request's value limits.
+pub(super) fn effective_value_limits(
+    base: filament_exact::ValueLimits,
+    overrides: &RequestOverrides<'_>,
+) -> filament_exact::ValueLimits {
+    <filament_exact::ValueLimits as ValueLimitsExt>::with_entries(
+        base,
+        overrides
+            .limits
+            .into_iter()
+            .flatten()
+            .filter(|(setting, _)| VALUE_SETTINGS.contains(setting))
+            .map(|(setting, bound)| (*setting, *bound)),
     )
 }
 

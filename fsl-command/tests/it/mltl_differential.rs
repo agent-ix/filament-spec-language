@@ -31,8 +31,16 @@ fn lower_record(
         (None, Some(_)) => fsl_analyze::tl_adapter::TraceForm::Initial,
         (None, None) => fsl_analyze::tl_adapter::TraceForm::Absent,
     };
-    fsl_analyze::tl_adapter::lower_valuation(valuation, None, mapping, form)
-        .expect("the clause lowers")
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_analyze::tl_adapter::lower_valuation(
+        valuation,
+        None,
+        mapping,
+        form,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the clause lowers")
 }
 
 const PAST: &[&str] = &[

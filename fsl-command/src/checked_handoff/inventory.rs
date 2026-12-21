@@ -421,15 +421,18 @@ mod tests {
     }
 
     fn requirement(name: &str) -> SourceInventoryIdentity {
-        let key = NodeKey::new(
-            "p",
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let key = NodeKey::construct(
+            "p".to_owned(),
             vec![
                 PathSegment::Text("scalar_type".into()),
                 PathSegment::Text(name.into()),
             ],
             0,
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .unwrap();
+        .expect("a bounded requirement node key");
         SourceInventoryIdentity::RequirementRecord(SourceRequirementOccurrenceId {
             node: fsl_package_base::wire_id::structural_id(&key),
             role: "expression".into(),

@@ -405,10 +405,10 @@ fn the_hidden_choice_refutes_by_indistinguishable_histories() {
     );
     assert_ne!(history_a, history_b);
     assert_eq!(obligation, fixture.named("Done"));
-    assert_eq!(
-        separating_witness.deciding_element,
-        DecidingElement::Protocol(node_text(&obligation).expect("the node encodes"))
-    );
+    let DecidingElement::Protocol(deciding_node) = &separating_witness.deciding_element else {
+        panic!("the counterexample is decided by its protocol node");
+    };
+    assert_eq!(deciding_node, &node_text(&obligation).expect("the node encodes"));
     let longer = history_a.steps.len().max(history_b.steps.len()) - 1;
     assert_eq!(position(&separating_witness), Some(longer.to_string()));
 }
@@ -651,10 +651,10 @@ fn an_admitted_loss_is_an_environment_defeat() {
         .iter()
         .any(|step| step.transition.kind() == StepKind::Lose));
     assert_eq!(obligation, fixture.named("Done"));
-    assert_eq!(
-        separating_witness.deciding_element,
-        DecidingElement::Protocol(node_text(&obligation).expect("the node encodes"))
-    );
+    let DecidingElement::Protocol(deciding_node) = &separating_witness.deciding_element else {
+        panic!("the counterexample is decided by its protocol node");
+    };
+    assert_eq!(deciding_node, &node_text(&obligation).expect("the node encodes"));
     assert_eq!(
         position(&separating_witness),
         Some((defeat.play.steps.len() - 1).to_string())
