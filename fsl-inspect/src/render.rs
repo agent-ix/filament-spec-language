@@ -837,11 +837,8 @@ fn witness_operand_names(
     let Some(node_text) = deciding.get("node_id").and_then(serde_json::Value::as_str) else {
         return Ok(Vec::new());
     };
-    let Some(comparison) =
-        fsl_foundation::node_wire::node_key_from_text(node_text, wire.bounds, wire.storage)?
-    else {
-        return Ok(Vec::new());
-    };
+    let comparison =
+        fsl_foundation::node_wire::node_key_from_text(node_text, wire.bounds, wire.storage)?;
     // The comparison's own regions bound where an operand's spelling may be
     // read from, when the map knows them.
     let bound = match (
