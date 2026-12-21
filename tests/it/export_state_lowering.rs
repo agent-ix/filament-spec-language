@@ -429,18 +429,16 @@ fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
             fixture.storage(),
         )
         .expect("the enum declaration key");
-        let binding = fsl_foundation::node_wire::node_key_to_text(
-            &declaration,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("the enum declaration key has wire text");
         for case in ["Gold", "Silver"] {
+            let binding = fsl_foundation::node_wire::node_key_to_text(
+                &declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the enum declaration key has wire text");
             expected.push((
                 format!("e_{case}"),
-                binding
-                    .checked_copy(fixture.bounds(), fixture.storage())
-                    .expect("enum binding copies within fixture bounds"),
+                binding.as_str().to_owned(),
             ));
         }
     }
