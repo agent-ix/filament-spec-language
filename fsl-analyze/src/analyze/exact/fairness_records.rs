@@ -221,7 +221,7 @@ fn write_timed_fair_document<'item, 'exec>(
     claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
