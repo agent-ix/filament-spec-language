@@ -15,7 +15,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_inspect::query::{query_view, ViewDocument};
 use fsl_inspect::{InspectLimits, RenderSources};
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
+use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
     DependencyInput, Identifier, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
     RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
@@ -204,7 +204,7 @@ fn replay_outcome() -> JsonValue {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(function, site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: ReplaySource::Input(Vec::new()).into(),
         invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
@@ -215,7 +215,7 @@ fn replay_outcome() -> JsonValue {
         obligation_identity: site.obligation_identity().clone(),
         backend: "fsl.test-counterexample".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -230,7 +230,7 @@ fn replay_outcome() -> JsonValue {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            output_bytes: wire.accounting_limits.projection_bytes,
+            output_bytes: u64::MAX,
         },
     );
     let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(

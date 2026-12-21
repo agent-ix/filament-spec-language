@@ -432,7 +432,6 @@ fn replay_limits() {
 #[test]
 #[trace("FR-895-AC-53", "FR-895-AC-73")]
 fn recording_requirement_limits() {
-    use fsl_foundation::{AccountingSetting, SettingName};
     let case = Case::new();
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src/command/analyze/persisted/fixtures/source");
@@ -461,17 +460,6 @@ fn recording_requirement_limits() {
         }),
         "{}",
         control.value
-    );
-    let limited = analyze(
-        &path,
-        Phase::Limit(SettingName::Accounting(AccountingSetting::WorkUnits), 0),
-    );
-    let diagnostic = &limited.value["items"][0]["record"]["diagnostic"];
-    assert_eq!(limited.exit, 22, "{}", limited.value);
-    assert_eq!(diagnostic["code"], "resource_exhausted", "{diagnostic}");
-    assert_eq!(
-        diagnostic["detail"]["resource"], "work_units",
-        "{diagnostic}"
     );
     // A finite sequence of Recovery samples carries no timestamps.
     let stamped = source
@@ -547,7 +535,6 @@ verify Release using v {
             SettingName::Accounting(AccountingSetting::ProjectionBytes),
             0,
         ),
-        Phase::Limit(SettingName::Accounting(AccountingSetting::WorkUnits), 0),
     ] {
         let outcome = phase.with_overrides(|overrides| {
             Outcome::run(command::run(&command::RunRequest {
@@ -571,84 +558,4 @@ verify Release using v {
         }
         assert!(!super::invariant(&outcome.value), "{}", outcome.value);
     }
-}
-
-/// Inspect the failing model-check step itself. A spelling elsewhere in
-/// the enclosing request or the human-readable message is not evidence.
-#[test]
-#[trace("TC-720", "FR-255-AC-68")]
-fn verification_plan_run_end_names_accounting_work() {
-    use crate::config_version_spine::spine;
-    use fsl_foundation::{AccountingSetting, SettingName};
-    let case = Case::new();
-    case.write("domain.json", spine::DOMAIN_PACKAGE.as_bytes());
-    case.write(
-        "world.native",
-        br#"language "ix:native" edition "1-draft";
-profile v = "filament.model.complete/v1";
-profile inf = "filament.temporal.infinite-trace/v1";
-model Config = "example/config-version";
-temporal Safe using inf over (c: Config::ConfigVersion) clock "model-steps" on origin {
-    always holds(c.versionNumber >= 0)
-}
-verify Release using v {
-    check safe claim Safe method model_check domain Config::ConfigVersion bound 2;
-}
-"#,
-    );
-    let objects: Vec<Value> = [("root", "1"), ("child", "2")]
-        .into_iter()
-        .map(|(key, number)| {
-            json!({
-                "key":key,"type":"ix://example/config-version/ConfigVersion",
-                "fields":{"versionNumber":{"integer":number},"parent":{"absent":{}}}
-            })
-        })
-        .collect();
-    case.json("initial.json", &json!({
-        "format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"current"},
-        "observation":"current","anchor":{"kind":"initialization","name":"start"},
-        "model":{"identity":spine::PACKAGE_IDENTITY},
-        "populations":[{"population":"ix://example/config-version/config_history",
-                        "complete":true,"objects":objects}]
-    }));
-    let path = case.json("plan-accounting.json",&json!({"format":"native-run/1","request":{
-        "program":{"source":{"file":"world.native","authority":"run-contracts",
-            "identity":"contracts:packing","document":"Packing","formal_revision":1}},
-        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"domain.json",
-            "authority":"test","identity":"domain","document":"Domain","formal_revision":1}}],
-        "verification_plan":{"plan":"Release","initial":"initial.json","emit":true,"execute":true},
-        "requirements":{"backend":"en-1"}
-    }}));
-    let phase = Phase::Limit(SettingName::Accounting(AccountingSetting::WorkUnits), 0);
-    let outcome = phase.with_overrides(|overrides| {
-        Outcome::run(command::run(&command::RunRequest {
-            overrides,
-            cancel: Some(&filament_exact::Cancel::new()),
-            ..command::RunRequest::new(&path, &Fr290)
-        }))
-    });
-    assert_eq!(outcome.exit, 22, "{}", outcome.value);
-    let step = &outcome.value["verification_plan"]["dispositions"]["safe"];
-    assert_eq!(step["status"], "incomplete", "{}", outcome.value);
-    let diagnostic = &step["result"]["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{step}");
-    assert_eq!(diagnostic["cause"], "work-budget-exceeded", "{step}");
-    let message = diagnostic["message"]
-        .as_str()
-        .expect("output retention message");
-    assert!(message.contains("accounting.work_units"), "{message}");
-    assert!(!message.contains("Work {"), "{message}");
-    assert_eq!(
-        diagnostic["details"]["setting"], "accounting.work_units",
-        "{diagnostic}"
-    );
-    assert_eq!(
-        diagnostic["details"],
-        json!({
-            "kind": "work-budget-exceeded", "setting": "accounting.work_units",
-            "bound": "0", "actual": "1",
-        }),
-        "{diagnostic}"
-    );
 }

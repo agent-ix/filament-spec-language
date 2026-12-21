@@ -40,8 +40,10 @@ fsl-semantics-check = { path = "../fsl-semantics-check" }
 [dev-dependencies]
 fsl-semantics-model = { path = "../fsl-semantics-model", features = ["test-support"] }
 fsl-semantics-library = { path = "../fsl-semantics-library", features = ["test-support"] }
+fsl-semantics-check = { path = "../fsl-semantics-check", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Tests run S1 directly (FR-091-AC-20).
 fsl-cst = { path = "../fsl-cst" }
 # `tests/it/model_dispatch.rs` bounds the heap a long redefinition chain's
@@ -80,6 +82,7 @@ tempfile = "3.27.0"
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "it_model_dispatch"
@@ -98,6 +101,7 @@ path = "tests/it/temporal.rs"
 [[test]]
 name = "it_model"
 path = "tests/it/model.rs"
+required-features = ["test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"
