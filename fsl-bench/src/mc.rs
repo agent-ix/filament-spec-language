@@ -28,7 +28,6 @@ use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Cancel;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
     check_model, check_state_graph, FingerprintBits, FingerprintOptions, FingerprintSeed,
@@ -577,6 +576,8 @@ pub fn run_engine_probe(
     let probe = std::sync::Arc::new(ModelCheckProbe::default());
     let mut subject = world.subject();
     subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
     let outcome = check_model_with_probe_counters(
         ModelCheckRequest {
             workers: 1,
@@ -598,8 +599,8 @@ pub fn run_engine_probe(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &probe,
+        &mut context,
     )
     .map_err(|refusal| fail("check_model engine probe", refusal))?;
     if !matches!(
@@ -1044,6 +1045,8 @@ pub fn run_identity_probe(
         }
         "liveness" => {
             let letters = FieldLetters::new(&world, "Cell", "v", |value| value == 0);
+            let bounds = crate::route::bounds(crate::world::AMPLE);
+            let mut context = crate::route::root(&bounds);
             let outcome = check_model_with_probe_counters(
                 ModelCheckRequest {
                     workers: 1,
@@ -1061,8 +1064,8 @@ pub fn run_identity_probe(
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
                 },
-                &Cancel::new(),
                 &probe,
+                &mut context,
             )
             .map_err(|error| fail("identity probe", error))?;
             model_work(&outcome, letters.evaluations())?.0
