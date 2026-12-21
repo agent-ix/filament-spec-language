@@ -504,7 +504,7 @@ fn delay_class_in(
                     operation.declaring(),
                     operation.name(),
                     IdentityLimits::default(),
-                    &admission.item().ctx(),
+                    &ProbabilityFundingCore::item(admission).ctx(),
                 );
                 read.map_err(|error| {
                     super::digital::source_admission_refusal(admission.refusal(error))
@@ -538,7 +538,10 @@ fn delay_class_in(
     let operations = match admission.as_deref_mut() {
         Some(admission) => {
             let read =
-                system.operations_with_budget(IdentityLimits::default(), &admission.item().ctx());
+                system.operations_with_budget(
+                    IdentityLimits::default(),
+                    &ProbabilityFundingCore::item(admission).ctx(),
+                );
             read.map_err(|error| {
                 super::digital::source_admission_refusal(admission.refusal(error))
             })?
