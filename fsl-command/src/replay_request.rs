@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use fsl_foundation::node_wire::{node_key_to_json, node_key_to_text};
-use fsl_foundation::SettingName;
+use fsl_foundation::Setting;
 use fsl_replay::{
     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, ReplayRequestWire,
     ReplaySource, RequestTargetWire, WitnessValue,
@@ -556,8 +556,8 @@ fn decode<E: From<RequestDefect>>(
     let mut value_limits = fsl_replay_base::limits::default_value_limits();
     for (counter, bound) in object(&value["accounting_limits"], "/accounting_limits")? {
         let pointer = format!("/accounting_limits/{counter}");
-        let Some(SettingName::Accounting(setting)) =
-            SettingName::from_name(&format!("accounting.{counter}"))
+        let Some(setting) = Setting::from_name(&format!("value.{counter}"))
+            .filter(|setting| fsl_foundation::setting::VALUE_SETTINGS.contains(setting))
         else {
             return Err(RequestDefect::new(pointer, "unknown counter").into());
         };
