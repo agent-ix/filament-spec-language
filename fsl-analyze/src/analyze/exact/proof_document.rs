@@ -734,7 +734,7 @@ fn heights(
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let mut ranks = BTreeMap::new();
     let zero = rational(0, cx)?;
-    for label in model_graph::topological_order(graph, cx.exec.cancel())?
+    for label in model_graph::topological_order(graph, cx.exec)?
         .into_iter()
         .rev()
     {
@@ -984,7 +984,7 @@ pub(super) fn subject(
                 },
                 cx,
             )?;
-            model_graph::topological_order(&graph, cx.exec.cancel())?;
+            model_graph::topological_order(&graph, cx.exec)?;
             Ok(plain(graph, None))
         }
         _ => Err(ProbabilityDocumentError::Unsupported),
@@ -1141,7 +1141,7 @@ fn acyclic_state_events(
         },
         cx,
     )?;
-    model_graph::topological_order(&whole, cx.exec.cancel())?;
+    model_graph::topological_order(&whole, cx.exec)?;
     let mut failures = Vec::new();
     classify(
         &mut whole,
