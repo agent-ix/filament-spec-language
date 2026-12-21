@@ -212,7 +212,7 @@ pub(super) fn settle_call(
     certification: CertificationPolicy,
 ) -> Result<SettledRun> {
     let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let route_ctx =
+    let mut route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let resolved = resolve_held_claims(
         checked,
@@ -237,6 +237,7 @@ pub(super) fn settle_call(
             selection,
             original,
             settle,
+            &route_ctx,
         );
     }
     settle_source_call(
@@ -248,6 +249,7 @@ pub(super) fn settle_call(
         limits,
         settle,
         certification,
+        &mut route_ctx,
     )
 }
 
@@ -331,6 +333,7 @@ fn settle_admitted_call(
     selection: &Requirements,
     original: &Requirements,
     settle: &Settle<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun> {
     use fsl_analyze::analyze::document::PackageRun;
 
@@ -343,18 +346,25 @@ fn settle_admitted_call(
         certification,
         ..
     } = call;
-    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let route_ctx =
-        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
-    let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(
+    let mut graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
         read.canonical_bytes(),
-        limits.read,
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        settle.cancel,
+        route_ctx.bounds(),
+        route_ctx.builder(),
     )
-        .map_err(|_| RunCause::AnalyzeFault)?;
-    let ValueCallItems { items, selections } =
-        value_call_items(read, &mut graph, members.function(), selection, original, &route_ctx)?;
+    .map_err(|error| match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+            super::ctx_stop(&route_ctx, stop)
+        }
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::AnalyzeFault,
+    })?;
+    let ValueCallItems { items, selections } = value_call_items(
+        read,
+        &mut graph,
+        members.function(),
+        selection,
+        original,
+        &route_ctx,
+    )?;
     // The settlement's allowance: one ledger the supply, the join and the
     // settlement continue. The strict reader's own ledger is internal to
     // Contract IR's `read_checked_package`, which returns no consumed ledger.
@@ -415,7 +425,19 @@ pub(super) fn read_refusal_cause(
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     match fsl_package::PackageAdmissionRefusal::of_import_view(refusal, None) {
-        Some(typed) => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(typed))),
+        Some(typed) => match typed.reader_failure.as_deref() {
+            Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
+                super::ctx_stop(context, stop.clone())
+            }
+            Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+                RunCause::AnalyzeRefused(Box::new(
+                    fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
+                ))
+            }
+            _ => RunCause::AnalyzeRefused(Box::new(
+                fsl_analyze::analyze::AnalyzeRefusal::Package(typed),
+            )),
+        },
         None => RunCause::AnalyzeFault,
     }
 }
@@ -486,14 +508,9 @@ fn settle_source_call(
     limits: AnalyzeLimits,
     settle: &Settle<'_>,
     certification: CertificationPolicy,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun> {
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let mut context =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let items = source_call_items(members, selection, original)?;
-    let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
-    let mut route_ctx =
-        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let package = checked.package();
     let mut registry = fsl_route::Registry::new();
     for descriptor in settle.engines.registrations() {
@@ -501,13 +518,7 @@ fn settle_source_call(
             .register(descriptor.clone())
             .map_err(|_| RunCause::AnalyzeFault)?;
     }
-    let resolved = resolve_call_items(
-        package,
-        members.function(),
-        &items,
-        &registry,
-        &mut route_ctx,
-    );
+    let resolved = resolve_call_items(package, members.function(), &items, &registry, ctx);
     let mut provision =
         SourceProvision::default().with_temporal_selections(members.temporal_selections().to_vec());
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
@@ -646,23 +657,24 @@ pub(super) fn resolve_held_claims_in<'a>(
                 route_ctx.bounds(),
                 route_ctx.builder(),
             )
-            .map_err(|failure| {
-                if let fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) = &failure {
-                    return super::ctx_stop(route_ctx, stop.clone());
+            .map_err(|failure| match failure {
+                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                    super::ctx_stop(route_ctx, stop)
                 }
-                let message = failure.to_string();
-                let bad = index_segments(&entry.claim).into_iter().find(|(_, index)| {
-                    index
-                        .as_u64()
-                        .and_then(|index| usize::try_from(index).ok())
-                        .is_none_or(|index| index >= graph.keys().len())
-                });
-                RunCause::ClauseRequest {
-                    member: bad.map_or_else(
-                        || at.clone(),
-                        |(segment, _)| format!("{at}/path/{segment}/node"),
-                    ),
-                    reason: message.to_string(),
+                fsl_package_base::wire_id::BoundedWireGraphError::Graph(message) => {
+                    let bad = index_segments(&entry.claim).into_iter().find(|(_, index)| {
+                        index
+                            .as_u64()
+                            .and_then(|index| usize::try_from(index).ok())
+                            .is_none_or(|index| index >= graph.keys().len())
+                    });
+                    RunCause::ClauseRequest {
+                        member: bad.map_or_else(
+                            || at.clone(),
+                            |(segment, _)| format!("{at}/path/{segment}/node"),
+                        ),
+                        reason: message.to_string(),
+                    }
                 }
             })?;
         entry.claim["node"] = node;

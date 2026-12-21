@@ -34,6 +34,7 @@ use deadline::with_route_deadline;
 pub(super) use input_refusal::package_input_refusal;
 pub(super) use input_refusal::package_run_cause;
 pub(super) use input_refusal::preparation_cause;
+pub(super) use input_refusal::input_stop_cause;
 mod input_refusal;
 use execution::normalize_then_bind;
 
@@ -588,47 +589,10 @@ fn package_composition_cause(
     _node: &fsl_package::CheckedNodeId,
     refusal: &fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
-    use filament_exact::{PhysicalStop, Stop};
     let fsl_replay::planner::PackageCompositionRefusal::Stopped { stop, .. } = refusal else {
         return RunCause::AnalyzeFault;
     };
-    let setting = match stop {
-        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
-            fsl_foundation::Setting::I2NativeJoinStorage.to_string()
-        }
-        Stop::ValueLimit { limit, .. } => {
-            fsl_foundation::stop_record::limit_setting(*limit).to_owned()
-        }
-        Stop::Cancelled { cause } => {
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::Cancelled,
-                cause: Some(
-                    match cause {
-                        filament_exact::CancelCause::Requested => "requested",
-                        filament_exact::CancelCause::Deadline => "deadline",
-                    }
-                    .to_owned(),
-                ),
-                pointer: None,
-                message: "composition projection cancelled".to_owned(),
-            }
-        }
-        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
-            return RunCause::NativeConstruction {
-                requested: *requested_bytes,
-                location: None,
-            }
-        }
-        _ => return RunCause::AnalyzeFault,
-    };
-    RunCause::AnalyzePackage {
-        code: fsl_foundation::Code::StageLimitExceeded,
-        cause: None,
-        pointer: None,
-        message: format!(
-            "stage_limit_exceeded: {setting}: composition projection exceeded its bound"
-        ),
-    }
+    input_stop_cause(stop, "bounded composition projection stopped".to_owned())
 }
 
 /// Execute an admitted package through its existing bare analysis view.
@@ -1228,10 +1192,13 @@ mod package_intake_tests {
         };
         let cause = package_composition_cause(&node, &cancelled);
         assert_eq!(cause.code().as_str(), "cancelled");
-        let RunCause::AnalyzePackage { cause, .. } = cause else {
-            panic!("a cancelled projection keeps its cause");
+        let RunCause::SpineRun(refusal) = cause else {
+            panic!("a cancelled projection keeps its typed run stop");
         };
-        assert_eq!(cause.as_deref(), Some("deadline"));
+        assert!(matches!(
+            *refusal,
+            fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Deadline)
+        ));
         assert!(matches!(
             package_composition_cause(&node, &PackageCompositionRefusal::Member),
             RunCause::AnalyzeFault
@@ -4098,13 +4065,10 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::Stopped(record) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
         }
-        AnalyzeDocumentError::Kernel(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation { requested_bytes },
-        )) => RunCause::NativeConstruction {
-            requested: requested_bytes,
-            location: None,
-        },
-        AnalyzeDocumentError::Kernel(_) => RunCause::AnalyzeFault,
+        AnalyzeDocumentError::Kernel(stop) => input_stop_cause(
+            &stop,
+            "analyze admission kernel operation stopped".to_owned(),
+        ),
         AnalyzeDocumentError::CauseCodec(error) => {
             RunCause::clause_output(NativeRunResultError::Witness(error))
         }

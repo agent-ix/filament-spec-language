@@ -23,7 +23,9 @@ pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
 #[derive(Debug)]
-pub(in crate::command) struct PreparedAnalyzeDocument(std::rc::Rc<OriginalAnalyzeDocument>);
+pub(in crate::command) struct PreparedAnalyzeDocument {
+    document: std::rc::Rc<OriginalAnalyzeDocument>,
+}
 
 /// The original produced JSON is immutable and shared only after its one move.
 /// Native evidence remains on the separate protected typed completion.
@@ -48,10 +50,12 @@ impl PreparedAnalyzeDocument {
         selection.admit_recording_read_work(exec, locus)?;
         let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
-        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument {
-            value: Value::Null,
-            _lease: lease,
-        })))
+        Ok(Self {
+            document: std::rc::Rc::new(OriginalAnalyzeDocument {
+                value: Value::Null,
+                _lease: lease,
+            }),
+        })
     }
 
     pub(in crate::command) fn finish(
@@ -59,10 +63,10 @@ impl PreparedAnalyzeDocument {
         document: Value,
     ) -> std::rc::Rc<OriginalAnalyzeDocument> {
         // This preparation type exposes no handle or Clone implementation.
-        std::rc::Rc::get_mut(&mut self.0)
+        std::rc::Rc::get_mut(&mut self.document)
             .expect("unshared private result preparation")
             .value = document;
-        self.0
+        self.document
     }
 }
 impl Drop for OriginalAnalyzeDocument {

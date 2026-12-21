@@ -10,9 +10,8 @@ use std::path::Path;
 use crate::runtime_authority::{
     admit_plan_authority, PlanAuthorityQualificationError, ProgressInput,
 };
-use filament_contract_model::{
-    CheckedPackageReadLimits, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::CheckedPackageReadLimits;
+use filament_exact::{Bounds, StorageBudget, StorageClass};
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityValidationCaps, PlanRootRefusal,
 };
@@ -48,19 +47,19 @@ fn admit<R>(
     compilation: SpineLimits,
     observation: filament_observation::authority::Limits,
     validation: PlanAuthorityValidationCaps,
-    budget: &mut NativeJoinBudget,
-    locus: NativeJoinLocus,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     cancel: &Cancel,
     complete: impl FnOnce(
         Result<Result<AdmittedPlanAuthority, OwnerRefusal>, Failure>,
-        &NativeJoinBudget,
+        &StorageBudget,
     ) -> R,
 ) -> R {
     macro_rules! ingress {
         ($operation:expr) => {
             match panic_to_tool(|| $operation) {
                 Ok(value) => value,
-                Err(failure) => return complete(Err(failure), budget),
+                Err(failure) => return complete(Err(failure), storage),
             }
         };
     }
@@ -100,7 +99,7 @@ fn admit<R>(
         model_bytes.iter().map(Vec::as_slice)
     ))) {
         Ok(packages) => packages,
-        Err(error) => return complete(Ok(Err(OwnerRefusal::Model(error))), budget),
+        Err(error) => return complete(Ok(Err(OwnerRefusal::Model(error))), storage),
     };
     let root = match ingress!(Ok(input.emit(
         &program,
@@ -110,7 +109,7 @@ fn admit<R>(
         cancel
     ))) {
         Ok(root) => root,
-        Err(error) => return complete(Ok(Err(OwnerRefusal::Root(error))), budget),
+        Err(error) => return complete(Ok(Err(OwnerRefusal::Root(error))), storage),
     };
     let native = ingress!(Ok(admit_plan_authority(
         root,
@@ -122,11 +121,11 @@ fn admit<R>(
             limits: observation
         },
         validation,
-        budget,
-        locus,
+        bounds,
+        storage,
     )
     .map_err(OwnerRefusal::Authority)));
-    let report = complete(Ok(native), budget);
+    let report = complete(Ok(native), storage);
     // Original bytes, selections, native models and staging survive settlement.
     drop(packages);
     drop(directory);
@@ -217,7 +216,7 @@ pub(super) fn with_settlement<R>(
     settle: impl Fn(
         Result<Execution, Failure>,
         Option<&Result<AdmittedPlanAuthority, OwnerRefusal>>,
-        Option<&NativeJoinBudget>,
+        Option<&StorageBudget>,
     ) -> R,
 ) -> R {
     if !matches!(expected, Expected::Value { .. }) {
@@ -249,12 +248,11 @@ pub(super) fn with_settlement<R>(
         },
         order: filament_canonical::Limits::new(input.order_bytes),
     };
-    let [work, storage, read_storage] = input.budget;
-    let mut budget = NativeJoinBudget::new(work, storage).with_read_storage_limit(read_storage);
-    let locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::ReachedRow(input.locus.0),
-        form: "fsl_authority_selection",
-    };
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, input.storage_bytes);
     let report = admit(
         inputs,
         file,
@@ -262,11 +260,11 @@ pub(super) fn with_settlement<R>(
         compilation,
         observation,
         validation,
-        &mut budget,
-        locus,
+        &bounds,
+        &storage,
         cancel,
-        |result, budget| match result {
-            Err(failure) => settle(Err(failure), None, Some(budget)),
+        |result, storage| match result {
+            Err(failure) => settle(Err(failure), None, Some(storage)),
             Ok(native) => {
                 let projected = panic_to_tool(|| {
                     super::runtime_authority_observation::observe(&native).map(|actual| {
@@ -277,13 +275,13 @@ pub(super) fn with_settlement<R>(
                         }
                     })
                 });
-                let report = settle(projected, Some(&native), Some(budget));
+                let report = settle(projected, Some(&native), Some(storage));
                 drop(native);
                 report
             }
         },
     );
-    drop(budget);
+    drop(storage);
     report
 }
 

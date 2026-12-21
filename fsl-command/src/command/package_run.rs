@@ -179,6 +179,37 @@ fn route_exec_stop(exec: &fsl_foundation::exec::Exec<'_>, stop: filament_exact::
     }
 }
 
+fn package_model_failure(
+    ctx: &fsl_eval::context::EvalContext<'_>,
+    pointer: &str,
+    failure: fsl_eval::simulation::model::PendingPackageForm,
+) -> RunCause {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    match failure {
+        PendingPackageForm::Preparation(failure) => match *failure {
+            fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop) => {
+                route_stop(ctx, stop)
+            }
+            failure => invalid(pointer, failure.to_string()),
+        },
+        PendingPackageForm::PlanProjection(
+            fsl_package_read::bare_synthesis::PlanSynthesisReadFailure::Input(
+                fsl_package_read::input_preparation::InputPreparationFailure::Stop(stop),
+            ),
+        ) => route_stop(ctx, stop),
+        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            stop,
+        )) => route_stop(ctx, stop),
+        PendingPackageForm::World(failure) => match *failure {
+            fsl_package_read::BareSelectionFailure::Slot(
+                fsl_package_read::SlotSelectionFailure::Stopped(stop),
+            ) => route_stop(ctx, stop),
+            failure => invalid(pointer, failure.to_string()),
+        },
+        failure => invalid(pointer, failure.to_string()),
+    }
+}
+
 /// The bounds a package route runs under: the call's value limits over the
 /// caller's cancellation handle, which already carries the route deadline.
 fn route_bounds(
@@ -860,6 +891,9 @@ fn execute_clause(
         } => (name, trace, Some(over), ledger),
         _ => return Err(not_read("this clause selection is not temporal".to_owned())),
     };
+    let bounds = route_bounds(work.accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = if matches!(trace, &fsl_replay_spine::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             bare,
@@ -875,15 +909,12 @@ fn execute_clause(
             &mut budget,
         )
     }
-    .map_err(|refusal| not_read(refusal.to_string()))?;
+    .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?;
     let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let model = model.with_reference_budget(
         std::sync::Arc::clone(&native_join_budget),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    let bounds = route_bounds(work.accounting, cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let package = bare.package();
     let found = package_binding(package, name, &ctx)?
         .claim
@@ -967,13 +998,15 @@ fn execute_state(
             cancel,
         );
     };
+    let bounds = route_bounds(work.accounting, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = fsl_eval::simulation::model::PackageModelInput::of(
         bare,
         inputs.packages,
         inputs.model_limits,
         &mut budget,
     )
-    .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
+    .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?
     .with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -995,12 +1028,7 @@ fn execute_state(
             cancel,
         },
     )
-    .map_err(|refusal| {
-        let bounds = route_bounds(work.accounting, cancel);
-        let ctx =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        selection_not_read(&ctx, refusal)
-    })?;
+    .map_err(|refusal| selection_not_read(&ctx, refusal))?;
     let mut owner = output_owner(emit_output_bytes);
     output::clause_report(
         *report,
