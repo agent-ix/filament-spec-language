@@ -10,7 +10,7 @@
     "objects": [{
       "key": "leaf-1",
       "type": "ix://example/identity/Leaf",
-      "fields": {"inherited": {"integer": "3"}, "field": {"integer": "7"}}
+      "fields": {"inherited": {"integer": "3"}, "reading": {"integer": "7"}}
     }]
   }]
 }

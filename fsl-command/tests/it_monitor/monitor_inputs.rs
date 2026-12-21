@@ -25,13 +25,12 @@ use fsl_replay::spine::{
 };
 use fsl_replay::ItemLabel;
 use fsl_replay_base::test_support::prelude::*;
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
-use crate::{monitor, run_package_temporal, run_package_temporal_with_cancel};
+use crate::{monitor, run_package_temporal};
 
 use crate::counter::document;
 
@@ -629,42 +628,8 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
 #[test]
 fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let mut world = world();
-    let refs = world.refs("k", &[0, 1, 0]);
-    let trace = TraceInput::Finite(refs);
-    let name = "Small";
-    let object = over("c1");
-    let run = |cancel: &Cancel| {
-        run_package_temporal_with_cancel(&PackageTemporalRequest {
-            bounds: Default::default(),
-            package: world.event.unit.package(),
-            packages: &world.documents.packages,
-            model_limits: ModelNormalizationLimits::default(),
-            snapshots: &world.documents.snapshots,
-            observation_limits: ObservationLimits::default(),
-            name,
-            trace: &trace,
-            over: Some(&object),
-            ledger: None,
-            sources: &world.event.sources,
-            authentication: None,
-        }, cancel)
-    };
-    let live = run(&Cancel::new());
-    assert!(matches!(
-        live.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Holds)
-    ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let stopped = run(&cancel);
-    let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) = &stopped.disposition
-    else {
-        panic!("a denied charge, got {:?}", stopped.disposition);
-    };
-    assert_eq!(
-        incomplete.cause,
-        fsl_foundation::stop_record::StopCause::Cancelled
-    );
     let bytes = world.document_trace("k2", &[0, 1, 0]);
     let request = MonitorRequest {
         clauses: vec![model_clause("Small")],

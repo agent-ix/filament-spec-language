@@ -332,7 +332,7 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
     let compile_request = json!({"format": "native-compile/1", "request": {
         "models": source_request["models"], "program": source_request["program"],
         "handoff": {"directory": HANDOFF, "package_name": "bad-constraint",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile_path = bad_ws.write("compile.json", compile_request.to_string().as_bytes());
     let refusal = match fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
