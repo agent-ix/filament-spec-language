@@ -41,13 +41,7 @@ pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'st
             .map_or(types::Details::Empty {}, types::Details::Object),
         RunCause::PlanEncoding(original) => match original {
             fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
-                let mut fields = super::super::package_read_limit_details(limit, None);
-                if let Some(locus) = limit.locus() {
-                    fields.insert(
-                        "locus".to_owned(),
-                        serde_json::to_value(fsl_replay::OutcomeLocus::from(locus.clone()))?,
-                    );
-                }
+                let fields = super::super::package_read_limit_details(limit, None);
                 types::Details::Object(fields)
             }
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {

@@ -2155,6 +2155,7 @@ fn execute_inner(
                     &call.function,
                     outcome,
                     Some(output_owner(emit_output_bytes)),
+                    &route,
                 )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -2231,6 +2232,7 @@ fn execute_inner(
         outcome,
         settled,
         Some(output_owner(emit_output_bytes)),
+        &route,
     )?;
     result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
     Ok(result)
@@ -2285,18 +2287,19 @@ fn settle_value_call(
         cancel,
     )
     .map_err(|_| RunCause::AnalyzeFault)?;
-    let resolved = super::settle::resolve_held_claims_in(&graph, requirements)?;
+    let context =
+        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
+    let resolved = super::settle::resolve_held_claims_in(&graph, requirements, &context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
         bare,
         &mut graph,
         function,
         resolved.as_ref(),
         requirements,
+        &context,
     )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
-    let context =
-        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
     let identity_bytes = identities
         .to_bytes(bare.package(), bounds, storage)
         .map_err(|refusal| match refusal {

@@ -609,6 +609,16 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Consume a carried stop and record it through the route context.
+    /// Other dispositions are released normally and return `None`.
+    #[implements("FR-356-AC-14")]
+    pub fn into_stop(
+        mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, InternalFault>> {
+        self.take_stop(ctx)
+    }
+
     /// Return the original allocation of a direct admission refusal, or
     /// return the unchanged disposition when it is a different result.
     #[implements("FR-356-AC-14")]

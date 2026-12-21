@@ -374,7 +374,12 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package)
+            super::super::model_based_test::result_record(
+                record,
+                package,
+                route_ctx.bounds(),
+                route_ctx.builder(),
+            )
                 .map_err(|_| {
                     <serde_json::Error as serde::ser::Error>::custom(
                         "the run selected no clause node",
