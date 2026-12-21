@@ -725,7 +725,7 @@ fn every_scheduler(
                 components,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &mut *exec,
+                &mut exec.ctx_mut(),
             )
             .and_then(|document| {
                 write_weighted_long_run_probability_certificate(
@@ -743,7 +743,7 @@ fn every_scheduler(
                 components,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &mut *exec,
+                &mut exec.ctx_mut(),
             )
             .and_then(|document| {
                 write_long_run_probability_certificate(
@@ -936,7 +936,7 @@ fn every_scheduler(
             components,
             accounting::document(accounting, document_limits),
             cancel,
-            &mut *exec,
+            &mut exec.ctx_mut(),
         )
         .and_then(|document| {
             fsl_replay::subsystem_from_weighted_long_run(&document, document_limits, cancel)
@@ -950,7 +950,7 @@ fn every_scheduler(
             components,
             accounting::document(accounting, document_limits),
             cancel,
-            &mut *exec,
+            &mut exec.ctx_mut(),
         )
         .and_then(|document| {
             fsl_replay::subsystem_from_long_run(&document, document_limits, cancel)

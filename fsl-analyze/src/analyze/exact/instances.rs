@@ -11,7 +11,6 @@ use super::accounting;
 use crate::analyze::items::NOT_YET;
 use crate::exact_probabilistic::ItemExec;
 use filament_exact::Cancel;
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
@@ -82,7 +81,7 @@ pub(super) fn run(
     let admitted = if delay_window {
         crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
     } else {
-        ModelSystem::new(simulation, exec).map_err(ProductRefusal::Admission)
+        ModelSystem::new(simulation, &mut exec.ctx_mut()).map_err(ProductRefusal::Admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
@@ -325,7 +324,7 @@ fn finish_undefined(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
     cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
@@ -611,7 +610,7 @@ fn on_each_window_document(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<WindowDocument, WindowDocumentFailure> {
     let Some(value_type) = claim.activation().value_type() else {
@@ -646,14 +645,15 @@ fn on_each_window_document(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(WindowDocumentFailure::Product)?;
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
-        .map_err(|_| {
-            WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
-        })?;
+    let timed =
+        fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, &exec.ctx())
+            .map_err(|_| {
+                WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
+            })?;
     let mut roots = Vec::new();
     let mut witness_roots = Vec::new();
     let initials = timed
-        .initial(exec)
+        .initial(&mut exec.ctx_mut())
         .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
@@ -667,18 +667,19 @@ fn on_each_window_document(
                     ));
                 }
             }
-            let timed =
-                fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
-                    .map_err(|_| {
-                        WindowDocumentFailure::Document(
-                            fsl_replay::ProbabilityDocumentError::Unsupported,
-                        )
-                    })?;
+            let timed = fsl_eval::simulation::model::TimedSystem::new(
+                system,
+                &claim.subject().alias,
+                &exec.ctx(),
+            )
+            .map_err(|_| {
+                WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
+            })?;
             let built = crate::exact_probabilistic::build_activation_frontier(
                 system,
                 timed,
                 claim,
-                crate::exact_probabilistic::ExactProbabilityControls { limits, cancel },
+                crate::exact_probabilistic::ExactProbabilityControls { limits, item: exec },
                 vec![initial.clone()],
                 (instance.clone(), reference.clone()),
                 super::candidate::NativeProbabilityOperations,
@@ -731,6 +732,7 @@ fn on_each_window_document(
                     limits,
                     document_limits,
                     cancel,
+                    exec,
                     activation.state,
                     (instance.clone(), reference.clone()),
                     accounting,

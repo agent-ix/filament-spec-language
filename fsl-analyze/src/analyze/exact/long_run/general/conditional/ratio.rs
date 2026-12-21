@@ -249,9 +249,10 @@ pub(super) fn prepare(
             ) {
                 filament_exact::Outcome::Completed(value) => value,
                 filament_exact::Outcome::Stopped(stop) => {
-                    return Err(
-                        crate::analyze::exact::model_graph::kernel_stop(exec, cancel, stop).into(),
-                    );
+                    return Err(crate::analyze::exact::model_graph::kernel_stop(
+                        exec, cancel, stop,
+                    )
+                    .into());
                 }
             };
             if quotient.max_part_bits() > limits.max_rational_bits {

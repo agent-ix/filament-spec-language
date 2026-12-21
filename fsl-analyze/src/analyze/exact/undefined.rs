@@ -50,7 +50,7 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     }
     let refusal_claim = (!claim.activation().is_each()).then_some(claim);
-    let checker = check_subject(&simulation, &mut exec.ctx_mut());
+    let checker = check_subject(&simulation, exec);
     let system = match admit_in_scope(simulation, exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
@@ -104,7 +104,7 @@ pub(super) fn run(
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            exec,
+                            &exec.ctx(),
                         )
                         .ok()
                         .map(|(_, key)| key)
@@ -183,9 +183,10 @@ fn materialize(
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProducerFailure> {
-    materialize_inner(system, claim, path, monitor, limits, cancel, exec)
+    let mut context = exec.ctx_mut();
+    materialize_inner(system, claim, path, monitor, limits, cancel, &mut context)
         .map_err(ProducerFailure::from)
 }
 
