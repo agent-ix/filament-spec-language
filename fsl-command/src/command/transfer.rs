@@ -310,7 +310,7 @@ impl Transfer<'_> {
         };
         Ok(RunResult {
             exit_code: result.exit_code(),
-            value: NativeResult::transfer_document(&document).map_err(RunCause::Output)?,
+            value: NativeResult::transfer_document(&document, &self.ctx)?,
             outcome: None,
             requirements: None,
             sources: super::super::Sources::default(),
