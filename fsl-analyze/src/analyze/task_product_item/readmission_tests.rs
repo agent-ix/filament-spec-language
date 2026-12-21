@@ -95,7 +95,7 @@ fn candidate(
         "SFp",
         &product_exec,
     )
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let check_root = TestRoot::new();
     let mut check_exec = check_root.exec();
     let outcome = crate::zone_check::check_task_product(
@@ -103,7 +103,7 @@ fn candidate(
         crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
         &mut check_exec,
     )
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) = outcome else {
         panic!("the one-shot overload has a real miss");
     };
@@ -150,7 +150,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
         "SFp",
         &product_exec,
     )
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     for cancelled in [false, true] {
@@ -187,7 +187,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
             );
         } else {
             let (_, _, terminal) = result
-                .unwrap_or_else(|_| panic!("the honest complete counterexample replays"))
+                .unwrap_or_else(std::panic::panic_any)
                 .expect("the honest miss is decisive");
             assert!(matches!(
                 terminal.value().native_value(),
@@ -218,7 +218,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
         "SFp",
         &product_exec,
     )
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let root = TestRoot::new();
     let mut exec = root.exec();
     let original = readmit_task_counterexample(
@@ -266,7 +266,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
         "SFp",
         &product_exec,
     )
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let invoke = || {
         let (_, candidate) = candidate(&world);
         let check_root = TestRoot::new();
@@ -276,7 +276,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
             &mut check_exec,
         )
-        .unwrap();
+        .unwrap_or_else(std::panic::panic_any);
         let root = TestRoot::new();
         let mut exec = root.exec();
         readmitted_report(
@@ -301,7 +301,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             crate::zone_check::TaskProductSearchLimits { max_work: 0 },
             &mut check_exec,
         )
-        .unwrap();
+        .unwrap_or_else(std::panic::panic_any);
         assert!(matches!(
             outcome,
             crate::zone_check::TaskProductSearchOutcome::Stopped { .. }
@@ -321,7 +321,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             outcome,
             &mut output_owner(),
         )
-        .unwrap_or_else(|_| panic!("an earlier search stop never enters readmission"));
+        .unwrap_or_else(std::panic::panic_any);
         assert!(!report.readmission_entered && report.readmission_stop.is_none());
         report
     };
@@ -396,7 +396,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
         )
         .unwrap()
     };
-    let report = invoke().unwrap_or_else(|_| panic!("the honest original replay is admitted"));
+    let report = invoke().unwrap_or_else(std::panic::panic_any);
     assert!(
         report.readmission_entered
             && report.readmission_stop.is_none()
@@ -413,7 +413,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
     assert_eq!(item["result"], "refuted");
     assert!(item.get("counterexample").is_some());
 
-    let mut report = invoke().unwrap_or_else(|_| panic!("the honest original replay is admitted"));
+    let mut report = invoke().unwrap_or_else(std::panic::panic_any);
     report.counterexample = None;
     report.temporal_counterexample = None;
     report.readmission_stop = Some(Box::new(bound_stop()));
@@ -474,7 +474,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
         "SFp",
         &product_exec,
     )
-    .unwrap();
+    .unwrap_or_else(std::panic::panic_any);
     let root = TestRoot::new();
     let mut exec = root.exec();
     let result = readmission_result(readmit_task_counterexample(
