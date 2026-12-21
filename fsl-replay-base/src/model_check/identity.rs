@@ -836,3 +836,40 @@ impl From<Stop> for ClauseRootRefusal {
         Self::Stopped(stop)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{Needed, PhysicalStop, StorageClass};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-31")]
+    fn import_read_preserves_cancellation_and_the_raw_kernel_stop() {
+        let package = LibraryName::new("test/identity").expect("a valid library identity");
+        let cause = CancelCause::Deadline;
+        let cancellation = ImportViewRefusal::Read {
+            package: package.clone(),
+            refusal: Box::new(StageFailure::<fsl_package_base::V2ReadRefusal>::Cancelled(
+                cause,
+            )),
+        };
+        assert_eq!(
+            import_refusal(cancellation),
+            ClauseRootRefusal::Cancelled(cause)
+        );
+
+        let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 4,
+            requested: Needed::Exact(5),
+        });
+        let stopped = ImportViewRefusal::Read {
+            package,
+            refusal: Box::new(StageFailure::<fsl_package_base::V2ReadRefusal>::Stopped(
+                stop.clone(),
+            )),
+        };
+        assert_eq!(import_refusal(stopped), ClauseRootRefusal::Stopped(stop));
+    }
+}
