@@ -213,7 +213,8 @@ fn extrema_claims(deadline: u32, max: &str, min: &str) -> String {
 
 fn build(world: &World, name: &str) -> ProbProduct {
     let claim = crate::claims::claim_ref(world.package.checker_record(), name);
-    let item = item_exec(&ExactProbLimits::default());
+    let mut item = item_exec(&ExactProbLimits::default());
+    let cancel = item.cancel();
     match product_or_stop(build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -223,8 +224,8 @@ fn build(world: &World, name: &str) -> ProbProduct {
             claim,
             limits: ExactProbLimits::default(),
         },
-        &item,
-        item.cancel(),
+        &mut item,
+        cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ), name) {
         ProbBuild::Built(product) => product,
