@@ -192,7 +192,8 @@ fn conformance_depth(c: &mut Criterion) {
                 depth,
             },
             QUERY_MEMBERS,
-        );
+        )
+        .expect("the generated bounded population admits");
         for (target, type_name) in [("root", chain_type(0)), ("own", chain_type(depth))] {
             let queried = model::key(&type_name);
             match all_instances_of(&binding, &queried) {
@@ -217,7 +218,8 @@ fn conformance_members(c: &mut Criterion) {
                 depth: MEMBER_DEPTH,
             },
             members,
-        );
+        )
+        .expect("the generated bounded population admits");
         match all_instances_of(&binding, &root) {
             AllInstancesOutcome::Completed(set) => assert_eq!(set.len(), members),
             other => panic!("allInstances<C0> completes: {other:?}"),

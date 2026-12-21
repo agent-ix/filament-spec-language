@@ -35,6 +35,7 @@ use std::sync::Arc;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
+use filament_exact::Stop;
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -52,11 +53,10 @@ use fsl_semantics::model::normalize::{
 };
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics_model::model::population::{
-    admit_binding_bounded, admit_invocation_bounded, BoundedAdmissionOutcome,
-    InvocationBinding, InvocationContext, InvocationDelta, PopulationAdmissionLimits,
-    PopulationDocument, PopulationMember,
+    admit_binding_bounded, admit_invocation_bounded, BoundedAdmissionOutcome, InvocationBinding,
+    InvocationContext, InvocationDelta, PopulationAdmissionLimits, PopulationDocument,
+    PopulationMember,
 };
-use filament_exact::Stop;
 use serde_json::{json, Value};
 
 /// Package sizes in the widening-redefinition benchmark and probe.
@@ -350,9 +350,7 @@ pub fn admit_offer(
 }
 
 /// Parse package bytes the way `admit` does (`fsl_model_intake::parse_document`).
-pub fn parse_document(
-    bytes: &[u8],
-) -> Result<ModelPackageDocument, ReadFailure<ModelRefusal>> {
+pub fn parse_document(bytes: &[u8]) -> Result<ModelPackageDocument, ReadFailure<ModelRefusal>> {
     let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
     let storage = crate::route::builder();
     fsl_model_intake::parse_document(bytes, IntakeLimits::default(), &bounds, &storage)
@@ -398,8 +396,7 @@ pub fn view(domain_package: &Arc<DomainPackage>) -> EffectiveView {
 pub fn view_for_large_shape(domain_package: &Arc<DomainPackage>) -> EffectiveView {
     view_with_limits(
         domain_package,
-        ModelNormalizationLimits::default()
-            .with_ancestor_steps(u64::MAX),
+        ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX),
     )
 }
 
@@ -646,9 +643,21 @@ mod tests {
             serde_json::from_slice(&seed).expect("the generated document is JSON");
         value["types"][0]["fields"][0]["typeRef"] = json!("ix://bench/model/Absent");
         let bytes = serde_json::to_vec(&value).expect("the invalid fixture serializes");
-        let refusals =
-            fsl_model_intake::parse_document_with_causes(&bytes, IntakeLimits::default())
-                .expect_err("the byte reader rejects the absent field type");
+        let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+        let storage = crate::route::builder();
+        let failure = fsl_model_intake::parse_document_with_causes(
+            &bytes,
+            IntakeLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect_err("the byte reader rejects the absent field type");
+        let refusals = match failure {
+            ReadFailure::Refused(refusals) => refusals,
+            ReadFailure::Stopped(stop) => {
+                panic!("the invalid package is refused without a bounded stop: {stop:?}")
+            }
+        };
         let refusals: Vec<_> = refusals.iter().collect();
         assert_eq!(
             refusals.len(),
@@ -671,7 +680,7 @@ mod tests {
                 ..
             } if node == "ix://bench/model/C0/flag"
                 && reference == "ix://bench/model/Absent"
-                && origin == &value["types"][0]["fields"][0]["origin"]
+                && origin == value["types"][0]["fields"][0]["origin"]
                 && path.as_str() == "/types/0/fields/0/typeRef"
         ));
         assert!(refusal.detail.starts_with(concat!(
@@ -680,6 +689,12 @@ mod tests {
         )));
         let first =
             parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
+        let first = match first {
+            ReadFailure::Refused(first) => first,
+            ReadFailure::Stopped(stop) => {
+                panic!("the invalid package is refused without a bounded stop: {stop:?}")
+            }
+        };
         assert_eq!(first.cause, refusal.cause);
     }
 
@@ -709,7 +724,14 @@ mod tests {
             serde_json::to_vec(&value).expect("the invalid fixture serializes"),
         ))
         .expect("intake retains a declaration refusal until normalization charges records");
-        let (outcome, meter) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+        let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+        let storage = crate::route::builder();
+        let (outcome, meter) = normalize_with_meter(
+            &package,
+            ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        );
         assert_eq!(
             meter.admission_count(),
             4,

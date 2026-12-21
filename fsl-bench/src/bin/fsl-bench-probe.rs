@@ -41,7 +41,7 @@ use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::population::BoundedAdmissionOutcome;
+use fsl_semantics_model::model::population::BoundedAdmissionOutcome;
 use ix_trace_rs::{implements, string_edge};
 
 /// The parser volume sizes the probe reports (functions per source).
@@ -718,9 +718,11 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
         }
         "encode" => {
             let world = mc::keys(at(0)?, at(1)?, parser)?;
-            let system =
-                ModelSystem::new(world.simulation()).map_err(|e| AxisError(format!("{e:?}")))?;
-            timed(&mut || mc::run_encode(&system))
+            let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+            let mut context = fsl_bench::route::root(&bounds);
+            let system = ModelSystem::new(world.simulation(), &mut context)
+                .map_err(|e| AxisError(format!("{e:?}")))?;
+            timed(&mut || mc::run_encode(&system, &mut context))
         }
         "sample" => {
             let epsilon = u32::try_from(at(0)?).map_err(|e| AxisError(e.to_string()))?;

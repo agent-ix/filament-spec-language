@@ -315,7 +315,12 @@ mod tests {
         let CallOutcome::Completed(CallValue::Integer(value)) = result else {
             panic!("{result:?}");
         };
-        assert_eq!(value.to_string(), "7");
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
+        let decimal = value
+            .to_decimal_text(&bounds, &storage)
+            .expect("the small integer renders within the fixture bounds");
+        assert_eq!(decimal.as_str(), "7");
     }
 
     #[trace("FR-096-AC-9")]
