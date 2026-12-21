@@ -109,7 +109,14 @@ fn assert_partial_mean_time_lower(
     assert!(entry["instance"].is_null());
     assert_eq!(
         entry["value"],
-        json!({"type":"bounds", "lower":{"numerator":expected.to_string(), "denominator":"1"}, "upper":"infinity"})
+        json!({
+            "type":"bounds",
+            "lower":{
+                "numerator":super::super::fixture_integer_text(expected.numerator())?,
+                "denominator":super::super::fixture_integer_text(expected.denominator())?
+            },
+            "upper":"infinity"
+        })
     );
     crate::provider_schema_support::assert_valid(
         &crate::provider_schema_support::provider_definition("TypedValue"),
@@ -136,7 +143,10 @@ fn assert_partial_mean_time_lower(
         );
         assert_eq!(
             output["value"],
-            json!({"numerator":expected.to_string(), "denominator":"1"})
+            json!({
+                "numerator":super::super::fixture_integer_text(expected.numerator())?,
+                "denominator":super::super::fixture_integer_text(expected.denominator())?
+            })
         );
     }
     Ok(request.clone())

@@ -449,9 +449,11 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() -> Resul
     else {
         panic!("a certified partial value-bounds proof: {record:?}");
     };
+    let expected_lower = ratio(7, 16)?;
+    let expected_upper = ratio(1, 1)?;
     assert_eq!(
         (lower.value(), upper.value()),
-        (&ratio(7, 16), &ratio(1, 1))
+        (&expected_lower, &expected_upper)
     );
 
     let emitted = document(claim);
