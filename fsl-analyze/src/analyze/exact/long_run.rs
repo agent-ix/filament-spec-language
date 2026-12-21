@@ -5,8 +5,8 @@ use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
-    build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
-    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, ProductKind,
+    build_retaining_monitor_in_scope, decide_long_run_workload, BudgetedProductError,
+    FairRandomizedWitness, ProductKind,
 };
 use fsl_engine_probabilistic::exact_probabilistic::{LongRunResult, ZeroWeightResult};
 use fsl_replay::{
@@ -41,7 +41,7 @@ type LongRunSolution = (
 pub(super) fn run<'item: 'exec, 'exec>(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &'item ItemExec<'exec>,
+    exec: &'item mut ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -152,11 +152,10 @@ pub(super) fn run<'item: 'exec, 'exec>(
     let product = {
         let identity = candidate.identity;
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget_in_scope(
+        match crate::exact_probabilistic::build_retaining_monitor_with_admission(
             accounting::product(accounting, request),
             identity,
-            exec,
-            cancel,
+            candidate.admission(),
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
@@ -367,7 +366,6 @@ pub(super) fn run<'item: 'exec, 'exec>(
         binding.as_ref().map(|b| &b.reference),
         &solution.values,
         &mut candidate,
-        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject, exec),
@@ -704,7 +702,6 @@ fn every_scheduler(
             binding,
             &solution.values,
             candidate,
-            exec,
         ) {
             Ok(certificate) => certificate,
             Err(error) => return document_failure(error, subject, exec),
@@ -1127,7 +1124,7 @@ fn fair_randomized_refutation(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     budget: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -1148,7 +1145,6 @@ fn fair_randomized_refutation(
         binding,
         &solution.values,
         budget,
-        exec,
     ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject, exec),
@@ -1328,7 +1324,7 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = match system.try_initial(&mut exec.ctx_mut()) {
+    let initial_model = match system.try_initial(exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

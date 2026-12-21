@@ -8,14 +8,13 @@ use super::*;
     reason = "Borrow existing source, claim and original candidate owners."
 )]
 #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-924-AC-10", "FSpec-FR-725-AC-15")]
-pub(super) fn original<'item: 'exec, 'exec>(
+pub(super) fn original(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
-    candidate: &mut CandidateBudget<'item, 'exec>,
-    exec: &'item ItemExec<'exec>,
+    candidate: &mut CandidateBudget<'_, '_>,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {
@@ -25,13 +24,13 @@ pub(super) fn original<'item: 'exec, 'exec>(
         for state in &source.dead {
             needed[state.index()] = true;
         }
-        refine_source_locks(source, timed, claim, grid, &needed, limits, exec)?;
+        refine_source_locks(source, timed, claim, grid, &needed, limits, candidate.item_mut())?;
         if !source.dead.is_empty() {
             return Err(Failure::Unavailable);
         }
     }
     let accepting = source
-        .accepting_components(exec)
+        .accepting_components(candidate.item())
         .map_err(|error| match error {
             crate::exact_probabilistic::FairProductError::Product(error) => {
                 Failure::Numerical(error)
@@ -39,7 +38,7 @@ pub(super) fn original<'item: 'exec, 'exec>(
             _ => Failure::Unavailable,
         })?;
     complete_source_locks(
-        source, &accepting, timed, claim, grid, limits, candidate, exec,
+        source, &accepting, timed, claim, grid, limits, candidate,
     )?;
     candidate.reserve(source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
@@ -51,20 +50,21 @@ pub(super) fn original<'item: 'exec, 'exec>(
     for (state, _) in &source.product.decided {
         target[state.index()] = true;
     }
-    let mut domain = Graph::new(&source.product, exec)?.almost_sure_reach(&target, exec)?;
+    let mut domain = Graph::new(&source.product, candidate.item_mut())?
+        .almost_sure_reach(&target, candidate.item_mut())?;
     if domain.iter().any(|covered| !*covered) {
         for covered in &mut domain {
             *covered = !*covered;
         }
-        if !refine_source_locks(source, timed, claim, grid, &domain, limits, exec)? {
+        if !refine_source_locks(source, timed, claim, grid, &domain, limits, candidate.item_mut())? {
             return Err(Failure::Unavailable);
         }
         // The uncovered mask never includes a previously accepted core.
         for (state, _) in &source.product.decided {
             target[state.index()] = true;
         }
-        if Graph::new(&source.product, exec)?
-            .almost_sure_reach(&target, exec)?
+        if Graph::new(&source.product, candidate.item_mut())?
+            .almost_sure_reach(&target, candidate.item_mut())?
             .iter()
             .any(|covered| !*covered)
         {
@@ -90,6 +90,6 @@ pub(super) fn original<'item: 'exec, 'exec>(
         &accepting,
         objective,
         accounting::solver(accounting, limits),
-        exec,
+        candidate.item_mut(),
     )?)
 }

@@ -84,8 +84,10 @@ where
                 let mut geometry = self.cloned_geometry(at)?;
                 geometry.region = geometry.region.without_timer();
                 let point = self.representative_of(&model, &geometry)?;
-                let item = self.item();
-                let locked = self.timed.time_lock_attained(&point, &mut item.ctx_mut());
+                let locked = {
+                    let item = self.admission.item_mut();
+                    self.timed.time_lock_attained(&point, item.ctx_mut())
+                };
                 if locked? == Some(false) {
                     return Err(
                         crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage.into(),

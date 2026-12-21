@@ -126,12 +126,13 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, 
         fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let item =
+    let mut item =
         fsl_analyze::exact_probabilistic::ItemExec::new(ctx, request.limits.max_state_edge_visits);
+    let cancel = item.cancel();
     let build = if region {
-        build_product_with_region_route(request, &item, item.cancel(), NativeProbabilityOperations)
+        build_product_with_region_route(request, &mut item, cancel, NativeProbabilityOperations)
     } else {
-        build_product(request, &item, item.cancel(), NativeProbabilityOperations)
+        build_product(request, &mut item, cancel, NativeProbabilityOperations)
     };
     let product = match build {
         Ok(ProbBuild::Built(product)) => product,

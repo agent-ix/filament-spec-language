@@ -58,9 +58,12 @@ impl From<ProbabilityDocumentError> for Built {
 
 /// The execution context and working storage one admission spends.
 pub(super) struct Scope<'a, 'e> {
-    pub(super) item: &'a ItemExec<'e>,
-    pub(super) exec: &'a mut EvalContext<'e>,
+    pub(super) item: &'a mut ItemExec<'e>,
     pub(super) storage: &'a mut u64,
+}
+
+fn poll_item(item: &ItemExec<'_>) -> Result<(), ProbabilityDocumentError> {
+    item.poll().map_err(ProbabilityDocumentError::Stopped)
 }
 
 /// What the reading supplies to the build.
@@ -164,44 +167,46 @@ pub(super) fn distributions(
     workload: Option<&Workload>,
     identity: IdentityLimits,
     scope: &mut Scope<'_, '_>,
-    cancel: &Cancel,
 ) -> Result<Vec<Vec<(Rational, ModelSimState)>>, ProbabilityDocumentError> {
     if let Some(workload) = workload {
         let workload = super::claim_subject::evaluator_workload(system, workload)
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let steps = system
-            .weighted_steps_with_budget(state, workload, identity, scope.exec)
-            .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
-            .map_err(|stop| unsteppable(system, stop, scope.exec.bounds(), scope.exec.builder()))?;
-        if steps.iter().any(|step| {
-            matches!(
+            .weighted_steps_with_budget(state, workload, identity, scope.item.ctx_mut())
+            .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
+            .map_err(|stop| unsteppable(system, stop, scope.item.bounds(), scope.item.builder()))?;
+        let single_step = steps.len() == 1;
+        let mut stutter = false;
+        let mut row = Vec::with_capacity(steps.len());
+        for step in steps {
+            poll_item(scope.item)?;
+            stutter |= matches!(
                 step.transition,
                 fsl_eval::simulation::model::TransitionId::Stutter
-            )
-        }) {
-            return if steps.len() == 1 {
+            );
+            row.push((step.probability, step.post));
+        }
+        if stutter {
+            return if single_step {
                 Ok(Vec::new())
             } else {
                 Err(ProbabilityDocumentError::Unsupported)
             };
         }
-        return Ok(vec![steps
-            .into_iter()
-            .map(|step| (step.probability, step.post))
-            .collect()]);
+        return Ok(vec![row]);
     }
     let actions = system
-        .actions_with_budget(state, identity, scope.exec)
-        .map_err(|error| super::candidate::expansion_refusal(scope.exec, error))?
+        .actions_with_budget(state, identity, scope.item.ctx_mut())
+        .map_err(|error| super::candidate::expansion_refusal(scope.item.ctx(), error))?
         .map_err(|_| {
             ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::UndecidedSuccessor))
         })?;
     let mut rows = Vec::with_capacity(actions.len());
     for action in actions {
-        poll(cancel)?;
+        poll_item(scope.item)?;
         let mut row = Vec::with_capacity(action.draws.len());
         for draw in action.draws {
-            poll(cancel)?;
+            poll_item(scope.item)?;
             if draw.probability.is_zero() {
                 continue;
             }
@@ -261,7 +266,8 @@ pub(super) fn build(
     cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll(cancel)?;
-    let initials = system.try_initial(scope.exec).map_err(|stop| {
+    poll_item(scope.item)?;
+    let initials = system.try_initial(scope.item.ctx_mut()).map_err(|stop| {
         Built::Refused(ProbabilityDocumentError::Build(Box::new(
             ExactProbBuildIssue::Expansion(stop),
         )))
@@ -280,8 +286,9 @@ pub(super) fn build(
     let bindings =
         std::iter::once(question.binding).chain(question.additional_bindings.iter().map(Some));
     for binding in bindings {
+        poll_item(scope.item)?;
         for initial in &initials {
-            poll(cancel)?;
+            poll_item(scope.item)?;
             let root = reading.key(scope, initial, binding)?;
             reading.reserve(
                 scope,
@@ -300,7 +307,7 @@ pub(super) fn build(
     let mut states = BTreeMap::new();
     let mut edges = 0_usize;
     while let Some((key, state, binding)) = pending.pop_front() {
-        poll(cancel)?;
+        poll_item(scope.item)?;
         let expanded = question
             .expand
             .is_none_or(|named| named.contains(key.as_slice()));
@@ -310,8 +317,8 @@ pub(super) fn build(
         let terminal = match question.target {
             Some(target) => {
                 let readings = system
-                    .state_predicates(&state, &[(target, binding)], scope.exec)
-                    .map_err(|stop| match poll(cancel) {
+                    .state_predicates(&state, &[(target, binding)], scope.item.ctx_mut())
+                    .map_err(|stop| match poll_item(scope.item) {
                         Err(error) => error,
                         Ok(()) => ProbabilityDocumentError::Build(Box::new(
                             ExactProbBuildIssue::Expansion(stop),
@@ -355,7 +362,6 @@ pub(super) fn build(
             question.workload,
             question.identity,
             scope,
-            cancel,
         )?;
         if rows.is_empty() {
             reading.reserve(scope, entry)?;
@@ -376,10 +382,10 @@ pub(super) fn build(
         )?;
         let mut choices = Vec::with_capacity(rows.len());
         for row in rows {
-            poll(cancel)?;
+            poll_item(scope.item)?;
             let mut choice = Vec::new();
             for (probability, successor) in row {
-                poll(cancel)?;
+                poll_item(scope.item)?;
                 if probability.is_zero() {
                     continue;
                 }
@@ -430,17 +436,18 @@ pub(super) fn build(
 /// state unordered.
 pub(super) fn topological_order(
     graph: &Graph,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
     let missing = || ProbabilityDocumentError::Graph(ExactProbabilityGraphError::MissingSuccessor);
     let mut indegree: BTreeMap<&[u8], usize> = BTreeMap::new();
     for key in graph.states.keys() {
-        poll(cancel)?;
+        poll_item(item)?;
         indegree.insert(key, 0);
     }
     for node in graph.states.values() {
+        poll_item(item)?;
         for edge in node.choices.iter().flatten() {
-            poll(cancel)?;
+            poll_item(item)?;
             let count = indegree
                 .get_mut(edge.target.as_slice())
                 .ok_or_else(missing)?;
@@ -449,18 +456,20 @@ pub(super) fn topological_order(
             ))?;
         }
     }
-    let mut ready: BTreeSet<&[u8]> = indegree
-        .iter()
-        .filter(|(_, degree)| **degree == 0)
-        .map(|(key, _)| *key)
-        .collect();
+    let mut ready: BTreeSet<&[u8]> = BTreeSet::new();
+    for (key, degree) in &indegree {
+        poll_item(item)?;
+        if *degree == 0 {
+            ready.insert(*key);
+        }
+    }
     let mut order = Vec::with_capacity(graph.states.len());
     while let Some(key) = ready.pop_first() {
-        poll(cancel)?;
+        poll_item(item)?;
         order.push(key.to_vec());
         let node = graph.states.get(key).ok_or_else(missing)?;
         for edge in node.choices.iter().flatten() {
-            poll(cancel)?;
+            poll_item(item)?;
             let count = indegree
                 .get_mut(edge.target.as_slice())
                 .ok_or_else(missing)?;

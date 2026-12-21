@@ -356,7 +356,7 @@ impl Walk {
         action: &ProductAction,
         post: &fsl_replay::ProbabilityProductKey,
         stated: &Rational,
-        exec: &ItemExec<'_>,
+        exec: &mut ItemExec<'_>,
     ) -> Result<Option<Rational>, WalkFailure> {
         match action {
             ProductAction::EnterIdleTail => Ok(Some(whole(exec, 0)?)),
@@ -425,7 +425,7 @@ impl Walk {
         source: &ModelSimState,
         row: &fsl_replay::FreeDelayRow,
         post: &fsl_replay::ProbabilityProductKey,
-        exec: &ItemExec<'_>,
+        exec: &mut ItemExec<'_>,
     ) -> Result<Option<Rational>, WalkFailure> {
         let Some(keyed) = region_key_places(system, claim, post, exec)? else {
             return Ok(None);
@@ -452,7 +452,7 @@ impl Walk {
             caps.push(*cap);
         }
         let enabled = match system
-            .actions(source, &mut exec.ctx_mut())
+            .actions(source, exec.ctx_mut())
             .map_err(WalkFailure::Expansion)?
         {
             Ok(enabled) => enabled,

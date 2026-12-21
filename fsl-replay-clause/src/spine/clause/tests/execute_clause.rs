@@ -73,7 +73,7 @@ fn compiled() -> ComposedUnit {
         &DependencyInput::default(),
         SpineLimits::default(),
     )
-    .expect("the ConfigVersion unit compiles")
+    .unwrap_or_else(|failure| std::panic::panic_any(failure))
 }
 
 fn limits() -> ExecuteLimits {

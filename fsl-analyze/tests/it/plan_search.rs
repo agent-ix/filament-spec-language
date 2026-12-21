@@ -2794,7 +2794,7 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
     let children = [("a", json!({}))];
     let foreign = [("q", json!({}))];
     let world = finite_argument_world(
-        "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; object Base { operation select(target: Base); } object Child extends Base {} object Foreign {} population children: Child; population foreign: Foreign; population bases: Base;",
+        "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; object Base { operation select(r: Base); } object Child extends Base {} object Foreign {} population children: Child; population foreign: Foreign; population bases: Base;",
         "Base","bases","", &[("children","Child",&children),("foreign","Foreign",&foreign),("bases","Base",&bases)]);
     let system = ModelSystem::new(
         world
@@ -4699,14 +4699,14 @@ domain "test/native-plan";
 type Amount = Int[0,1];
 object Base {
   number: Int[0,1];
-  operation choose(target: Base, amount: Amount): Boolean modifies self.number {
-    pre Start { target = self and amount = 1 and self.number = 0 };
+  operation choose(r: Base, amount: Amount): Boolean modifies self.number {
+    pre Start { r = self and amount = 1 and self.number = 0 };
     post Next { self.number = amount and pre(self.number) = 0 and result };
   }
 }
 object Counter extends Base {
-  operation stay(target: Base, amount: Amount): Boolean modifies self.number {
-    pre Start { target = self and amount = 0 and self.number = 0 };
+  operation stay(r: Base, amount: Amount): Boolean modifies self.number {
+    pre Start { r = self and amount = 0 and self.number = 0 };
     post Next { self.number = amount and not result };
   }
 }
