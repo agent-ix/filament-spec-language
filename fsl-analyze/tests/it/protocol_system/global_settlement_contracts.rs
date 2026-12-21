@@ -2,6 +2,7 @@
 //! The global pending-at-Finish join is independent of ordinary deadlock.
 
 use super::*;
+use filament_exact::Cancel;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{GlobalConformanceRequest, ProofCertificate, RunStats};
 
@@ -73,7 +74,7 @@ fn native_outcome(
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
     )
     .expect("the native protocol search completes")
 }

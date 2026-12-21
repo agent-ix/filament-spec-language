@@ -4,6 +4,15 @@
 use super::{types, RunCause, Value};
 use ix_trace_rs::implements;
 
+/// Failure while rendering a plan failure's details.
+#[derive(Debug)]
+pub(super) enum PlanDetailsError {
+    /// Bounded locus rendering stopped; callers must preserve this stop.
+    Stopped(filament_exact::Stop),
+    /// A non-key detail could not be serialized.
+    Serialization(serde_json::Error),
+}
+
 #[implements("FR-286-AC-43", "FR-1012-AC-19")]
 pub(super) fn original_code(cause: &RunCause) -> Option<&'static str> {
     cause
@@ -34,7 +43,11 @@ pub(super) fn cause(cause: &RunCause) -> Option<&str> {
 }
 
 #[implements("FR-286-AC-43", "FR-1012-AC-19")]
-pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'static>> {
+pub(super) fn details(
+    cause: &RunCause,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<types::Details<'static>, PlanDetailsError> {
     let details = match cause {
         RunCause::PlanTimedPredicate(_) => cause
             .plan_timed_predicate_details()
@@ -42,6 +55,16 @@ pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'st
         RunCause::PlanEncoding(original) => match original {
             fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                 let mut fields = super::super::package_read_limit_details(limit, None);
+                if let Some(locus) = limit.locus() {
+                    fields.insert(
+                        "locus".to_owned(),
+                        serde_json::to_value(
+                            fsl_replay::OutcomeLocus::of(locus, bounds, storage)
+                                .map_err(PlanDetailsError::Stopped)?,
+                        )
+                        .map_err(PlanDetailsError::Serialization)?,
+                    );
+                }
                 types::Details::Object(fields)
             }
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {

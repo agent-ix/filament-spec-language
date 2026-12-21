@@ -9,13 +9,14 @@ use ix_trace_rs::implements;
 /// Build the outer report without adding execution identity to the lifecycle document.
 #[implements("FR-100-AC-27", "FR-295-AC-4")]
 pub(super) fn spine_run_document(
+    exec: &fsl_foundation::exec::Exec<'_>,
     echo: RunEcho<'_>,
     function: &str,
     mut outcome: fsl_replay::spine::CallOutcome,
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<&mut fsl_foundation::budget::OutputAdmission>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
@@ -71,8 +72,8 @@ pub(super) fn spine_run_document(
     let outcome = match outcome {
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
             value: value
-                .form(ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::super::ctx_stop(ctx, stop))?,
+                .form(route_ctx.bounds(), route_ctx.builder())
+                .map_err(|stop| super::super::ctx_stop(route_ctx, stop))?,
         },
         CallOutcome::Refused(CallRefusal::Record {
             code,

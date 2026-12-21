@@ -22,11 +22,15 @@ use filament_checked::model::probabilistic::CheckedReward;
 use filament_exact::{Integer, Value, ValueLimits};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
+use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse};
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_object_reference, FixtureContext,
+};
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -36,6 +40,58 @@ use serde_json::{json, Value as Json};
 
 #[path = "prob_world/native_operations.rs"]
 pub(crate) mod native_operations;
+
+/// A bounded exact item over the ordinary fixture's value and storage limits.
+pub(crate) fn item_exec<'a>(limits: &ExactProbLimits) -> ItemExec<'a> {
+    let ctx = fsl_replay_spine::route::route_ctx(fixture_bounds(), crate::route::storage());
+    ItemExec::new(ctx, limits.max_state_edge_visits)
+}
+
+/// Construct the one authored reference used in certificate and replay fixtures.
+pub(crate) fn fixture_claim_binding(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+) -> Option<fsl_replay::ClaimBinding> {
+    let over = claim.over()?;
+    let filament_exact::ValueType::Reference(object) = over.1 else {
+        panic!("the fixture has an object-reference binding");
+    };
+    let context = FixtureContext::new();
+    let instances = system
+        .claim_instances(over.1, context.bounds(), context.storage())
+        .expect("the fixture's instances admit");
+    let [instance] = instances.as_slice() else {
+        panic!("the fixture binds exactly one object");
+    };
+    let reference = fixture_written_reference(system, object, instance, &context);
+    Some(fsl_replay::ClaimBinding {
+        instance: instance.clone(),
+        reference,
+    })
+}
+
+/// The original checked type and binding, copied under this fixture's bounds.
+pub(crate) fn fixture_written_reference(
+    system: &ModelSystem<'_>,
+    object: &filament_exact::EffectiveId,
+    instance: &fsl_eval::model_subject::ModelInstance,
+    context: &FixtureContext,
+) -> filament_exact::ObjectReference {
+    let owner = object
+        .checked_owner_effective_type(context.bounds(), context.storage())
+        .expect("the fixture's type owner fits the bounds");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.owner_chain().last().expect("the effective declaration").clone(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the original declared type fits fixture limits");
+    system
+        .written_reference(declared, instance, context.bounds(), context.storage())
+        .expect("the fixture reference fits the bounds")
+        .expect("the fixture refers to an admitted instance")
+}
 
 /// Cancel a request at its first dense elimination poll, after row conversion.
 pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
@@ -342,9 +398,10 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _exec: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(Integer::zero()))
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(Integer::zero())))
     }
 }
 
@@ -560,8 +617,13 @@ impl World {
                     .as_slice(),
             );
         }
-        let packages =
-            fsl_model_intake::package_input(documents).expect("the fixture model packages admit");
+        let fixture = FixtureContext::new();
+        let packages = fsl_model_intake::package_input(
+            documents,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture model packages admit");
         let (selection, supplement) = if mixed_workload {
             (
                 "model Other = \"test/mixed-workload\";\n",
@@ -628,7 +690,7 @@ impl World {
             fsl_analyze::analyze::SourceProvision::single(graph.source(), unit.as_bytes());
         let document = model.document(false);
         Ok(Self {
-            package: CheckedPackage::link(graph),
+            package: std::sync::Arc::new(CheckedPackage::link(graph)),
             documents: ModelDocuments {
                 document,
                 packages,
@@ -658,8 +720,13 @@ impl World {
         if other.package != analyzed.package {
             documents.push(other.document(false));
         }
-        let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
-            .expect("the fixture model packages admit");
+        let fixture = FixtureContext::new();
+        let packages = fsl_model_intake::package_input(
+            documents.iter().map(Vec::as_slice),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture model packages admit");
         let texts = [analyzed.unit_and_document().0, other.unit_and_document().0];
         let order: [usize; 2] = if analyzed_first { [0, 1] } else { [1, 0] };
         let units: Vec<_> = order
@@ -687,11 +754,12 @@ impl World {
             .iter()
             .map(|(_, unit)| unit.selections().models.as_slice())
             .collect();
-        let models = fsl_semantics::model::intake::admit_units_with_cancel(
+        let models = fsl_semantics::model::intake::admit_units(
             &selections,
             &packages,
             ModelNormalizationLimits::default(),
-            &filament_exact::Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("each unit's model selection admits");
         let graph = PackageDeclarations::assemble_units(
@@ -700,8 +768,8 @@ impl World {
             models,
             Vec::new(),
             fsl_semantics::check::AssemblyLimits::default(),
-            crate::route::TestRoot::new().bounds(),
-            crate::route::TestRoot::new().exec().builder(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the units assemble")
         .check(
@@ -715,7 +783,7 @@ impl World {
             provision.insert(source, texts[at].as_bytes().to_vec());
         }
         world.extra.provision = provision;
-        world.package = CheckedPackage::link(graph);
+        world.package = std::sync::Arc::new(CheckedPackage::link(graph));
         world.documents.packages = packages;
         world
     }
@@ -813,7 +881,7 @@ impl World {
         fsl_replay::ProbabilityCheckSubject::from_checked(
             &self.package,
             input,
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the source subject admits")
     }
@@ -832,11 +900,11 @@ impl World {
             &[fsl_semantics::source::ClaimFacts],
         ),
     ) {
-        let cancel = filament_exact::Cancel::new();
+        let root = crate::route::TestRoot::new();
         let source = fsl_replay::ProbabilityCheckSubject::from_checked(
             &self.package,
             self.subject_input(),
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the source subject admits");
         check(
@@ -875,12 +943,13 @@ impl World {
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
+            &mut budget,
         )
         .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
         let package = fsl_replay::ProbabilityCheckSubject::from_package(
             &owner,
             self.subject_input(),
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the package subject admits");
         let input = owner.input();
@@ -895,11 +964,9 @@ impl World {
                     .occurrence()
                     .expect("a package claim has its occurrence");
                 let form = {
-                    let caller_cancel = filament_exact::Cancel::new();
                     let mut preparation =
-                        fsl_package::input_preparation::InputPreparation::new(
-                            Some(&mut budget),
-                            &caller_cancel,
+                        fsl_package::input_preparation::InputPreparation::of(
+                            &budget,
                             filament_contract_model::NativeJoinLocus {
                                 source: filament_contract_model::NativeJoinLocusSource::Package,
                                 form: "timed-model-input",
@@ -921,6 +988,7 @@ impl World {
 
     /// The reference of the object `key` of `model`'s object type.
     pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
+        let fixture = FixtureContext::new();
         let (effective, universe) = declared_type_universe_for(
             self.package.checked().model_selections(),
             &self.documents.packages,
@@ -929,14 +997,12 @@ impl World {
                 package: model.package.to_owned(),
                 node: model.ident(model.object),
             },
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the universe derives")
         .expect("the type is declared");
-        filament_exact::ObjectReference::new(
-            universe,
-            effective,
-            filament_exact::ObjectId::new(key).expect("an id"),
-        )
+        fixture_object_reference(universe, effective, key)
     }
 
     /// The claim declared `name`.

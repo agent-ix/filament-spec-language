@@ -18,7 +18,7 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
         };
         let mut binding = None;
         let mut report = super::super::run_compiling(
-            request,
+            &request,
             &[],
             false,
             None,

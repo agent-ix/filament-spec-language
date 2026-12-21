@@ -10,7 +10,7 @@
 
 use filament_exact::NodeKey;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
-use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
+use fsl_foundation::node_wire::{node_key_from_text, node_key_to_text};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::planner::StepForStep;
 use fsl_replay::spine::{
@@ -32,7 +32,7 @@ impl FormatMarker for RefinementTransferMarker {
 }
 
 /// The `native-refinement-transfer-result/1` document.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RefinementTransferDocument {
     /// The document's catalog label.
@@ -41,23 +41,32 @@ pub struct RefinementTransferDocument {
     pub refinement_transfer: RefinementTransferRecord,
 }
 
+impl Serialize for RefinementTransferDocument {
+    fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+        Err(S::Error::custom(
+            "refinement-transfer documents require bounded rendering",
+        ))
+    }
+}
+
 impl Labelled for RefinementTransferDocument {
     const FORMAT: WireFormat = WireFormat::RefinementTransferResult;
 }
 
 fn write_node<S: Serializer>(node: &NodeKey, serializer: S) -> Result<S::Ok, S::Error> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    node_key_to_json(node, bounds, storage)
-        .map_err(|_| S::Error::custom("bounded node projection stopped"))?
-        .serialize(serializer)
+    let text = node_key_to_text(node, bounds, storage)
+        .map_err(|stop| S::Error::custom(format_args!("{stop:?}")))?;
+    serializer.serialize_str(text.as_str())
 }
 
 fn read_node<'de, D: Deserializer<'de>>(decoder: D) -> Result<NodeKey, D::Error> {
-    let value = serde_json::Value::deserialize(decoder)?;
+    let text = String::deserialize(decoder)?;
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    node_key_from_json(&value, bounds, storage)
-        .map_err(|_| D::Error::custom("bounded node projection stopped"))
+    node_key_from_text(&text, bounds, storage)
+        .map_err(|stop| D::Error::custom(format_args!("{stop:?}")))
 }
+
 /// The refinement the transfers follow from.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,7 +183,7 @@ struct RefinementTransferRecordDto<'a> {
 #[serde(deny_unknown_fields)]
 struct RefinementFactDto<'a> {
     name: &'a str,
-    node: &'a serde_json::Value,
+    node: &'a str,
     step_for_step: &'a StepForStep,
 }
 
@@ -191,14 +200,14 @@ impl RefinementTransferDocument {
         output
             .admit_projected_nodes(1)
             .map_err(BoundedWireError::ProjectedNodes)?;
-        let node = node_key_to_json(&self.refinement_transfer.refinement.node, bounds, storage)
+        let node = node_key_to_text(&self.refinement_transfer.refinement.node, bounds, storage)
             .map_err(BoundedWireError::Stopped)?;
         serde_json::to_value(RefinementTransferDto {
             format: &self.format,
             refinement_transfer: RefinementTransferRecordDto {
                 refinement: RefinementFactDto {
                     name: &self.refinement_transfer.refinement.name,
-                    node: &node,
+                    node: node.as_str(),
                     step_for_step: &self.refinement_transfer.refinement.step_for_step,
                 },
                 transfers: &self.refinement_transfer.transfers,

@@ -395,14 +395,20 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => {
-            let projected = super::super::model_based_test::result_record(
-                record,
-                package,
-                route_ctx.bounds(),
-                route_ctx.builder(),
-            )
-            .map_err(OutcomeFailure::Cause)?;
-            serde_json::to_value(projected).map_err(NativeRunResultError::from)?
+            use super::super::{
+                wire::model_based_test_result::BoundedModelResultWriteError, RunCause,
+            };
+            super::super::model_based_test::result_record(record, package, route_ctx)
+                .map_err(OutcomeFailure::Cause)?
+                .to_json_bounded(route_ctx.bounds(), output_owner, route_ctx.builder())
+                .map_err(|error| match error {
+                    BoundedModelResultWriteError::Stopped(stop) =>
+                        OutcomeFailure::Cause(super::super::ctx_stop(route_ctx, stop)),
+                    BoundedModelResultWriteError::ProjectedNodes(failure) =>
+                        OutcomeFailure::Cause(RunCause::PlanOutputAdmission(failure)),
+                    BoundedModelResultWriteError::Json(error) =>
+                        OutcomeFailure::from(NativeRunResultError::from(error)),
+                })?
         }
         PlanResult::NotRun {
             code,

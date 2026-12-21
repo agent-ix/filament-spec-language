@@ -71,7 +71,7 @@ fn objective(
         payoff,
         limits,
         &cancel,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &mut 0,
     )
     .unwrap()
@@ -3098,6 +3098,7 @@ fn mixed_initial_quantile_settles_only_activating_initial_one() {
     // Settle the real acceptance, including the inactive initial. A supplied
     // extremum must agree with the independent coverage.
     let checked = ExactProbabilityCertificateCheck::Accepted(accepted);
+    let fixture = FixtureContext::new();
     let settle_checked = |extremum| {
         fsl_replay::TerminalRecord::proved_by_exact_certificate(
             fsl_foundation::RequestIndex::new(0),
@@ -3105,7 +3106,9 @@ fn mixed_initial_quantile_settles_only_activating_initial_one() {
             &checked,
             extremum,
             None,
+            &fixture.exec(),
         )
+        .expect("bounded settlement")
     };
     assert!(settle_checked(None).is_some());
     assert!(settle_checked(Some(fsl_replay::Extremum::Min)).is_none());

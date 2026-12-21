@@ -21,7 +21,7 @@ use fsl_replay::protocol_analysis::{
 };
 use fsl_replay::spine::replay_protocol_analysis;
 use fsl_replay::{DecidingElement, ModelCheckLimit, ObservationIdentity, ReplaySource};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_object_reference, fixture_storage};
 use ix_trace_rs::trace;
 
 use crate::fill::{document, package, PACKAGE};
@@ -252,10 +252,12 @@ fn checked_dispatch(
     evidence
         .insert_domain_package_document(domain, document)
         .expect("fresh domain evidence");
-    filament_contract_model::read_checked_package(
+    filament_contract_model::read_checked_package_bounded(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
+        fixture_bounds(),
+        fixture_storage(),
     )
 }
 
@@ -295,11 +297,7 @@ pub(crate) fn root() -> AssessedRootDraft {
             authority: "test".to_owned(),
             identity: "protocol-claim".to_owned(),
         }),
-        object: Some(filament_exact::ObjectReference::new(
-            universe_id("u"),
-            effective_id("e"),
-            filament_exact::ObjectId::new("flow-1").unwrap(),
-        )),
+        object: Some(fixture_object_reference(universe_id("u"), effective_id("e"), "flow-1")),
     }
 }
 
@@ -1755,11 +1753,13 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![projection_item(RequestIndex::new(0), &admitted, request)],
-            &Cancel::new(),
-            &crate::route::TestRoot::new().exec(),
+            root.bounds().cancel(),
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1778,10 +1778,12 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             &witness_control,
             &mut output_admission,
         );
-        let record: serde_json::Value =
-            serde_json::from_slice(&artifact.record().unwrap().to_bytes().unwrap()).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(
+            &artifact.record(exec.bounds(), exec.builder()).unwrap().to_bytes().unwrap(),
+        )
+        .unwrap();
         assert!(record.get("counterexample").is_none());
-        let (mut terminals, found) = split_records(records, &checked);
+        let (mut terminals, found) = split_records(records, &checked, &exec);
         assert_eq!(found.len(), 1);
         let Counterexample::ProtocolAnalysis(typed) = &found[0].counterexample else {
             panic!("typed protocol counterexample");
@@ -1880,7 +1882,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                 assert_eq!(decision["maximum"], "18446744073709551615");
             }
         }
-        let document = analyze_document(&mut terminals, &found, &mut output_admission).unwrap();
+        let document = analyze_document(&mut terminals, &found, &exec, &mut output_admission).unwrap();
         let wire: serde_json::Value = serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
         )

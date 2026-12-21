@@ -2152,8 +2152,18 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
         panic!("one instance: {instances:?}");
     };
     assert_eq!(instance.key, "c");
+    let owner = declared
+        .checked_owner_effective_type(exec.bounds(), exec.builder())
+        .expect("the original type owner fits the bounds");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        declared.owner_chain().last().expect("effective declaration").clone(),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .expect("the selected declared type fits the bounds");
     let written = system
-        .written_reference(declared.clone(), instance, exec.bounds(), exec.builder())
+        .written_reference(declared, instance, exec.bounds(), exec.builder())
         .expect("bounded written reference")
         .expect("the key is admitted");
     assert!(

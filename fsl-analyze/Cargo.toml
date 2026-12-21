@@ -103,7 +103,7 @@ semver = "1.0.28"
 sha2 = "0.10.9"
 fsl-certificate-mutation = { path = "../fsl-certificate-mutation", features = ["test-support"] }
 # The bounded exact kernel used for value comparisons and cancellation stops.
-filament-exact = { workspace = true }
+filament-exact = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 # The analyze request stubs (FR-620 to FR-636) read `native-analyze/1`
 # documents through the in-process command adapter.

@@ -181,7 +181,7 @@ fn world_in_mode(
         .map(|(index, objects)| documents.start(&format!("s{index}"), objects))
         .collect();
     World {
-        package,
+        package: std::sync::Arc::new(package),
         documents,
         initial,
         extra: CheckExtra {

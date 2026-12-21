@@ -16,9 +16,9 @@ use fsl_eval::simulation::model::{
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
-use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 pub use fsl_foundation::node_wire::WireNodeId;
+use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
@@ -72,9 +72,25 @@ impl ModelBasedTestDocument {
         output: &mut OutputAdmission,
         storage: &filament_exact::StorageBudget,
     ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
-        let record = &self.model_based_test;
         let mut root = serde_json::Map::new();
         root.insert("format".to_owned(), json(&self.format)?);
+        root.insert(
+            "model_based_test".to_owned(),
+            self.model_based_test.to_json_bounded(bounds, output, storage)?,
+        );
+        Ok(serde_json::Value::Object(root))
+    }
+}
+
+impl ModelBasedTestResultRecord {
+    /// Project a model based test step using the enclosing result's owner.
+    pub(crate) fn to_json_bounded(
+        &self,
+        bounds: &filament_exact::Bounds,
+        output: &mut OutputAdmission,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
+        let record = self;
         let mut body = serde_json::Map::new();
         body.insert(
             "package".to_owned(),
@@ -128,11 +144,7 @@ impl ModelBasedTestDocument {
         if let Some(coverage) = &record.coverage {
             body.insert("coverage".to_owned(), json(coverage)?);
         }
-        root.insert(
-            "model_based_test".to_owned(),
-            serde_json::Value::Object(body),
-        );
-        Ok(serde_json::Value::Object(root))
+        Ok(serde_json::Value::Object(body))
     }
 }
 
@@ -912,7 +924,10 @@ impl<'de> Deserialize<'de> for Counterexample {
                     let operation = execution
                         .operation
                         .as_ref()
-                        .map(|value| read_wire_node(value).map_err(D::Error::custom))
+                        .map(|value| {
+                            read_wire_node(value)
+                                .map_err(|stop| D::Error::custom(format_args!("{stop:?}")))
+                        })
                         .transpose()?;
                     Ok(fsl_replay::contract_check::ContractExecutionDocument {
                         operation,
@@ -948,17 +963,15 @@ impl<'de> Deserialize<'de> for Counterexample {
     }
 }
 
-fn read_wire_node(value: &serde_json::Value) -> Result<WireNodeId, String> {
+fn read_wire_node(value: &serde_json::Value) -> Result<WireNodeId, filament_exact::Stop> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    fsl_foundation::node_wire::node_key_from_json(value, bounds, storage)
-        .map(WireNodeId)
-        .map_err(|stop| format!("{stop:?}"))
+    node_key_from_json(value, bounds, storage).map(WireNodeId)
 }
 
 fn wire_node_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<WireNodeId, D::Error> {
     use serde::de::Error as _;
     let value = serde_json::Value::deserialize(deserializer)?;
-    read_wire_node(&value).map_err(D::Error::custom)
+    read_wire_node(&value).map_err(|stop| D::Error::custom(format_args!("{stop:?}")))
 }
 
 fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<DocumentLocus, D::Error> {
@@ -971,7 +984,8 @@ fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<D
     use serde::de::Error as _;
     let wire = Wire::deserialize(deserializer)?;
     Ok(DocumentLocus {
-        node: read_wire_node(&wire.node).map_err(D::Error::custom)?,
+        node: read_wire_node(&wire.node)
+            .map_err(|stop| D::Error::custom(format_args!("{stop:?}")))?,
         occurrence: wire.occurrence,
     })
 }

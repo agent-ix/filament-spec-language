@@ -392,8 +392,8 @@ fn ordered(b: &Rational, c: &Rational, min: Rational, max: Rational) -> Row {
     let delay = |name: &str, at: &Rational| {
         format!(
             "delay M::Call::{name} ~ discrete {{ rational({}, {}) ms: 1 }};\n",
-            at.numerator(),
-            at.denominator()
+            at.numerator().fixture_to_string(),
+            at.denominator().fixture_to_string()
         )
     };
     vector("3496-ordered", FORM, min, max, space, |text| {

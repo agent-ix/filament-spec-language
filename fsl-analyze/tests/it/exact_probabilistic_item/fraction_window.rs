@@ -85,7 +85,7 @@ fn build_document(world: &World, edges: usize) -> Result<(), fsl_replay::Probabi
         fsl_replay::MeasurePayoffKind::Fraction,
         wide,
         &cancel,
-        &crate::exact_probabilistic::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
         &mut 0,
     )?
     .objective;

@@ -344,11 +344,15 @@ pub(crate) fn assert_graph_fields(
                             ClauseOutcome::FamilyIncomplete(actual),
                             ClauseOutcome::FamilyIncomplete(expected),
                         ) => assert!(
-                        fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                            actual, expected, owner
-                        )
-                        .expect("the parent owner funds exact clause-cause comparison")
-                    ),
+                            fsl_foundation::runtime_value_path::semantic_incomplete_equal(
+                                actual,
+                                expected,
+                                fixture_bounds(),
+                                fixture_storage(),
+                                owner
+                            )
+                            .expect("the parent owner funds exact clause-cause comparison")
+                        ),
                         _ => panic!("the native predicate refusal variants must match"),
                     }
                 }
@@ -599,8 +603,12 @@ pub(crate) fn assert_certificate_fields(
             assert_incomplete_fields(actual, expected, owner)
         }
         (Check::FamilyIncomplete(actual), Check::FamilyIncomplete(expected)) => assert!(
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                actual, expected, owner
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal(
+                actual,
+                expected,
+                fixture_bounds(),
+                fixture_storage(),
+                owner
             )
             .expect("the parent owner funds exact checker-cause comparison")
         ),
@@ -4542,10 +4550,7 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
     ));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         occurrence.node().clone(),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            occurrence.origin().ordinal() + 9,
-        ),
+        fsl_replay_base::test_support::fixture_origin("claim", occurrence.origin().ordinal() + 9),
     );
     assert!(matches!(
         replay_at(&moved),
@@ -4614,10 +4619,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
     assert!(!claim_identity(&replay_at(&own)));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         own.node().clone(),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            own.origin().ordinal() + 9,
-        ),
+        fsl_replay_base::test_support::fixture_origin("claim", own.origin().ordinal() + 9),
     );
     assert!(claim_identity(&replay_at(&moved)));
 }

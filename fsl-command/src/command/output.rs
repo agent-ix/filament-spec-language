@@ -42,14 +42,13 @@ impl OriginalAnalyzeDocument {
 impl PreparedAnalyzeDocument {
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
-        ctx: &fsl_eval::context::EvalContext<'_>,
+        exec: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let lease = selection.reserve_recording_read(
-            ctx,
-            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>(),
-            locus,
-        )?;
+        let bytes = std::mem::size_of::<OriginalAnalyzeDocument>()
+            + 2 * std::mem::size_of::<usize>();
+        selection.admit_recording_read_work(exec, locus)?;
+        let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
         Ok(Self {
             document: std::rc::Rc::new(OriginalAnalyzeDocument {
@@ -230,15 +229,15 @@ impl NativeResult {
         ctx: &fsl_eval::context::EvalContext<'_>,
         projected: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::Result<Self> {
+        use super::wire::refinement_transfer_result::BoundedWireError;
+
         document
             .to_json_bounded(ctx.bounds(), projected, ctx.builder())
             .map(Self::ordinary)
             .map_err(|error| match error {
-                super::wire::BoundedWireError::Stopped(stop) => super::ctx_stop(ctx, stop),
-                super::wire::BoundedWireError::ProjectedNodes(failure) => {
-                    RunCause::PlanOutputAdmission(failure)
-                }
-                super::wire::BoundedWireError::Json(error) => RunCause::Output(error),
+                BoundedWireError::Stopped(stop) => super::ctx_stop(ctx, stop),
+                BoundedWireError::ProjectedNodes(failure) => RunCause::PlanOutputAdmission(failure),
+                BoundedWireError::Json(error) => RunCause::Output(error),
             })
     }
 
@@ -254,17 +253,17 @@ impl NativeResult {
         ctx: &fsl_eval::context::EvalContext<'_>,
         projected: &mut fsl_foundation::budget::OutputAdmission,
     ) -> super::Result<Self> {
+        use super::wire::model_based_test_result::BoundedModelResultWriteError;
+
         document
             .to_json_bounded(ctx.bounds(), projected, ctx.builder())
             .map(Self::ordinary)
             .map_err(|error| match error {
-                super::wire::BoundedModelResultWriteError::Stopped(stop) => {
-                    super::ctx_stop(ctx, stop)
-                }
-                super::wire::BoundedModelResultWriteError::ProjectedNodes(failure) => {
+                BoundedModelResultWriteError::Stopped(stop) => super::ctx_stop(ctx, stop),
+                BoundedModelResultWriteError::ProjectedNodes(failure) => {
                     RunCause::PlanOutputAdmission(failure)
                 }
-                super::wire::BoundedModelResultWriteError::Json(error) => RunCause::Output(error),
+                BoundedModelResultWriteError::Json(error) => RunCause::Output(error),
             })
     }
 
@@ -384,6 +383,27 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             .and_then(|document| document.diagnostics().first()),
     };
     let (stage, details) = match &error.cause {
+        RunCause::NativeStop(stop) => (
+            types::Stage::SpineRun("evaluate"),
+            types::Details::Object(super::kernel_stop_details(stop)),
+        ),
+        RunCause::ModelBasedPlan(error) => {
+            use filament_semantic_value::catalog::CatalogCoded;
+            let mut fields = serde_json::Map::from_iter(
+                CatalogCoded::catalog_fields(error.as_ref())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), Value::String(value))),
+            );
+            fields.insert(
+                "original".to_owned(),
+                serde_json::Value::String(format!("{error:?}")),
+            );
+            (
+                types::Stage::SpineRun("evaluate"),
+                types::Details::Object(fields),
+            )
+        }
         RunCause::Io { path, error } => (
             types::Stage::File,
             types::Details::Io {
@@ -788,13 +808,14 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                         types::Stage::PackageRead,
                         types::Details::Object(super::kernel_stop_details(stop)),
                     ),
-                    _ => (
+                    _ if !request.pointer().is_empty() => (
                         types::Stage::Request,
                         types::Details::Object(serde_json::Map::from_iter([(
                             "path".to_owned(),
                             Value::String(request.pointer()),
                         )])),
                     ),
+                    _ => (types::Stage::Request, types::Details::Empty {}),
                 }
             }
             _ => (types::Stage::Request, types::Details::Empty {}),
@@ -861,6 +882,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
+            RunCause::NativeStop(stop) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            }
+            RunCause::ModelBasedPlan(error) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                Some(CatalogCoded::catalog_code(error.as_ref()).cause())
+            }
             RunCause::InputCancelled { cause, .. } => Some(super::cancel_cause_name(*cause)),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::PlanTimedPredicate(_)
@@ -872,8 +900,8 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
-                    Some(refusal.cause())
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(request) => {
+                    Some(request.cause())
                 }
                 _ => None,
             },
@@ -1059,14 +1087,15 @@ fn project_clause_incomplete(
         _ => None,
     };
     if let Some(cause) = cause {
+        output_owner
+            .admit_projected_nodes(1)
+            .map_err(RunCause::PlanOutputAdmission)?;
         let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
         let ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         cause
-            .project_fields(ctx.bounds(), ctx.builder(), &mut |_bytes| {
-                output_owner
-                    .admit_projected_nodes(1)
-                    .map_err(fsl_replay::CauseCodecError::IncompleteProjectionAdmission)
+            .project_fields(ctx.bounds(), ctx.builder(), &mut |_| {
+                Ok::<(), fsl_replay::CauseCodecError>(())
             })
             .map_err(|failure| {
                 use fsl_foundation::semantic_incomplete::IncompleteProjectionFailure;
@@ -1467,22 +1496,24 @@ fn spine_locus(locus: fsl_replay::spine::CallLocus) -> types::SpineLocus {
 /// document and FR-301 exit status, from `fsl_replay::spine::run`'s result.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &FormalSource,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
+        exec,
         source.source(),
         function,
         outcome,
         backend,
         settled,
         output_admission,
-        ctx,
+        route_ctx,
     )
 }
 
@@ -1534,15 +1565,17 @@ pub(super) fn cancelled_run_publication(
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
+    exec: &fsl_foundation::exec::Exec<'_>,
     source: &fsl_foundation::Source,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
+        exec,
         RunEcho::Source(types::RunSource {
             identity: source.identity(),
             path: source.path(),
@@ -1552,7 +1585,7 @@ pub(super) fn spine_run_result_for_source(
         backend,
         settled,
         output_admission.as_mut(),
-        ctx,
+        route_ctx,
     )?;
     result.sources = crate::Sources::from_sources([source.clone()]);
     Ok(result)
@@ -1563,40 +1596,44 @@ pub(super) fn spine_run_result_for_source(
 /// selection echoed where a source run names its program.
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,
         None,
         None,
         output_admission.as_mut(),
-        ctx,
+        route_ctx,
     )
 }
 
 #[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package_with_items(
+    exec: &fsl_foundation::exec::Exec<'_>,
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
-    ctx: &fsl_eval::context::EvalContext<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
+        exec,
         RunEcho::Package(package),
         function,
         outcome,
         Some(filament_eval::ExecutionBackendChoice::Interpreter),
         settled,
         output_admission.as_mut(),
-        ctx,
+        route_ctx,
     )
 }
 
@@ -1697,6 +1734,80 @@ mod tests {
             .expect("wrapping, native encoding and normal cleanup complete");
     }
 
+    #[test]
+    #[trace("FR-255-AC-68")]
+    fn projected_node_denials_keep_the_original_codec_classification_and_counts() {
+        use fsl_foundation::budget::{
+            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+        };
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 5,
+        });
+        owner.admit_projected_nodes(4).unwrap();
+        let failure = owner.admit_projected_nodes(2).unwrap_err();
+        let cause = super::super::analyze::analyze_document_cause(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::CauseCodec(
+                fsl_replay::CauseCodecError::OutputAdmission(failure),
+            ),
+        );
+        let error = RunError {
+            operation: fsl_replay::Operation::Analyze,
+            recording_retained: None,
+            cause,
+            sources: crate::Sources::default(),
+        };
+        let Some(original) = error.cause.codec_failure() else {
+            panic!("the original codec source must survive the command boundary");
+        };
+        let original_failure = original
+            .output_admission_failure()
+            .expect("original policy denial");
+        let pointer = std::ptr::from_ref(original_failure);
+        assert!(matches!(
+            original_failure,
+            OutputAdmissionFailure::ProjectedNodes {
+                limit: 5,
+                consumed: 4,
+                requested: 2
+            }
+        ));
+        let (code, cause, setting, limit, consumed) = (
+            "stage_limit_exceeded",
+            "node-count-exceeded",
+            "output.projected_nodes",
+            5,
+            4,
+        );
+        assert_eq!(error.category(), Category::Incomplete);
+        let rendered = super::error(&error, false).expect("canonical command output");
+        assert_eq!(rendered["stage"], "output");
+        assert_eq!(rendered["code"], code);
+        assert_eq!(rendered["cause"], cause);
+        assert_eq!(
+            rendered["details"],
+            serde_json::json!({
+                "setting": setting,
+                "kind": cause, "bound": limit.to_string(), "actual": (consumed + 2).to_string(),
+            })
+        );
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+        assert!(document["last_stage"].is_null());
+        assert_eq!(document["category"], "incomplete");
+        assert_eq!(document["diagnostics"][0]["code"], code);
+        assert_eq!(document["diagnostics"][0]["cause"], cause);
+        assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
+        let bytes =
+            crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+        let read = fsl_replay::read_outcome_document(&bytes).expect("output owner wire");
+        assert_eq!(read.diagnostics()[0]["details"], rendered["details"]);
+        let Some(original) = error.cause.codec_failure() else {
+            unreachable!()
+        };
+        assert!(std::ptr::eq(
+            original.output_admission_failure().unwrap(),
+            pointer
+        ));
     }
 
     #[test]
@@ -2097,10 +2208,9 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         #[derive(Debug)]
         struct DynamicFields;
 
@@ -2132,6 +2242,7 @@ mod tests {
             },
         );
         let result = spine_run_result(
+            &exec,
             &formal_source(),
             "seven",
             outcome,

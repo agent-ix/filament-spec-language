@@ -113,6 +113,44 @@ impl DependencyJoinRefusal {
 }
 
 impl NativeJoinFailure {
+    /// Take the original caller stop from a native refusal, preserving every
+    /// non-stop refusal in its original variant.
+    pub fn into_stop(self) -> Result<filament_exact::Stop, Self> {
+        match self {
+            Self::Projection(mut error) => match error.stop.take() {
+                Some(stop) => Ok(stop),
+                None => Err(Self::Projection(error)),
+            },
+            Self::Equality(mut error) => match error.stop.take() {
+                Some(stop) => Ok(stop),
+                None => Err(Self::Equality(error)),
+            },
+            Self::Limit(mut error) => match error.native.into_stop() {
+                Ok(stop) => Ok(stop),
+                Err(native) => {
+                    error.native = native;
+                    Err(Self::Limit(error))
+                }
+            },
+            Self::Rows(error) => match error.into_stop() {
+                Ok(stop) => Ok(stop),
+                Err(error) => Err(Self::Rows(error)),
+            },
+            Self::RowsLimit { row, limit } => match row.into_stop() {
+                Ok(stop) => Ok(stop),
+                Err(row) => Err(Self::RowsLimit { row: Box::new(row), limit }),
+            },
+            Self::SourceEnum(error) => match error {
+                crate::SourceEnumCatalogError::Native(error) => match error.into_stop() {
+                    Ok(stop) => Ok(stop),
+                    Err(error) => Err(Self::SourceEnum(crate::SourceEnumCatalogError::Native(error))),
+                },
+                error => Err(Self::SourceEnum(error)),
+            },
+            other @ (Self::UnitDefinitions { .. } | Self::PopulationCatalog { .. }) => Err(other),
+        }
+    }
+
     /// Attach the stage diagnostic using the same caller budget that refused.
     /// Semantic refusals remain unchanged. Already attached diagnostics are
     /// retained, so a later budget use cannot rewrite their attempted count.

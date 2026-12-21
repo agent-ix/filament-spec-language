@@ -6447,7 +6447,7 @@ mod time_window_exact {
                 &identity,
                 bytes,
                 limits,
-                &mut crate::route::TestRoot::new().exec(),
+                &Cancel::new(),
             )
         };
         assert!(
@@ -6763,7 +6763,7 @@ mod time_window_exact {
                 edges: 65_536,
                 ..crate::long_run_support::limits()
             },
-            &mut crate::route::TestRoot::new().exec(),
+            &Cancel::new(),
         )
     }
 

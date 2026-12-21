@@ -1345,30 +1345,18 @@ fn run_and_replay(
         .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
-    let object = match crate::claims::claim_ref(world.package.checker_record(), "Clk")
-        .over()
-        .expect("an over binder")
-        .1
-    {
-        ValueType::Reference(object) => object.clone(),
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Clk");
+    let binding = claim.over().expect("an over binder");
+    let object = match binding.1 {
+        ValueType::Reference(object) => object,
         other => panic!("an object type: {other:?}"),
     };
+    let fixture = FixtureContext::new();
     let instances = system
-        .claim_instances(
-            &ValueType::Reference(object.clone()),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .claim_instances(binding.1, fixture.bounds(), fixture.storage())
         .expect("one call");
-    let over = system
-        .written_reference(
-            object,
-            instances.first(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("fixture reference fits")
-        .expect("the call's reference");
+    let over =
+        crate::prob_world::fixture_written_reference(&system, object, instances.first(), &fixture);
     let predicate = phase_zero(world);
     let mut start = ClockStart {
         timed: &timed,
