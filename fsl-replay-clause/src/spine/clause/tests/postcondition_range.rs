@@ -14,17 +14,10 @@ use super::*;
 use filament_exact::{Integer, ValueType};
 use fsl_foundation::QualifiedName;
 use fsl_replay_engine::spine::call_site;
-use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
+use fsl_replay_spine::spine::call_site::{CallSite, CallSiteInputs, CallSiteRefusal, OperationSite};
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
-use fsl_replay_base::test_support::prelude::*;
 
 const BANK: &str = "test/bank";
-
-fn admit_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> fsl_semantics::model::intake::ModelPackageInput {
-    let fixture = FixtureContext::new();
-    fsl_model_intake::package_input(documents, fixture.bounds(), fixture.storage())
-        .expect("fixture model packages admit")
-}
 
 /// How `Premium`, a subtype of `Account`, is declared.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -300,9 +293,15 @@ fn withdraw() -> OperationName {
 /// `call_site` over the bank unit with `Bank::Account::withdraw`.
 fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<CallSiteRefusal>> {
     let fixture = FixtureContext::new();
-    let packages = admit_packages([bank.document().as_slice()]);
+    let packages = fsl_model_intake::package_input(
+        [bank.document().as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+        .expect("fixture model packages admit");
     let dependencies = DependencyInput::default();
     let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let exec = fixture.exec();
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
@@ -311,9 +310,13 @@ fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<Call
             "bank.native",
             unit.as_bytes(),
         ),
-        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &withdraw(),
-        &fixture.exec(),
+        &exec,
     )
 }
 
@@ -487,6 +490,7 @@ fn function_site(
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
     let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let exec = fixture.exec();
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
@@ -495,9 +499,13 @@ fn function_site(
             "function.native",
             unit.as_bytes(),
         ),
-        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &QualifiedName::new(vec![identifier(name)]).expect("one segment"),
-        &fixture.exec(),
+        &exec,
     )
 }
 
@@ -964,7 +972,13 @@ fn a_replay_outside_the_precondition_refuses_integer_out_of_domain_and_is_inconc
     // The evaluation refuses `IntegerOutOfDomain` at the difference.
     let unit_text = bank_unit();
     let (_, snapshots, invocations, invocation) = bank_invocation();
-    let packages = admit_packages([PLAIN.document().as_slice()]);
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [PLAIN.document().as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let mut request = config_version_request_for(
         unit_text.clone(),
         packages,
@@ -1050,7 +1064,13 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
 
     let compiled = unit_for(bank_protocol_unit(), PLAIN.document()).compiled;
     let package = compiled.package;
-    let packages = admit_packages([PLAIN.document().as_slice()]);
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [PLAIN.document().as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let accounts = filament_checked::key::DeclarationKey {
         package: BANK.to_owned(),
         node: id("accounts"),
@@ -1120,15 +1140,25 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
             .unwrap_or_default(),
     };
     let fixture = FixtureContext::new();
-    let mut ctx = fsl_replay_spine::route::route_ctx(
+    let mut ctx = fsl_eval::context::EvalContext::route_root(
         fixture.bounds(),
-        filament_eval::StorageLimits::default(),
+        filament_eval::StorageLimits {
+            pending_bytes: 64 * 1024 * 1024,
+            builder_bytes: 64 * 1024 * 1024,
+        },
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
     );
     let model = ModelSystem::new(simulation, &mut ctx).expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc, &mut ctx)
         .expect("the protocol system builds");
     let expanded = system
-        .successors(&system.try_initial(&mut ctx).expect("initial states settle")[0], &mut ctx)
+        .successors(
+            &system.try_initial(&mut ctx).expect("initial states settle")[0],
+            &mut ctx,
+        )
         .expect("the state expands");
     // The argument vector `amount = 5`: the postcondition is refused at every
     // candidate post-state, and the application gives no successor.
@@ -1217,13 +1247,13 @@ fn a_bound_refines_neither_a_sum_nor_a_difference_written_backwards() {
     }
 }
 
-/// FR-577 "Node-meter order": the `s3.nodes` meter is one running count and
+/// FR-577 "Node limit order": the `s3.nodes` limit is one running count and
 /// the `pre` clauses are charged before the `post` clauses, so `Big`, declared
 /// after `Credit`, is charged first; its nodes alone pass the limit, so the
 /// refusal is inside `Big` at count 161 and `Credit` is never charged.
 #[trace("TC-1416", "FR-577-AC-36")]
 #[test]
-fn the_node_meter_trips_at_a_later_declared_precondition_before_any_postcondition() {
+fn the_node_limit_stops_at_a_later_declared_precondition_before_any_postcondition() {
     let credit = "post Credit using v on Bank::Account::deposit \
                   { self.balance = pre(self.balance) - amount }\n";
     let big = clause(
@@ -1238,12 +1268,18 @@ fn the_node_meter_trips_at_a_later_declared_precondition_before_any_postconditio
     let text = unit(&[credit, &big]);
     let mut limits = SpineLimits::default();
     limits.checking = limits.checking.with_nodes(160);
-    let packages = admit_packages([Bank {
-        deposit: true,
-        ..PLAIN
-    }
-    .document()
-    .as_slice()]);
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [Bank {
+            deposit: true,
+            ..PLAIN
+        }
+        .document()
+        .as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let refused = compose(
         source(),
         "bank.native",

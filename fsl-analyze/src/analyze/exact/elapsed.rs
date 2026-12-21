@@ -47,6 +47,13 @@ fn objective(
     }
 }
 
+fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::Fail::Stopped(stop) => ProbabilityDocumentError::Stopped(stop),
+        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+    }
+}
+
 #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
 #[implements("FR-877-AC-10", "FR-202-AC-4")]
@@ -82,7 +89,7 @@ fn refute_symbolic(
                 request.cancel,
                 request.subject,
                 request.tamper_witness,
-                exec,
+                &mut exec.ctx_mut(),
                 accounting,
             )
         }
@@ -131,7 +138,10 @@ fn refute_symbolic(
         }
         values.push(fsl_replay::ExactProbabilityValue {
             state: key,
-            value: solution.values[*state].clone(),
+            value: match super::arithmetic::owned_copy(exec, &solution.values[*state]) {
+                Ok(value) => value,
+                Err(error) => return document_failure(arithmetic_error(error), request.subject),
+            },
         });
     }
     values.sort_by(|left, right| left.state.cmp(&right.state));
@@ -277,10 +287,10 @@ fn refute_symbolic(
 #[implements("FR-203-AC-27")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
 #[implements("FR-621-AC-37")]
-pub(super) fn run(
+pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &ItemExec<'_>,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -303,6 +313,7 @@ pub(super) fn run(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.ctx().bounds().limits(),
     };
     let document_limits = ProbabilityDocumentLimits {
         bytes: limits.document.bytes,
@@ -310,6 +321,7 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
+        state_edge_visits: limits.max_state_edge_visits,
     };
     let admitted = crate::exact_probabilistic::admit_in_scope(simulation.clone(), exec, cancel);
     let checker = check_subject(&simulation, exec);
@@ -346,6 +358,7 @@ pub(super) fn run(
         &timed,
         claim,
         region_route,
+        exec,
     ) {
         Ok(scale) => scale,
         Err(refusal) => return build_refusal(refusal, subject),
@@ -487,7 +500,10 @@ pub(super) fn run(
     if let Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) = route {
         return settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
-    let zero = Rational::from_integer(0_i64.into());
+    let zero = match super::arithmetic::from_integer(exec, &filament_exact::Integer::from(0_i64)) {
+        Ok(zero) => zero,
+        Err(error) => return document_failure(arithmetic_error(error), subject),
+    };
     let mut solved = match crate::exact_probabilistic::elapsed_region::solve(
         &product,
         q,
@@ -507,14 +523,26 @@ pub(super) fn run(
     if start_values.len() != starts.len() {
         return broken();
     }
-    let selected = match at_least {
-        true => start_values
-            .iter()
-            .max_by(|(_, left), (_, right)| left.cmp(right)),
-        false => start_values
-            .iter()
-            .min_by(|(_, left), (_, right)| left.cmp(right)),
-    };
+    let mut selected = None;
+    for (start, value) in &start_values {
+        let replace = match selected {
+            None => true,
+            Some((_, previous)) => {
+                let order = match super::arithmetic::compare(exec, value, previous) {
+                    Ok(order) => order,
+                    Err(error) => return document_failure(arithmetic_error(error), subject),
+                };
+                if at_least {
+                    order == std::cmp::Ordering::Greater
+                } else {
+                    order == std::cmp::Ordering::Less
+                }
+            }
+        };
+        if replace {
+            selected = Some((*start, *value));
+        }
+    }
     let Some((start, _value)) = selected else {
         return broken();
     };
@@ -523,15 +551,28 @@ pub(super) fn run(
     // as a witness path set under a scheduler attaining the extremum.
     // A maximum of exactly 0 proves the claim only when no tight action leads
     // to an activated state (FR-201, ADR-028 CE-4).
-    let mut violating = start_values
-        .iter()
-        .find(|(_, value)| (at_least && **value > zero) || (!at_least && **value < zero))
-        .map(|(start, _)| *start);
+    let mut violating = None;
+    for (start, value) in &start_values {
+        let order = match super::arithmetic::compare(exec, value, &zero) {
+            Ok(order) => order,
+            Err(error) => return document_failure(arithmetic_error(error), subject),
+        };
+        if (at_least && order == std::cmp::Ordering::Greater)
+            || (!at_least && order == std::cmp::Ordering::Less)
+        {
+            violating = Some(*start);
+            break;
+        }
+    }
     // Tight activation is root-specific. A zero-valued inactive initial
     // cannot decide equality for another initial's activating strategy.
     if at_least && violating.is_none() {
         for (candidate, value) in &start_values {
-            if **value != zero {
+            let order = match super::arithmetic::compare(exec, value, &zero) {
+                Ok(order) => order,
+                Err(error) => return document_failure(arithmetic_error(error), subject),
+            };
+            if order != std::cmp::Ordering::Equal {
                 continue;
             }
             if solved.initial != *candidate {
@@ -555,7 +596,7 @@ pub(super) fn run(
         }
     }
     let misses_bound = violating.is_some();
-    let start = violating.unwrap_or(*start);
+    let start = violating.unwrap_or(start);
     if misses_bound && tamper.is_none() && solved.initial != start {
         solved = match crate::exact_probabilistic::elapsed_region::solve_at(
             &product,
@@ -635,6 +676,20 @@ pub(super) fn run(
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
     }
+    let values = match certificate
+        .values
+        .iter()
+        .map(|row| {
+            Ok(fsl_replay::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: super::arithmetic::owned_copy(exec, &row.value).map_err(arithmetic_error)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+    {
+        Ok(values) => values,
+        Err(error) => return document_failure(error, subject),
+    };
     let mut targets = product
         .decided
         .iter()
@@ -662,7 +717,7 @@ pub(super) fn run(
             form: TimedProbabilityForm::ElapsedQuantile,
             chain: None,
         }),
-        values: certificate.values.clone(),
+        values,
         ranking: Vec::new(),
         policy: None,
     };

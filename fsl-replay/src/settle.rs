@@ -43,7 +43,7 @@ pub mod model_check {
     /// Native task-product counterexample settlement.
     pub mod task_settle {
         pub use fsl_replay_settle::model_check::task_settle::{
-            settle_task_counterexample, TaskTerminalRefusal,
+            settle_task_counterexample, TaskCounterexample, TaskTerminalRefusal,
         };
     }
 }

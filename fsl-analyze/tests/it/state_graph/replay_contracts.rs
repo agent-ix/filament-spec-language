@@ -2,8 +2,8 @@
 //! Returned state-graph evidence admitted and replayed through the public facade.
 
 use super::*;
-use crate::state_graph_settle::{transact, OwnedInstance};
 use crate::model_settle_support::handoff_package;
+use crate::state_graph_settle::{transact, OwnedInstance};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{PackageModelInput, TerminalClass};
 use fsl_replay::{GraphReplaySettlement, ModelTraceRefusal, ReplayRefusal, WitnessPath};

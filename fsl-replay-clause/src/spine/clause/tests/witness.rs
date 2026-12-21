@@ -40,6 +40,58 @@ use fsl_replay_engine::model_check::derivation::derive_separating_witness;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
+fn admitted_composite(
+    key: filament_exact::NodeKey,
+    slots: Box<[filament_exact::FieldValue]>,
+) -> Value {
+    match filament_exact::from_admitted_slots(
+        key,
+        slots,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture composite admits: {stop:?}"),
+    }
+}
+
+fn copied_node(node: &filament_exact::NodeKey) -> filament_exact::NodeKey {
+    node.checked_copy(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture node copies within its bounds")
+}
+
+fn fixture_option_type(payload: filament_exact::ValueType) -> filament_exact::ValueType {
+    filament_exact::ValueType::option(
+        payload,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture option type admits")
+}
+
+fn copied_type(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
+    value_type
+        .checked_copy(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture value type copies within its bounds")
+}
+
+fn fixture_option(payload_type: filament_exact::ValueType, payload: Option<Value>) -> Value {
+    match filament_exact::OptionValue::construct(
+        payload_type,
+        payload,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("fixture option admits: {stop:?}"),
+    }
+}
 /// A distinct fixture variant of a fixture declaration.
 fn variant(seed: u8) -> filament_exact::VariantId {
     use crate::fixture_ids::node;
@@ -1000,10 +1052,6 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
         ("/usage/admission/document_bytes", "document_bytes"),
         ("/usage/admission/objects", "objects"),
         ("/usage/admission/values", "values"),
-        ("/usage/evaluation_admissions", "evaluation_admissions"),
-        ("/usage/evaluation_consumed", "evaluation_consumed"),
-        ("/usage/evaluation_consumed/0/kind", "kind"),
-        ("/usage/evaluation_consumed/0/consumed", "consumed"),
         ("/witness/quantifier", "quantifier"),
         ("/witness/deciding_element", "deciding_element"),
         ("/witness/index", "index"),
@@ -1025,11 +1073,7 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
         let mut null = valid.clone();
         *null.pointer_mut(pointer).unwrap() = serde_json::Value::Null;
         let mut wrong = valid.clone();
-        *wrong.pointer_mut(pointer).unwrap() = if pointer == "/usage/evaluation_consumed" {
-            json!({})
-        } else {
-            json!([])
-        };
+        *wrong.pointer_mut(pointer).unwrap() = json!([]);
         for (edit, value) in [("deleted", deleted), ("null", null), ("wrong", wrong)] {
             let error = fsl_replay_spine::spine::read_native_run_result(
                 &serde_json::to_vec(&value).unwrap(),
@@ -1275,7 +1319,6 @@ fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
         },
     );
     let unit = witness_unit();
-    let fixture = FixtureContext::new();
     let report = run("AllBelow", Snapshot::High, "mid");
     let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let fsl_replay_spine::spine::NativeRunResult::Clause(original) =
@@ -1284,10 +1327,7 @@ fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
         panic!("clause")
     };
     assert!(records_equal(
-        original
-            .witness(&unit.compiled.package, fixture.bounds(), fixture.storage())
-            .unwrap()
-            .as_ref(),
+        (original.witness(&unit.compiled.package).unwrap()).as_ref(),
         (report.witness).as_ref(),
         &mut comparison_owner
     ));
@@ -1305,10 +1345,7 @@ fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
     else {
         panic!("clause")
     };
-    let witness = read
-        .witness(&unit.compiled.package, fixture.bounds(), fixture.storage())
-        .unwrap()
-        .unwrap();
+    let witness = read.witness(&unit.compiled.package).unwrap().unwrap();
     assert_eq!(witness.index, Some(1));
 }
 
@@ -1681,7 +1718,7 @@ fn observation(snapshot: Snapshot) -> ObservationIdentity {
 }
 
 fn integer(value: i64) -> Value {
-    Value::Integer(filament_exact::Integer::from(value))
+    Value::Integer(fsl_replay_base::test_support::fixture_integer_value(i128::from(value)))
 }
 
 /// The record FR-265 states for `clause` over `snapshot`: the quantifier
@@ -2425,10 +2462,7 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
          present(self.parent) implies deref(value(self.parent)).versionNumber < self.versionNumber }}\n"
     );
     let domain = config_version_domain_document();
-    let fixture = FixtureContext::new();
-    let packages = fsl_model_intake::package_input(
-        [domain.as_slice()], fixture.bounds(), fixture.storage(),
-    )
+    let packages = fsl_model_intake::package_input([domain.as_slice()])
         .expect("the ConfigVersion model is admitted");
     let unit = unit_for(source.clone(), domain);
     let implication = occurrence(&unit, "Case", &[], Operator::Binary);
@@ -2874,24 +2908,24 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
 
     let fixture = FixtureContext::new();
     let context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
-    let actual = settle_separation(
+    let check = settle_separation(
         unmet(SeparationStep::Element),
         None,
         &record,
         &context,
         &mut comparison_owner,
-    ).expect("separation has funded output");
-    let expected = fsl_replay_base::result::WitnessCheck::Disagrees {
+    )
+    .expect("separation has funded output");
+    assert_witness_check(
+        Some(&check),
+        Some(&fsl_replay_base::result::WitnessCheck::Disagrees {
             given: None,
             derived: Some(Box::new(record)),
             failure: WitnessFailure::Separation {
                 step: SeparationStep::Element,
                 reason: SeparationReason::Unmet,
             },
-        };
-    assert_witness_check(
-        Some(&actual),
-        Some(&expected),
+        }),
         &mut comparison_owner,
     );
 }
@@ -3042,11 +3076,11 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     assert_eq!(first_stale.to_string(), second_stale.to_string());
 }
 
-/// FR-269-AC-7: evaluation refusals retain their catalog code, cause and
-/// observation pointer at the public entry.
+/// FR-269-AC-7: evaluation refusals and a search stop retain their
+/// catalog codes, causes and observation pointer at the public entry.
 #[trace("TC-3121", "FR-269-AC-7")]
 #[test]
-fn tc_3121_public_derivation_refused_case_keeps_metadata() {
+fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     let unit = tc_3121_unit();
     let (wire, envelope) = replay_case(
         &unit,
@@ -3079,6 +3113,52 @@ fn tc_3121_public_derivation_refused_case_keeps_metadata() {
     );
     assert_eq!(refused.to_string(), repeated_refused.to_string());
 
+    let (mut wire, envelope) = replay_case(
+        &unit,
+        "MatchesParent",
+        Snapshot::High,
+        "mid",
+        None,
+        witness_source(),
+    );
+    wire.stage_limits
+        .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
+    let envelope = envelope.expect("the exhausted envelope reconstructs");
+    let derive_exhausted = || {
+        derive_state_clause_witness(
+            wire.fixture_copy(),
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect_err("the search bound stops evaluation")
+    };
+    let exhausted = derive_exhausted();
+    let repeated_exhausted = derive_exhausted();
+    let crate::spine::clause::DerivationRefusal::Replay(ReplayRefusal::Stopped(stop)) =
+        &exhausted
+    else {
+        panic!("expected bounded search stop, got {exhausted:?}");
+    };
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(stop.setting.as_deref(), Some("temporal_evidence.evaluation_steps"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
+        Some((filament_exact::Needed::AtLeast(1), fsl_foundation::stop_record::StopUnit::Count))
+    );
+    assert_eq!(exhausted.to_string(), repeated_exhausted.to_string());
+
+    wire.stage_limits
+        .insert("temporal_evidence.evaluation_steps".to_owned(), 1);
+    assert!(
+        derive_state_clause_witness(
+            wire,
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default()
+        )
+        .is_ok(),
+        "one evaluation step completes this clause"
+    );
 }
 
 /// FR-269-AC-8: a post-state range violation wins over either Boolean
@@ -3422,12 +3502,6 @@ fn a_protocol_record_or_a_quantifierless_record_fails_the_element_step() {
 #[trace("TC-743", "FR-268-AC-3")]
 #[test]
 fn tc_743_the_separation_check_names_its_failing_step() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
     let unit = witness_unit();
     let record = all_below_record(&unit);
     assert_eq!(
@@ -3483,6 +3557,12 @@ fn tc_743_the_separation_check_names_its_failing_step() {
     let (observations, _) = evaluate(&unit, "AllBelow", Snapshot::High, "mid");
     let fixture = FixtureContext::new().with_deadline();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     assert!(matches!(
         check_with_context(
             &unit,
@@ -3544,7 +3624,7 @@ fn assert_count_refusal_fails_the_domain_step() {
     assert_eq!(refusal.code, "integer_out_of_domain");
 }
 
-/// TC-744 step 2 (FR-269-AC-2): an undefined stop maps to
+/// TC-744 step 2 (FR-269-AC-2): an `undefined` step evaluation maps to
 /// `UndefinedEvaluation`, naming the expression and its undefined reason.
 /// A linked state clause proves every divisor nonzero, so no clause
 /// reaches an `undefined` step; the mapping is checked over the S6a
@@ -3561,9 +3641,9 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         &[0],
     );
     let evaluation = filament_eval::Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
-            filament_exact::SemanticStop::Undefined(filament_exact::Undefined::DivisionByZero),
-        ))),
+        outcome: FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Undefined(
+            Box::new(FixtureUndefined),
+        )),
         location: Some(at.clone()),
         losses: Vec::new(),
         stop: None,
@@ -3577,13 +3657,24 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         std::slice::from_ref(&unit.compiled.source),
         &context,
     )
-    .expect("the mapping settles")
-    .expect("the undefined stop maps to a separation reason");
-    let SeparationReason::UndefinedEvaluation { expression, cause } = reason else {
+    .expect("the mapping settles");
+    let Ok(SeparationReason::UndefinedEvaluation { expression, cause }) = reason else {
         panic!("expected UndefinedEvaluation, got {reason:?}");
     };
     assert_eq!(expression, at);
-    assert_eq!(cause, "division-by-zero");
+    assert_eq!(cause, "precondition-false");
+}
+
+#[derive(Debug)]
+struct FixtureUndefined;
+
+impl filament_semantic_value::catalog::UndefinedCoded for FixtureUndefined {
+    fn undefined_record(&self) -> filament_semantic_value::catalog::UndefinedRecord {
+        filament_semantic_value::catalog::UndefinedRecord {
+            reason: filament_semantic_value::catalog::UndefinedReason::PreconditionFalse,
+            fields: std::collections::BTreeMap::new(),
+        }
+    }
 }
 
 /// TC-743 step 4 (FR-268-AC-4): an encoded record past the reader bound
@@ -3642,6 +3733,7 @@ fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
     assert_eq!(first.category(), second.category());
     assert_eq!(first.value(), second.value());
     assert_eq!(first.resolved_regions(), second.resolved_regions());
+    assert_eq!(first.stop(), second.stop());
     assert_eq!(first.pre_call_limit(), second.pre_call_limit());
     assert!(first.function_parameter_paths().is_empty());
     assert!(second.function_parameter_paths().is_empty());
@@ -3702,10 +3794,6 @@ fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
-    let fixture = FixtureContext::new();
-    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
-        fixture.bounds(), fixture.storage(),
-    );
     let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 1_000_000,
@@ -3721,9 +3809,9 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
     )
     .unwrap();
     let cause = witness_arm(&result).disagreement().unwrap();
-    let text = cause.to_json(None, wire_limits).expect("the cause encodes");
+    let text = cause.to_json(None).expect("the cause encodes");
     assert!(disagreements_equal(
-        Some(&DisagreementCause::from_json(&text, &unit.compiled.package, None, wire_limits).unwrap()),
+        Some(&DisagreementCause::from_json(&text, &unit.compiled.package, None).unwrap()),
         Some(cause),
         &mut comparison_owner
     ));
@@ -3731,7 +3819,7 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
     let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
     document["failure"] = json!({"failure": "approximate"});
     assert!(
-        DisagreementCause::from_json(&document.to_string(), &unit.compiled.package, None, wire_limits).is_err()
+        DisagreementCause::from_json(&document.to_string(), &unit.compiled.package, None).is_err()
     );
 
     let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -3741,13 +3829,13 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
         .remove("index")
         .expect("the record carries its index");
     assert!(
-        DisagreementCause::from_json(&document.to_string(), &unit.compiled.package, None, wire_limits).is_err()
+        DisagreementCause::from_json(&document.to_string(), &unit.compiled.package, None).is_err()
     );
 
     let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
     document["given"]["index"] = serde_json::Value::Null;
     assert!(
-        DisagreementCause::from_json(&document.to_string(), &unit.compiled.package, None, wire_limits).is_err()
+        DisagreementCause::from_json(&document.to_string(), &unit.compiled.package, None).is_err()
     );
 
     let DisagreementCause::Witness {
@@ -3784,7 +3872,7 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
 /// TC-744 step 2 (FR-269-AC-2): a matching record whose separation check
 /// fails at a step disagrees with `Witness`'s `Separation` failure naming
 /// that step and reason, holding the record as both `given` and `derived`;
-/// one that holds agrees; an exhausted check settles no witness check.
+/// one that holds agrees; a bounded stop remains a refusal.
 #[trace("TC-744", "FR-269-AC-2")]
 #[test]
 fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
@@ -3798,41 +3886,68 @@ fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
     let record = all_below_record(&unit);
     let fixture = FixtureContext::new();
     let context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let failed = settle_separation(
+        unmet(SeparationStep::Body),
+        Some(&record),
+        &record,
+        &context,
+        &mut comparison_owner,
+    )
+    .expect("separation has funded output");
     assert_witness_check(
-        Some(&settle_separation(
-            unmet(SeparationStep::Body),
-            Some(&record),
-            &record,
-            &context,
-            &mut comparison_owner,
-        )
-        .expect("separation has funded output")),
-        (Some(fsl_replay_base::result::WitnessCheck::Disagrees {
+        Some(&failed),
+        Some(&fsl_replay_base::result::WitnessCheck::Disagrees {
             given: Some(Box::new(record.fixture_copy())),
             derived: Some(Box::new(record.fixture_copy())),
             failure: WitnessFailure::Separation {
                 step: SeparationStep::Body,
                 reason: SeparationReason::Unmet,
             },
-        }))
-        .as_ref(),
+        }),
         &mut comparison_owner,
     );
+    let held = settle_separation(
+        SeparationOutcome::Holds,
+        Some(&record),
+        &record,
+        &context,
+        &mut comparison_owner,
+    )
+    .expect("separation has funded output");
     assert_witness_check(
-        Some(&settle_separation(
-            SeparationOutcome::Holds,
-            Some(&record),
-            &record,
-            &context,
-            &mut comparison_owner,
-        )
-        .expect("separation has funded output")),
-        (Some(fsl_replay_base::result::WitnessCheck::Agrees(Some(
+        Some(&held),
+        Some(&fsl_replay_base::result::WitnessCheck::Agrees(Some(
             Box::new(record.fixture_copy()),
-        ))))
-        .as_ref(),
+        ))),
         &mut comparison_owner,
     );
+    let stop = fsl_foundation::stop_record::StopRecord {
+        cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+        setting: Some("temporal_evidence.evaluation_steps"),
+        bound: Some(0),
+        needed: Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::AtLeast(1),
+            unit: fsl_foundation::stop_record::StopUnit::Count,
+        }),
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    };
+    let stopped = settle_separation(
+        SeparationOutcome::Stopped(Box::new(stop)),
+        Some(&record),
+        &record,
+        &context,
+        &mut comparison_owner,
+    )
+    .expect_err("a bounded separation stop remains a refusal");
+    let ReplayRefusal::Stopped(stop) = stopped else {
+        panic!("expected bounded separation stop, got {stopped:?}");
+    };
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("temporal_evidence.evaluation_steps"));
+    assert_eq!(stop.bound, Some(0));
 }
 
 /// The `witness` unit with record declarations, so a composite deciding
@@ -3870,11 +3985,15 @@ fn record_key(unit: &Unit, fields: usize) -> filament_exact::NodeKey {
 
 /// A text value of `Text[0, 64; nfc]` holding `payload`.
 fn text(payload: &str) -> Value {
-    let fixture = FixtureContext::new();
     let text_type = filament_exact::TextType::new(0, 64, filament_exact::TextProfile::Nfc).unwrap();
+    let fixture = FixtureContext::new();
     let payload = filament_exact::TextPayload::construct(
-        payload, None, fixture.bounds(), fixture.storage(),
-    ).unwrap();
+        payload,
+        None,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+        .expect("the fixture payload is admitted");
     match filament_exact::admit_text(&payload, &text_type, fixture.bounds(), fixture.storage()) {
         Outcome::Completed(text) => Value::Text(text),
         other => panic!("the text admits: {other:?}"),
@@ -3896,33 +4015,6 @@ fn cause_deciding(unit: &Unit, element: Value) -> DisagreementCause {
     }
 }
 
-fn encode_cause(cause: &DisagreementCause) -> Result<String, fsl_replay_base::result::CauseCodecError> {
-    let fixture = FixtureContext::new();
-    cause.to_json(
-        None,
-        fsl_foundation::identity_text::WireLimits {
-            bounds: fixture.bounds(),
-            storage: fixture.storage(),
-        },
-    )
-}
-
-fn decode_cause(
-    text: &str,
-    package: &fsl_package::CheckedPackage,
-) -> Result<DisagreementCause, fsl_replay_base::result::CauseCodecError> {
-    let fixture = FixtureContext::new();
-    DisagreementCause::from_json(
-        text,
-        package,
-        None,
-        fsl_foundation::identity_text::WireLimits {
-            bounds: fixture.bounds(),
-            storage: fixture.storage(),
-        },
-    )
-}
-
 /// A deciding element whose type nests 100,000 `Option`s, and one whose
 /// value nests 100,000 records, each round-trip through the cause codec on a
 /// 512 KiB stack: the encoder keeps the value's and type's members on a heap
@@ -3935,35 +4027,27 @@ fn decode_cause(
 fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
     const DEEP: usize = 100_000;
     let unit = codec_unit();
+    let fixture = FixtureContext::new();
+    let chain = record_key(&unit, 1);
     let template = all_below_record(&unit);
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn_scoped(scope, || {
                 let package = &unit.compiled.package;
-                let fixture = FixtureContext::new();
                 let deep_type = (0..DEEP).fold(filament_exact::ValueType::Boolean, |inner, _| {
-                    filament_exact::ValueType::option(
-                        inner,
-                        fixture.bounds(),
-                        fixture.storage(),
-                    )
-                    .expect("a nested option type fits fixture bounds")
+                    fixture_option_type(inner)
                 });
                 let deep_record = (0..DEEP).fold(
-                    fixture_completed(filament_exact::from_admitted_slots(
-                        fsl_replay_base::test_support::fixture_node(1),
+                    filament_exact::from_admitted_slots(
+                        chain.clone(),
                         Box::new([filament_exact::FieldValue::Absent]),
-                        fixture.bounds(),
-                        fixture.storage(),
-                    )),
+                    ),
                     |next, _| {
-                        fixture_completed(filament_exact::from_admitted_slots(
-                            fsl_replay_base::test_support::fixture_node(1),
+                        filament_exact::from_admitted_slots(
+                            chain.clone(),
                             Box::new([filament_exact::FieldValue::Present(next)]),
-                            fixture.bounds(),
-                            fixture.storage(),
-                        ))
+                        )
                     },
                 );
                 // The `none` itself and each of its type's levels; each record
@@ -3971,12 +4055,7 @@ fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
                 let elements = [
                     (
                         "option type",
-                        fixture_completed(filament_exact::OptionValue::construct_admitted(
-                            deep_type,
-                            None,
-                            fixture.bounds(),
-                            fixture.storage(),
-                        )),
+                        fixture_option(deep_type, None),
                         r#""kind":"option""#,
                         DEEP + 1,
                     ),
@@ -3994,12 +4073,13 @@ fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
                         derived: None,
                         failure: WitnessFailure::Mismatch,
                     };
-                    let text = encode_cause(&cause)
+                    let text = cause
+                        .to_json(None)
                         .unwrap_or_else(|error| panic!("{label}: encodes: {error}"));
                     assert_eq!(text.matches(level).count(), levels, "{label}: every level");
-                    let read = decode_cause(&text, package)
+                    let read = DisagreementCause::from_json(&text, package, None)
                         .unwrap_or_else(|error| panic!("{label}: reads: {error}"));
-                    assert_eq!(encode_cause(&read).unwrap(), text, "{label}: encodes back");
+                    assert_eq!(read.to_json(None).unwrap(), text, "{label}: encodes back");
                 }
             })
             .expect("the thread spawns")
@@ -4021,23 +4101,6 @@ fn fixture_collection(
     ) {
         Outcome::Completed(value) => value,
         Outcome::Stopped(stop) => panic!("the admitted witness collection forms: {stop:?}"),
-    }
-}
-
-fn fixture_composite(declaration: filament_exact::NodeKey, slots: Vec<filament_exact::FieldValue>) -> Value {
-    let fixture = FixtureContext::new();
-    fixture_completed(filament_exact::from_admitted_slots(
-        declaration,
-        slots.into(),
-        fixture.bounds(),
-        fixture.storage(),
-    ))
-}
-
-fn fixture_completed<T>(outcome: Outcome<T>) -> T {
-    match outcome {
-        Outcome::Completed(value) => value,
-        Outcome::Stopped(stop) => panic!("the fixture value fits its bounds: {stop:?}"),
     }
 }
 
@@ -4069,13 +4132,15 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         .next()
         .expect("ConfigVersion is declared")
         .key();
-    let int = |value: i64| Value::Integer(filament_exact::Integer::from(value));
+    let int = integer;
     let digit = ValueType::Int(
-        IntegerInterval::new(
-            filament_exact::Integer::from(0_i64),
-            filament_exact::Integer::from(9_i64),
+        IntegerInterval::construct(
+            fsl_replay_base::test_support::fixture_integer_value(0),
+            fsl_replay_base::test_support::fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .unwrap(),
+        .expect("fixture integer interval admits"),
     );
     let rational = |n: i64, d: i64| fixture_rational(n, d);
     let sequence = CollectionType::new(
@@ -4097,12 +4162,12 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             "decimal",
             Value::Decimal(
                 Decimal::from_coefficient(
-                    filament_exact::Integer::from(12_345_i64),
+                    fsl_replay_base::test_support::fixture_integer_value(12_345),
                     2,
                     fixture.bounds(),
                     fixture.storage(),
                 )
-                .expect("fixture decimal is bounded"),
+                .expect("fixture decimal admits"),
             ),
         ),
         (
@@ -4112,79 +4177,63 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         ("float32", Value::Float(IeeeValue::binary32(0x4049_0fdb))),
         (
             "compound quantity",
-            Value::Quantity(Quantity::new(
-                rational(1, 1),
-                fsl_semantics::value::compound_unit_id(
-                    [(
-                        &fsl_replay_base::test_support::fixture_node(5),
-                        &filament_exact::Integer::from(1_i64),
-                    )],
-                    filament_canonical::Limits::new(u64::MAX),
-                    fixture.bounds(),
-                    fixture.storage(),
-                )
-                .expect("fixture compound unit is bounded")
-                .expect("fixture compound unit is valid"),
-            )),
+            Value::Quantity(
+                Quantity::new(
+                    rational(1, 1),
+                    UnitId::from_compound_terms(
+                        vec![(fsl_replay_base::test_support::fixture_node(5), fsl_replay_base::test_support::fixture_integer_value(1))],
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .expect("fixture compound unit admits"),
+                ),
+            ),
         ),
         ("text", text("cafe\u{301}")),
         (
             "enum",
-            Value::Enum(filament_exact::EnumMember::new(variant(9), 1)),
+            Value::Enum(
+                filament_exact::EnumMember::construct(
+                    variant(9),
+                    1,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture enum member admits"),
+            ),
         ),
         (
             "present option",
-            fixture_completed(OptionValue::construct_admitted(
-                digit.fixture_copy(),
-                Some(int(7)),
-                fixture.bounds(),
-                fixture.storage(),
-            )),
+            fixture_option(copied_type(&digit), Some(int(7))),
         ),
         (
             "absent option",
-            fixture_completed(OptionValue::construct_admitted(
-                ValueType::Composite(record_key(&unit, 2)),
-                None,
-                fixture.bounds(),
-                fixture.storage(),
-            )),
+            fixture_option(ValueType::Composite(copied_node(&point)), None),
         ),
         (
             "option of option payload type",
-            fixture_completed(OptionValue::construct_admitted(
-                fixture_completed(ValueType::option(
-                    fixture_completed(ValueType::option(
-                        digit.fixture_copy(), fixture.bounds(), fixture.storage(),
-                    )).expect("nested option type fits bounds"),
-                    fixture.bounds(),
-                    fixture.storage(),
-                )),
+            fixture_option(
+                fixture_option_type(fixture_option_type(copied_type(&digit))),
                 None,
-                fixture.bounds(),
-                fixture.storage(),
-            )),
+            ),
         ),
         (
             "option of sequence payload type",
-            fixture_completed(OptionValue::construct_admitted(
-                fixture_completed(ValueType::option(
-                    ValueType::collection(CollectionType::new(
-                        CollectionKind::Sequence,
-                        ValueType::Integer,
-                        None,
-                    )),
-                    fixture.bounds(),
-                    fixture.storage(),
-                )),
+            fixture_option(
+                fixture_option_type(
+                    ValueType::collection(
+                        CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .expect("fixture sequence type admits"),
+                ),
                 None,
-                fixture.bounds(),
-                fixture.storage(),
-            )),
+            ),
         ),
         (
             "composite with an absent and a null slot",
-            fixture_completed(filament_exact::from_admitted_slots(
+            filament_exact::from_admitted_slots(
                 gaps,
                 vec![
                     FieldValue::Absent,
@@ -4192,18 +4241,14 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                     FieldValue::Present(int(3)),
                 ]
                 .into(),
-                fixture.bounds(),
-                fixture.storage(),
-            )),
+            ),
         ),
         (
             "composite",
-            fixture_completed(filament_exact::from_admitted_slots(
-                record_key(&unit, 2),
+            filament_exact::from_admitted_slots(
+                point.clone(),
                 vec![FieldValue::Present(int(1)), FieldValue::Present(int(2))].into(),
-                fixture.bounds(),
-                fixture.storage(),
-            )),
+            ),
         ),
         (
             "sequence",
@@ -4220,29 +4265,28 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                 ObjectReference::construct(
                     crate::fixture_ids::universe(2),
                     object_type,
-                    ObjectId::construct(
-                        "root".to_owned(), fixture.bounds(), fixture.storage(),
-                    )
-                    .expect("fixture object id is bounded"),
+                    ObjectId::construct("root".to_owned(), fixture.bounds(), fixture.storage())
+                        .expect("fixture object id admits"),
                     fixture.bounds(),
                     fixture.storage(),
                 )
-                .expect("fixture reference is bounded"),
+                .expect("fixture reference admits"),
             ),
         ),
     ];
     for (kind, element) in elements {
         let cause = cause_deciding(&unit, element);
-        let text = encode_cause(&cause)
+        let text = cause
+            .to_json(None)
             .unwrap_or_else(|error| panic!("{kind}: {error}"));
-        let read = decode_cause(&text, package)
+        let read = DisagreementCause::from_json(&text, package, None)
             .unwrap_or_else(|error| panic!("{kind}: {error}"));
         assert!(disagreements_equal(
             Some(&(read)),
             Some(&(cause)),
             &mut comparison_owner
         ));
-        assert_eq!(encode_cause(&read).unwrap(), text, "{kind}");
+        assert_eq!(read.to_json(None).unwrap(), text, "{kind}");
     }
 
     // A declared unit the package's unit table does not hold refuses.
@@ -4259,10 +4303,11 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                 .expect("a fixture key"),
             ),
         )),
-    );
-    let declared = encode_cause(&declared).unwrap();
+    )
+    .to_json(None)
+    .unwrap();
     assert!(matches!(
-        decode_cause(&declared, package),
+        DisagreementCause::from_json(&declared, package, None),
         Err(ValueWire(ValueWireError::Unresolved("unit")))
     ));
 
@@ -4274,27 +4319,31 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         vec![FieldValue::Present(int(1))],
         vec![FieldValue::Present(int(1)), FieldValue::Present(int(10))],
     ] {
-        let foreign = encode_cause(&cause_deciding(
+        let foreign = cause_deciding(
             &unit,
-            fixture_composite(record_key(&unit, 2), slots),
-        )).unwrap();
+            filament_exact::from_admitted_slots(point.clone(), slots.into()),
+        )
+        .to_json(None)
+        .unwrap();
         assert!(matches!(
-            decode_cause(&foreign, package),
+            DisagreementCause::from_json(&foreign, package, None),
             Err(ValueWire(ValueWireError::Value("slots")))
         ));
     }
 
     // The witness unit declares no `Point`: a well-shaped one refuses there.
-    let composite = encode_cause(&cause_deciding(
+    let composite = cause_deciding(
         &unit,
-        fixture_composite(
+        filament_exact::from_admitted_slots(
             point,
-            vec![FieldValue::Present(int(1)), FieldValue::Present(int(2))],
+            vec![FieldValue::Present(int(1)), FieldValue::Present(int(2))].into(),
         ),
-    )).unwrap();
-    assert!(decode_cause(&composite, package).is_ok());
+    )
+    .to_json(None)
+    .unwrap();
+    assert!(DisagreementCause::from_json(&composite, package, None).is_ok());
     assert!(matches!(
-        decode_cause(&composite, &witness_unit().compiled.package),
+        DisagreementCause::from_json(&composite, &witness_unit().compiled.package, None),
         Err(ValueWire(ValueWireError::Unresolved("declaration")))
     ));
 }
@@ -4306,7 +4355,6 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
     use fsl_semantics::value::{
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
-    let fixture = FixtureContext::new();
     let owner = json!({"kind": "source", "authority": "agent-ix", "identity": "example", "package_name": "example"});
     let length = DimensionPreimage::from_json(json!({
         "version": "filament.dimension-node/v1",
@@ -4320,9 +4368,7 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
         "version": "filament.unit-node/v1",
         "owner": owner,
         "qualified_declaration": ["Example", "metre"],
-        "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
-            &length_key, fixture.bounds(), fixture.storage(),
-        )
+        "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(&length_key)
             .expect("a structural dimension key"),
         "target_unit_node_id": null,
         "scale": {"numerator": "1", "denominator": "1"},
@@ -4337,14 +4383,7 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
         &OwnerSelection::new([selection]),
     )
     .expect("the unit graph admits");
-    let declared_unit = graph
-        .declared_unit_id(metre_key.fixture_copy())
-        .expect("the admitted unit graph contains metre");
-    let units = fixture_completed(filament_semantic_value::quantity::UnitTable::declared(
-        &graph,
-        fixture.bounds(),
-        fixture.storage(),
-    ));
+    let units = filament_semantic_value::quantity::UnitTable::declared(&graph);
     let mut declarations = fsl_semantics::check::PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
@@ -4373,7 +4412,7 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
         .expect("the unit table checks");
     (
         fsl_package::CheckedPackage::link(graph),
-        declared_unit,
+        filament_exact::UnitId::declared(metre_key),
     )
 }
 
@@ -4395,16 +4434,16 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
         &unit,
         Value::Quantity(filament_exact::Quantity::new(magnitude, metre)),
     );
-        let text = encode_cause(&cause).unwrap();
-        let read = decode_cause(&text, &package).unwrap();
+    let text = cause.to_json(None).unwrap();
+    let read = DisagreementCause::from_json(&text, &package, None).unwrap();
     assert!(disagreements_equal(
         Some(&(read)),
         Some(&(cause)),
         &mut comparison_owner
     ));
-    assert_eq!(encode_cause(&read).unwrap(), text);
+    assert_eq!(read.to_json(None).unwrap(), text);
     assert!(matches!(
-        decode_cause(&text, &unit.compiled.package),
+        DisagreementCause::from_json(&text, &unit.compiled.package, None),
         Err(ValueWire(ValueWireError::Unresolved("unit")))
     ));
 }
@@ -4438,7 +4477,7 @@ fn tc_744_member_option_value_and_field_steps_round_trip() {
         derived: None,
         failure: WitnessFailure::Mismatch,
     };
-    let text = encode_cause(&cause).unwrap();
+    let text = cause.to_json(None).unwrap();
     let document: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         document["given"]["value_path"]["steps"],
@@ -4450,7 +4489,7 @@ fn tc_744_member_option_value_and_field_steps_round_trip() {
         ])
     );
     assert!(disagreements_equal(
-        Some(&(decode_cause(&text, package).unwrap())),
+        Some(&(DisagreementCause::from_json(&text, package, None).unwrap())),
         Some(&(cause)),
         &mut comparison_owner
     ));
@@ -4501,9 +4540,9 @@ fn tc_744_a_refusal_reads_only_catalog_spellings() {
             }),
         },
     };
-    let text = encode_cause(&cause).unwrap();
+    let text = cause.to_json(None).unwrap();
     assert!(disagreements_equal(
-        Some(&(decode_cause(&text, package).unwrap())),
+        Some(&(DisagreementCause::from_json(&text, package, None).unwrap())),
         Some(&(cause)),
         &mut comparison_owner
     ));
@@ -4519,7 +4558,7 @@ fn tc_744_a_refusal_reads_only_catalog_spellings() {
         document["failure"]["reason"][member] = value.clone();
         assert!(
             matches!(
-                decode_cause(&document.to_string(), package),
+                DisagreementCause::from_json(&document.to_string(), package, None),
                 Err(fsl_replay_base::result::CauseCodecError::Spelling(_))
             ),
             "{member} = {value}"
@@ -4536,19 +4575,23 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
     let unit = witness_unit();
     let long = "x".repeat(fsl_replay_base::bounds::DEFAULT_INPUT_BYTES + 1);
     let long_text = {
-        let mut limits = scalar_limits();
-        limits.text_input_bytes = u64::try_from(long.len()).unwrap() + 1;
-        limits.text_scalars = u64::try_from(long.len()).unwrap() + 1;
-        let fixture = FixtureContext::new().with_limits(limits);
         let text_type = filament_exact::TextType::new(
             0,
             u64::try_from(long.len()).unwrap(),
             filament_exact::TextProfile::UnicodeScalars,
         )
         .unwrap();
+        let mut limits = fsl_replay_base::test_support::scalar_limits();
+        limits.text_input_bytes = u64::try_from(long.len()).unwrap();
+        limits.text_scalars = u64::try_from(long.chars().count()).unwrap();
+        let fixture = FixtureContext::new().with_limits(limits);
         let payload = filament_exact::TextPayload::construct(
-            &long, None, fixture.bounds(), fixture.storage(),
-        ).unwrap();
+            &long,
+            None,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the bounded long payload is admitted");
         match filament_exact::admit_text(&payload, &text_type, fixture.bounds(), fixture.storage()) {
             Outcome::Completed(text) => Value::Text(text),
             other => panic!("the text admits: {other:?}"),
@@ -4558,10 +4601,11 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         deciding_element: DecidingElement::Value(long_text),
         ..all_below_record(&unit)
     };
-    let object = fsl_replay_base::test_support::fixture_object_reference(
+    let object = filament_exact::ObjectReference::new(
         crate::fixture_ids::universe(2),
         crate::fixture_ids::effective(3),
-        &long,
+        filament_exact::ObjectId::construct(long, fixture.bounds(), fixture.storage())
+            .expect("the long fixture identity is admitted"),
     );
     let mut object_record = all_below_record(&unit);
     object_record.value_path.subject = ValuePathSubject::Object(object);
@@ -4610,9 +4654,9 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
     };
     let state = all_below_record(&unit);
     assert!(state.quantifier.is_some() && state.index.is_some());
-    let text = encode_cause(&cause(state.fixture_copy())).unwrap();
-    let read = decode_cause(&text, package).unwrap();
-    assert_eq!(encode_cause(&read).unwrap(), text);
+    let text = cause(state.fixture_copy()).to_json(None).unwrap();
+    let read = DisagreementCause::from_json(&text, package, None).unwrap();
+    assert_eq!(read.to_json(None).unwrap(), text);
     assert!(disagreements_equal(
         Some(&(read)),
         Some(&(cause(state.fixture_copy()))),
@@ -4638,21 +4682,21 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
         )),
         ..state.fixture_copy()
     };
-    let text = encode_cause(&cause(protocol.fixture_copy())).unwrap();
+    let text = cause(protocol.fixture_copy()).to_json(None).unwrap();
     let record: serde_json::Value = serde_json::from_str(&text).unwrap();
     let given = &record["given"];
     assert!(given.get("quantifier").is_none() && given.get("index").is_none());
     assert_eq!(given["deciding_element"], node);
-    let read = decode_cause(&text, package).unwrap();
+    let read = DisagreementCause::from_json(&text, package, None).unwrap();
     assert!(disagreements_equal(
         Some(&(read)),
         Some(&(cause(protocol.fixture_copy()))),
         &mut comparison_owner
     ));
-    assert_eq!(encode_cause(&read).unwrap(), text);
+    assert_eq!(read.to_json(None).unwrap(), text);
 
     // The writer refuses what the reader would refuse, with the cause.
-    let shape = |record| match encode_cause(&cause(record)) {
+    let shape = |record| match cause(record).to_json(None) {
         Err(CauseCodecError::Shape(member)) => member,
         other => panic!("a shape refusal, not {other:?}"),
     };
@@ -4692,10 +4736,11 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
         "quantifier"
     );
     assert!(matches!(
-        encode_cause(&cause(SeparatingWitnessRecord {
+        cause(SeparatingWitnessRecord {
             index: None,
             ..state.fixture_copy()
-        })),
+        })
+        .to_json(None),
         Err(CauseCodecError::MissingIndex)
     ));
 
@@ -4704,7 +4749,7 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
     let read_with = |edit: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| {
         let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
         edit(value["given"].as_object_mut().unwrap());
-        decode_cause(&value.to_string(), package)
+        DisagreementCause::from_json(&value.to_string(), package, None)
     };
     let shaped = |result: Result<DisagreementCause, CauseCodecError>, member: &str| {
         assert!(
@@ -4850,10 +4895,10 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             equality.clone(),
         ])
     );
-    let DecidingElement::Value(deciding_value) = &record.deciding_element else {
-        panic!("the comparison witness retains a Boolean value");
-    };
-    assert!(fixture_value_equal(deciding_value, &Value::Boolean(false)));
+    assert_eq!(
+        record.deciding_element,
+        DecidingElement::Value(Value::Boolean(false))
+    );
     assert!(record.quantifier.is_none() && record.index.is_none());
     assert!(record.trace_position.is_none());
     assert!(record.value_path.steps.is_empty());
@@ -4862,15 +4907,13 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         &record.value_path.subject,
         ValuePathSubject::Object(reference) if reference.object().as_str() == "mid"
     ));
-    let (_, comparison_evaluation) =
+    let (_, comparison_evaluation, _) =
         evaluate(&unit, "MatchesParent", Snapshot::High, "mid");
-    let fixture = FixtureContext::new();
     let comparison_reports = unit
         .compiled
         .package
         .checker_record()
-        .occurrences(fixture.bounds(), fixture.storage())
-        .expect("fixture occurrences fit their bounds")
+        .occurrences()
         .filter_map(|(_, _, location)| {
             matches!(
                 &location.origin,

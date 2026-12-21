@@ -46,6 +46,8 @@ enum Lowering {
     Absent,
     /// The checked task set or claim names a value the subject refuses.
     Refused(TaskSetRefusal),
+    /// A bounded read or copy stopped while constructing the subject.
+    Stopped(filament_exact::Stop),
 }
 
 #[derive(Debug)]
@@ -68,20 +70,37 @@ pub(super) fn schedule_item<'a>(
     request_index: RequestIndex,
     claim: &OccurrenceKey,
     max_demand_points: u64,
+    limits: super::AnalyzeLimits,
+    read_exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Option<AnalyzeItem<'a>> {
-    let (subject, name, unit) = match subject_of(package, claim) {
+    let (subject, name, unit) = match subject_of(package, claim, read_exec) {
         Ok(found) => found,
         Err(Lowering::Absent) => return None,
         Err(Lowering::Refused(refusal)) => return Some(refused_item(request_index, refusal)),
+        Err(Lowering::Stopped(stop)) => {
+            return Some(item(request_index, move |_| {
+                EngineReport::Refused(super::items::kernel_stop_refusal(stop))
+            }))
+        }
+    };
+    let admitted = match CheckedSchedule::from_checked(package, claim, read_exec) {
+        Ok(Ok(schedule)) => Some(schedule),
+        Ok(Err(_)) => None,
+        Err(stop) => {
+            return Some(item(request_index, move |_| {
+                EngineReport::Refused(super::items::kernel_stop_refusal(stop))
+            }))
+        }
     };
     Some(subject_item(
         request_index,
         claim.clone(),
         subject,
-        CheckedSchedule::from_checked(package, claim).ok(),
+        admitted,
         name,
         unit,
         max_demand_points,
+        limits,
     ))
 }
 
@@ -116,6 +135,7 @@ pub(super) fn subject_item<'a>(
     name: String,
     unit: String,
     max_demand_points: u64,
+    limits: super::AnalyzeLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         request_index,
@@ -124,6 +144,8 @@ pub(super) fn subject_item<'a>(
         Mode::Unbounded,
         manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let root = limits.route_root(cancel);
+            let mut exec = root.exec();
             let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
                 request_index,
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -137,10 +159,27 @@ pub(super) fn subject_item<'a>(
                 return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
                     .with_accounting(accounting));
             };
-            let outcome =
-                schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
-            let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let checked = schedule.settle(outcome, cancel);
+            let outcome = schedulability::analyze(
+                &subject,
+                &ScheduleLimits { max_demand_points },
+                exec.route(),
+            );
+            let miss = match miss_wire(&name, &unit, &subject, &outcome, &exec) {
+                Ok(miss) => miss,
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(
+                        super::items::kernel_stop_refusal(stop),
+                    ))
+                }
+            };
+            let checked = match schedule.settle(outcome, &exec) {
+                Ok(checked) => checked,
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(
+                        super::items::kernel_stop_refusal(stop),
+                    ))
+                }
+            };
             let (terminal, outcome) = match fsl_replay::settle::closed_form_terminal(
                 request_index, fsl_foundation::BackendId::new(manifest::BACKEND_ID),
                 &expected, checked, output_owner,
@@ -258,53 +297,93 @@ fn item<'a>(
 fn subject_of(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(ScheduleSubject, String, String), Lowering> {
+    let mut matching = None;
     let model = package.checked().task_sets();
-    let checked = model
-        .claims()
-        .iter()
-        .find(|checked| {
-            fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
-        })
-        .ok_or(Lowering::Absent)?;
+    for checked in model.claims() {
+        if fsl_semantics::source::schedule_claim_occurrence(
+            checked,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(Lowering::Stopped)?
+        .as_ref()
+            == Some(claim)
+        {
+            matching = Some(checked);
+            break;
+        }
+    }
+    let checked = matching.ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(set.name())?]).map_err(|_| Lowering::Absent)?;
+    let name = QualifiedName::new(vec![identifier(set.name(), exec)?])
+        .map_err(|_| Lowering::Absent)?;
     let tasks = set
         .tasks()
         .iter()
-        .map(task)
+        .map(|checked_task| task(checked_task, exec))
         .collect::<Result<Vec<_>, _>>()?;
-    let task_set = admission::task_set(name, tasks).map_err(Lowering::Refused)?;
+    let task_set = admission::task_set(name, tasks, exec.route()).map_err(|failure| match failure {
+        admission::Admission::Stopped(stop) => Lowering::Stopped(stop),
+        admission::Admission::Refused(refusal) => Lowering::Refused(refusal),
+    })?;
     let claim = match &checked.claim() {
         filament_checked::model::task::ScheduleClaim::Schedulable(policy) => {
             ClosedFormScheduleClaim::Schedulable(*policy)
         }
         filament_checked::model::task::ScheduleClaim::Response { task, bound } => {
             ClosedFormScheduleClaim::Response {
-                task: identifier(task)?,
-                bound: bound.clone(),
+                task: identifier(task, exec)?,
+                bound: bound.checked_copy(exec.bounds(), exec.builder()).map_err(Lowering::Stopped)?,
             }
         }
     };
-    let subject = admission::subject(task_set, claim).map_err(Lowering::Refused)?;
+    let subject = admission::subject(task_set, claim, exec.route()).map_err(|failure| match failure {
+        admission::Admission::Stopped(stop) => Lowering::Stopped(stop),
+        admission::Admission::Refused(refusal) => Lowering::Refused(refusal),
+    })?;
     let unit = set.unit().map(str::to_owned).unwrap_or_default();
     Ok((subject, checked.name().to_owned(), unit))
 }
 
-fn identifier(name: &str) -> Result<Identifier, Lowering> {
-    Identifier::new(name).map_err(|_| Lowering::Absent)
+fn identifier(
+    name: &str,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Identifier, Lowering> {
+    Identifier::construct(name.to_owned(), exec.bounds(), exec.builder()).map_err(Lowering::Stopped)
 }
 
-fn task(task: &filament_checked::model::task::Task) -> Result<ClosedFormTask, Lowering> {
+fn task(
+    task: &filament_checked::model::task::Task,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<ClosedFormTask, Lowering> {
+    use filament_checked::model::task::{Arrival, Wcet};
+    let copy = |value: &filament_exact::Rational| {
+        value.checked_copy(exec.bounds(), exec.builder()).map_err(Lowering::Stopped)
+    };
+    let arrival = match task.arrival() {
+        Arrival::Periodic { period } => Arrival::Periodic { period: copy(period)? },
+        Arrival::Sporadic { min_interarrival } => Arrival::Sporadic {
+            min_interarrival: copy(min_interarrival)?,
+        },
+    };
+    let wcet = match task.wcet() {
+        Wcet::Single(value) => Wcet::Single(copy(value)?),
+        Wcet::Dual { lo, hi } => Wcet::Dual {
+            lo: copy(lo)?,
+            hi: copy(hi)?,
+        },
+    };
     Ok(ClosedFormTask {
-        name: identifier(task.name())?,
-        arrival: task.arrival().clone(),
-        deadline: task.deadline().clone(),
-        wcet: task.wcet().clone(),
+        name: identifier(task.name(), exec)?,
+        arrival,
+        deadline: copy(task.deadline())?,
+        wcet,
         priority: task.priority(),
         criticality: task.criticality(),
-        jitter: task.jitter().clone(),
-        blocking: task.blocking().clone(),
+        jitter: copy(task.jitter())?,
+        blocking: copy(task.blocking())?,
     })
 }
 
@@ -319,16 +398,30 @@ pub(super) fn miss_wire(
     unit: &str,
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
-) -> Option<serde_json::Value> {
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Option<serde_json::Value>, filament_exact::Stop> {
+    use filament_exact::RationalArithmetic;
     let ClosedFormOutcome::Miss(evidence) = outcome else {
-        return None;
+        return Ok(None);
     };
-    let rational = |value: &filament_exact::Rational| {
-        serde_json::json!({
+    let rational = |value: &filament_exact::Rational| -> Result<serde_json::Value, filament_exact::Stop> {
+        let numerator = fsl_foundation::scalar_wire::integer_text(
+            value.numerator(),
+            exec.bounds().limits().text_input_bytes,
+            exec.bounds(),
+            exec.builder(),
+        )?;
+        let denominator = fsl_foundation::scalar_wire::integer_text(
+            value.denominator(),
+            exec.bounds().limits().text_input_bytes,
+            exec.bounds(),
+            exec.builder(),
+        )?;
+        Ok(serde_json::json!({
             "type": "rational",
-            "numerator": value.numerator().as_big().to_string(),
-            "denominator": value.denominator().as_big().to_string(),
-        })
+            "numerator": numerator,
+            "denominator": denominator,
+        }))
     };
     let miss = match evidence {
         MissEvidence::FixedPriority {
@@ -336,28 +429,54 @@ pub(super) fn miss_wire(
             job,
             iterates,
         } => {
-            let found = subject
+            let Some(found) = subject
                 .task_set()
                 .tasks()
                 .iter()
-                .find(|found| &found.name == task)?;
-            let last = iterates.last()?;
-            let offset = filament_exact::Rational::from_integer(filament_exact::Integer::from(
-                i128::from(*job),
-            ))
-            .mul(admission::interval(&found.arrival));
-            let response = last.add(&found.jitter).sub(&offset);
-            let bound = match subject.claim() {
-                ClosedFormScheduleClaim::Response { bound, .. } => bound.clone(),
-                ClosedFormScheduleClaim::Schedulable(_) => found.deadline.clone(),
+                .find(|found| &found.name == task) else {
+                return Ok(None);
             };
+            let Some(last) = iterates.last() else {
+                return Ok(None);
+            };
+            let job_text = job.to_string();
+            let job = filament_exact::Integer::from(i128::from(*job));
+            let job = filament_exact::Rational::from_parts(
+                &job,
+                &filament_exact::Integer::one(),
+                exec.bounds(),
+                exec.builder(),
+            )?;
+            let arrival = admission::interval(&found.arrival)
+                .checked_copy(exec.bounds(), exec.builder())?;
+            let offset = rational_arithmetic(RationalArithmetic::Multiply(&job, &arrival), exec)?;
+            let jitter = found.jitter.checked_copy(exec.bounds(), exec.builder())?;
+            let sum = rational_arithmetic(RationalArithmetic::Add(last, &jitter), exec)?;
+            let response = rational_arithmetic(
+                RationalArithmetic::Subtract(&sum, &offset),
+                exec,
+            )?;
+            let bound = match subject.claim() {
+                ClosedFormScheduleClaim::Response { bound, .. } => {
+                    bound.checked_copy(exec.bounds(), exec.builder())?
+                }
+                ClosedFormScheduleClaim::Schedulable(_) => {
+                    found.deadline.checked_copy(exec.bounds(), exec.builder())?
+                }
+            };
+            let iterates = iterates
+                .iter()
+                .map(&rational)
+                .collect::<Result<Vec<_>, _>>()?;
+            let response = rational(&response)?;
+            let bound = rational(&bound)?;
             let mut miss = serde_json::json!({
                 "kind": "response",
                 "task": task.as_str(),
-                "job": job.to_string(),
-                "iterates": iterates.iter().map(&rational).collect::<Vec<_>>(),
-                "response": rational(&response),
-                "bound": rational(&bound),
+                "job": job_text,
+                "iterates": iterates,
+                "response": response,
+                "bound": bound,
             });
             if admission::analysis(subject) == ClosedFormAnalysis::AmcRtb {
                 miss["mode"] = serde_json::json!("lo");
@@ -366,19 +485,34 @@ pub(super) fn miss_wire(
         }
         MissEvidence::Edf(witness) => serde_json::json!({
             "kind": "demand",
-            "t": rational(&witness.t),
-            "demand": rational(&witness.demand),
+            "t": rational(&witness.t)?,
+            "demand": rational(&witness.demand)?,
         }),
         MissEvidence::Utilization(utilization) => serde_json::json!({
             "kind": "utilization",
-            "utilization": rational(utilization),
+            "utilization": rational(utilization)?,
         }),
     };
-    Some(serde_json::json!({
+    Ok(Some(serde_json::json!({
         "type": "schedulability-miss",
         "claim": claim,
         "analysis": admission::analysis(subject),
         "unit": unit,
         "miss": miss,
-    }))
+    })))
+}
+
+fn rational_arithmetic(
+    operation: filament_exact::RationalArithmetic<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<filament_exact::Rational, filament_exact::Stop> {
+    match filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        filament_exact::Outcome::Completed(value) => Ok(value),
+        filament_exact::Outcome::Stopped(stop) => Err(stop),
+    }
 }

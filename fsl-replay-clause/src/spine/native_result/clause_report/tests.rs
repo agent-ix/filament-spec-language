@@ -216,7 +216,7 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
+    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_search_limit() {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -248,7 +248,7 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
+    fn family_incomplete_keeps_search_limit_and_refusal_siblings_distinct() {
         let incomplete = CallOutcome::Incomplete(CallIncomplete {
             stop: fsl_foundation::stop_record::StopRecord {
                 cause: fsl_foundation::stop_record::StopCause::SearchLimit,
@@ -266,7 +266,7 @@ mod family_incomplete_call_wire_tests {
             location: None,
         });
         let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
-            .expect("the meter-incomplete writer remains available");
+            .expect("the search-limit incomplete writer remains available");
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };

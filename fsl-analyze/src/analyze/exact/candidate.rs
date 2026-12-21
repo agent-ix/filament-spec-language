@@ -4,10 +4,10 @@
 use super::*;
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
-use filament_canonical::ReservationDenied;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
+use fsl_engine_probabilistic::exact_probabilistic::route::FundingDenied;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
@@ -37,13 +37,8 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
     type Admission<'a> = NativeProbabilityAdmission<'a>;
 
     #[implements("FR-204-AC-45")]
-    fn admission<'a>(
-        &self,
-        exec: &'a EvalContext<'a>,
-        storage: &'a mut u64,
-        storage_bound: u64,
-    ) -> Self::Admission<'a> {
-        NativeProbabilityAdmission::new(exec, storage, storage_bound)
+    fn admission<'a>(&self, item: &'a ItemExec<'a>) -> Self::Admission<'a> {
+        NativeProbabilityAdmission::new(item)
     }
 }
 
@@ -54,27 +49,20 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
 /// changes the context. A denial keeps the refusal behind it, so a stop is
 /// never read as a verdict.
 pub(super) struct NativeProbabilityAdmission<'a> {
-    exec: &'a EvalContext<'a>,
-    storage: &'a mut u64,
-    storage_bound: u64,
+    item: &'a ItemExec<'a>,
+    leases: Vec<filament_exact::StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
 }
 
 impl<'a> NativeProbabilityAdmission<'a> {
-    /// Borrow the route context and the cumulative storage count.
+    /// Borrow the original item execution context.
     #[implements("FR-204-AC-45")]
-    pub(super) fn new(exec: &'a EvalContext<'a>, storage: &'a mut u64, storage_bound: u64) -> Self {
+    pub(super) fn new(item: &'a ItemExec<'a>) -> Self {
         Self {
-            exec,
-            storage,
-            storage_bound,
+            item,
+            leases: Vec::new(),
             stopped: None,
         }
-    }
-
-    /// The route context every operation of this view runs under.
-    pub(super) fn exec(&self) -> &'a EvalContext<'a> {
-        self.exec
     }
 
     /// The refusal an admission denial recorded, if one was, taken once.
@@ -91,12 +79,12 @@ impl<'a> NativeProbabilityAdmission<'a> {
 
     /// A kernel stop as the error that carries its record.
     pub(super) fn stop_error(&self, stop: filament_exact::Stop) -> ProbabilityDocumentError {
-        stop_error(self.exec, stop)
+        stop_error(&self.item.ctx(), stop)
     }
 
     /// Reserve `bytes` of working storage in this admission's prefix.
     #[implements("FR-204-AC-45")]
-    pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+    pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied> {
         let bytes = u64::try_from(bytes)
             .map_err(|_| self.deny(ProbabilityDocumentError::KeySizeOverflow))?;
         self.reserve_storage(bytes)
@@ -104,30 +92,27 @@ impl<'a> NativeProbabilityAdmission<'a> {
 
     /// Apply the route's integer bound before inspecting a constructed scalar.
     #[implements("FR-204-AC-45")]
-    pub(super) fn integer(
-        &mut self,
-        value: &filament_exact::Integer,
-    ) -> Result<(), ReservationDenied> {
+    pub(super) fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), FundingDenied> {
         self.poll()?;
-        self.exec
+        self.item
             .bounds()
             .check(
                 filament_exact::LimitKind::IntegerBits,
                 value.magnitude_bits(),
             )
             .map_err(|stop| {
-                let error = stop_error(self.exec, stop);
+                let error = stop_error(&self.item.ctx(), stop);
                 self.deny(error)
             })
     }
 
-    fn deny(&mut self, error: ProbabilityDocumentError) -> ReservationDenied {
+    fn deny(&mut self, error: ProbabilityDocumentError) -> FundingDenied {
         self.stopped.get_or_insert(error);
-        ReservationDenied
+        FundingDenied
     }
 
-    fn poll(&mut self) -> Result<(), ReservationDenied> {
-        self.exec
+    fn poll(&mut self) -> Result<(), FundingDenied> {
+        self.item
             .poll()
             .map_err(|record| self.deny(ProbabilityDocumentError::Stopped(record)))
     }
@@ -219,44 +204,67 @@ pub(super) fn expansion_refusal(
 
 impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
     #[implements("FR-204-AC-45")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         NativeProbabilityAdmission::reserve(self, bytes)
+            .map_err(|_| filament_canonical::ReservationDenied)
     }
 }
 
 impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
     for NativeProbabilityAdmission<'a>
 {
+    fn item(&self) -> &'a ItemExec<'a> {
+        self.item
+    }
+
     #[implements("FR-204-AC-45")]
     fn cancel(&self) -> &'a Cancel {
-        self.exec.bounds().cancel()
+        self.item.cancel()
     }
 
     /// Check a pending allocation against the cumulative storage count. A
     /// successful check reserves nothing.
     #[implements("FR-204-AC-45")]
-    fn check_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+    fn visit(&mut self) -> Result<(), FundingDenied> {
+        self.item
+            .visit()
+            .map_err(|record| self.deny(ProbabilityDocumentError::Stopped(record)))
+    }
+
+    fn poll(&mut self) -> Result<(), FundingDenied> {
+        NativeProbabilityAdmission::poll(self)
+    }
+
+    fn check_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> {
         self.poll()?;
-        let Some(actual) = self.storage.checked_add(bytes) else {
-            return Err(self.deny(ProbabilityDocumentError::KeySizeOverflow));
-        };
-        if actual > self.storage_bound {
-            return Err(self.deny(ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                bound: self.storage_bound,
-                actual,
-            }));
+        match self.item.storage().reserve(bytes) {
+            Ok(_lease) => Ok(()),
+            Err(stop) => Err(self.deny(stop_error(&self.item.ctx(), stop))),
         }
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), FundingDenied> {
+        #[cfg(test)]
+        native_reservation_observer::record(bytes);
+        self.poll()?;
+        let lease = self
+            .item
+            .storage()
+            .reserve(bytes)
+            .map_err(|stop| self.deny(stop_error(&self.item.ctx(), stop)))?;
+        self.leases.push(lease);
         Ok(())
     }
 
     #[implements("FR-204-AC-45")]
-    fn reserve_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
-        #[cfg(test)]
-        native_reservation_observer::record(bytes);
-        self.check_storage(bytes)?;
-        *self.storage += bytes;
-        Ok(())
+    fn reserve(&mut self, bytes: usize) -> Result<(), FundingDenied> {
+        NativeProbabilityAdmission::reserve(self, bytes)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn integer(&mut self, value: &filament_exact::Integer) -> Result<(), FundingDenied> {
+        NativeProbabilityAdmission::integer(self, value)
     }
 
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
@@ -265,7 +273,7 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         bytes: &[u8],
         identity: IdentityLimits,
     ) -> Result<filament_canonical::Document, ModelKeyError> {
-        ModelKeyScope::new(identity, self.exec.bounds(), self.exec.builder()).read(bytes)
+        ModelKeyScope::new(identity, self.item.bounds(), self.item.storage()).read(bytes)
     }
 
     #[implements("FR-196-AC-6", "FR-204-AC-45")]
@@ -277,8 +285,16 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         binding: Option<&ObjectReference>,
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
+        _cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        key.encode_from_canonical_with_budget(model, clocks, binding, unit, identity, self.exec)
+        key.encode_from_canonical_with_budget(
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &self.item.ctx(),
+        )
     }
 
     #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
@@ -287,8 +303,9 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         key: &ProbabilityProductKey,
         pending: &[u8],
         identity: IdentityLimits,
+        _cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        fsl_replay::pending_product_key_with_budget(key, pending, identity, self.exec)
+        fsl_replay::pending_product_key_with_budget(key, pending, identity, &self.item.ctx())
     }
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
@@ -298,19 +315,30 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         instance: &ObjectReference,
         phase: fsl_replay::ActivationPhase,
         identity: IdentityLimits,
+        _cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        fsl_replay::activated_product_key_with_budget(key, instance, phase, identity, self.exec)
+        fsl_replay::activated_product_key_with_budget(
+            key,
+            instance,
+            phase,
+            identity,
+            &self.item.ctx(),
+        )
     }
 
     /// The refusal an admission denial recorded takes precedence: the
     /// encoder's own error after a denied reservation only reports that it
     /// stopped.
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn denied(&mut self) -> ProbabilityDocumentError {
+        NativeProbabilityAdmission::denied(self)
+    }
+
     fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
         if let Some(stopped) = self.take_stop() {
             return stopped;
         }
-        key_refusal(self.exec, error)
+        key_refusal(&self.item.ctx(), error)
     }
 
     #[implements("FR-204-AC-45")]
@@ -318,7 +346,7 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         if let Some(stopped) = self.take_stop() {
             return stopped;
         }
-        expansion_refusal(self.exec, error)
+        expansion_refusal(&self.item.ctx(), error)
     }
 }
 
@@ -331,7 +359,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         value: &impl filament_canonical::Encode,
         identity: IdentityLimits,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        ModelKeyScope::new(identity, self.exec.bounds(), self.exec.builder()).encode(value)
+        ModelKeyScope::new(identity, self.item.bounds(), self.item.storage()).encode(value)
     }
 
     #[implements("FR-920-AC-15")]
@@ -344,7 +372,12 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         identity: IdentityLimits,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         fsl_replay::digital_probability_product_key_with_delay(
-            input, unit, true_sum, total_sum, identity, self.exec,
+            input,
+            unit,
+            true_sum,
+            total_sum,
+            identity,
+            &self.item.ctx(),
         )
     }
 
@@ -361,7 +394,14 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         identity: IdentityLimits,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         key.encode_general_from_canonical_with_budget(
-            control, pending, model, clocks, binding, unit, identity, self.exec,
+            control,
+            pending,
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &self.item.ctx(),
         )
     }
 
@@ -371,7 +411,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         control: &fsl_replay::GeneralLongRunControl,
         identity: IdentityLimits,
     ) -> Result<fsl_replay::GeneralLongRunControl, ModelKeyError> {
-        control.clone_with_budget(identity, self.exec)
+        control.clone_with_budget(identity, &self.item.ctx())
     }
 }
 
@@ -405,20 +445,26 @@ impl<'a> CandidateBudget<'a> {
             cancel,
         }
     }
-    #[implements("FR-203-AC-29", "FR-204-AC-45")]
-    pub(super) fn admission<'x>(
-        &'x mut self,
-        exec: &'x EvalContext<'x>,
-    ) -> NativeProbabilityAdmission<'x> {
-        NativeProbabilityAdmission::new(exec, &mut self.retained, self.storage_bound)
-    }
     pub(super) fn reserve(
         &mut self,
         exec: &EvalContext<'_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
-        let mut admission = self.admission(exec);
-        NativeProbabilityAdmission::reserve(&mut admission, bytes).map_err(|_| admission.denied())
+        self.poll(exec)?;
+        let bytes = u64::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        let actual = self
+            .retained
+            .checked_add(bytes)
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        if actual > self.storage_bound {
+            return Err(ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                bound: self.storage_bound,
+                actual,
+            });
+        }
+        self.retained = actual;
+        Ok(())
     }
     pub(super) fn key(
         &mut self,
@@ -694,7 +740,7 @@ pub(super) fn ranks(
     policy: &[Option<usize>],
     committed: &[bool],
     candidate: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     ranks_where(product, policy, committed, |_| true, candidate, exec)
 }
@@ -708,14 +754,14 @@ pub(super) fn ranks_where(
     committed: &[bool],
     included: impl Fn(ProbStateId) -> bool,
     candidate: &mut CandidateBudget<'_>,
-    exec: &EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
     let count = product.states.len();
     if committed.len() != count {
         return Err(ProbabilityDocumentError::Malformed);
     }
     candidate.reserve(
-        exec,
+        &exec.ctx(),
         count.saturating_mul(
             std::mem::size_of::<Vec<usize>>()
                 + std::mem::size_of::<Option<u64>>()
@@ -733,7 +779,7 @@ pub(super) fn ranks_where(
         )
     })?;
     for state in product.ids() {
-        candidate.poll(exec)?;
+        candidate.poll(&exec.ctx())?;
         if !included(state) {
             continue;
         }
@@ -747,13 +793,19 @@ pub(super) fn ranks_where(
             queue.push_back(state.index());
             continue;
         }
-        let choice =
-            policy_action(product, state, policy).ok_or(ProbabilityDocumentError::Malformed)?;
-        for step in
-            action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
-        {
-            candidate.poll(exec)?;
-            if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64))
+        let choice = policy_action(product, state, policy, exec)
+            .map_err(witness_error)?
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let steps = action_steps(product, state, &choice, exec)
+            .map_err(witness_error)?
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let zero = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(0_u64))
+            .map_err(arithmetic_error)?;
+        for step in steps {
+            candidate.poll(&exec.ctx())?;
+            if super::arithmetic::compare(exec, &step.probability, &zero)
+                .map_err(arithmetic_error)?
+                == std::cmp::Ordering::Greater
                 && included(step.to)
             {
                 let targets = &mut reverse[step.to.index()];
@@ -762,7 +814,7 @@ pub(super) fn ranks_where(
                     let requested = capacity
                         .checked_mul(std::mem::size_of::<usize>())
                         .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-                    candidate.reserve(exec, requested)?;
+                    candidate.reserve(&exec.ctx(), requested)?;
                     targets
                         .try_reserve_exact(capacity - targets.len())
                         .map_err(|_| {
@@ -778,13 +830,13 @@ pub(super) fn ranks_where(
         }
     }
     while let Some(next) = queue.pop_front() {
-        candidate.poll(exec)?;
+        candidate.poll(&exec.ctx())?;
         let following = rank[next]
             .ok_or(ProbabilityDocumentError::Malformed)?
             .checked_add(1)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         for previous in &reverse[next] {
-            candidate.poll(exec)?;
+            candidate.poll(&exec.ctx())?;
             if rank[*previous].is_none() {
                 rank[*previous] = Some(following);
                 queue.push_back(*previous);
@@ -792,7 +844,7 @@ pub(super) fn ranks_where(
         }
     }
     for state in product.ids() {
-        candidate.poll(exec)?;
+        candidate.poll(&exec.ctx())?;
         if included(state) && rank[state.index()].is_none() {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -800,12 +852,28 @@ pub(super) fn ranks_where(
     Ok(rank)
 }
 
+fn witness_error(error: crate::exact_probabilistic::WitnessError) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::WitnessError::Stopped(stop) => {
+            ProbabilityDocumentError::Stopped(stop.0)
+        }
+        _ => ProbabilityDocumentError::Malformed,
+    }
+}
+
+fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::Fail::Stopped(stop) => ProbabilityDocumentError::Stopped(stop),
+        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
+    }
+}
+
 #[implements("FR-203-AC-29", "FR-204-AC-45")]
-pub(super) fn build_product(
+pub(super) fn build_product<'i>(
     cx: &ProductCx<'_>,
     mut request: ProductRequest<'_>,
     candidate_budget: Option<&mut candidate::CandidateBudget<'_>>,
-    exec: &ItemExec<'_>,
+    exec: &'i ItemExec<'i>,
     accounting: &mut accounting::Capture,
 ) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
     let claim = cx.claim;
@@ -818,12 +886,10 @@ pub(super) fn build_product(
             build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
         };
         let identity = budget.identity;
-        let mut admission = budget.admission(&exec.ctx());
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
             accounting::product(accounting, request),
             identity,
-            &mut admission,
             exec,
             cancel,
             candidate::NativeProbabilityOperations,
@@ -834,7 +900,7 @@ pub(super) fn build_product(
             }
             Err(BudgetedProductError::Key(error)) => {
                 return stop(document_failure_at_claim(
-                    admission.refusal(error),
+                    key_refusal(&exec.ctx(), error),
                     subject,
                     claim,
                 ));

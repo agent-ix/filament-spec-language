@@ -309,24 +309,23 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
     assert_eq!(window_report(&shuffled), window_report(&in_order));
 }
 
-/// Row 6: `Reach` settled over A keeps its result when a cancelled sibling
-/// run of the same clause stops `Incomplete` with no truth.
+/// Row 6: `Reach` settled over A keeps its result when a value-limited sibling
+/// run of the same clause stops without truth.
 #[trace("TC-144", "FR-052-AC-11")]
 #[test]
-fn a_cancelled_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
+fn a_value_limited_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
     let alone = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
     let mut starved = finite(Unit::OwnerReach, "Reach", &[0, 1, 2]);
-    starved.cancel.cancel(filament_exact::CancelCause::Requested);
+    starved.accounting.integer_bits = 0;
     let starved = report(starved);
     let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
 
     assert!(matches!(outcome(&alone), TemporalVerdict::Holds));
     assert_eq!(format!("{alone:?}"), format!("{alongside:?}"));
-    assert!(
-        matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
-        "{:?}",
-        starved.disposition
-    );
+    let TemporalVerdict::Incomplete(stop) = outcome(&starved) else {
+        panic!("the value limit stops before a truth value: {:?}", starved.disposition);
+    };
+    assert_integer_bits_stop(stop);
     assert_eq!(starved.disposition.truth(), None);
 }
 

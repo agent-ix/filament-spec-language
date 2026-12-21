@@ -768,6 +768,8 @@ pub enum TransferExecutionFailure {
     Settlement(fsl_replay::planner::TransferSettlementRefusal),
     /// A checked invariant or internal serialization failed.
     Fault,
+    /// A bounded request-item wire stopped while materializing a premise.
+    Stopped(filament_exact::Stop),
     /// An internally built item selection did not satisfy its wire schema.
     InvalidSelection(String),
 }
@@ -844,6 +846,8 @@ pub fn execute_transfer(
         )
         .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];
+    let route = limits.route_root(cancel);
+    let exec = route.exec();
     let resolve =
         |subject: &SubjectSelection, binding: &SubjectBinding<'_>, selections: &[ItemSelection]| {
             resolve_items(
@@ -857,7 +861,7 @@ pub fn execute_transfer(
                 &exec,
             )
             .into_iter()
-            .map(|resolved| transfer_premise(resolved, subject))
+            .map(|resolved| transfer_premise(resolved, subject, exec.bounds(), exec.builder()))
             .collect::<Result<Vec<_>, _>>()
         };
     let refinement_selection = vec![ItemSelection {
@@ -1066,14 +1070,23 @@ pub fn execute_transfer(
 fn transfer_premise(
     resolved: ResolvedItem,
     subject: &SubjectSelection,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ResolvedTransferPremise, TransferExecutionFailure> {
     let ResolvedItem::Claim(claim) = &resolved else {
         return Err(TransferExecutionFailure::Fault);
     };
     let wire = claim
         .item
-        .request_item_wire(subject)
-        .map_err(|_| TransferExecutionFailure::Fault)?;
+        .request_item_wire(subject, bounds, storage)
+        .map_err(|error| match error {
+            super::analyze::document::RequestItemWireError::Stopped(stop) => {
+                TransferExecutionFailure::Stopped(stop)
+            }
+            super::analyze::document::RequestItemWireError::Json(_) => {
+                TransferExecutionFailure::Fault
+            }
+        })?;
     let item = read_premise_item(&wire).map_err(|_| TransferExecutionFailure::Fault)?;
     Ok(ResolvedTransferPremise {
         resolved,

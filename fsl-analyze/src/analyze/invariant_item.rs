@@ -13,6 +13,7 @@
 
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
@@ -41,15 +42,30 @@ pub(super) fn invariant_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
-) -> Option<AnalyzeItem<'a>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
     let (package, input) = (analysis.package, &analysis.model);
     let clause = package.checked().state_clauses().iter().find(|clause| {
         clause.is_invariant()
             && clause.identity() == claim.node()
             && clause.claim() == claim.origin()
-    })?;
-    let name =
-        QualifiedName::new(vec![filament_exact::Identifier::new(clause.name()).ok()?]).ok()?;
+    }) else {
+        return Ok(None);
+    };
+    let name = match filament_exact::Identifier::construct(
+        clause.name().to_owned(),
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(segment) => match QualifiedName::new(vec![segment]) {
+            Ok(name) => name,
+            Err(_) => return Ok(None),
+        },
+        Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier)) => {
+            return Ok(None)
+        }
+        Err(stop) => return Err(stop),
+    };
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -66,9 +82,11 @@ pub(super) fn invariant_item<'a>(
             emit: limits.subject.emit,
         },
     };
-    let subject = |binding: &SubjectBinding<'a>| ModelSubject {
-        simulation: simulation(binding),
-        proof_bounds: form.proof_bounds.clone(),
+    let subject = |binding: &SubjectBinding<'a>| -> Result<ModelSubject<'a>, filament_exact::Stop> {
+        Ok(ModelSubject {
+            simulation: simulation(binding),
+            proof_bounds: copy_proof_bounds(form, exec)?,
+        })
     };
     let item = ModelCheckItem::Invariant {
         clause: fsl_replay::InvariantClause::of(clause),
@@ -79,7 +97,7 @@ pub(super) fn invariant_item<'a>(
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
-        subject: subject(binding),
+        subject: subject(binding)?,
         item,
         max_depth: form.max_depth,
         limits: form.limits,
@@ -87,9 +105,14 @@ pub(super) fn invariant_item<'a>(
         smt_encoding: form.smt_encoding.unwrap_or_default(),
         smt_run: Default::default(),
     };
+    let Some(certificate_subject) =
+        fsl_replay::checked_subject(&simulation(binding), copy_proof_bounds(form, exec)?)
+    else {
+        return Ok(None);
+    };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: super::checked_model_subject(&subject(binding))?,
+        subject: certificate_subject,
         package_provision: Ok(None),
         item: fsl_replay::CheckItem::Invariant {
             node: clause.identity(),
@@ -119,7 +142,7 @@ pub(super) fn invariant_item<'a>(
         None,
         None,
     );
-    Some(
+    Ok(Some(
         run_model_item(
             index,
             Some(DeclarationFamily::StateModel),
@@ -134,7 +157,17 @@ pub(super) fn invariant_item<'a>(
             },
         )
         .claimed(claim.clone()),
-    )
+    ))
+}
+
+fn copy_proof_bounds(
+    form: &TemporalItem,
+    exec: &EvalContext<'_>,
+) -> Result<Vec<fsl_foundation::bound::ProofBound>, filament_exact::Stop> {
+    form.proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect()
 }
 
 /// FR-850, FR-940: the EN-1 item over an `invariant` state clause on the
@@ -144,14 +177,13 @@ pub(super) fn invariant_item<'a>(
 /// counterexample replays from the package bytes and the handoff supply
 /// ([`fsl_replay::replay_model_trace_from_package`]), never from a source
 /// provision.
-pub struct PackageInvariantSubject<'a> {
+pub struct PackageInvariantSubject<'a, 'f> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
-    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     clause: &'a fsl_eval::simulation::model::StateClauseEntry,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    form: TemporalItem,
+    form: &'f TemporalItem,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
 }
@@ -176,7 +208,7 @@ pub struct PackageItemInputs<'a> {
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
-impl<'a> PackageInvariantSubject<'a> {
+impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
     /// The invariant subject of the `invariant` state clause at `claim`, with
     /// the item's settings `form`; `None` when no `invariant` row names
     /// `claim`, as on the source route, so a `pre` or `post` clause that names
@@ -184,7 +216,7 @@ impl<'a> PackageInvariantSubject<'a> {
     pub fn new(
         inputs: PackageItemInputs<'a>,
         claim: &OccurrenceKey,
-        form: &TemporalItem,
+        form: &'f TemporalItem,
     ) -> Option<Self> {
         let clause = inputs
             .input
@@ -192,12 +224,11 @@ impl<'a> PackageInvariantSubject<'a> {
             .filter(|clause| clause.invariant)?;
         Some(Self {
             input: inputs.input.input(),
-            owner: inputs.input,
             clause,
             claim: claim.clone(),
             binding: inputs.binding,
             limits: inputs.limits,
-            form: form.clone(),
+            form,
             package_bytes: inputs.package_bytes,
             supply: inputs.supply,
         })
@@ -225,15 +256,21 @@ impl<'a> PackageInvariantSubject<'a> {
     /// `invariant_item` does.
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49")]
-    pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+    pub fn item(
+        self,
+        index: RequestIndex,
+        exec: &EvalContext<'_>,
+    ) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
         let clause = fsl_replay::InvariantClause {
             name: &self.clause.name,
             node: &self.clause.identity,
             claim: &self.clause.claim,
         };
-        let subject = || ModelSubject {
-            simulation: self.simulation(),
-            proof_bounds: self.form.proof_bounds.clone(),
+        let subject = || -> Result<ModelSubject<'a>, filament_exact::Stop> {
+            Ok(ModelSubject {
+                simulation: self.simulation(),
+                proof_bounds: copy_proof_bounds(self.form, exec)?,
+            })
         };
         let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
@@ -241,7 +278,7 @@ impl<'a> PackageInvariantSubject<'a> {
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(),
+            subject: subject()?,
             item: ModelCheckItem::Invariant { clause },
             max_depth: self.form.max_depth,
             limits: self.form.limits,
@@ -249,15 +286,14 @@ impl<'a> PackageInvariantSubject<'a> {
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
             smt_run: Default::default(),
         };
+        let Some(certificate_subject) =
+            fsl_replay::checked_subject(&self.simulation(), copy_proof_bounds(self.form, exec)?)
+        else {
+            return Ok(None);
+        };
         let certificate = CertificateRequest {
             temporal_clock_selections: &[],
-            subject: fsl_replay::CheckedSubject {
-                package: fsl_replay::SubjectPackage::Package(self.owner),
-                binding: self.binding.clone(),
-                limits: self.simulation().limits,
-                proof_bounds: self.form.proof_bounds.clone(),
-                reference_budget: None,
-            },
+            subject: certificate_subject,
             package_provision: Ok(None),
             item: fsl_replay::CheckItem::Invariant {
                 node: &self.clause.identity,
@@ -266,24 +302,27 @@ impl<'a> PackageInvariantSubject<'a> {
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };
         let claim = self.claim.clone();
-        run_model_item(
-            index,
-            Some(DeclarationFamily::StateModel),
-            ModelItem {
-                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-                request,
-                stutter_closure: false,
-                certificate,
-                engines: self.limits.engines,
-                value: self.limits.value,
-                replay: self.settlement_replay_data(),
-            },
-        )
-        .claimed(claim)
+        Ok(Some(
+            run_model_item(
+                index,
+                Some(DeclarationFamily::StateModel),
+                ModelItem {
+                    clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                    request,
+                    stutter_closure: false,
+                    certificate,
+                    engines: self.limits.engines,
+                    value: self.limits.value,
+                    replay: self.settlement_replay_data(exec),
+                },
+            )
+            .claimed(claim),
+        ))
     }
 
     fn settlement_replay_data(
         &self,
+        exec: &EvalContext<'_>,
     ) -> Result<fsl_replay::TraceReplayData<'a>, fsl_replay::ReplayRefusal> {
         let fault = || {
             fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
@@ -291,10 +330,13 @@ impl<'a> PackageInvariantSubject<'a> {
                 "invariant-name",
             ))
         };
-        let name = QualifiedName::new(vec![
-            filament_exact::Identifier::new(&self.clause.name).map_err(|_| fault())?
-        ])
-        .map_err(|_| fault())?;
+        let segment = filament_exact::Identifier::construct(
+            self.clause.name.clone(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
+        let name = QualifiedName::new(vec![segment]).map_err(|_| fault())?;
         super::clause_item::trace_replay_data(
             fsl_replay::TraceReplayRoute::Package {
                 bytes: self.package_bytes,

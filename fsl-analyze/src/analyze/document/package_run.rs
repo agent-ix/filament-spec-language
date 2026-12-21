@@ -3734,6 +3734,8 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                     "model-relation-body",
                     serde_json::json!(declaration),
                     &failure,
+                    bounds,
+                    storage,
                 );
                 let Some(record) = model_relation_refusal_record(index, refused) else {
                     return Ok(malformed());
@@ -4370,6 +4372,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
             item.options.max_cases,
             &self.binding.universe_selectors,
+            self.limits.value,
         )
     }
 
@@ -4726,6 +4729,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             ),
                             item.options.max_cases,
                             &self.binding.universe_selectors,
+                            self.limits.value,
                         )
                     }
                     None => crate::analyze::package_step_relation_item(
@@ -4755,11 +4759,25 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     )
                     | None => self.limits.engines.temporal_item(),
                 };
-                PackageInvariantSubject::new(self.model_item_inputs(), &item.claim, &form)
-                    .map_or_else(
-                        || AnalyzeItem::unadapted(item.request_index, item.kind, family),
-                        |subject| subject.item(item.request_index),
-                    )
+                match PackageInvariantSubject::new(self.model_item_inputs(), &item.claim, &form) {
+                    None => AnalyzeItem::unadapted(item.request_index, item.kind, family),
+                    Some(subject) => match subject.item(item.request_index, self.exec) {
+                        Ok(Some(item)) => item,
+                        Ok(None) => AnalyzeItem::unadapted(item.request_index, item.kind, family),
+                        Err(stop) => AnalyzeItem::new(
+                            item.request_index,
+                            item.kind,
+                            family,
+                            fsl_route::Mode::Bounded,
+                            crate::model_check::manifest::BACKEND_ID,
+                            move |_| {
+                                crate::analyze::EngineReport::Refused(
+                                    crate::analyze::items::kernel_stop_refusal(stop),
+                                )
+                            },
+                        ),
+                    },
+                }
             }
             (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => {
                 self.schedule_item(route, negotiated, family)
@@ -4814,6 +4832,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             max_cases: item.options.max_cases,
                             reported: None,
                         }),
+                        self.limits.value,
                     )
                 }
             }

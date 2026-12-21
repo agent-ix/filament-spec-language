@@ -10,7 +10,7 @@ use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
-use fsl_route::{Candidate, EvidenceKind};
+use fsl_route::{Candidate, EvidenceKind, Mode};
 use ix_trace_rs::implements;
 
 use super::DispositionDiagnostic;
@@ -145,7 +145,6 @@ pub struct ProtocolAnalysisSelection {
 }
 
 /// One claim occurrence and its kind-specific, subject-free settings.
-#[derive(Clone)]
 pub struct ClaimItem {
     /// The original request index.
     pub request_index: RequestIndex,
@@ -166,11 +165,14 @@ pub struct ClaimItem {
 }
 
 /// A requested key does not identify a checked claim of the requested kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ClaimRefusal {
     /// No checked claim matches this complete occurrence key.
     #[error("unknown checked claim")]
     UnknownClaim,
+    /// Admitting the checked claim stopped under the route context.
+    #[error("checked claim admission stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 impl ClaimItem {
@@ -192,17 +194,30 @@ impl ClaimItem {
         claim: OccurrenceKey,
         kind: Capability,
         extent: ExtentClassification,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ClaimRefusal> {
         let graph = package.checker_record();
         let family = crate::claim_family::claim_family(package, ItemKind::Formula, &claim);
         // A task-set claim's node is minted beside the semantic graph
         // (FSpec FR-482), so its occurrence is the checked claim's own.
-        let occurs = graph
-            .occurrences()
-            .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin())
-            || graph.checked().task_sets().claims().iter().any(|checked| {
-                fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim)
-            });
+        let mut occurrences = graph
+            .occurrences(bounds, storage)
+            .map_err(ClaimRefusal::Stopped)?;
+        let graph_occurs = occurrences
+            .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin());
+        let mut schedule_occurs = false;
+        for checked in graph.checked().task_sets().claims() {
+            if fsl_semantics::source::schedule_claim_occurrence(checked, bounds, storage)
+                .map_err(ClaimRefusal::Stopped)?
+                .as_ref()
+                == Some(&claim)
+            {
+                schedule_occurs = true;
+                break;
+            }
+        }
+        let occurs = graph_occurs || schedule_occurs;
         let wrong_authored_occurrence = names_other_occurrence(graph, &claim)
             || graph
                 .finite_hyper_clauses()
@@ -216,6 +231,19 @@ impl ClaimItem {
         {
             return Err(ClaimRefusal::UnknownClaim);
         }
+        let form = if kind == Capability::TemporalSatisfaction {
+            graph
+                .finite_hyper_clauses()
+                .iter()
+                .find(|clause| clause.identity() == Some(claim.node()))
+                .map(|clause| clause.checked_copy(bounds, storage))
+                .transpose()
+                .map_err(ClaimRefusal::Stopped)?
+                .map(FiniteHyperItem::from)
+                .map(ItemForm::FiniteHyper)
+        } else {
+            None
+        };
         Ok(Self {
             request_index,
             claim: claim.clone(),
@@ -224,28 +252,17 @@ impl ClaimItem {
             backend: None,
             candidates: Vec::new(),
             options: ItemOptions::default(),
-            form: if kind == Capability::TemporalSatisfaction {
-                graph
-                    .finite_hyper_clauses()
-                    .iter()
-                    .find(|clause| clause.identity() == Some(claim.node()))
-                    .cloned()
-                    .map(FiniteHyperItem::from)
-                    .map(ItemForm::FiniteHyper)
-            } else {
-                None
-            },
+            form,
         })
     }
 }
 
 /// The request form of a kind that has one.
-#[derive(Clone)]
 #[allow(
     clippy::large_enum_variant,
     reason = "a public request form built by value at many call sites; boxing is an API change"
 )]
-pub enum ItemForm {
+    pub enum ItemForm {
     /// An authored temporal clause.
     Temporal(TemporalItem),
     /// An exact or statistical probabilistic claim.
@@ -276,7 +293,6 @@ pub struct CompositionItem {
 }
 
 /// The checked finite-hyper clause selected by a temporal-satisfaction item.
-#[derive(Clone)]
 pub struct FiniteHyperItem {
     /// The checked clause whose body is evaluated over the selected traces.
     pub clause: fsl_semantics::check::CheckedFiniteHyperClause,
@@ -295,7 +311,7 @@ impl From<fsl_semantics::check::CheckedFiniteHyperClause> for FiniteHyperItem {
 }
 
 /// Hybrid item settings kept distinct from temporal and probabilistic forms.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct HybridItem {
     /// The item's proof bounds (FR-750). A hybrid claim's request item names
     /// no subject to substitute them into (FR-447 writes `domains` for an
@@ -310,7 +326,6 @@ pub struct HybridItem {
 }
 
 /// Temporal request settings, with no separately supplied model subject.
-#[derive(Clone)]
 pub struct TemporalItem {
     /// The proof-bound substitution of the subject.
     pub proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
@@ -369,6 +384,48 @@ pub struct TemporalItem {
     pub max_live_instances: Option<u64>,
     /// The recording-mode compensation limits (FSpec FR-059, FR-636).
     pub recording_compensation_limits: RecordingCompensationLimits,
+}
+
+impl TemporalItem {
+    /// Copy request settings while admitting every proof-bound value under
+    /// the route's value and storage limits.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            proof_bounds: self
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(bounds, storage))
+                .collect::<Result<Vec<_>, _>>()?,
+            item_kind: self.item_kind,
+            abstract_subject: self.abstract_subject.clone(),
+            abstract_protocol_selection: self.abstract_protocol_selection.clone(),
+            abstract_protocol_binding: self.abstract_protocol_binding.clone(),
+            abstract_initial: self.abstract_initial.clone(),
+            fairness: self.fairness.clone(),
+            stutter_closure: self.stutter_closure,
+            max_depth: self.max_depth,
+            limits: self.limits,
+            requested_limits: self.requested_limits.clone(),
+            max_check_work: self.max_check_work,
+            max_candidates: self.max_candidates,
+            smt_encoding: self.smt_encoding,
+            reductions: self.reductions.clone(),
+            constraint_node_key: self.constraint_node_key.clone(),
+            max_clocks: self.max_clocks,
+            pending_reductions: self.pending_reductions.clone(),
+            witness_samples: self.witness_samples,
+            seed: self.seed,
+            protocol: self.protocol.clone(),
+            max_store_buffer: self.max_store_buffer,
+            max_messages: self.max_messages,
+            max_live_instances: self.max_live_instances,
+            recording_compensation_limits: self.recording_compensation_limits.clone(),
+        })
+    }
 }
 
 /// FSL FR-1033: a protocol subject as a request binds it (FSpec FR-433's
@@ -558,7 +615,6 @@ impl ProbabilisticLimits {
 }
 
 /// A claim with the disposition and diagnostic supplied by negotiation.
-#[derive(Clone)]
 pub struct NegotiatedItem {
     /// The typed requested item.
     pub item: ClaimItem,
@@ -718,9 +774,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 refusal,
             )));
         }
-        Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)) => {
+        Err(crate::provider::NotAdmitted::Stopped(stop)) => {
             return Err(StageFailure::Refused(
-                super::AnalyzeRefusal::HostAllocationFailed(failure),
+                super::AnalyzeRefusal::Binding(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ),
             ));
         }
         Err(crate::provider::NotAdmitted::Other(refusal)) => {
@@ -803,9 +861,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
                     refusal,
                 )));
             }
-            Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)) => {
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
                 return Err(StageFailure::Refused(
-                    super::AnalyzeRefusal::HostAllocationFailed(failure),
+                    super::AnalyzeRefusal::Binding(
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                    ),
                 ));
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
@@ -1357,7 +1417,7 @@ pub(super) fn protocol_analysis_item<'a>(
         assessed_root: Some(root),
         budget: fsl_replay::protocol_analysis::RunBudget::default(),
     };
-    crate::protocol_analysis::realizability_item_owned(item.request_index, v2, request)
+    crate::protocol_analysis::realizability_item_owned(item.request_index, v2, request, limits.value)
 }
 
 /// Retained request evidence used to build one negotiated work item.
@@ -1393,6 +1453,8 @@ fn work<'a>(
         negotiated,
     } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     use super::AnalyzeItem;
     let item = &negotiated.item;
     let temporal_kind = item.temporal_kind();
@@ -1410,6 +1472,20 @@ fn work<'a>(
         }
     }
     let absent = || AnalyzeItem::unadapted(item.request_index, item.kind, family);
+    let stopped = |stop, backend: &str| {
+        AnalyzeItem::new_with_output_admission(
+            item.request_index,
+            item.kind,
+            family,
+            Mode::Bounded,
+            backend,
+            move |_, _, _, _, _| {
+                Ok(super::EngineReport::Refused(
+                    super::items::kernel_stop_refusal(stop),
+                ))
+            },
+        )
+    };
     // FR-243: an item naming `options.method` `digital-clocks` negotiated to
     // EN-1's digital-clock route; every other timed item is EN-6's.
     let digital = item
@@ -1505,6 +1581,7 @@ fn work<'a>(
                                     _form.max_messages,
                                     _form.max_live_instances,
                                     item.options.assessed_root_draft.as_ref(),
+                                    limits.value,
                                 )
                             } else {
                                 crate::protocol_analysis::conformance::global_behavior_item(
@@ -1671,6 +1748,28 @@ fn work<'a>(
             }
         }
         Some(ItemForm::Temporal(form)) if item.kind == Capability::TemporalSatisfaction => {
+            let proof_bounds = match form
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(bounds) => bounds,
+                Err(stop) => {
+                    return AnalyzeItem::new_with_output_admission(
+                        item.request_index,
+                        item.kind,
+                        family,
+                        Mode::Bounded,
+                        crate::model_check::manifest::BACKEND_ID,
+                        move |_, _, _, _, _| {
+                            Ok(super::EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ))
+                        },
+                    )
+                }
+            };
             match super::ClauseSubject::from_provision(
                 analysis,
                 binding.clone(),
@@ -1682,9 +1781,12 @@ fn work<'a>(
                     max_depth: form.max_depth,
                     max_candidates: form.max_candidates,
                 },
-                form.proof_bounds.clone(),
+                proof_bounds,
             ) {
-                Ok(subject) => subject.configured(form.clone()).item(item.request_index),
+                Ok(subject) => match form.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(form) => subject.configured(form).item(item.request_index),
+                    Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
+                },
                 Err(_) => absent(),
             }
         }
@@ -1726,7 +1828,7 @@ fn work<'a>(
         }
         None if item.kind == Capability::ValueValidity => {
             let root = limits.route_root(cancel);
-            let exec = root.exec();
+            let mut exec = root.exec();
             let select = |name: &str| {
                 fsl_replay::value_check::ValueTarget::select(
                     package,
@@ -1752,14 +1854,18 @@ fn work<'a>(
                     .get(backend.id())
                     .is_some_and(|engine| engine.provider().is_some())
             }) {
-                let routed = crate::provider::routed_item(
+                let routed = match crate::provider::routed_item(
                     package,
                     engines.registrations(),
                     item.request_index,
                     &item.claim,
                     item.backend.as_ref(),
-                )
-                .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                    &mut exec,
+                ) {
+                    Ok(routed) => routed
+                        .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                    Err(stop) => return stopped(stop, backend.id().as_str()),
+                };
                 crate::provider::provider_item_over(
                     item.request_index,
                     backend.id(),
@@ -1771,6 +1877,7 @@ fn work<'a>(
                         emit: limits.subject.emit,
                         read: limits.read,
                         selection,
+                        value: limits.value,
                     },
                     shared,
                 )
@@ -1780,7 +1887,7 @@ fn work<'a>(
                     max_cases: item.options.max_cases,
                     reported: None,
                 });
-                super::value_item(item.request_index, package, &item.claim, selection)
+                super::value_item(item.request_index, package, &item.claim, selection, limits.value)
             }
         }
         None if item.kind == Capability::FiniteReplay => {
@@ -1820,15 +1927,19 @@ fn work<'a>(
                 backend.id().as_str() == crate::model_check::manifest::BACKEND_ID
             }) =>
         {
+            let default_form;
             let form = match &item.form {
-                Some(ItemForm::Temporal(form)) => form.clone(),
+                Some(ItemForm::Temporal(form)) => form,
                 Some(
                     ItemForm::FiniteHyper(_)
                     | ItemForm::Probabilistic(_)
                     | ItemForm::Hybrid(_)
                     | ItemForm::Composition(_),
                 )
-                | None => limits.engines.temporal_item(),
+                | None => {
+                    default_form = limits.engines.temporal_item();
+                    &default_form
+                }
             };
             super::invariant_item::invariant_item(
                 analysis,
@@ -1837,7 +1948,7 @@ fn work<'a>(
                 provision,
                 &item.claim,
                 item.request_index,
-                &form,
+                form,
             )
             .unwrap_or_else(absent)
         }
@@ -1848,16 +1959,28 @@ fn work<'a>(
                     .is_some_and(|engine| engine.provider().is_some())
         }) =>
         {
-            let routed = crate::provider::routed_contract_item(
+            let routed = match crate::provider::routed_contract_item(
                 package,
                 engines.registrations(),
                 item.request_index,
                 &item.claim,
                 item.backend.as_ref(),
-            )
-            .map(|routed| routed.with_options(item.options.backend_options.clone()));
-            let selection =
-                fsl_engine_kernel::contract_selection::select_contract(package, &item.claim).map(|claim| {
+                &mut exec,
+            ) {
+                Ok(routed) => routed
+                    .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                Err(stop) => return stopped(stop, backend.id().as_str()),
+            };
+            let selected = match fsl_engine_kernel::contract_selection::select_contract(
+                package,
+                &item.claim,
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(selection) => selection,
+                Err(stop) => return stopped(stop, backend.id().as_str()),
+            };
+            let selection = selected.map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
                         (
                             fsl_replay::contract_check::ContractSubject::Simulation { .. },
@@ -1893,11 +2016,22 @@ fn work<'a>(
                 shared,
                 &item.claim,
                 &binding.universe_selectors,
+                limits.value,
             )
         }
         Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {
-            let selection =
-                fsl_engine_kernel::contract_selection::select_contract(package, &item.claim).map(|claim| {
+            let selected = match fsl_engine_kernel::contract_selection::select_contract(
+                package,
+                &item.claim,
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(selection) => selection,
+                Err(stop) => {
+                    return stopped(stop, crate::contract_check::manifest::BACKEND_ID)
+                }
+            };
+            let selection = selected.map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
                         (
                             fsl_replay::contract_check::ContractSubject::Simulation { .. },
@@ -1928,6 +2062,7 @@ fn work<'a>(
                 &item.claim,
                 selection,
                 &binding.universe_selectors,
+                limits.value,
             )
         }
         None if item.kind == Capability::Schedulability => {
@@ -1945,6 +2080,8 @@ fn work<'a>(
                         .engines
                         .get(fsl_foundation::Setting::ScheduleMaxDemandPoints)
                         .unwrap_or(crate::schedulability::DEFAULT_MAX_DEMAND_POINTS),
+                    *limits,
+                    &exec,
                 )
                 .unwrap_or_else(absent)
             }
@@ -1987,6 +2124,19 @@ fn work<'a>(
         }
         _ => absent(),
     };
+    let selected_contract = if item.kind == Capability::OperationContract {
+        match fsl_engine_kernel::contract_selection::select_contract(
+            package,
+            &item.claim,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(selection) => Some(selection),
+            Err(stop) => return stopped(stop, crate::contract_check::manifest::BACKEND_ID),
+        }
+    } else {
+        None
+    };
     let expected = match &item.form {
         _ if matches!(
             item.kind,
@@ -2000,14 +2150,13 @@ fn work<'a>(
         }
         Some(ItemForm::Temporal(_))
             if item.kind == Capability::OperationContract
-                && fsl_engine_kernel::contract_selection::select_contract(package, &item.claim)
-                    .is_ok_and(|claim| {
+                && selected_contract.as_ref().is_some_and(|selection| {
+                    selection.as_ref().is_ok_and(|claim| {
                         claim.form() == fsl_replay::contract_check::ContractForm::Simulation
                             || crate::contract_check::refusal(&claim)
-                                == Some(
-                                    fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
-                                )
-                    }) =>
+                                == Some(fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading)
+                    })
+                }) =>
         {
             Some(crate::contract_check::manifest::BACKEND_ID)
         }
@@ -2096,7 +2245,15 @@ fn work<'a>(
     if matches!(&item.form, Some(ItemForm::Hybrid(_))) {
         built = built.hybrid();
     }
-    let bound_name = operation_contract_unbounded_name(package, &item.claim);
+    let bound_name = match operation_contract_unbounded_name(
+        package,
+        &item.claim,
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(name) => name,
+        Err(stop) => return stopped(stop, crate::contract_check::manifest::BACKEND_ID),
+    };
     built = contract_checker_bound(built, item, bound_name, &negotiated.disposition);
     built.required(item.options.required).disposed(
         negotiated.disposition.clone(),
@@ -2155,7 +2312,9 @@ pub(super) fn contract_checker_bound<'a>(
 fn operation_contract_unbounded_name(
     package: &fsl_package::CheckedPackage,
     claim: &OccurrenceKey,
-) -> Option<String> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<String>, filament_exact::Stop> {
     use filament_checked::NodeKind;
     use filament_semantic_value::bound::DomainKey;
     use fsl_foundation::bound::DomainKind;
@@ -2173,22 +2332,29 @@ fn operation_contract_unbounded_name(
                     .collect::<Vec<_>>(),
             ),
         });
-    let integer_domains = integer_domains?;
-    let clause =
+    let Some(integer_domains) = integer_domains else {
+        return Ok(None);
+    };
+    let Some(clause) =
         package.checked().state_clauses().iter().find(|clause| {
             *clause.identity() == *claim.node() && clause.claim() == claim.origin()
-        })?;
-    let lowered_parameters = match package
+        }) else {
+            return Ok(None);
+        };
+    let Some(semantic_node) = package
         .checker_record()
         .semantic_graph()
-        .node(clause.identity().clone())?
-        .body()
+        .node(clause.identity().clone())
+    else {
+        return Ok(None);
+    };
+    let lowered_parameters = match semantic_node.body()
     {
         fsl_semantics::check::BodyTerm::Application(application) => {
             let Some(fsl_semantics::check::MemberTerm::Group(group)) =
                 application.arguments.first()
             else {
-                return None;
+                return Ok(None);
             };
             group
                 .members
@@ -2201,7 +2367,7 @@ fn operation_contract_unbounded_name(
                 })
                 .collect::<Vec<_>>()
         }
-        _ => return None,
+        _ => return Ok(None),
     };
     let parameter_name =
         clause
@@ -2218,7 +2384,7 @@ fn operation_contract_unbounded_name(
                 is_unbounded_input.then(|| name.clone())
             });
     if parameter_name.is_some() {
-        return parameter_name;
+        return Ok(parameter_name);
     }
 
     // The effective operation contract reads its selected clause, each
@@ -2229,28 +2395,41 @@ fn operation_contract_unbounded_name(
     let types = package.checked().scope().types();
     let operation = clause.operation();
     let receiver = clause.context().clone();
-    let effective_clauses = package
-        .checked()
-        .state_clauses()
-        .iter()
-        .filter(|candidate| {
-            (candidate.identity() == clause.identity() && candidate.claim() == clause.claim())
-                || (candidate.is_invariant()
-                    && types.conforms(receiver.clone(), candidate.context().clone()))
-                || (candidate.kind()
-                    == filament_semantic_value::temporal::StateClauseKind::Precondition
-                    && candidate.operation().is_some_and(|effective| {
-                        operation.is_some_and(|selected| {
-                            effective.declaration().name() == selected.declaration().name()
-                                && types.conforms(
-                                    selected.declaring().clone(),
-                                    effective.declaring().clone(),
-                                )
-                        })
-                    }))
-        });
+    let mut effective_clauses = Vec::new();
+    for candidate in package.checked().state_clauses() {
+        let same_clause =
+            candidate.identity() == clause.identity() && candidate.claim() == clause.claim();
+        let inherited_invariant = candidate.is_invariant()
+            && types.conforms(
+                &receiver,
+                candidate.context(),
+                bounds,
+                storage,
+            )?;
+        let inherited_precondition = if candidate.kind()
+            == filament_semantic_value::temporal::StateClauseKind::Precondition
+        {
+            if let (Some(effective), Some(selected)) = (candidate.operation(), operation) {
+                effective.declaration().name() == selected.declaration().name()
+                    && types.conforms(
+                        selected.declaring(),
+                        effective.declaring(),
+                        bounds,
+                        storage,
+                    )?
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if same_clause || inherited_invariant || inherited_precondition {
+            effective_clauses.push(candidate);
+        }
+    }
     let functions = package.checked().functions();
     let mut pending = effective_clauses
+        .into_iter()
         .map(|candidate| candidate.body().root())
         .collect::<Vec<_>>();
     let mut visited_functions = std::collections::BTreeSet::new();
@@ -2288,7 +2467,7 @@ fn operation_contract_unbounded_name(
                                 || segment.clone(),
                                 |alias| format!("{alias}::{segment}"),
                             );
-                            return Some(format!("{type_name}.{}", field.name));
+                            return Ok(Some(format!("{type_name}.{}", field.name)));
                         }
                     }
                 }
@@ -2303,7 +2482,7 @@ fn operation_contract_unbounded_name(
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// FR-940 "Claim occurrence ordinals": whether `claim` names a node an
