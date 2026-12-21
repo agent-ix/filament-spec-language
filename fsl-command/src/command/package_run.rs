@@ -1581,15 +1581,20 @@ fn admit_core<'d>(
             super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
                 .map_err(super::handoff::AdmissionFailure::for_run)?;
             let budget = run_join_budget(intake.bounds(), intake.storage());
+            let read = super::package_read_exec(intake.bounds(), limits);
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
                 &definition_catalog,
                 limits,
-                budget.bounds(),
-                budget.storage(),
+                read.bounds(),
+                read.storage().budget(),
             )
-            .map_err(package_refusal)?;
+            .map_err(|refusal| {
+                super::package_read_stopped(&refusal, &read)
+                    .unwrap_or_else(|| package_refusal(refusal))
+            })?;
+            drop(read);
             for (index, identity) in supplied.keys().enumerate() {
                 if !admitted
                     .selected_model_packages()

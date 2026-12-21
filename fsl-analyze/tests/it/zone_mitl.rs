@@ -105,7 +105,7 @@ fn settles_stops_at_its_budgets_and_repeats() {
     let exec = root.exec();
     let system = world.system();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec)
-        .expect("the original timed subject admits");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let identity =
         fsl_replay::certificate_identity_wire(&crate::zone_search::claim_occurrence(&world), "M")
             .expect("the claim identity is encoded");
@@ -176,11 +176,12 @@ fn an_unbounded_root_requires_a_bound() {
         )
         .err()
     };
-    let Some(fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
+    let refusal = refused().unwrap_or_else(|| panic!("the unbounded timed subject is refused"));
+    let fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
         fsl_eval::simulation::NotSimulated::RequiresBound(roots),
-    )) = refused()
+    ) = refusal
     else {
-        panic!("expected RequiresBound, got {:?}", refused());
+        std::panic::panic_any(refusal)
     };
     assert!(
         !roots
@@ -198,6 +199,7 @@ fn verdict(interval: &str) -> &'static str {
     match decide(&settles(4, interval)) {
         Outcome::Holds { .. } => "holds",
         Outcome::Violated { .. } => "violated",
+        Outcome::Stopped { cause, .. } => std::panic::panic_any(cause),
         other => panic!("{interval}: neither proved nor refuted: {other:?}"),
     }
 }

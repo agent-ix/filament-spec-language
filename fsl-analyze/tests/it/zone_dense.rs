@@ -63,18 +63,21 @@ const CLOCKED: ClaimHeader = (TIMED, "using tt over (t: M::Call) clock \"model-t
 
 /// `outcome` settles V-8 naming symmetry, with no state stored.
 fn refused_symmetry(outcome: ZoneCheckOutcome<serde_json::Value>) {
-    assert!(
-        matches!(
-            outcome,
-            ZoneCheckOutcome::Reduction {
-                cause: ZoneReduction::Unsupported {
-                    reduction: ReductionKind::Symmetry
-                },
-                stats,
-            } if stats.symbolic_states == 0
+    match outcome {
+        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(cause),
+        outcome => assert!(
+            matches!(
+                outcome,
+                ZoneCheckOutcome::Reduction {
+                    cause: ZoneReduction::Unsupported {
+                        reduction: ReductionKind::Symmetry
+                    },
+                    stats,
+                } if stats.symbolic_states == 0
+            ),
+            "{outcome:?}"
         ),
-        "{outcome:?}"
-    );
+    }
 }
 
 fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
@@ -82,6 +85,7 @@ fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
         | ZoneCheckOutcome::Violated { stats, .. } => stats.symbolic_states,
+        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(*cause),
         other => panic!("expected a completed run, got {other:?}"),
     }
 }
@@ -166,15 +170,16 @@ fn symmetry_permutes_each_timer_with_its_clock() {
     let system = latching.system();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &exec)
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let group = admit(&system, &swap().symmetry).expect("the declaration admits");
     let initial = timed
         .initial(&exec)
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let first = timed
         .guarded_steps(initial.discrete(), &mut exec)
-        .expect("steps")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let (_, _, permutation) =
         canonical_symbolic_state(&timed, &group, first.post(), &Dbm::zero(3), &exec)
@@ -291,15 +296,16 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
     let system = world.system();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &exec)
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let group = admit(&system, &swap().symmetry).expect("the declaration admits");
     let initial = timed
         .initial(&exec)
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let armed: Vec<_> = timed
         .guarded_steps(initial.discrete(), &mut exec)
-        .expect("steps")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .filter(|step| step.transition().operation().contains("Call/arm\""))
         .collect();
@@ -345,7 +351,7 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &exec,
             )
-            .expect("a key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .0
     };
     assert_eq!(key(&left), key(&right));

@@ -28,6 +28,44 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
+fn item_value<T>(
+    result: Result<T, fsl_analyze::exact_probabilistic::Fail>,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_analyze::exact_probabilistic::Fail::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(fsl_analyze::exact_probabilistic::Fail::Kernel(stop)) => {
+            std::panic::panic_any(stop)
+        }
+    }
+}
+
+fn finite_horizon_value<T>(
+    result: Result<T, fsl_analyze::exact_probabilistic::FhError>,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_analyze::exact_probabilistic::FhError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(error) => panic!("finite horizon decision failed: {error}"),
+    }
+}
+
+fn unbounded_value<T>(
+    result: Result<T, fsl_analyze::exact_probabilistic::UnboundedError>,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_analyze::exact_probabilistic::UnboundedError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(error) => panic!("unbounded decision failed: {error}"),
+    }
+}
+
 fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed_world::World {
     let body = format!("{}\n{declarations}", timed_world::DENSE);
     let document = timed_world::document(&["x"], operations);
@@ -157,7 +195,7 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(std::panic::panic_any)
     .remove(0);
     (record, output_admission)
 }
@@ -184,7 +222,7 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
         fixture_storage(),
     )
     .map(Some)
-    .unwrap_or_else(|stop| panic!("subsystem rational reconstruction stopped: {stop:?}"))
+    .unwrap_or_else(std::panic::panic_any)
 }
 
 fn settled_record(
@@ -198,7 +236,7 @@ fn settled_record(
     let wire = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let outcome =
         fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission, &wire)
-            .expect("the outcome serializes");
+            .unwrap_or_else(std::panic::panic_any);
     let word = outcome["result"]
         .as_str()
         .expect("a result word")
@@ -278,16 +316,16 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     let root = route::TestRoot::new();
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let item = ItemExec::new(root.exec(), limits.max_state_edge_visits);
-    let free_delays = |rows| item.boxed(rows).expect("fixture delay rows fit");
+    let free_delays = |rows| item_value(item.boxed(rows));
     let edge = |from, choice, to| ProbEdge {
         from,
         choice,
         action: None,
         draw: None,
         to,
-        probability: item.integer(1).expect("unit probability"),
-        elapsed: item.integer(0).expect("zero elapsed time"),
-        rewards: item.boxed(Vec::new()).expect("an empty reward list"),
+        probability: item_value(item.integer(1)),
+        elapsed: item_value(item.integer(0)),
+        rewards: item_value(item.boxed(Vec::new())),
     };
     prefix.edges = vec![
         edge(initial, ProductAction::UnitDelay, initial),
@@ -315,23 +353,22 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
         edge(zero_root, ProductAction::TerminalStutter, zero_root),
         edge(one_root, ProductAction::TerminalStutter, one_root),
     ];
-    let (reset, terminal) = build_reset_process_for_test(
+    let (reset, terminal) = finite_horizon_value(build_reset_process_for_test(
         &prefix,
         &[
-            (zero_root, item.integer(0).expect("zero activation value")),
-            (one_root, item.integer(1).expect("unit activation value")),
+            (zero_root, item_value(item.integer(0))),
+            (one_root, item_value(item.integer(1))),
         ],
         &item,
-    )
-    .expect("reset construction succeeds")
+    ))
     .expect("activation is reachable");
     for (objective, expected, choice) in [
         (UnboundedObjective::Min, ratio(0, 1), 1),
         (UnboundedObjective::Max, ratio(1, 1), 2),
     ] {
-        let (values, policy) =
-            decide_reset_process_for_test(&reset, &terminal, objective, &limits, &item)
-                .expect("the reset process has a proper exact optimum");
+        let (values, policy) = unbounded_value(decide_reset_process_for_test(
+            &reset, &terminal, objective, &limits, &item,
+        ));
         assert_eq!(&*values[initial.index()], &expected);
         assert_eq!(policy[initial.index()], Some(1));
         assert_eq!(policy[row.index()], Some(choice - 1));
@@ -382,7 +419,7 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let wire = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let outcome =
         fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission, &wire)
-            .expect("the outcome serializes");
+            .unwrap_or_else(std::panic::panic_any);
     assert_eq!(outcome["result"], "refuted", "{record:#?}");
     let document = record
         .probabilistic_counterexample
@@ -455,7 +492,7 @@ fn check_window_document(
         world.package.checker_record(),
         "Probe",
     ))
-    .expect("identity");
+    .unwrap_or_else(std::panic::panic_any);
     match world
         .checker()
         .check_document(claims, &identity, bytes, window_limits(), &Cancel::new())

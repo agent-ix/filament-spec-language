@@ -162,8 +162,8 @@ pub fn package_attribution_failure(
     pointer: String,
 ) -> PackageSelectionNotRead {
     let reason = reason.into();
-    if let UseSourceRefusal::Source(OccurrenceSourceRefusal::Stopped(stop)) = reason {
-        return PackageSelectionNotRead::Stopped(stop);
+    if let Some(stop) = reason.stop() {
+        return PackageSelectionNotRead::Stopped(stop.clone());
     }
     PackageSelectionNotRead::Attribution(Box::new(PackageAtomAttributionFailure {
         selector: claim.clone(),

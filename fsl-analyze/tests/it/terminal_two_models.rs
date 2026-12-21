@@ -278,7 +278,7 @@ fn handoff(world: &Two) -> Handoff {
 fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
     let mut queue: std::collections::VecDeque<_> = system
         .try_initial(&mut TestRoot::new().exec())
-        .expect("the fixture native initial domain constructs")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .collect();
     let mut seen: Vec<Vec<u8>> = Vec::new();
@@ -290,7 +290,7 @@ fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &TestRoot::new().exec(),
             )
-            .expect("a state key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .0;
         if seen.contains(&key) {
             continue;
@@ -298,14 +298,14 @@ fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
         seen.push(key.clone());
         let expansion = system
             .successors(&state, &mut TestRoot::new().exec())
-            .expect("expands");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let class = system
             .terminal_class(
                 &state,
                 !expansion.successors.is_empty(),
                 &mut TestRoot::new().exec(),
             )
-            .expect("the class reads");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         classes.push((key, class));
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
     }
@@ -1327,20 +1327,20 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     let classify = |system: &ModelSystem<'_>| {
         let state = system
             .try_initial(&mut TestRoot::new().exec())
-            .expect("the fixture native initial domain constructs")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .into_iter()
             .next()
             .expect("initial state");
         let expansion = system
             .successors(&state, &mut TestRoot::new().exec())
-            .expect("expands");
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         system
             .terminal_class(
                 &state,
                 !expansion.successors.is_empty(),
                 &mut TestRoot::new().exec(),
             )
-            .expect("the terminal predicates read")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
     };
     let fsl_eval::simulation::model::TerminalClass::Undecided {
         model: source_model,
