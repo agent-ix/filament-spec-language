@@ -7,7 +7,7 @@ use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, Integer, Rational, StorageBudget, StorageClass};
+use filament_exact::{Cancel, StorageBudget, StorageClass};
 use fsl_analyze::monitor_root::{
     emit_plan_root, ModelStepOrder, ModelStepOrderRefusal, PlanRoot, PlanRootRefusal,
     PlanRootRequest,
@@ -15,6 +15,7 @@ use fsl_analyze::monitor_root::{
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -71,6 +72,8 @@ pub(crate) fn root_of(
             clause,
             target,
             settings: &TimingObligationSettings::default(),
+            bounds: fixture_bounds(),
+            storage: fixture_storage(),
         },
         &Cancel::new(),
     )
@@ -140,6 +143,8 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
             clause: "C",
             target: &target(),
             settings: &TimingObligationSettings::default(),
+            bounds: fixture_bounds(),
+            storage: fixture_storage(),
         },
         &Cancel::new(),
     )
@@ -444,8 +449,11 @@ fn the_returned_plan_is_the_one_the_root_carries() {
     let unit = authored(ROOT_SHAPES[0]);
     let root = root_of(&unit, "C", &target()).unwrap();
     let again = root_of(&unit, "C", &target()).unwrap();
-    assert_eq!(root.plan(), again.plan());
-    assert_eq!(root.plan().id(), again.plan().id());
+    assert!(root
+        .plan()
+        .id()
+        .same(&again.plan().id(), fixture_bounds(), fixture_storage())
+        .expect("the original plans compare"));
     assert_eq!(root.plan().root_premises().counter, "counter");
     assert_eq!(root.obligations().len(), 2);
 }
@@ -739,25 +747,48 @@ fn the_root_key_covers_the_bodies_of_called_helpers() {
     let again = root_of(&helper_unit(1, 2), "C", &target()).expect("base again");
     let atom = root_of(&helper_unit(2, 2), "C", &target()).expect("atom helper body");
     let guard = root_of(&helper_unit(1, 3), "C", &target()).expect("guard helper body");
-    assert_eq!(
-        one.plan().id(),
-        again.plan().id(),
+    assert!(
+        one.plan()
+            .id()
+            .same(&again.plan().id(), fixture_bounds(), fixture_storage())
+            .expect("fixture plans compare"),
         "an equal helper body gives an equal PlanId"
     );
     for (what, other) in [("atom", &atom), ("guard", &guard)] {
-        assert_eq!(
-            other.plan().program().atoms(),
-            one.plan().program().atoms(),
+        let atoms = other.plan().program().atoms();
+        let original_atoms = one.plan().program().atoms();
+        assert_eq!(atoms.len(), original_atoms.len());
+        assert!(
+            atoms.iter().zip(original_atoms).all(|(left, right)| left
+                .same(right, fixture_bounds(), fixture_storage())
+                .expect("fixture atoms compare")),
             "the {what} case keeps every atom body"
         );
-        assert_eq!(
-            other.plan().program().guard(),
-            one.plan().program().guard(),
+        let guard_atom = |program: &fsl_replay::MonitorProgram| {
+            let (body, slots) = program.guard().expect("the original clause has a guard");
+            fsl_replay::MonitorAtom::new(
+                fsl_replay::AtomId::new(0),
+                body.checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture guard fits"),
+                slots,
+            )
+        };
+        assert!(
+            guard_atom(other.plan().program())
+                .same(
+                    &guard_atom(one.plan().program()),
+                    fixture_bounds(),
+                    fixture_storage()
+                )
+                .expect("fixture guard comparisons fit"),
             "the {what} case keeps the guard body"
         );
-        assert_ne!(
-            other.plan().id(),
-            one.plan().id(),
+        assert!(
+            !other
+                .plan()
+                .id()
+                .same(&one.plan().id(), fixture_bounds(), fixture_storage())
+                .expect("fixture plans compare"),
             "a swapped {what} helper body changes the PlanId"
         );
     }
@@ -989,7 +1020,7 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     let handoff = fsl_package::identity_rows(&root.emission(), &package, &mut native_budget)
         .expect("the final emission retains required handoff facts");
     let bytes = handoff
-        .to_bytes(&package)
+        .to_bytes(&package, fixture_bounds(), fixture_storage())
         .expect("the source-record handoff encodes");
     let read = fsl_package::ReadIdentityRows::read(
         &bytes,
@@ -998,7 +1029,11 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     )
     .expect("final renamed source rows join natively");
     assert_eq!(read.source_records(), rows);
-    assert_eq!(read.to_bytes(&package).unwrap(), bytes);
+    assert_eq!(
+        read.to_bytes(&package, fixture_bounds(), fixture_storage())
+            .unwrap(),
+        bytes
+    );
     let named = |record: &str| -> Vec<(String, String)> {
         let row = rows
             .iter()
@@ -1551,6 +1586,8 @@ fn reach_model_type(reached: ReachedModelType) {
             clause: "C",
             target: &target(),
             settings: &TimingObligationSettings::default(),
+            bounds: fixture_bounds(),
+            storage: fixture_storage(),
         },
         &Cancel::new(),
     )
@@ -1563,7 +1600,7 @@ fn reach_model_type(reached: ReachedModelType) {
         names, render, spec_from_plan, ClauseSource, WIRE_FIELD_NAMES,
     };
     use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest};
-    let mut spec = spec_from_plan(root.plan()).unwrap();
+    let mut spec = spec_from_plan(root.plan(), fixture_bounds(), fixture_storage()).unwrap();
     spec.clause = Some(ClauseSource {
         parameters: vec![(field_name.to_owned(), format!("M::{type_name}"))],
         atoms: spec
@@ -1690,7 +1727,6 @@ fn reach_model_type(reached: ReachedModelType) {
             .expect("monitor result sequence converts")
         })
         .collect();
-    let prefix = budget.consumed();
     let plan = package
         .monitor_plans()
         .next()
@@ -1731,27 +1767,25 @@ fn reach_model_type(reached: ReachedModelType) {
         ReachedModelType::Union => emission.selected_model_union_rows(),
         ReachedModelType::Enum | ReachedModelType::UnionWithoutRows => &[],
     };
-    let closure = plan.project_selected_type_closure(
-        SelectedMonitorClosureRows {
-            declarations: identities.declarations(),
-            fields: identities.fields(),
-            model_tuples: emission.selected_tuple_declaration_rows(),
-            model_unions: union_rows,
-            source_units: emission.selected_source_unit_rows(),
-            model_enum_declarations: emission.selected_model_enum_declaration_rows(),
-            model_enum_members: emission.selected_model_enum_member_rows(),
-            model_enum_shapes: &model_shapes,
-            source_records: identities.source_records(),
-            source_tuples: emission.selected_source_tuple_rows(),
-            source_unions: identities.source_unions(),
-            source_enums: &enums,
-            source_collections: &collections,
-            equality_applications: equality.applications(),
-            equality_facts: equality.facts(),
-            authority: &authority,
-        },
-        &mut budget,
-    );
+    let rows = SelectedMonitorClosureRows {
+        declarations: identities.declarations(),
+        fields: identities.fields(),
+        model_tuples: emission.selected_tuple_declaration_rows(),
+        model_unions: union_rows,
+        source_units: emission.selected_source_unit_rows(),
+        model_enum_declarations: emission.selected_model_enum_declaration_rows(),
+        model_enum_members: emission.selected_model_enum_member_rows(),
+        model_enum_shapes: &model_shapes,
+        source_records: identities.source_records(),
+        source_tuples: emission.selected_source_tuple_rows(),
+        source_unions: identities.source_unions(),
+        source_enums: &enums,
+        source_collections: &collections,
+        equality_applications: equality.applications(),
+        equality_facts: equality.facts(),
+        authority: &authority,
+    };
+    let closure = plan.project_selected_type_closure(rows, &mut budget);
     if matches!(reached, ReachedModelType::UnionWithoutRows) {
         assert!(
             !emission.selected_model_union_rows().is_empty(),
@@ -1807,8 +1841,16 @@ fn reach_model_type(reached: ReachedModelType) {
         projected.value_type(),
         &filament_exact::ValueType::Enum(model_shapes[0].shape.clone())
     );
-    assert!(budget.consumed().work > prefix.work);
-    assert!(budget.consumed().storage > prefix.storage);
+    let mut denied = NativeJoinBudget::new(100_000_000, 0);
+    let stopped = plan
+        .project_selected_type_closure(rows, &mut denied)
+        .expect_err("the authentic selected closure must admit its caller's storage");
+    assert!(matches!(
+        stopped.stop,
+        Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
 }
 
 /// FR-251 "Plan root" / QSL-1824: an atom that calls a helper with a bounded

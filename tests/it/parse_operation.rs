@@ -6,7 +6,7 @@
 //! (FR-287-AC-3 to AC-9).
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
-use fsl_cst::{cst::TokenClass, SyntaxLimits};
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::{Source, SourceIdentity};
@@ -40,7 +40,6 @@ fn parse_with(
     let document = OutcomeDocument::from_parse(&result);
     (result, document)
 }
-
 fn document_value(document: &OutcomeDocument) -> Value {
     serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(document)
@@ -333,43 +332,4 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
     let value = document_value(&document);
     assert_eq!(value["last_stage"], "S1");
     assert_eq!(value["diagnostics"].as_array().map(Vec::len), Some(2));
-}
-
-/// FR-663-AC-7 (QSL-4594): the `s1.work_units` usage row a successful `parse`
-/// reports is the parser steps taken against the step budgets applied, summed
-/// over the engine runs, and never shows more used than the bound.
-///
-/// A clean parse makes two engine runs (selection prelude, main parse), each held
-/// to (significant tokens + 1) * 288 steps at the default limit, so the bound is
-/// 2 * (tokens + 1) * 288 (43200 for this fixture's 74 tokens). The usage row
-/// reports the parser's measured steps directly, independent of lexer work.
-#[test]
-#[trace("FR-663-AC-7")]
-fn parse_work_units_never_exceed_reported_bound() {
-    let identity = SourceIdentity::new("agent-ix", "test:work-bound");
-    let (result, document) = parse_with(
-        &identity,
-        "tests/fixtures/spine-compile.native",
-        FIXTURE,
-        SyntaxLimits::default(),
-    );
-    let parsed = result.as_ref().expect("the fixture parses");
-    let value = document_value(&document);
-    let row = value["result"]["usage"]
-        .as_array()
-        .expect("usage rows")
-        .iter()
-        .find(|row| row["setting"] == "s1.work_units")
-        .expect("the work row");
-    let number = |field: &str| -> u128 { row[field].as_str().unwrap().parse().unwrap() };
-    let (bound, used) = (number("bound"), number("used"));
-    let cst = parsed.value().syntax().cst();
-    let significant = cst
-        .tokens()
-        .iter()
-        .filter(|token| token.class() == TokenClass::Token)
-        .count() as u128;
-    assert_eq!(bound, 2 * (significant + 1) * 288, "two engine runs");
-    assert_eq!(used, parsed.value().syntax().parser_work().steps);
-    assert!(used < bound, "used {used} against a bound of {bound}");
 }

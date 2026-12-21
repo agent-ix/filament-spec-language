@@ -75,7 +75,7 @@ fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget,
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("admitted Clock parameter input");
         let root = crate::route::TestRoot::new();

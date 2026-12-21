@@ -13,6 +13,7 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::model::{
     accounting::ModelNormalizationLimits,
     observation::{DocumentRef, ObservationLimits},
@@ -54,12 +55,9 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
         let shallow = reference("original:empty-chain");
         let deep = reference("original:deep-chain");
         let snapshots = BTreeMap::from([(shallow.clone(),snapshot(&shallow.identity,r#"{"absent":{}}"#)),(deep.clone(),snapshot(&deep.identity,&chain))]);
-        let bounds = filament_exact::Bounds::new(
-            fsl_replay_base::test_support::prelude::scalar_limits(),
-            filament_exact::Cancel::new(),
-        );
+        let fixture = FixtureContext::new();
         let mut context = fsl_eval::context::EvalContext::route_root(
-            &bounds,
+            fixture.bounds(),
             filament_eval::StorageLimits {
                 pending_bytes: 1 << 30,
                 builder_bytes: 1 << 30,

@@ -8,13 +8,14 @@ mod synthesis;
 use crate::negotiation::Fr290;
 use crate::package_run::{compile_graph, graph_clause, source};
 use filament_exact::{Cancel, CancelCause};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_command::command::{self, CommandLimits, ExportSelection, RequestOverrides, RunRoute};
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -26,21 +27,11 @@ enum Phase {
 
 impl Phase {
     fn cancel(self) -> Arc<Cancel> {
-        if self == Self::During {
-            // A weak reference keeps the observed token from owning itself.
-            return Arc::new_cyclic(|weak: &Weak<Cancel>| {
-                let handle = weak.clone();
-                Cancel::observing(move || {
-                    handle
-                        .upgrade()
-                        .expect("live command handle")
-                        .cancel(CancelCause::Requested);
-                })
-            });
-        }
-        let handle = Arc::new(Cancel::new());
-        if self == Self::Before {
-            handle.cancel(CancelCause::Requested);
+        let fixture = FixtureContext::new();
+        let handle = Arc::new(fixture.bounds().cancel().clone());
+        match self {
+            Self::Before => handle.cancel(CancelCause::Requested),
+            Self::During | Self::Control | Self::Limit(_, _) => {}
         }
         handle
     }
@@ -344,12 +335,8 @@ fn assert_injected_deadline_route_stop(path: &Path) {
     }
     let control = command::run(&command::RunRequest::new(path, &Fr290)).unwrap();
     assert_eq!(control.exit_code, 0, "{}", control.value);
-    let cancel: Arc<Cancel> = Arc::new_cyclic(|handle: &Weak<Cancel>| {
-        let handle = handle.clone();
-        Cancel::observing(move || {
-            handle.upgrade().unwrap().cancel(CancelCause::Deadline);
-        })
-    });
+    let fixture = FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel().clone();
     let result = command::run(&command::RunRequest {
         cancel: Some(&cancel),
         ..command::RunRequest::new(path, &Fr290)

@@ -155,19 +155,20 @@ pub(crate) fn violated(outcome: &Outcome) -> &TemporalCounterexample {
 /// The model states a counterexample's steps reach (each step's post-state
 /// is the successor of its transition whose state key it records).
 fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
+    let mut exec = crate::route::TestRoot::new().exec();
     let system = ModelSystem::new(
         world.unlimited().simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        &mut exec,
     )
     .expect("the subject admits");
     let mut current = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[counterexample.initial_state]
         .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
         current = system
-            .successors(&current)
+            .successors(&current, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
@@ -177,6 +178,7 @@ fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<Mode
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("encodes")
                         .0

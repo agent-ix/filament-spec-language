@@ -8069,7 +8069,17 @@ fn replay_produced_witness<
                                         }
                                     }),
                                     transition: Some(transition),
-                                    draw: Some(draw),
+                                    draw: Some(match copy_values(exec, &draw) {
+                                        Ok(values) => values,
+                                        Err(error) => {
+                                            return document_failure_at_claim(
+                                                candidate::arithmetic_error(error),
+                                                subject,
+                                                claim,
+                                                exec,
+                                            )
+                                        }
+                                    }),
                                     post,
                                     post_key: post_key.clone(),
                                     resolved: None,
@@ -8702,8 +8712,8 @@ fn replay_timed_paths(
                             exec.bounds(),
                             exec.storage(),
                         ) {
-                            Ok(elapsed) => elapsed,
                             Err(stop) => return witness_copy_failure(exec.fail(stop)),
+                            Ok(elapsed) => elapsed,
                         };
                     }
                     Ok(None) => return not_yet(NOT_YET),
