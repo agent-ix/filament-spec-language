@@ -297,12 +297,7 @@ pub(crate) fn verify_package(
     let mut names = std::collections::BTreeSet::new();
     let mut exports = BTreeMap::new();
     for (name, key) in &package.exports {
-        bounds.poll().map_err(LibraryFailure::Stopped)?;
-        let mut segments = Vec::new();
-        for segment in name.split("::") {
-            bounds.poll().map_err(LibraryFailure::Stopped)?;
-            segments.push(segment.to_owned());
-        }
+        let segments: Vec<String> = name.split("::").map(str::to_owned).collect();
         if !is_qualified_name(&segments, bounds, storage).map_err(LibraryFailure::Stopped)? {
             return Err(LibraryRefusal::InvalidExportName {
                 library: package.library.clone(),
@@ -422,7 +417,6 @@ pub fn resolve_libraries(
     // An identity is supplied once.
     let mut by_library: BTreeMap<&LibraryName, &LibraryPackage> = BTreeMap::new();
     for package in supplied {
-        bounds.poll().map_err(LibraryFailure::Stopped)?;
         verify_package(package, bounds, storage)?;
         match by_library.get(&package.library) {
             Some(existing) if *existing != package => {
@@ -444,17 +438,12 @@ pub fn resolve_libraries(
         path: vec![root.library.clone()],
     }];
     while let Some(top) = stack.last_mut() {
-        bounds.poll().map_err(LibraryFailure::Stopped)?;
         let Some(import) = top.package.imports.get(top.next) else {
             stack.pop();
             continue;
         };
         top.next = top.next.saturating_add(1);
-        let mut path = Vec::with_capacity(top.path.len().saturating_add(1));
-        for library in &top.path {
-            bounds.poll().map_err(LibraryFailure::Stopped)?;
-            path.push(library.clone());
-        }
+        let mut path = top.path.clone();
         path.push(import.library.clone());
         // An import without `as` still selects and verifies its library.
         if let Some(qualifier) = &import.qualifier {
@@ -464,15 +453,11 @@ pub fn resolve_libraries(
                 return Err(LibraryRefusal::InvalidQualifier { path }.into());
             }
         }
-        let mut start = None;
-        for (index, library) in top.path.iter().enumerate() {
-            bounds.poll().map_err(LibraryFailure::Stopped)?;
-            if *library == import.library {
-                start = Some(index);
-                break;
-            }
-        }
-        if let Some(start) = start {
+        if let Some(start) = top
+            .path
+            .iter()
+            .position(|library| *library == import.library)
+        {
             return Err(LibraryRefusal::ImportCycle {
                 cycle: path.split_off(start),
             }

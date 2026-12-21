@@ -333,28 +333,22 @@ fn project_admitted<'fund>(
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
-fn choices(
-    product: &ProbProduct,
-    item: &ItemExec<'_>,
-) -> Result<Vec<Vec<Choice>>, ProductRefusal> {
-    let mut poll = || {
-        item.poll()
-            .map_err(|record| ProductRefusal::Stopped(super::ProductStop::Record(record)))
-    };
-    choices_with(
+fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
+    match choices_with(
         product,
-        &mut poll,
-        &mut |left, right| Ok::<bool, ProductRefusal>(super::same_action(left, right)),
+        &mut |left, right| Ok::<bool, std::convert::Infallible>(super::same_action(left, right)),
         &mut |action| Ok(action.clone()),
         &mut |probability| Ok(probability.clone()),
         None,
-    )
+    ) {
+        Ok(choices) => choices,
+        Err(never) => match never {},
+    }
 }
 
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
 fn choices_with<E>(
     product: &ProbProduct,
-    poll: &mut impl FnMut() -> Result<(), E>,
     same_action: &mut impl FnMut(&ProductAction, &ProductAction) -> Result<bool, E>,
     copy_action: &mut impl FnMut(&ProductAction) -> Result<ProductAction, E>,
     copy_probability: &mut impl FnMut(&Q) -> Result<Q, E>,
@@ -364,16 +358,13 @@ fn choices_with<E>(
     let mut result = Vec::new();
     super::reserve_source_capacity_with(&mut result, product.states.len(), &mut capacity)?;
     let rows = product.ids().map(|state| {
-        poll()?;
         let mut groups: Vec<Choice> = Vec::new();
         for edge in product.outgoing(state) {
-            poll()?;
             if edge.probability.is_zero() {
                 continue;
             }
             let mut matching = None;
             for (at, choice) in groups.iter().enumerate() {
-                poll()?;
                 if same_action(&choice.action, &edge.choice)? {
                     matching = Some(at);
                     break;

@@ -521,7 +521,7 @@ pub(super) fn graph(
         exec: &mut *context,
         storage: &mut cx.storage,
     };
-    let built = model_graph::build(system, question, &mut reading, &mut scope)
+    let built = model_graph::build(system, question, &mut reading, &mut scope, cancel)
         .map_err(|stop| super::cyclic_admission::shape(stop, limits))?;
     Ok((built, reading.capture.unwrap_or_default()))
 }
@@ -1033,7 +1033,7 @@ fn chain_eventual(
     stop_at_targets(&mut graph, cx)?;
     let (limits, cancel) = (cx.limits, cx.exec.cancel());
     let ranks = cx.with_scope(|item, scope| {
-        reward_admission::progress_ranks(&graph, limits, item, scope)
+        reward_admission::progress_ranks(&graph, limits, cancel, item, scope)
     })?;
     Ok((graph, ranks))
 }
@@ -1328,7 +1328,7 @@ pub(super) fn state_classes(
     } else {
         let (limits, cancel) = (cx.limits, cx.exec.cancel());
         Some(cx.with_scope(|item, scope| {
-            reward_admission::progress_ranks(&graph, limits, item, scope)
+            reward_admission::progress_ranks(&graph, limits, cancel, item, scope)
         })?)
     };
     Ok(StateClasses {

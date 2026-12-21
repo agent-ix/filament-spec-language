@@ -257,7 +257,7 @@ pub fn runtime_value_path_json(
         .ok()
         .and_then(|size| size.checked_mul(6))
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let identity_count = path_identity_count(path, w)?;
+    let identity_count = path_identity_count(path)?;
     let structure_count = path
         .steps
         .len()

@@ -724,19 +724,14 @@ pub fn context_of(
         table,
     } = unit_tables(package.checker_record(), exec)?;
     let dimension_equivalences = dimension_equivalence_table(package.checker_record(), exec)?;
-    let mut nodes = BTreeSet::new();
-    for node in package.checker_record().semantic_graph().nodes() {
-        bounds.poll()?;
-        nodes.insert(node.key());
-    }
-    for key in units.keys() {
-        bounds.poll()?;
-        nodes.insert(key.clone());
-    }
-    for key in dimensions.keys() {
-        bounds.poll()?;
-        nodes.insert(key.clone());
-    }
+    let nodes = package
+        .checker_record()
+        .semantic_graph()
+        .nodes()
+        .map(fsl_semantics::check::SemanticNode::key)
+        .chain(units.keys().cloned())
+        .chain(dimensions.keys().cloned())
+        .collect();
     let mut foreign = BTreeMap::new();
     let mut foreign_composites = BTreeMap::new();
     let mut foreign_units = BTreeMap::new();
@@ -749,34 +744,27 @@ pub fn context_of(
             continue;
         }
         for declaration in enum_table(dependency.checker_record(), exec)?.into_keys() {
-            bounds.poll()?;
             foreign
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
         for declaration in composite_table(dependency.checker_record(), exec)?.into_keys() {
-            bounds.poll()?;
             foreign_composites
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
-        let (unit_keys, dimension_keys) = unit_keys(dependency.checker_record(), bounds)?;
+        let (unit_keys, dimension_keys) = unit_keys(dependency.checker_record())?;
         for declaration in unit_keys {
-            bounds.poll()?;
             foreign_units
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
         for declaration in dimension_keys {
-            bounds.poll()?;
             foreign_dimensions
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
-        for child in dependency.dependencies().iter() {
-            bounds.poll()?;
-            pending.push(child);
-        }
+        pending.extend(dependency.dependencies().iter());
     }
     let graph = emitted_graph(package_bytes.bytes(), bounds, storage)?;
     Ok(AdmittedContext {
@@ -892,13 +880,12 @@ fn qualified_name(segments: &[String], exec: Exec<'_>) -> Result<Vec<Identifier>
 /// node, and every dimension node with its nominal terms.
 fn declared_nodes(
     table: &UnitTable,
-    bounds: &Bounds,
 ) -> Result<
     (
         Vec<&filament_semantic_value::unit::Unit>,
         Vec<&NominalUnitNode>,
     ),
-    AdmittedRefusal,
+    InternalFault,
 > {
     let named = |key: &NodeKey| {
         table
@@ -908,7 +895,6 @@ fn declared_nodes(
     let mut units = Vec::new();
     let mut pending = Vec::new();
     for id in table.ids() {
-        bounds.poll()?;
         if let Some(QuantityUnit::Declared(unit)) = table.get(id) {
             pending.push(unit.dimension_node().clone());
             units.push(&**unit);
@@ -917,7 +903,6 @@ fn declared_nodes(
     let mut seen = BTreeSet::new();
     let mut dimensions = Vec::new();
     while let Some(key) = pending.pop() {
-        bounds.poll()?;
         let nominal = named(&key)?;
         if !seen.insert(key) {
             continue;
@@ -928,11 +913,7 @@ fn declared_nodes(
                 "every-admitted-unit-dimension-is-a-dimension",
             ));
         };
-        for (base, _) in terms {
-            bounds.poll()?;
-            pending.push(base.clone());
-        }
-        bounds.poll()?;
+        pending.extend(terms.iter().map(|(base, _)| base.clone()));
         dimensions.push(nominal);
     }
     Ok((units, dimensions))
@@ -943,19 +924,15 @@ type DeclaredKeys = (Vec<NodeKey>, Vec<NodeKey>);
 
 /// The node ids of `graph`'s declared units and the dimensions they name,
 /// for a dependency's `Foreign` refusals: no names, no unit values.
-fn unit_keys(graph: &SourceCheckedGraph, bounds: &Bounds) -> Result<DeclaredKeys, AdmittedRefusal> {
-    let (units, dimensions) = declared_nodes(graph.scope().types().units(), bounds)?;
-    let mut unit_keys = Vec::new();
-    for unit in units {
-        bounds.poll()?;
-        unit_keys.push(unit.key().clone());
-    }
-    let mut dimension_keys = Vec::new();
-    for dimension in dimensions {
-        bounds.poll()?;
-        dimension_keys.push(dimension.key.clone());
-    }
-    Ok((unit_keys, dimension_keys))
+fn unit_keys(graph: &SourceCheckedGraph) -> Result<DeclaredKeys, AdmittedRefusal> {
+    let (units, dimensions) = declared_nodes(graph.scope().types().units())?;
+    Ok((
+        units.iter().map(|unit| unit.key().clone()).collect(),
+        dimensions
+            .iter()
+            .map(|dimension| dimension.key.clone())
+            .collect(),
+    ))
 }
 
 /// Every declared unit of `graph` and the dimensions they name: the units
@@ -969,10 +946,9 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
         .types()
         .units()
         .checked_copy(bounds, storage)?;
-    let (declared, named_dimensions) = declared_nodes(&table, bounds)?;
+    let (declared, named_dimensions) = declared_nodes(&table)?;
     let mut units = BTreeMap::new();
     for unit in declared {
-        bounds.poll()?;
         let nominal = table.nominal_node(&unit.key()).ok_or_else(|| {
             InternalFault::new("replay", "every-admitted-unit-has-a-nominal-node")
         })?;
@@ -989,13 +965,11 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
     }
     let mut dimensions = BTreeMap::new();
     for nominal in named_dimensions {
-        bounds.poll()?;
         let NominalUnitForm::Dimension { base, terms } = &nominal.form else {
             continue;
         };
         let mut copied = Vec::new();
         for (key, exponent) in terms {
-            bounds.poll()?;
             copied.push((key.clone(), exponent.checked_copy(bounds, storage)?));
         }
         dimensions.insert(
@@ -1139,13 +1113,11 @@ fn union_members(
     };
     let mut members = Vec::new();
     for member in declared {
-        bounds.poll()?;
         let binding = member
             .member()
             .ok_or_else(|| InternalFault::new("replay", "every-admitted-union-is-sealed"))?;
         let mut payload = Vec::new();
         for position in member.positions() {
-            bounds.poll()?;
             payload.push(position.checked_copy(bounds, storage)?);
         }
         members.push(AdmittedUnionMember {
