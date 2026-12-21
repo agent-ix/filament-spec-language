@@ -800,6 +800,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                 &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
                 &mut owner,
             );
+            let result = crate::state_graph::preserve_replay_stop(result);
             match case {
                 "genuine" => assert!(matches!(result.unwrap_or_else(|error| panic!("package={packaged}: {error:?}")).settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
                 "competing-observation" => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "package={packaged}: {result:?}"),

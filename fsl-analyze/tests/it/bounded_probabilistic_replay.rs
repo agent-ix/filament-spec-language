@@ -619,13 +619,17 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
         ));
         let mut limits = ExactProbLimits::default();
         limits.document.storage_bytes = 0;
-        assert!(matches!(
-            replay(&world, &witness, &limits, &Cancel::new()),
-            Err(ProbabilityWitnessError::Limit {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                ..
-            })
-        ));
+        let result = replay(&world, &witness, &limits, &Cancel::new());
+        assert!(
+            matches!(
+                &result,
+                Err(ProbabilityWitnessError::Limit {
+                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                    ..
+                })
+            ),
+            "zero-storage replay result: {result:?}"
+        );
         let limits = ExactProbLimits {
             max_rational_bits: 1,
             ..ExactProbLimits::default()

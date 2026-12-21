@@ -80,8 +80,12 @@ fn scripted_orbits(
     let world = orbits_world(shape, atom, keys, armed);
     let transition = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let system = world.system();
-        let initial = system.try_initial(ctx).expect("an initial state");
-        let expansion = system.successors(&initial[0], ctx).expect("expands");
+        let initial = system
+            .try_initial(ctx)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        let expansion = system
+            .successors(&initial[0], ctx)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         expansion.successors[0].0.clone()
     });
     let evaluation = std::sync::Arc::new(evaluation);

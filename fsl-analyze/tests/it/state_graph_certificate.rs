@@ -275,7 +275,7 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
         .map(|(state_key, state)| {
             let next = system
                 .successors(&state, &mut crate::route::TestRoot::new().exec())
-                .expect("expands")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .successors
                 .into_iter()
                 .map(|(_, next)| {
@@ -285,7 +285,7 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &crate::route::TestRoot::new().exec(),
                         )
-                        .expect("encodes")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                         .0
                         .into()
                 })
