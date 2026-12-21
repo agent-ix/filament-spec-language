@@ -216,7 +216,7 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
+    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_search_limit() {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
