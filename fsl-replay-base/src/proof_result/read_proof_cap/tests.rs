@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Native source identity, effective certification, and byte-read cap refusal.
+//! Native source identity, effective certification, and bounded retention.
 
 use super::*;
 use crate::model_check::outcome::AppliedReduction;
@@ -13,15 +13,17 @@ use crate::proof_result::TerminalRecord;
 use crate::result::terminal_data::IncompleteCause;
 #[cfg(test)]
 use crate::{BackendId, RequestIndex};
+#[cfg(test)]
 use filament_exact::{StorageBudget, StorageClass};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 #[cfg(test)]
 use ix_trace_rs::trace;
 #[cfg(test)]
 use std::sync::Arc;
 
-/// Create the fixture's live storage owner with the supplied byte ceiling.
-pub fn owner(bytes: u64) -> StorageBudget {
-    StorageBudget::new(StorageClass::Builder, bytes)
+/// Create the fixture's output owner with the supplied projected-node bound.
+pub fn owner(projected_nodes: u64) -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits { projected_nodes })
 }
 
 /// Build the original reduction-basis proof with this certification.
@@ -129,7 +131,7 @@ fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
     let native = proof(Certification::Certified);
     let original_basis = basis_buffer(&native);
     let bounds = crate::test_support::fixture_bounds();
-    let output = owner(200_000);
+    let output = StorageBudget::new(StorageClass::Builder, 200_000);
     let (native, certified_sibling) = native.try_split_for_retention(bounds, &output).unwrap();
     let capped = native.cap_certification_from_bytes();
     let before = output.live();
@@ -204,7 +206,7 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
     assert!(capped.vacuous_proof_cause().is_some());
     assert!(capped.inconclusive_cause().is_some());
     let bounds = crate::test_support::fixture_bounds();
-    let output = owner(0);
+    let output = StorageBudget::new(StorageClass::Builder, 0);
     let unchanged = Box::new(TerminalRecord::from_value(RequestIndex::new(17), capped))
         .require_certified(bounds, &output)
         .unwrap();
