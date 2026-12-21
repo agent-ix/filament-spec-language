@@ -140,9 +140,11 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
         )
         .expect("the requirement origin copies within fixture bounds");
         filament_semantic_value::provenance::OccurrenceKey::new(
-            occurrence
-                .node()
-                .checked_copy(fixture.bounds(), fixture.storage())
+            fsl_foundation::node_wire::node_key_from_view(
+                occurrence.node().view(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
                 .expect("the requirement occurrence copies within fixture bounds"),
             origin,
         )

@@ -3,7 +3,6 @@
 //! package bytes the spine emits, and refuses as the spine does. As an
 //! integration test it reaches only the crate's public API.
 
-use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{
@@ -43,7 +42,7 @@ fn spine_run(
 ) -> Result<Vec<u8>, Box<CompileRefusal>> {
     let source = identity();
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let refusal = |failure| {
         spine::refusal_or_fault(failure).expect("the front end does not fault on this source")
     };
@@ -54,7 +53,7 @@ fn spine_run(
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(refusal)?
     .into_value();
@@ -80,7 +79,7 @@ fn spine_run(
     )
     .map_err(refusal)?
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), cancel)
         .map_err(refusal)?
         .into_value();
     Ok(emitted.package().bytes().to_vec())

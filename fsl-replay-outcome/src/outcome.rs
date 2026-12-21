@@ -5236,11 +5236,6 @@ impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOu
                     bound: count(report.limits.nodes),
                     used: count(report.nodes),
                 },
-                ParseUsage {
-                    setting: "s1.work_units",
-                    bound: report.parser_work.budget.to_string(),
-                    used: report.parser_work.steps.to_string(),
-                },
             ],
         }
     }
@@ -8740,8 +8735,7 @@ mod tests {
                     "usage": [
                         {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
                         {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
-                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
-                        {"setting": "s1.work_units", "bound": parsed.parser_work.budget.to_string(), "used": parsed.parser_work.steps.to_string()}
+                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()}
                     ]
                 }
             }),

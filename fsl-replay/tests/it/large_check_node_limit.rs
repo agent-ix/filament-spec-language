@@ -193,7 +193,7 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                     .nodes()
                     .map(|node| node.key())
                     .collect::<Vec<NodeKey>>();
-                let emitted = spine::package(&checked, limits.package, &Cancel::new())
+                let emitted = spine::package(&checked, limits.package, bounds.cancel())
                     .expect("the checked package emits under the raised output bound")
                     .into_value();
                 (emitted.package().bytes().to_vec(), node_keys)

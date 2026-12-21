@@ -33,9 +33,18 @@ fn checked(
     limits: SpineLimits,
     libraries: Vec<SuppliedLibrary>,
 ) -> spine::CheckedUnit {
+    checked_with_cancel(source_text, model, limits, libraries, &Cancel::new())
+}
+
+fn checked_with_cancel(
+    source_text: &str,
+    model: &[u8],
+    limits: SpineLimits,
+    libraries: Vec<SuppliedLibrary>,
+    cancel: &Cancel,
+) -> spine::CheckedUnit {
     let identity = SourceIdentity::new("test", "unit");
-    let cancel = Cancel::new();
-    let bounds = route_bounds(test_limits(), &cancel);
+    let bounds = route_bounds(test_limits(), cancel);
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -43,7 +52,7 @@ fn checked(
             bytes: source_text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .unwrap_or_else(|failure| panic!("parse refused source:\n{source_text}\n{failure:?}"))
     .into_value();
@@ -120,12 +129,13 @@ fn raised_limits_change_provenance_without_changing_subject() {
 #[trace("FR-510-AC-2", "TC-1305")]
 #[test]
 fn emitted_unit_retains_the_same_static_subject() {
-    let checked = checked(SOURCE, MODEL, SpineLimits::default(), vec![]);
+    let cancel = Cancel::new();
+    let checked = checked_with_cancel(SOURCE, MODEL, SpineLimits::default(), vec![], &cancel);
     let before = checked.static_subject().unwrap().clone();
     let emitted = spine::package(
         &checked,
         spine::PackageEmissionLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("emit")
     .into_value();

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use filament_exact::Rational;
+use filament_exact::{Bounds, Origin, Rational, Role, StorageBudget};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict};
 use fsl_foundation::{identity_text::WireLimits, SourceIdentity};
@@ -32,6 +32,24 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze_with_providers, Run, Workspace};
+
+fn copied_hybrid_occurrence(
+    identity: &filament_exact::NodeKey,
+    claim: &filament_exact::Origin,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let role = Role::construct(claim.role().as_str().to_owned(), bounds, storage)
+        .expect("fixture hybrid role copies within bounds");
+    let origin = Origin::construct(role, claim.ordinal(), bounds, storage)
+        .expect("fixture hybrid origin copies within bounds");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        identity
+            .checked_copy(bounds, storage)
+            .expect("fixture hybrid identity copies within bounds"),
+        origin,
+    )
+}
 
 fn replay(
     wire: fsl_replay::ReplayRequestWire,
@@ -1893,7 +1911,6 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
 #[test]
 #[trace("FR-289-AC-3", "FR-1051-AC-43")]
 fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
-    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_replay::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
     use fsl_replay::{HybridBounds, HybridCheckBounds, HybridCheckLimits};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
@@ -1907,7 +1924,13 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
             .iter()
             .find(|site| site.name == name)
             .expect("actual checked hybrid occurrence");
-        OccurrenceKey::new(site.identity.clone(), site.claim.clone())
+        let fixture = FixtureContext::new();
+        copied_hybrid_occurrence(
+            &site.identity,
+            &site.claim,
+            fixture.bounds(),
+            fixture.storage(),
+        )
     };
     let proof = || {
         HybridVerdict::Solved(fsl_replay::SolverResult {
@@ -1995,7 +2018,13 @@ fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
         &braking(&claim("Foreign", "always [0, 17] holds(h.v > 1)")),
     );
     let site = &foreign.checker_record().hybrid_claim_sites()[0];
-    let foreign_occurrence = OccurrenceKey::new(site.identity.clone(), site.claim.clone());
+    let fixture = FixtureContext::new();
+    let foreign_occurrence = copied_hybrid_occurrence(
+        &site.identity,
+        &site.claim,
+        fixture.bounds(),
+        fixture.storage(),
+    );
     assert!(matches!(
         settle_hybrid_answer(
             index,

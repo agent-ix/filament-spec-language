@@ -52,7 +52,7 @@ struct Fixture {
     request: ClauseRunRequest,
     steps: Vec<ModelStep>,
     state_keys: Vec<StateKey>,
-    checked: fsl_semantics::check::SourceCheckedGraph,
+    checked: fsl_replay::spine::CheckedUnit,
     missing_b: bool,
 }
 
@@ -60,16 +60,9 @@ fn model_system<'a>(
     package: &'a fsl_package::CheckedPackage,
     request: &'a ClauseRunRequest,
     missing_b: bool,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> ModelSystem<'a> {
     let initial = request.snapshots.keys().next().unwrap().clone();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let mut context = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits {
-            pending_bytes: 1 << 30,
-            builder_bytes: 1 << 30,
-        },
-    );
     ModelSystem::new(
         ModelSimulationRequest {
             input: ModelCheckInput::source(package),
@@ -96,7 +89,7 @@ fn model_system<'a>(
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },
-        &mut context,
+        context,
     )
     .expect("the independent model simulator admits the source package")
 }
@@ -192,15 +185,16 @@ impl Fixture {
         )
         .expect("the source model and temporal clause check");
         let (steps, state_keys) = {
-            let system = model_system(checked.package(), &request, missing_b);
-            let fixture = fsl_replay_base::test_support::FixtureContext::new();
+            let context_owner = fsl_replay_base::test_support::FixtureContext::new()
+                .with_cancel(request.cancel.clone());
             let mut context = fsl_replay_spine::route::route_ctx(
-                fixture.bounds(),
+                context_owner.bounds(),
                 filament_eval::StorageLimits {
                     pending_bytes: 1 << 30,
                     builder_bytes: 1 << 30,
                 },
             );
+            let system = model_system(checked.package(), &request, missing_b, &mut context);
             let mut state = system
                 .try_initial(&mut context)
                 .expect("the initial states construct")
@@ -264,8 +258,21 @@ impl Fixture {
         )
         .unwrap();
         let initial = self.request.snapshots.keys().next().unwrap().clone();
-        let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let system = model_system(self.checked.package(), &self.request, self.missing_b);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new()
+            .with_cancel(self.request.cancel.clone());
+        let mut context = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+        );
+        let system = model_system(
+            self.checked.package(),
+            &self.request,
+            self.missing_b,
+            &mut context,
+        );
         let prefix = self
             .steps
             .iter()
@@ -303,10 +310,12 @@ impl Fixture {
 
     fn result(&self) -> Value {
         let request = self.model_request();
-        let cancel = filament_exact::Cancel::new();
-        let (report, selection) =
-            fsl_replay::spine::run_clause_with_cancel_and_selection(request, &cancel)
-                .expect("the source request reports");
+        let cancel = request.cancel.clone();
+        let (report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
+            request,
+            &cancel,
+        )
+        .expect("the source request reports");
         if matches!(
             report.counterexample,
             Some(fsl_replay::ClauseRunCounterexample::Model(_))
@@ -315,10 +324,21 @@ impl Fixture {
                 write_clause_run_result(&report),
                 Err(fsl_replay::spine::NativeRunResultError::ModelSelectionRequired)
             ));
-            let mut wrong = self.model_request().selection;
-            if let ClauseRunSelection::Temporal { trace, .. } = &mut wrong {
-                *trace = TraceInput::Finite(Vec::new());
-            }
+            let fixture = fsl_replay_base::test_support::FixtureContext::new();
+            let mut wrong = selection
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture selection copy is bounded");
+            wrong = match wrong {
+                ClauseRunSelection::Temporal {
+                    name, over, ledger, ..
+                } => ClauseRunSelection::Temporal {
+                    name,
+                    trace: TraceInput::Finite(Vec::new()),
+                    over,
+                    ledger,
+                },
+                selection => selection,
+            };
             assert!(matches!(
                 write_clause_run_result_for(&report, Some(&wrong)),
                 Err(fsl_replay::spine::NativeRunResultError::ModelSelectionRequired)
@@ -346,7 +366,16 @@ fn replay_read_witness(
         &request.dependencies,
     )
     .unwrap();
-    let system = model_system(checked.package(), &request, false);
+    let context_owner = fsl_replay_base::test_support::FixtureContext::new()
+        .with_cancel(cancel.clone());
+    let mut context = fsl_replay_spine::route::route_ctx(
+        context_owner.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 30,
+            builder_bytes: 1 << 30,
+        },
+    );
+    let system = model_system(checked.package(), &request, false, &mut context);
     let node = checked
         .package()
         .checked()
@@ -354,7 +383,7 @@ fn replay_read_witness(
         .iter()
         .find(|node| node.clause().name() == "Low")
         .unwrap();
-    let letters = system.clause_letters(node).unwrap();
+    let letters = system.clause_letters(node, &context).unwrap();
     let operations =
         fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
     let route = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
@@ -376,9 +405,17 @@ fn replay_read_witness(
         },
         key: "a".to_owned(),
     };
+    let expected_reference = carried
+        .model_over_binding()
+        .unwrap()
+        .typed(route.bounds(), route.storage())
+        .expect("fixture model binding copy is bounded");
     assert_eq!(
-        letters.instance_reference(&instance).as_ref(),
-        Some(&carried.model_over_binding().unwrap().typed())
+        letters
+            .instance_reference(&instance, &context)
+            .expect("fixture object reference is bounded")
+            .as_ref(),
+        Some(&expected_reference)
     );
     let prefix = carried
         .model_prefix()
@@ -640,7 +677,8 @@ fn pre_cancelled_supplied_model_trace_retains_its_deadline() {
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
         replay_read_witness(&fixture, &document, &cancel),
-        Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline))
+        Err(fsl_replay::ReplayRefusal::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
 }
@@ -776,10 +814,12 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
         ),
     ] {
         let request = fixture.model_request();
-        let cancel = filament_exact::Cancel::new();
-        let (mut report, selection) =
-            fsl_replay::spine::run_clause_with_cancel_and_selection(request, &cancel)
-                .expect("the source request reports");
+        let cancel = request.cancel.clone();
+        let (mut report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
+            request,
+            &cancel,
+        )
+        .expect("the source request reports");
         let Some(ClauseRunCounterexample::Model(model)) = &mut report.counterexample else {
             panic!("a model counterexample")
         };
@@ -877,15 +917,16 @@ fn temporal_model_reference_literals_work_in_guards_and_captures() {
             .iter()
             .find(|node| node.clause().name() == "Low")
             .expect("the model package contains Low");
-        let system = model_system(checked.package(), &fixture.request, true);
-        let route = fsl_replay_base::test_support::FixtureContext::new();
+        let context_owner = fsl_replay_base::test_support::FixtureContext::new()
+            .with_cancel(fixture.request.cancel.clone());
         let mut context = fsl_replay_spine::route::route_ctx(
-            route.bounds(),
+            context_owner.bounds(),
             filament_eval::StorageLimits {
                 pending_bytes: 1 << 30,
                 builder_bytes: 1 << 30,
             },
         );
+        let system = model_system(checked.package(), &fixture.request, true, &mut context);
         let state = system
             .try_initial(&mut context)
             .expect("the initial states construct")

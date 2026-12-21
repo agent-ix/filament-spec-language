@@ -100,10 +100,12 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         ),
         (
             UntranslatableConstruct::Operation(
-                NodeKey::new(
-                    "acme/test",
+                NodeKey::construct(
+                    "acme/test".to_owned(),
                     vec![PathSegment::Text("operation".to_owned())],
                     0,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
                 )
                 .expect("valid operation key"),
             ),
