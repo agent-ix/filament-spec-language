@@ -7,14 +7,11 @@ use fsl_analyze::exact_probabilistic::{
     ProbBuild,
 };
 
-pub(super) fn fixture_item(limits: &ExactProbLimits) -> ItemExec<'static> {
-    ItemExec::new(
-        fsl_replay_spine::route::route_ctx(
-            fsl_replay_base::test_support::fixture_bounds(),
-            crate::route::storage(),
-        ),
-        limits.max_state_edge_visits,
-    )
+pub(super) fn fixture_item<'a>(
+    root: &'a crate::route::TestRoot,
+    limits: &ExactProbLimits,
+) -> ItemExec<'a> {
+    ItemExec::new(root.exec(), limits.max_state_edge_visits)
 }
 
 /// FR-204-AC-14: a false initial observation refutes bounded Always with an
@@ -33,9 +30,12 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
         .as_ref()
         .expect("the checker reproduces the refutation");
     let evidence = reproduced.evidence();
+    let root = crate::route::TestRoot::new();
+    let limits = ExactProbLimits::default();
+    let item = fixture_item(&root, &limits);
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "InitialFalse"),
-        &fixture_item(&ExactProbLimits::default()),
+        &item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -215,7 +215,8 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     let mut request = request(&world, "ZeroCycle");
     request.limits.model.limits.max_states = 128;
     let limits = request.limits;
-    let item = fixture_item(&limits);
+    let root = crate::route::TestRoot::new();
+    let item = fixture_item(&root, &limits);
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request,
         &item,
@@ -1043,7 +1044,8 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
     for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
         let world = one_step(guard, "", &claims);
         let limits = ExactProbLimits::default();
-        let item = fixture_item(&limits);
+        let root = crate::route::TestRoot::new();
+        let item = fixture_item(&root, &limits);
         let built = build_product(
             request(&world, "Low"),
             &item,
@@ -1643,9 +1645,12 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
         assert_eq!(forged["objective"]["timed"]["route"], json!("region"));
         assert!(accepted(&world, proved, &forged));
 
+        let limits = ExactProbLimits::default();
+        let root = crate::route::TestRoot::new();
+        let item = fixture_item(&root, &limits);
         let product = match build_product(
             request(&world, proved),
-            &fixture_item(&ExactProbLimits::default()),
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {

@@ -11,7 +11,7 @@ mod timed_fixture {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_package::{CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
     use fsl_semantics::check::{
-        PackageDeclarations, SourceCheckedGraph, SourcePreparedCheckRefusal,
+        ContextSourcePreparedCheckRefusal, PackageDeclarations, SourceCheckedGraph,
     };
 
     pub(super) struct Prepared {
@@ -23,14 +23,16 @@ mod timed_fixture {
         pub(super) fn check(
             declarations: PackageDeclarations,
             mode: CheckMode,
-        ) -> Result<Self, SourcePreparedCheckRefusal<EmitRefusal>> {
-            let mut owner =
-                UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
-            let graph = owner.check_source(
+            context: &fsl_eval::context::EvalContext<'_>,
+        ) -> Result<Self, ContextSourcePreparedCheckRefusal<EmitRefusal>> {
+            let mut owner = UseEmissionBudget::new(EmitLimits::fixture(), context.bounds().cancel());
+            let graph = owner.check_source_with_execution(
                 declarations.with_unwritten_timed_members(),
                 mode,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
+                context.bounds(),
+                context.builder(),
                 false,
             )?;
             Ok(Self { graph, owner })

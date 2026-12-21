@@ -1422,8 +1422,8 @@ fn a_value_limit_is_a_typed_stop_and_only_an_absent_sample_is_missing() {
             .map(|row| (row.verdict, row.cause))
             .collect()
     };
-    let source =
-        source_under(&absent, bytes.as_bytes(), small_value_limit()).expect("no sample runs no evaluation");
+    let source = source_under(&absent, bytes.as_bytes(), crate::route::value_limits())
+        .expect("no sample runs no evaluation");
     assert_eq!(requirement_rows(&source), missing);
     with_package_input(&absent, "Flow", |input, _| {
         let finite = recording_assessment_package(
@@ -1439,7 +1439,7 @@ fn a_value_limit_is_a_typed_stop_and_only_an_absent_sample_is_missing() {
         assert_eq!(requirement_rows(&finite), missing);
         let cancel = Cancel::new();
         let limits = ProtocolMonitorLimits::default();
-        let root = TestRoot::with_limits(small_value_limit(), &cancel);
+        let root = TestRoot::with_limits(crate::route::value_limits(), &cancel);
         let mut exec = root.exec();
         let mut monitor = open(input, "Flow", &mut exec, limits);
         for (value, correlates) in the_flow_stream() {

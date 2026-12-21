@@ -99,11 +99,7 @@ pub(super) fn execute(
     })?;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: super::OUTPUT_WORK_UNITS,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &limits.spine.package.emit(),
-            )
-            .0,
+            projected_nodes: super::OUTPUT_PROJECTED_NODES,
         },
     );
     let replay_request = fsl_replay::decode_replay_request(request, limits.replay);
@@ -112,15 +108,17 @@ pub(super) fn execute(
         .map(|request| request.value_limits())
         .unwrap_or(limits.value);
     let output_bounds = fsl_replay_spine::route::route_bounds(output_value_limits, cancel);
-    let output_exec =
+    let mut output_exec =
         fsl_replay_spine::route::route_ctx(&output_bounds, filament_eval::StorageLimits::default());
-    let wire_limits = WireLimits::new(&output_bounds, output_exec.builder());
+    let replay_storage = output_exec.builder().clone();
+    let wire_limits = WireLimits::new(&output_bounds, &replay_storage);
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         replay_request,
         &packages,
         limits.replay,
-        cancel,
+        &mut output_exec,
         &mut output_owner,
+        &replay_storage,
     ));
     let mut outcome_document = None;
     let actual = match &result {

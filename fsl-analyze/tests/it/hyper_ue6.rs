@@ -125,8 +125,7 @@ fn single_in(
         },
         &mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000_000,
-                output_bytes: 16_777_216,
+                projected_nodes: 10_000_000,
             },
         ),
         &mut TestRoot::new().exec(),
@@ -266,8 +265,7 @@ fn settled(world: &World) -> Result<SettledHyperCheck, ModelCheckRefusal> {
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let cancel = Cancel::new();
@@ -697,8 +695,7 @@ fn settled_two(world: &World) -> SettledHyperCheck {
         .expect("not refused");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let cancel = Cancel::new();
