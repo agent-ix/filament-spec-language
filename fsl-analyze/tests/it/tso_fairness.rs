@@ -211,6 +211,7 @@ impl Unit {
         crate::model_intake_support::with_protocol_certificate_provision(
             fsl_analyze::model_check::protocol_certificate_request(
                 self.subject(selection),
+                &crate::route::TestRoot::new().exec(),
                 &[],
                 item,
                 None,
@@ -218,6 +219,7 @@ impl Unit {
                 None,
                 None,
             )
+            .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             &self.checked,
             &[],
