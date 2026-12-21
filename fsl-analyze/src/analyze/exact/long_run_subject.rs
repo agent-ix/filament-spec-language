@@ -67,19 +67,8 @@ fn long_run_subject<'a>(
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let bindings = super::claim_subject::claim_bindings(system, claim, exec).map_err(|error| {
-        match error {
-            super::claim_subject::ClaimSubjectError::Graph(error) => {
-                ProbabilityDocumentError::Graph(error)
-            }
-            super::claim_subject::ClaimSubjectError::Stopped(record) => {
-                ProbabilityDocumentError::Stopped(record)
-            }
-            super::claim_subject::ClaimSubjectError::Kernel(stop) => {
-                ProbabilityDocumentError::Kernel(stop)
-            }
-        }
-    })?;
+    let bindings = super::claim_subject::claim_bindings(system, claim, exec)
+        .map_err(super::reward_admission::claim_subject_error)?;
     #[cfg(feature = "test-support")]
     let binding = match bindings.as_slice() {
         [binding] => Some(binding.clone()),

@@ -3,7 +3,6 @@
 //! lasso of a strengthened implementation, offered for the refinement whose
 //! assumption is established, is not reproduced.
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
@@ -54,7 +53,7 @@ fn safety(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted")
     .safety
@@ -93,8 +92,9 @@ fn r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reprodu
         "the neighbour holds: {neighbour:?}"
     );
     let settled = replay_protocol_assumption_witness(
-        &super::replay_request(&established, &Cancel::new(), &mut TestRoot::new().exec()),
+        &super::replay_request(&established),
         &witness,
+        &mut TestRoot::new().exec(),
     )
     .expect("the replay settles");
     assert!(

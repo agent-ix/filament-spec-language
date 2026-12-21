@@ -18,7 +18,7 @@
 //! ([`Lock::Excluded`]), since its stamps do not diverge.
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use std::cell::RefCell;
 
 use crate::route::TestRoot;
@@ -59,7 +59,6 @@ pub(super) enum Lock {
 }
 
 /// What the falsifier walks.
-#[derive(Clone)]
 pub(super) struct Space {
     /// The largest delay of one move, past every constant of the model.
     pub(super) bound: i64,
@@ -88,6 +87,27 @@ pub(super) struct Space {
 }
 
 impl Space {
+    pub(super) fn fixture_copy(&self) -> Self {
+        Self {
+            bound: self.bound,
+            idle: copy_numbers(&self.idle),
+            lock: self.lock,
+            drawn: self.drawn.clone(),
+            fixed: self
+                .fixed
+                .iter()
+                .map(|(name, delay)| (*name, delay.fixture_copy()))
+                .collect(),
+            given: self
+                .given
+                .iter()
+                .map(|(name, delays)| (*name, copy_numbers(delays)))
+                .collect(),
+            delays: self.delays.as_ref().map(|delays| copy_numbers(delays)),
+            horizon: self.horizon,
+        }
+    }
+
     pub(super) fn new(bound: i64, lock: Lock) -> Self {
         Self {
             bound,
@@ -127,25 +147,32 @@ impl Behaviour {
     }
 
     pub(super) fn trace(&self) -> TimedTrace {
+        let root = TestRoot::new();
+        let ctx = root.exec();
         let Some(idle) = &self.idle else {
             let last = self.stamps.last().expect("a position");
-            let closed = TimedTrace::through(self.stamps.clone(), last.add(&whole(CLOSED_AFTER)))
-                .expect("a closed timed trace");
+            let closed = TimedTrace::through(
+                copy_numbers(&self.stamps),
+                fixture_add(last, &whole(CLOSED_AFTER)),
+                &ctx,
+            )
+            .expect("a closed timed trace");
             return match &self.locked {
                 Some((stamp, reached)) => closed
-                    .locked_at(stamp.clone(), *reached)
+                    .locked_at(stamp.fixture_copy(), *reached, &ctx)
                     .expect("a lock at or after the last position"),
                 None => closed,
             };
         };
         let last = u64::try_from(self.stamps.len() - 1).expect("a short behaviour");
-        TimedTrace::lasso(self.stamps.clone(), last, idle.clone()).expect("a timed lasso")
+        TimedTrace::lasso(copy_numbers(&self.stamps), last, idle.fixture_copy(), &ctx)
+            .expect("a timed lasso")
     }
 }
 
 /// The least and greatest expected payoff over the schedulers of the walked
 /// behaviours.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Extrema {
     pub(super) min: Rational,
     pub(super) max: Rational,
@@ -154,7 +181,7 @@ pub(super) struct Extrema {
 impl Extrema {
     fn one(value: Rational) -> Self {
         Self {
-            min: value.clone(),
+            min: value.fixture_copy(),
             max: value,
         }
     }
@@ -162,26 +189,56 @@ impl Extrema {
     /// A scheduler's choice between `self` and `other`.
     fn or(choices: impl IntoIterator<Item = Self>) -> Option<Self> {
         choices.into_iter().reduce(|a, b| Self {
-            min: a.min.min(b.min),
-            max: a.max.max(b.max),
+            min: if fixture_less(&b.min, &a.min) {
+                b.min
+            } else {
+                a.min
+            },
+            max: if fixture_less(&a.max, &b.max) {
+                b.max
+            } else {
+                a.max
+            },
         })
     }
 
     /// The equally weighted draw over `outcomes`.
     fn mean(outcomes: &[Self]) -> Self {
-        let count = whole(i64::try_from(outcomes.len()).expect("a few outcomes"));
+        let count = i64::try_from(outcomes.len()).expect("a few outcomes");
+        assert!(count > 0, "at least one outcome");
+        let weight = ratio(1, count);
         let sum = |of: fn(&Self) -> &Rational| {
-            outcomes
+            let total = outcomes
                 .iter()
-                .fold(whole(0), |total, outcome| total.add(of(outcome)))
-                .div(&count)
-                .expect("at least one outcome")
+                .fold(whole(0), |total, outcome| fixture_add(&total, of(outcome)));
+            fixture_mul(&total, &weight)
         };
         Self {
             min: sum(|e| &e.min),
             max: sum(|e| &e.max),
         }
     }
+}
+
+fn copy_numbers(numbers: &[Rational]) -> Vec<Rational> {
+    numbers
+        .iter()
+        .map(FixtureCheckedCopy::fixture_copy)
+        .collect()
+}
+
+fn copy_rewards(rewards: &[(Identifier, Value)]) -> Vec<(Identifier, Value)> {
+    rewards
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.clone(),
+                value
+                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture reward fits"),
+            )
+        })
+        .collect()
 }
 
 /// Whether the operation whose declaration identity text (FR-181) is
@@ -218,7 +275,7 @@ impl Walk<'_, '_, '_, '_> {
             .admissible_delays(state, &mut TestRoot::new().exec())
             .expect("a decided delay interval")
             .upper()
-            .map(|(bound, reached)| (last.add(bound), reached));
+            .map(|(bound, reached)| (fixture_add(last, bound), reached));
         self.behaviour(states, stamps, None, locked)
     }
 
@@ -231,8 +288,13 @@ impl Walk<'_, '_, '_, '_> {
     ) -> Extrema {
         Extrema::one((self.payoff)(&Behaviour {
             states: states.to_vec(),
-            stamps: stamps.to_vec(),
-            rewards: self.rewards.borrow().clone(),
+            stamps: copy_numbers(stamps),
+            rewards: self
+                .rewards
+                .borrow()
+                .iter()
+                .map(|rewards| copy_rewards(rewards))
+                .collect(),
             idle,
             locked,
         }))
@@ -242,7 +304,7 @@ impl Walk<'_, '_, '_, '_> {
             .fixed
             .iter()
             .find(|(name, _)| named(operation, name))
-            .map(|(_, delay)| delay.clone())
+            .map(|(_, delay)| delay.fixture_copy())
     }
 
     /// The extrema over every continuation from `state`, or `None` when no
@@ -254,7 +316,11 @@ impl Walk<'_, '_, '_, '_> {
         stamps: &mut Vec<Rational>,
     ) -> Option<Extrema> {
         let now = stamps.last().expect("a position");
-        if self.space.horizon.is_some_and(|h| now > &whole(h)) {
+        if self
+            .space
+            .horizon
+            .is_some_and(|h| fixture_less(&whole(h), now))
+        {
             return Some(self.leaf(states, stamps, Some(ratio(7, 3))));
         }
         // Zero-delay steps without end pass no time: no admitted behaviour.
@@ -289,8 +355,13 @@ impl Walk<'_, '_, '_, '_> {
                     }
                 }
                 let drawn = self.space.drawn.iter().any(|n| named(&operation, n));
-                let rewards = step_rewards(self.timed, &delayed, step.transition())
-                    .expect("the concrete step's declared rewards");
+                let rewards = step_rewards(
+                    self.timed,
+                    &delayed,
+                    step.transition(),
+                    &mut TestRoot::new().exec(),
+                )
+                .expect("the concrete step's declared rewards");
                 match by_operation
                     .iter_mut()
                     .find(|(o, _)| drawn && *o == operation)
@@ -324,7 +395,7 @@ impl Walk<'_, '_, '_, '_> {
             .expect("a decided state");
         if quiescent && !forced {
             for idle in &self.space.idle {
-                choices.push(self.leaf(states, stamps, Some(idle.clone())));
+                choices.push(self.leaf(states, stamps, Some(idle.fixture_copy())));
             }
         }
         // Time bounded below a strict invariant with nothing enabled: the
@@ -354,8 +425,8 @@ impl Walk<'_, '_, '_, '_> {
         stamps: &mut Vec<Rational>,
     ) -> Option<Extrema> {
         states.push(reached.discrete().clone());
-        stamps.push(stamps.last().expect("a position").add(delay));
-        self.rewards.borrow_mut().push(rewards.to_vec());
+        stamps.push(fixture_add(stamps.last().expect("a position"), delay));
+        self.rewards.borrow_mut().push(copy_rewards(rewards));
         let value = self.from(reached, states, stamps);
         self.rewards.borrow_mut().pop();
         states.pop();
@@ -391,13 +462,18 @@ impl Walk<'_, '_, '_, '_> {
                     .into_iter()
                     .filter(|(step, _)| named(step.operation(), name))
                     .map(|(step, reached)| {
-                        let rewards = step_rewards(self.timed, &delayed, step.transition())
-                            .expect("the concrete given step's declared rewards");
+                        let rewards = step_rewards(
+                            self.timed,
+                            &delayed,
+                            step.transition(),
+                            &mut TestRoot::new().exec(),
+                        )
+                        .expect("the concrete given step's declared rewards");
                         (reached, rewards)
                     })
                     .collect();
                 if !reached.is_empty() {
-                    window.push((point.clone(), reached));
+                    window.push((point.fixture_copy(), reached));
                 }
             }
             if !window.is_empty() {
@@ -412,7 +488,7 @@ impl Walk<'_, '_, '_, '_> {
             let mut choices = Vec::new();
             let mut stepped = false;
             for delay in &self.grid {
-                if limit.is_some_and(|limit| delay > limit) {
+                if limit.is_some_and(|limit| fixture_less(limit, delay)) {
                     break;
                 }
                 let Some(delayed) = self
@@ -434,8 +510,13 @@ impl Walk<'_, '_, '_, '_> {
                     }
                     stepped = true;
                     let drawn = self.space.drawn.iter().any(|n| named(&operation, n));
-                    let rewards = step_rewards(self.timed, &delayed, step.transition())
-                        .expect("the concrete free step's declared rewards");
+                    let rewards = step_rewards(
+                        self.timed,
+                        &delayed,
+                        step.transition(),
+                        &mut TestRoot::new().exec(),
+                    )
+                    .expect("the concrete free step's declared rewards");
                     match by_operation
                         .iter_mut()
                         .find(|(o, _)| drawn && *o == operation)
@@ -488,7 +569,7 @@ impl Walk<'_, '_, '_, '_> {
                 .expect("a decided state");
             if quiescent {
                 for idle in &self.space.idle {
-                    choices.push(Some(self.leaf(states, stamps, Some(idle.clone()))));
+                    choices.push(Some(self.leaf(states, stamps, Some(idle.fixture_copy()))));
                 }
             }
             if !quiescent && !stepped && self.space.lock == Lock::Frozen {
@@ -504,9 +585,15 @@ impl Walk<'_, '_, '_, '_> {
                 .iter()
                 .zip(&index)
                 .map(|(window, at)| &window[*at].0)
-                .min()
+                .reduce(|left, right| {
+                    if fixture_less(right, left) {
+                        right
+                    } else {
+                        left
+                    }
+                })
                 .expect("a racer")
-                .clone();
+                .fixture_copy();
             let mut choices: Vec<Option<Extrema>> = Vec::new();
             for (window, at) in racers.iter().zip(&index) {
                 let (point, reached) = &window[*at];
@@ -545,7 +632,8 @@ pub(super) fn extrema(
             space,
             grid: space
                 .delays
-                .clone()
+                .as_ref()
+                .map(|delays| copy_numbers(delays))
                 .unwrap_or_else(|| (0..=space.bound * n).map(|k| ratio(k, n)).collect()),
             payoff,
             rewards: RefCell::new(Vec::new()),
@@ -579,7 +667,7 @@ fn node<'w>(world: &'w World, name: &str) -> &'w CheckedTemporalClauseNode {
 /// The one object the corpus clauses range over.
 fn instance(system: &ModelSystem<'_>, node: &CheckedTemporalClauseNode) -> ModelInstance {
     system
-        .instances(&node.clause().over().1)
+        .instances(&node.clause().over().1, fixture_bounds(), fixture_storage())
         .expect("a bounded population")
         .into_iter()
         .next()
@@ -623,7 +711,9 @@ pub(super) fn holds(
     behaviour: &Behaviour,
 ) -> Rational {
     let node = node(world, name);
-    let model = system.clause_letters(node).expect("the clause has letters");
+    let model = system
+        .clause_letters(node, &TestRoot::new().exec())
+        .expect("the clause has letters");
     let instance = instance(system, node);
     let outcome = evaluate_timed_at(
         node.clause(),
@@ -653,7 +743,9 @@ pub(super) fn truths(
     behaviour: &Behaviour,
 ) -> Vec<bool> {
     let node = node(world, name);
-    let model = system.clause_letters(node).expect("the clause has letters");
+    let model = system
+        .clause_letters(node, &TestRoot::new().exec())
+        .expect("the clause has letters");
     let instance = instance(system, node);
     let evaluator_clause = node.clause();
     let root = evaluator_clause

@@ -3,12 +3,12 @@
 //! and ADR-028 §15's models (see [`crate::prob_world`]).
 
 use crate::route::TestRoot;
-use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, CancelCause, Integer, Rational, Value};
-use fsl_replay_base::test_support::prelude::*;
+use filament_exact::{Cancel, CancelCause, Integer, Rational, StorageBox, Value};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_analyze::exact_probabilistic::{
     backward_induction, build_product, decide_bounded_event, decide_fair_long_run_mdp,
@@ -20,6 +20,7 @@ use fsl_analyze::exact_probabilistic::{
     UndefinedRead,
 };
 use fsl_eval::model_subject::ModelSubject;
+use fsl_engine_probabilistic::exact_probabilistic::{ItemExec, Q};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ScheduledIdentity;
 use fsl_eval::simulation::ExplorationLimits;
@@ -34,27 +35,50 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
-fn dyadic(value: &fsl_analyze::exact_probabilistic::Dyadic) -> Rational {
+pub(crate) fn item_exec<'a>(limits: &ExactProbLimits) -> ItemExec<'a> {
+    let ctx = fsl_replay_spine::route::route_ctx(fixture_bounds(), crate::route::storage());
+    ItemExec::new(ctx, limits.max_state_edge_visits)
+}
+
+fn boxed<T>(value: T) -> StorageBox<T> {
+    StorageBox::admitted(value, fixture_bounds(), fixture_storage()).expect("fixture storage admits the value")
+}
+
+fn copy_identity(identity: &ScheduledIdentity) -> ScheduledIdentity {
+    fsl_replay_base::product_action::copy_identity(identity, fixture_bounds(), fixture_storage())
+        .expect("the scheduled identity copies within fixture limits")
+}
+
+pub(crate) fn fixture_claim_binding(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+) -> Option<fsl_replay::ClaimBinding> {
+    let (_, over) = claim.over()?;
+    let filament_exact::ValueType::Reference(object) = over else {
+        panic!("the fixture has an object-reference binding");
+    };
     let context = FixtureContext::new();
-    let denominator = Integer::from(2_i64)
-        .pow(
-            &Integer::from(u64::from(value.exponent)),
-            context.bounds(),
-            context.storage(),
-        )
-        .expect("the dyadic denominator fits the fixture bounds");
-    Rational::from_parts(
-        &value.mantissa,
-        &denominator,
-        context.bounds(),
-        context.storage(),
-    )
-    .expect("the dyadic endpoint fits the fixture bounds")
+    let instances = system.claim_instances(over, context.bounds(), context.storage())
+        .expect("the fixture's instances admit");
+    let [instance] = instances.as_slice() else {
+        panic!("the fixture binds exactly one object");
+    };
+    let reference = system.written_reference(object.clone(), instance, context.bounds(), context.storage())
+        .expect("the fixture reference fits the bounds")
+        .expect("the fixture refers to an admitted instance");
+    Some(fsl_replay::ClaimBinding { instance: instance.clone(), reference })
+}
+
+fn dyadic(value: &fsl_analyze::exact_probabilistic::Dyadic) -> Rational {
+    value.rational(&item_exec(&ExactProbLimits::default()))
+        .expect("the dyadic endpoint fits the fixture bounds")
+        .as_ref()
+        .fixture_copy()
 }
 
 fn integer_of(value: &Value) -> i64 {
     match value {
-        Value::Integer(integer) => integer.to_string().parse().expect("small"),
+        Value::Integer(integer) => integer.fixture_to_string().parse().expect("small"),
         other => panic!("not an integer: {other:?}"),
     }
 }
@@ -69,6 +93,7 @@ fn boolean_of(value: &Value) -> bool {
 fn built(world: &World, claim: &str) -> ProbProduct {
     match build_product(
         world.request(claim, ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -94,13 +119,12 @@ fn fair_free_delays_fixture() -> (
     let product = built(&world, "WeakFair");
     let start = start(&product);
     let identity = |operation: &str| {
-        product
+        copy_identity(product
             .outgoing(start)
             .iter()
             .filter_map(|edge| edge.action.as_ref())
             .find(|identity| identity.operation.contains(operation))
-            .unwrap_or_else(|| panic!("the product has {operation}: {:?}", product.outgoing(start)))
-            .clone()
+            .unwrap_or_else(|| panic!("the product has {operation}: {:?}", product.outgoing(start))))
     };
     let draw = identity("draw");
     let go = identity("go");
@@ -113,13 +137,13 @@ fn fair_free_delays_fixture() -> (
     let goal = product
         .outgoing(start)
         .iter()
-        .find(|edge| edge.action.as_ref() == Some(&go) && target[edge.to.index()])
+        .find(|edge| edge.action.as_deref() == Some(&go) && target[edge.to.index()])
         .expect("go reaches the target")
         .to;
     let failure = product
         .outgoing(start)
         .iter()
-        .find(|edge| edge.action.as_ref() == Some(&go) && !target[edge.to.index()])
+        .find(|edge| edge.action.as_deref() == Some(&go) && !target[edge.to.index()])
         .expect("go also reaches its non-target outcome")
         .to;
     (product, target, start, draw, go, wait, goal, failure)
@@ -136,16 +160,16 @@ fn free_delay_edge(
 ) -> ProbEdge {
     ProbEdge {
         from,
-        choice: ProductAction::FreeDelays(vec![FreeDelayRow {
-            given: vec![(draw.clone(), draw_delay)],
-            free: vec![(action.clone(), FreeDelay::Tick(action_delay))],
-        }]),
-        action: Some(action.clone()),
+        choice: ProductAction::FreeDelays(boxed(vec![FreeDelayRow {
+            given: vec![(copy_identity(draw), draw_delay)],
+            free: vec![(copy_identity(action), FreeDelay::Tick(action_delay))],
+        }])),
+        action: Some(boxed(copy_identity(action))),
         draw: None,
         to,
-        probability,
-        elapsed: ratio(0, 1),
-        rewards: Vec::new(),
+        probability: boxed(probability),
+        elapsed: boxed(ratio(0, 1)),
+        rewards: boxed(Vec::new()),
     }
 }
 
@@ -202,6 +226,7 @@ fn exact_request_over_strict_guard_timed_rpc_is_decided_over_regions() {
             claim,
             limits: ExactProbLimits::default(),
         },
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -263,6 +288,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     };
     let ProbBuild::Undefined(path) = build_product(
         request,
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -276,9 +302,9 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         );
     };
     assert_eq!(path.position, 1);
-    assert_eq!(path.probability, ratio(1, 2));
-    assert_eq!(step.probability, ratio(1, 2));
-    assert_eq!(step.elapsed, ratio(1, 1));
+    assert_eq!(path.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(step.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(step.elapsed.as_ref(), &ratio(1, 1));
     assert_eq!(step.target, path.key);
     assert!(matches!(path.read, UndefinedRead::Atom(_)));
     assert!(
@@ -309,6 +335,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
 fn refused(world: &World, claim: &str) -> ProductRefusal {
     match build_product(
         world.request(claim, ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -389,7 +416,7 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         );
         assert!(matches!(
             (&refusal, &expected),
@@ -419,7 +446,7 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(matches!(
         passed_gate,
@@ -516,7 +543,7 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
             claim.claim(),
             occurrence.node().clone(),
         ),
-        boolean.clone(), TestRoot::new().bounds(), TestRoot::new().exec().builder());
+        boolean.clone(), fixture_bounds(), fixture_storage()).expect("the fixture requirement is admitted");
     let requirements = record.requirements();
     assert_eq!(requirements.kind(), Capability::ProbabilisticSatisfaction);
     assert_eq!(requirements.evidence(), Some(ClaimEvidence::Exact));
@@ -539,7 +566,7 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
 fn total(edges: &[ProbEdge]) -> Rational {
     edges
         .iter()
-        .fold(ratio(0, 1), |sum, edge| sum.add(&edge.probability))
+        .fold(ratio(0, 1), |sum, edge| fixture_add(&sum, &edge.probability))
 }
 
 /// The one state of `product` with no incoming edge and every initial state
@@ -567,12 +594,20 @@ fn depths(product: &ProbProduct, from: ProbStateId) -> BTreeMap<usize, usize> {
     depth
 }
 
-/// `items` in ascending order, each once: a set whose members hold exact
-/// rationals, which a `BTreeSet` key may not.
-fn distinct<T: Ord>(mut items: Vec<T>) -> Vec<T> {
-    items.sort();
-    items.dedup();
-    items
+/// Each distinct retained value, including values without unbounded ordering.
+fn distinct<T: Eq>(items: Vec<T>) -> Vec<T> {
+    let mut unique = Vec::new();
+    for item in items {
+        if !unique.contains(&item) {
+            unique.push(item);
+        }
+    }
+    unique
+}
+
+fn assert_distinct<T: Eq + std::fmt::Debug>(actual: Vec<T>, expected: Vec<T>) {
+    assert_eq!(actual.len(), expected.len());
+    assert!(expected.iter().all(|value| actual.contains(value)), "{actual:?} vs {expected:?}");
 }
 
 fn is_decided(product: &ProbProduct, state: ProbStateId) -> bool {
@@ -581,7 +616,7 @@ fn is_decided(product: &ProbProduct, state: ProbStateId) -> bool {
         .is_some_and(MonitorState::is_decided)
 }
 
-fn measure_event_terminals(product: &ProbProduct, threshold: &Rational) -> Vec<Option<Rational>> {
+fn measure_event_terminals(product: &ProbProduct, threshold: &Rational) -> Vec<Option<Q>> {
     product
         .states
         .iter()
@@ -596,8 +631,8 @@ fn measure_event_terminals(product: &ProbProduct, threshold: &Rational) -> Vec<O
                 | Some(Accumulator::Steps { activated, amount }),
             ) => {
                 let holds =
-                    *activated && matches!(amount, Amount::Exact(value) if value <= threshold);
-                Some(if holds { ratio(1, 1) } else { ratio(0, 1) })
+                    *activated && matches!(amount, Amount::Exact(value) if !fixture_less(threshold, value));
+                Some(boxed(if holds { ratio(1, 1) } else { ratio(0, 1) }))
             }
             _ => None,
         })
@@ -608,7 +643,7 @@ fn quantile_margin_terminals(
     product: &ProbProduct,
     threshold: &Rational,
     level: &Rational,
-) -> Vec<Option<Rational>> {
+) -> Vec<Option<Q>> {
     product
         .states
         .iter()
@@ -623,12 +658,12 @@ fn quantile_margin_terminals(
                 | Some(Accumulator::Steps { activated, amount }),
             ) => {
                 let contribution = if *activated {
-                    let event = matches!(amount, Amount::Exact(value) if value <= threshold);
-                    if event { ratio(1, 1) } else { ratio(0, 1) }.sub(level)
+                    let event = matches!(amount, Amount::Exact(value) if !fixture_less(threshold, value));
+                    fixture_sub(&if event { ratio(1, 1) } else { ratio(0, 1) }, level)
                 } else {
                     ratio(0, 1)
                 };
-                Some(contribution)
+                Some(boxed(contribution))
             }
             _ => None,
         })
@@ -668,7 +703,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
             max_rational_bits: 23_254,
             ..ExactProbLimits::default()
         },
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("acyclic bounded product");
     let FhResult::Exact { values, .. } = exact else {
@@ -691,7 +726,7 @@ fn no_fault_uses_exact_then_dyadic_backward_induction() {
             max_rational_bits: 1024,
             ..ExactProbLimits::default()
         },
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("dyadic fallback");
     let FhResult::Bounds {
@@ -763,7 +798,7 @@ fn the_no_fault_product_is_a_layered_dtmc_with_two_decided_states() {
             .find(|edge| boolean_of(&edge.draw.as_ref().expect("a draw")[0]));
         assert_eq!(
             faulty.map(|edge| edge.probability.clone()),
-            Some(ratio(1, 10_000_000))
+            Some(boxed(ratio(1, 10_000_000)))
         );
     }
     for (state, _) in &product.decided {
@@ -824,11 +859,11 @@ fn the_p95_product_accumulates_duration_and_saturates_above_the_threshold() {
             })
             .collect(),
     );
-    let exact = |value| (true, Amount::Exact(ratio(value, 1)));
-    assert_eq!(
+    let exact = |value| (true, Amount::Exact(boxed(ratio(value, 1))));
+    assert_distinct(
         held,
         distinct(vec![
-            (false, Amount::Exact(ratio(0, 1))),
+            (false, Amount::Exact(boxed(ratio(0, 1)))),
             exact(0),
             exact(1),
             exact(2),
@@ -849,7 +884,7 @@ fn the_p95_product_accumulates_duration_and_saturates_above_the_threshold() {
     let [request] = product.outgoing(first) else {
         panic!("only `request` is enabled at Idle");
     };
-    assert_eq!(request.probability, ratio(1, 1));
+    assert_eq!(request.probability.as_ref(), &ratio(1, 1));
     let busy = request.to;
     assert_eq!(
         product.states[busy.index()].monitor,
@@ -862,7 +897,7 @@ fn the_p95_product_accumulates_duration_and_saturates_above_the_threshold() {
         product.states[busy.index()].accumulator,
         Some(Accumulator::Reward {
             activated: true,
-            amount: Amount::Exact(ratio(0, 1))
+            amount: Amount::Exact(boxed(ratio(0, 1)))
         })
     );
     assert_eq!(total(product.outgoing(busy)), ratio(1, 1));
@@ -874,7 +909,7 @@ fn the_p95_product_accumulates_duration_and_saturates_above_the_threshold() {
             integer_of(&draw[0]) == 3 && boolean_of(&draw[1])
         })
         .expect("attempt with d = 3 and ok");
-    assert_eq!(three_ok.probability, ratio(343, 5000));
+    assert_eq!(three_ok.probability.as_ref(), &ratio(343, 5000));
     let (name, reward) = &three_ok.rewards[0];
     assert_eq!((name.as_str(), integer_of(reward)), ("duration", 3));
     let done = &product.states[three_ok.to.index()];
@@ -889,7 +924,7 @@ fn the_p95_product_accumulates_duration_and_saturates_above_the_threshold() {
         done.accumulator,
         Some(Accumulator::Reward {
             activated: true,
-            amount: Amount::Exact(ratio(3, 1))
+            amount: Amount::Exact(boxed(ratio(3, 1)))
         })
     );
     assert!(product.outgoing(three_ok.to).is_empty());
@@ -933,6 +968,7 @@ fn p95_probabilities_match_the_exact_scheduler_transform() {
             limits.max_rational_bits,
             limits.precision_bits,
             limits.max_precision_bits,
+            &item_exec(&limits),
         )
         .expect("the bounded workload measure is acyclic");
         let FhResult::Exact {
@@ -944,7 +980,7 @@ fn p95_probabilities_match_the_exact_scheduler_transform() {
         };
         let workload_initial = start(&workload_product);
         let probability = &workload_values[workload_initial.index()];
-        assert_eq!(probability, &expected, "{workload_name}");
+        assert_eq!(probability.as_ref(), &expected, "{workload_name}");
 
         let every_result = backward_induction(
             &every_product,
@@ -954,6 +990,7 @@ fn p95_probabilities_match_the_exact_scheduler_transform() {
             limits.max_rational_bits,
             limits.precision_bits,
             limits.max_precision_bits,
+            &item_exec(&limits),
         )
         .expect("the XF-2 bounded scheduler product is acyclic");
         let FhResult::Exact {
@@ -965,10 +1002,10 @@ fn p95_probabilities_match_the_exact_scheduler_transform() {
         };
         let every_initial = start(&every_product);
         let transformed = &every_values[every_initial.index()];
-        assert_eq!(transformed, &expected.sub(&quantile), "{every_name}");
+        assert_eq!(transformed.as_ref(), &fixture_sub(&expected, &quantile), "{every_name}");
 
-        let workload_holds = probability >= &quantile;
-        let every_holds = transformed >= &ratio(0, 1);
+        let workload_holds = !fixture_less(probability, &quantile);
+        let every_holds = !fixture_less(transformed, &ratio(0, 1));
         assert_eq!(every_holds, workload_holds, "{every_name}");
     }
 }
@@ -1002,9 +1039,9 @@ fn an_amount_equal_to_the_threshold_stays_exact() {
                 .collect(),
         )
     };
-    let exact = |value| Amount::Exact(ratio(value, 1));
+    let exact = |value| Amount::Exact(boxed(ratio(value, 1)));
     // 1 + 3 and 3 + 1 reach 4 exactly; 3 + 3 and any 12 are above it.
-    assert_eq!(
+    assert_distinct(
         amounts("Four"),
         distinct(vec![
             exact(0),
@@ -1016,7 +1053,7 @@ fn an_amount_equal_to_the_threshold_stays_exact() {
         ])
     );
     // At threshold 3, 4 is above and 3 is not.
-    assert_eq!(
+    assert_distinct(
         amounts("Three"),
         distinct(vec![
             exact(0),
@@ -1050,7 +1087,7 @@ fn sends(edges: &[ProbEdge], operation: &str) -> BTreeMap<bool, Rational> {
         })
         .map(|edge| {
             let draw = edge.draw.as_ref().expect("a draw");
-            (boolean_of(&draw[0]), edge.probability.clone())
+            (boolean_of(&draw[0]), edge.probability.as_ref().fixture_copy())
         })
         .collect()
 }
@@ -1080,14 +1117,14 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         &minimum_product,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &limits,
-        &Cancel::new(),
+        &item_exec(&limits),
     )
     .expect("the bounded scheduler product is acyclic")
     else {
         panic!("the §15.4 minimum remains exact");
     };
-    assert_eq!(minimum[initial.index()], ratio(24, 25));
-    assert_eq!(minimum[lost.index()], ratio(4, 5));
+    assert_eq!(minimum[initial.index()].as_ref(), &ratio(24, 25));
+    assert_eq!(minimum[lost.index()].as_ref(), &ratio(4, 5));
     assert!(selected_operation(
         &minimum_product,
         initial,
@@ -1107,13 +1144,13 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         &maximum_product,
         &filament_checked::model::probabilistic::Bound::AtMost(ratio(97, 100)),
         &limits,
-        &Cancel::new(),
+        &item_exec(&limits),
     )
     .expect("the bounded scheduler product is acyclic")
     else {
         panic!("the §15.4 maximum remains exact");
     };
-    assert_eq!(maximum[initial.index()], ratio(99, 100));
+    assert_eq!(maximum[initial.index()].as_ref(), &ratio(99, 100));
 
     let FhResult::Exact {
         values: workload, ..
@@ -1121,7 +1158,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         &workload_product,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &limits,
-        &Cancel::new(),
+        &item_exec(&limits),
     )
     .expect("the workload product is acyclic")
     else {
@@ -1134,8 +1171,8 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         .find(|edge| edge.draw.as_ref().is_some_and(|draw| boolean_of(&draw[0])))
         .expect("the first workload send can be lost")
         .to;
-    assert_eq!(workload[workload_initial.index()], ratio(391, 400));
-    assert_eq!(workload[workload_lost.index()], ratio(17, 20));
+    assert_eq!(workload[workload_initial.index()].as_ref(), &ratio(391, 400));
+    assert_eq!(workload[workload_lost.index()].as_ref(), &ratio(17, 20));
 }
 
 /// FR-200-AC-4 (TC-635): bounded decisions are unchanged by fairness, while
@@ -1152,14 +1189,14 @@ fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
         &fair,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("bounded event is unchanged under fairness");
     let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = result.outcome else {
         panic!("bounded result remains exact");
     };
-    assert_eq!(values[start(&ordinary).index()], ratio(24, 25));
-    assert_eq!(values[start(&fair).index()], ratio(24, 25));
+    assert_eq!(values[start(&ordinary).index()].as_ref(), &ratio(24, 25));
+    assert_eq!(values[start(&fair).index()].as_ref(), &ratio(24, 25));
     assert_eq!(fair.fairness, checked_fairness);
     assert_eq!(result.fairness, fair.fairness);
 }
@@ -1174,7 +1211,7 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
          { long_run_fraction holds(s.up) >= rational(9995, 10000) }";
     let world = World::new(&prob_world::avail2(CLAIM));
     let product = built(&world, "AvailFair");
-    let components = maximal_fair_end_components(&product, &product.fairness)
+    let components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("well-formed checked fairness");
     assert_eq!(components.len(), 1, "{components:?}");
     assert_eq!(components[0].states.len(), 2);
@@ -1191,19 +1228,19 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
         None,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(9995, 10000)),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("exact fair long-run decision");
-    assert_eq!(result.components[0].rho, ratio(1000, 1001));
+    assert_eq!(result.components[0].rho.as_ref(), &ratio(1000, 1001));
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1000, 1001))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1000, 1001)))
     );
     let witness = result.witness.as_ref().expect("the threshold is refuted");
     assert_eq!(witness.k, 1);
     assert_eq!(
         witness.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1400, 1401))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1400, 1401)))
     );
     let down = product
         .ids()
@@ -1219,7 +1256,7 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
     assert_eq!(randomized.len(), 2);
     assert!(randomized
         .iter()
-        .all(|(_, probability)| probability == &ratio(1, 2)));
+         .all(|(_, probability)| probability.as_ref() == &ratio(1, 2)));
     let mut names = randomized
         .iter()
         .map(|(choice, _)| {
@@ -1342,12 +1379,12 @@ fn fair_max_expected_reward_preserves_zero_reward_mec_exits() {
         "cost",
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the strong-fair expected maximum is finite");
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(5, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(5, 1)))
     );
     let action = match result.policy.as_ref().expect("a fair scheduler")[start(&product).index()]
         .as_ref()
@@ -1405,10 +1442,10 @@ fn fair_max_expected_reward_stops_at_a_target_that_leads_back() {
         "cost",
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the strong-fair expected maximum is finite");
-    let finite = |value| fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(value, 1));
+    let finite = |value| fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(value, 1)));
     assert!(target.contains(&true));
     assert_eq!(result.values[start(&product).index()], finite(5));
     for (state, is_target) in target.iter().enumerate() {
@@ -1428,7 +1465,7 @@ fn fair_long_run_routes_away_from_a_nonfair_mec() {
          { long_run_fraction holds(p.fair) >= rational(9, 10) }";
     let world = World::new(&prob_world::fair_longrun_escape(CLAIM));
     let product = built(&world, "FairEscape");
-    let fair_components = maximal_fair_end_components(&product, &product.fairness)
+    let fair_components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("well-formed checked fairness");
     assert_eq!(fair_components.len(), 1);
     assert_eq!(fair_components[0].states.len(), 1);
@@ -1447,16 +1484,16 @@ fn fair_long_run_routes_away_from_a_nonfair_mec() {
         None,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(9, 10)),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("fair long-run routes through the non-fair MEC");
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1, 1)))
     );
     assert_eq!(
         result.gain_bias[0].bias,
-        vec![(fair_components[0].states[0], ratio(0, 1))]
+        vec![(fair_components[0].states[0], boxed(ratio(0, 1)))]
     );
 }
 
@@ -1551,7 +1588,7 @@ fn a_terminal_state_closes_a_bounded_event_by_false_extension() {
             .collect();
         assert!(!closing.is_empty(), "{claim}: a terminal state closes");
         for edge in &closing {
-            assert_eq!(edge.probability, ratio(1, 1), "{claim}");
+            assert_eq!(edge.probability.as_ref(), &ratio(1, 1), "{claim}");
             assert!(edge.action.is_none() && edge.draw.is_none(), "{claim}");
             let [(name, cost)] = &edge.rewards[..] else {
                 panic!("{claim}: the stutter step carries every reward");
@@ -1607,8 +1644,8 @@ fn a_draw_with_several_post_states_leads_to_an_intermediate_state() {
     let [healthy, faulty] = draws else {
         panic!("two draws of `tick`: {draws:?}");
     };
-    assert_eq!(healthy.probability, ratio(9_999_999, 10_000_000));
-    assert_eq!(faulty.probability, ratio(1, 10_000_000));
+    assert_eq!(healthy.probability.as_ref(), &ratio(9_999_999, 10_000_000));
+    assert_eq!(faulty.probability.as_ref(), &ratio(1, 10_000_000));
     let source = &product.states[first.index()];
     for (draw, post_healthy) in [(healthy, true), (faulty, false)] {
         let intermediate = &product.states[draw.to.index()];
@@ -1623,7 +1660,7 @@ fn a_draw_with_several_post_states_leads_to_an_intermediate_state() {
         assert_eq!(resolutions.len(), 2, "one per `spare`");
         assert_eq!(total(resolutions), ratio(2, 1));
         for edge in resolutions {
-            assert_eq!(edge.probability, ratio(1, 1));
+            assert_eq!(edge.probability.as_ref(), &ratio(1, 1));
             assert!(edge.action.is_none() && edge.draw.is_none());
             let ProductAction::PostState(target) = &edge.choice else {
                 panic!("a resolution names its post-state: {:?}", edge.choice);
@@ -1706,6 +1743,7 @@ fn an_undefined_state_stops_the_build_with_its_path() {
     let world = World::new(&prob_world::coin(COIN));
     let ProbBuild::Undefined(path) = build_product(
         world.request("Dropped", ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1725,8 +1763,8 @@ fn an_undefined_state_stops_the_build_with_its_path() {
             .map(|draw| draw.iter().map(integer_of).collect::<Vec<_>>()),
         Some(vec![0])
     );
-    assert_eq!(step.probability, ratio(1, 2));
-    assert_eq!(path.probability, ratio(1, 2));
+    assert_eq!(step.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(path.probability.as_ref(), &ratio(1, 2));
     assert_eq!(path.position, 1);
     assert_eq!(step.target, path.key);
     assert!(step.resolved.is_none());
@@ -1751,6 +1789,7 @@ fn the_undefined_path_lists_every_step_in_order() {
     let world = World::new(&prob_world::armed_coin(ARMED));
     let ProbBuild::Undefined(path) = build_product(
         world.request("Armed", ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1772,8 +1811,8 @@ fn the_undefined_path_lists_every_step_in_order() {
         "`arm`, then `drop`: {:?}",
         path.steps
     );
-    assert_eq!(path.steps[0].probability, ratio(1, 1));
-    assert_eq!(path.steps[1].probability, ratio(1, 2));
+    assert_eq!(path.steps[0].probability.as_ref(), &ratio(1, 1));
+    assert_eq!(path.steps[1].probability.as_ref(), &ratio(1, 2));
     assert_eq!(
         path.steps[1]
             .draw
@@ -1781,7 +1820,7 @@ fn the_undefined_path_lists_every_step_in_order() {
             .map(|draw| draw.iter().map(integer_of).collect::<Vec<_>>()),
         Some(vec![0])
     );
-    assert_eq!(path.probability, ratio(1, 2));
+    assert_eq!(path.probability.as_ref(), &ratio(1, 2));
     assert_eq!(path.position, 2);
     assert!(path.steps.iter().all(|step| step.resolved.is_none()));
 }
@@ -1814,6 +1853,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     );
     let ProbBuild::Undefined(path) = build_product(
         world.request("Ghost", ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1823,7 +1863,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     assert!(path.steps.is_empty());
     assert_eq!(path.position, 0);
     assert_eq!(path.initial, 0);
-    assert_eq!(path.probability, ratio(1, 1));
+    assert_eq!(path.probability.as_ref(), &ratio(1, 1));
     assert_eq!(path.binding, path.key.binding);
     assert!(path
         .key
@@ -1839,6 +1879,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     ));
     let ProbBuild::Undefined(path) = build_product(
         world.request("GhostSteps", ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -1858,7 +1899,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
         path.key.accumulator,
         Some(Accumulator::Steps {
             activated: false,
-            amount: Amount::Exact(ratio(0, 1))
+            amount: Amount::Exact(boxed(ratio(0, 1)))
         })
     );
     assert!(path.key.pending.is_none());
@@ -1869,6 +1910,7 @@ fn an_instance_undefined_at_an_initial_state_ends_at_position_zero() {
     ] {
         let ProbBuild::Undefined(path) = build_product(
             world.request(claim, ModelCheckLimits::default()),
+            &item_exec(&ExactProbLimits::default()),
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
@@ -1908,7 +1950,7 @@ fn a_measure_continues_on_the_stutter_steps_to_the_end_of_its_window() {
                 other => panic!("{claim}: a measure: {other:?}"),
             };
             assert_eq!(remaining(edge.to) + 1, remaining(edge.from), "{claim}");
-            assert_eq!(edge.probability, ratio(1, 1), "{claim}");
+            assert_eq!(edge.probability.as_ref(), &ratio(1, 1), "{claim}");
             // A stutter step adds a step to `steps` and nothing to `cost`.
             let (before, after) = (
                 &product.states[edge.from.index()].accumulator,
@@ -1926,7 +1968,7 @@ fn a_measure_continues_on_the_stutter_steps_to_the_end_of_its_window() {
                     if remaining(edge.to) == 0 {
                         assert_eq!(*amount, Amount::Censored);
                     } else {
-                        assert_eq!(*amount, Amount::Exact(before.add(&ratio(1, 1))));
+                        assert_eq!(*amount, Amount::Exact(boxed(fixture_add(before, &ratio(1, 1)))));
                     }
                 }
                 (
@@ -1994,15 +2036,15 @@ fn draws_to_one_post_state_are_one_edge_over_every_scheduler() {
     };
     assert_eq!(
         (edge.to, edge.probability.clone(), edge.draw.is_none()),
-        (first, ratio(1, 1), true)
+        (first, boxed(ratio(1, 1)), true)
     );
     assert!(edge.action.is_some());
     let plain = built(&world, "Plain");
     let edges = plain.outgoing(start(&plain));
     assert_eq!(edges.len(), 2);
-    assert_eq!(
+    assert_distinct(
         distinct(edges.iter().map(|edge| edge.probability.clone()).collect()),
-        [ratio(1, 4), ratio(3, 4)]
+        vec![boxed(ratio(1, 4)), boxed(ratio(3, 4))]
     );
     assert!(edges.iter().all(|edge| edge.draw.is_some()));
 
@@ -2025,7 +2067,7 @@ fn draws_to_one_post_state_are_one_edge_over_every_scheduler() {
         .filter(|edge| edge.draw.is_none())
         .find(|edge| integer_of(&edge.rewards[0].1) == 3)
         .expect("a merged edge for d = 3");
-    assert_eq!(merged_edge.probability, ratio(7, 100));
+    assert_eq!(merged_edge.probability.as_ref(), &ratio(7, 100));
 }
 
 const REACH: &str =
@@ -2082,10 +2124,10 @@ fn an_unbounded_form_labels_the_model_states() {
     // `wait` repeats the state; `flip` ends it with probability 1/2.
     assert_eq!(
         (wait[0].to, wait[0].probability.clone()),
-        (live, ratio(1, 1))
+        (live, boxed(ratio(1, 1)))
     );
     for edge in &flip {
-        assert_eq!(edge.probability, ratio(1, 2));
+        assert_eq!(edge.probability.as_ref(), &ratio(1, 2));
         let heads = boolean_of(&edge.draw.as_ref().expect("a draw")[0]);
         assert_eq!(edge.to == live, !heads);
     }
@@ -2096,7 +2138,7 @@ fn an_unbounded_form_labels_the_model_states() {
     assert!(matches!(stutter.choice, ProductAction::TerminalStutter));
     assert_eq!(
         (stutter.to, stutter.probability.clone()),
-        (done, ratio(1, 1))
+        (done, boxed(ratio(1, 1)))
     );
 
     let fair = built(&world, "FairTerminates");
@@ -2123,7 +2165,7 @@ fn fair_coin_has_no_nonterminal_fair_end_component() {
             .iter()
             .map(|labels| labels[0])
             .collect::<Vec<_>>();
-        let components = maximal_fair_end_components(&product, &product.fairness)
+        let components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
             .expect("well-formed checked fairness");
         assert!(
             components
@@ -2137,7 +2179,7 @@ fn fair_coin_has_no_nonterminal_fair_end_component() {
             &target,
             UnboundedObjective::Min,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &item_exec(&ExactProbLimits::default()),
         )
         .expect("exact fair reachability");
         assert!(
@@ -2146,7 +2188,7 @@ fn fair_coin_has_no_nonterminal_fair_end_component() {
         );
         assert_eq!(
             result.values[start(&product).index()],
-            fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1, 1)),
+            fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1, 1))),
             "target={target:?}, product labels={:?}, fair states={:?}",
             product.labels,
             result.components
@@ -2164,16 +2206,16 @@ fn fair_coin_has_no_nonterminal_fair_end_component() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("exact unrestricted reachability");
     assert_eq!(
         plain_min.values[start(&plain).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(0, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(0, 1)))
     );
 
     let maximizing = built(&world, "FairMax");
-    let components = maximal_fair_end_components(&maximizing, &maximizing.fairness)
+    let components = maximal_fair_end_components(&maximizing, &maximizing.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("well-formed fairness");
     assert!(components.iter().any(|component| {
         component.states.contains(&start(&maximizing))
@@ -2193,12 +2235,12 @@ fn fair_coin_has_no_nonterminal_fair_end_component() {
         &target,
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("fair maximum reachability");
     assert_eq!(
         maximum.values[start(&maximizing).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1, 1)))
     );
     let flip_index = match maximum.policy[start(&maximizing).index()]
         .as_ref()
@@ -2241,13 +2283,13 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("one-row weak-fair exact reachability");
     assert_eq!(result.values.len(), product.states.len());
     assert_eq!(
         result.values[state.index()],
-        ExtRational::Finite(ratio(1, 1)),
+        ExtRational::Finite(boxed(ratio(1, 1))),
         "weak fairness to go must not be reset at the evaluator's row dispatch"
     );
     assert!(result.components.iter().all(|component| {
@@ -2266,7 +2308,7 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
     {
         fsl_analyze::exact_probabilistic::SchedulerChoice::Deterministic(
             fsl_analyze::exact_probabilistic::ActionChoice(index),
-        ) => vec![(*index, ratio(1, 1))],
+        ) => vec![(*index, boxed(ratio(1, 1)))],
         fsl_analyze::exact_probabilistic::SchedulerChoice::Randomized(choices) => choices
             .iter()
             .map(
@@ -2279,7 +2321,7 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
     assert_eq!(
         row_choices
             .iter()
-            .fold(ratio(0, 1), |sum, (_, probability)| sum.add(probability)),
+            .fold(ratio(0, 1), |sum, (_, probability)| fixture_add(&sum, probability)),
         ratio(1, 1)
     );
     let mut go_probability = ratio(0, 1);
@@ -2288,26 +2330,26 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
         let mut policy_indices = vec![None; product.states.len() + 1];
         policy_indices[product.states.len()] = Some(index);
         let Some(ProductAction::FreeDelays(rows)) =
-            free_delays_choice(&product, state, &policy_indices)
+            free_delays_choice(&product, state, &policy_indices, &item_exec(&ExactProbLimits::default())).expect("fixture policy reads within bounds")
         else {
             panic!("the row policy selects a FreeDelays row choice");
         };
         let [row] = rows.as_slice() else {
             panic!("a row choice maps to one FreeDelays row: {rows:?}");
         };
-        assert_eq!(row.given, vec![(draw.clone(), 1)]);
+        assert_eq!(row.given, vec![(copy_identity(&draw), 1)]);
         match row.free.as_slice() {
             [(identity, FreeDelay::Tick(1))] if identity == &go => {
-                go_probability = go_probability.add(&probability)
+                go_probability = fixture_add(&go_probability, &probability)
             }
             [(identity, FreeDelay::Tick(1))] if identity == &wait => {
-                wait_probability = wait_probability.add(&probability)
+                wait_probability = fixture_add(&wait_probability, &probability)
             }
             other => panic!("the row policy maps to go or wait: {other:?}"),
         }
     }
-    assert!(go_probability > ratio(0, 1));
-    assert_eq!(go_probability.add(&wait_probability), ratio(1, 1));
+    assert!(fixture_less(&ratio(0, 1), &go_probability));
+    assert_eq!(fixture_add(&go_probability, &wait_probability), ratio(1, 1));
 
     let mut without_fairness = product.clone();
     without_fairness.fairness.clear();
@@ -2317,13 +2359,13 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("unrestricted exact reachability");
     assert_eq!(result.values.len(), without_fairness.states.len());
     assert_eq!(
         result.values[state.index()],
-        ExtRational::Finite(ratio(0, 1))
+        ExtRational::Finite(boxed(ratio(0, 1)))
     );
     let stay_component = result
         .components
@@ -2366,7 +2408,7 @@ fn fair_freedelays_multirow_interval_projects_bounds_and_policy() {
             max_rational_bits: 1,
             ..ExactProbLimits::default()
         },
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("valid two-row fair interval product")
     else {
@@ -2384,31 +2426,31 @@ fn fair_freedelays_multirow_interval_projects_bounds_and_policy() {
             ratio(0, 1)
         };
         assert!(
-            lower[index].rational() <= expected,
+            !fixture_less(&expected, &dyadic(&lower[index])),
             "lower[{index}]={:?}",
             lower[index]
         );
         assert!(
-            upper[index].rational() >= expected,
+            !fixture_less(&dyadic(&upper[index]), &expected),
             "upper[{index}]={:?}",
             upper[index]
         );
     }
-    assert!(lower[state.index()].rational() >= ratio(1, 5));
+    assert!(!fixture_less(&dyadic(&lower[state.index()]), &ratio(1, 5)));
     assert_eq!(policy.len(), product.states.len() + 2);
     assert!(policy[product.states.len()..].iter().all(Option::is_some));
     assert_eq!(
-        free_delays_choice(&product, state, &policy),
-        Some(ProductAction::FreeDelays(vec![
+        free_delays_choice(&product, state, &policy, &item_exec(&ExactProbLimits::default())).expect("fixture policy reads within bounds"),
+        Some(ProductAction::FreeDelays(boxed(vec![
             FreeDelayRow {
-                given: vec![(draw.clone(), 1)],
-                free: vec![(go.clone(), FreeDelay::Tick(1))],
+                given: vec![(copy_identity(&draw), 1)],
+                free: vec![(copy_identity(&go), FreeDelay::Tick(1))],
             },
             FreeDelayRow {
                 given: vec![(draw, 3)],
                 free: vec![(go, FreeDelay::Tick(1))],
             },
-        ]))
+        ])))
     );
 }
 
@@ -2451,7 +2493,6 @@ fn fair_coin_analysis_emits_independently_checked_value_one() {
         bytes,
         fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
         ),
         &Cancel::new(),
     )
@@ -2511,7 +2552,6 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
 
     let limits = ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let reject = |name: &str, offered: Vec<u8>, expected: fn(&ProbabilityDocumentError) -> bool| {
         let mut forged = original.clone();
@@ -2701,7 +2741,6 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
 
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let _system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("checked W model");
     let subject = world.checker();
@@ -2770,9 +2809,13 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
     let mut values = document
         .values
         .iter()
-        .map(|row| row.value.clone())
+        .map(|row| row.value.fixture_copy())
         .collect::<Vec<_>>();
-    values.sort();
+    values.sort_by(|left, right| {
+        if fixture_less(left, right) { std::cmp::Ordering::Less }
+        else if fixture_less(right, left) { std::cmp::Ordering::Greater }
+        else { std::cmp::Ordering::Equal }
+    });
     assert_eq!(values, vec![ratio(0, 1), ratio(1, 2), ratio(1, 1)]);
     let mut ranks = document
         .ranking
@@ -2932,8 +2975,8 @@ fn fair_eventual_value_bounds_are_independently_checked() {
         fsl_replay::ExactBound::Finite(value) => value.value(),
         fsl_replay::ExactBound::Infinity => panic!("finite upper bound"),
     };
-    assert!(lower_value <= &ratio(1, 2) && &ratio(1, 2) <= upper_value);
-    assert!(lower_value >= &ratio(2, 5));
+    assert!(!fixture_less(&ratio(1, 2), lower_value) && !fixture_less(upper_value, &ratio(1, 2)));
+    assert!(!fixture_less(lower_value, &ratio(2, 5)));
 
     let _system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("checked fair model");
     let subject = world.checker();
@@ -3046,7 +3089,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         panic!("the fair exact value is enclosed: {record:#?}");
     };
     assert!(match upper {
-        fsl_replay::ExactBound::Finite(value) => value.value() >= &ratio(1, 2),
+        fsl_replay::ExactBound::Finite(value) => !fixture_less(value.value(), &ratio(1, 2)),
         fsl_replay::ExactBound::Infinity => false,
     });
     let upper_bytes = record
@@ -3260,7 +3303,6 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
         claim_identity(world.claim("FairWait")).expect("the fair-loop claim identity is canonical");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let forged = fsl_analyze::analyze::probability_proof_document(
         &system,
@@ -3314,7 +3356,7 @@ fn non_target_terminal_stutter_belongs_to_fair_reachability_u() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("non-target terminal stutter is a fair end component");
     let terminal_stutter = result
@@ -3328,7 +3370,7 @@ fn non_target_terminal_stutter_belongs_to_fair_reachability_u() {
         .any(|state| !target[state.index()]));
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(0, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(0, 1)))
     );
     let initial = start(&product);
     let selected = match result.policy[initial.index()]
@@ -3340,7 +3382,7 @@ fn non_target_terminal_stutter_belongs_to_fair_reachability_u() {
         ) => vec![*index],
         fsl_analyze::exact_probabilistic::SchedulerChoice::Randomized(choices) => choices
             .iter()
-            .filter(|(_, probability)| probability > &ratio(0, 1))
+            .filter(|(_, probability)| fixture_less(&ratio(0, 1), probability))
             .map(|(choice, _)| choice.0)
             .collect(),
     };
@@ -3377,12 +3419,12 @@ fn fair_expected_reward_minimum_excludes_an_unfair_free_bottom_class() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("FR-198 minimum over the same fixture");
     assert_eq!(
         unrestricted.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1, 1)))
     );
     let unrestricted_choice =
         unrestricted.policy[start(&product).index()].expect("the live FR-198 state has a policy");
@@ -3403,12 +3445,12 @@ fn fair_expected_reward_minimum_excludes_an_unfair_free_bottom_class() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("fair minimum uses the unit-cost exit");
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1, 1)))
     );
     let policy = result
         .policy
@@ -3451,7 +3493,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
          { expected accumulate cost until holds(p.done) <= 3 }";
     let world = World::new(&prob_world::process_coin2(CLAIM));
     let product = built(&world, "StuckFair");
-    let components = maximal_fair_end_components(&product, &product.fairness)
+    let components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("well-formed checked fairness");
     let component = components
         .iter()
@@ -3477,12 +3519,12 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("exact fair reachability");
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(0, 1))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(0, 1)))
     );
     let analyzed = {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -3571,6 +3613,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
                 fsl_replay::ProductAction::Identity(schedule),
             );
         },
+        crate::route::value_limits(),
     );
     let unfair = {
         let mut output_admission =
@@ -3622,7 +3665,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         "cost",
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the fair reward maximum is unbounded");
     assert_eq!(
@@ -3655,7 +3698,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         ) => vec![*index],
         fsl_analyze::exact_probabilistic::SchedulerChoice::Randomized(choices) => choices
             .iter()
-            .filter(|(_, probability)| probability > &ratio(0, 1))
+            .filter(|(_, probability)| fixture_less(&ratio(0, 1), probability))
             .map(|(choice, _)| choice.0)
             .collect(),
     };
@@ -3668,7 +3711,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the fair reward minimum uses FR-198");
     let fr198_minimum = fsl_analyze::exact_probabilistic::decide_expected_reward(
@@ -3677,7 +3720,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the FR-198 minimum is exact");
     assert_eq!(minimum.values, fr198_minimum.values);
@@ -3769,8 +3812,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             && matches!(choice, ProbabilisticSchedulerChoice::Deterministic(action) if action == &fsl_replay::ProductAction::Identity(drift.clone()))
     }), "the replayed scheduler takes drift from s into u");
 
-    let binding = claim_binding(&system, world.claim("DriftRefuted"))
-        .expect("claim binding")
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("DriftRefuted"))
         .expect("the W receiver is bound");
     let key_for = |state: &fsl_eval::simulation::model::ModelSimState| {
         let bytes = system
@@ -3838,7 +3880,6 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     };
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let item = claim_identity(world.claim("DriftRefuted")).expect("canonical FR-1041 identity");
     let proof = fsl_analyze::analyze::probability_proof_document(
@@ -3938,6 +3979,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
                 fsl_replay::ProductAction::Identity(wait.clone()),
             );
         },
+        crate::route::value_limits(),
     );
     let forged = {
         let mut output_admission =
@@ -3977,7 +4019,7 @@ fn fair_each_refines_one_operation_into_per_receiver_identities() {
         filament_semantic_value::fairness::FairnessGranularity::Each
     );
 
-    let components = maximal_fair_end_components(&product, &product.fairness)
+    let components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("checked per-identity fairness");
     let wait_identities = components
         .iter()
@@ -3997,7 +4039,7 @@ fn fair_weak_each_refines_one_operation_into_per_receiver_identities() {
     let fixture = prob_world::pair_tick(CLAIM);
     let world = World::symmetric_objects(&fixture, &["a", "b"]);
     let product = built(&world, "WeakEachIdentity");
-    let components = maximal_fair_end_components(&product, &product.fairness)
+    let components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("checked per-identity weak fairness");
     let wait_identities = components
         .iter()
@@ -4018,7 +4060,7 @@ fn fair_witness_validates_multiple_bottom_sccs() {
          { probability >= 0.5 [ eventually holds(s.right) ] }";
     let world = World::new(&prob_world::fair_two_bottoms(CLAIM));
     let product = built(&world, "SplitFair");
-    let components = maximal_fair_end_components(&product, &product.fairness)
+    let components = maximal_fair_end_components(&product, &product.fairness, &item_exec(&ExactProbLimits::default()))
         .expect("two disjoint fair end components");
     assert_eq!(components.len(), 2, "{components:?}");
     assert!(
@@ -4042,12 +4084,12 @@ fn fair_witness_validates_multiple_bottom_sccs() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the returned scheduler is checked over every bottom SCC");
     assert_eq!(
         result.values[start(&product).index()],
-        fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(1, 2))
+        fsl_analyze::exact_probabilistic::ExtRational::Finite(boxed(ratio(1, 2)))
     );
     let bottom_states = components
         .iter()
@@ -4171,11 +4213,11 @@ fn steps_and_fractions_accumulate_exactly_through_their_windows() {
             })
             .collect(),
     );
-    let exact = |value| (true, Amount::Exact(ratio(value, 1)));
-    assert_eq!(
+    let exact = |value| (true, Amount::Exact(boxed(ratio(value, 1))));
+    assert_distinct(
         held,
         distinct(vec![
-            (false, Amount::Exact(ratio(0, 1))),
+            (false, Amount::Exact(boxed(ratio(0, 1)))),
             exact(0),
             exact(1),
             (true, Amount::AboveBound),
@@ -4216,8 +4258,8 @@ fn steps_and_fractions_accumulate_exactly_through_their_windows() {
             })
             .collect(),
     );
-    assert!(sums.contains(&(ratio(0, 1), ratio(1, 1))), "{sums:?}");
-    assert!(sums.contains(&(ratio(3, 1), ratio(4, 1))), "{sums:?}");
+    assert!(sums.contains(&(boxed(ratio(0, 1)), boxed(ratio(1, 1)))), "{sums:?}");
+    assert!(sums.contains(&(boxed(ratio(3, 1)), boxed(ratio(4, 1)))), "{sums:?}");
 
     // `within 1` ends the window after one step: a measure activated at
     // position 1 and not ended is censored.
@@ -4289,7 +4331,7 @@ fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
         assert!(matches!(stutter.choice, ProductAction::TerminalStutter));
         assert_eq!(
             (stutter.to.index(), stutter.probability.clone()),
-            (states, ratio(1, 1))
+            (states, boxed(ratio(1, 1)))
         );
         assert!(stutter.rewards.is_empty(), "the stutter carries no reward");
     } else {
@@ -4316,7 +4358,7 @@ fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
     for run in lower.edges.chunk_by(|left, right| row(left) == row(right)) {
         let mass = run
             .iter()
-            .fold(ratio(0, 1), |mass, edge| mass.add(&edge.probability));
+            .fold(ratio(0, 1), |mass, edge| fixture_add(&mass, &edge.probability));
         assert_eq!(mass, ratio(1, 1), "row {:?}", row(&run[0]));
         assert!(seen.insert(row(&run[0])), "a row is split: {:?}", run[0]);
     }
@@ -4332,6 +4374,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let stopped = |limits: ModelCheckLimits| match build_product(
         world.request("NoFault", limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -4348,6 +4391,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     };
     let (product, lower) = partial(build_product(
         world.request("NoFault", states(5)),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -4360,6 +4404,7 @@ fn a_budget_or_a_cancellation_stops_the_build() {
     let pair = World::with_objects(&prob_world::process(BINDINGS), &["p", "q"]);
     let initial_stop = match build_product(
         pair.request("Terminates", states(1)),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -4551,7 +4596,7 @@ fn an_unactivated_measure_ends_decided_and_a_fraction_reads_the_source() {
             key.accumulator,
             Some(Accumulator::Steps {
                 activated: false,
-                amount: Amount::Exact(ratio(0, 1))
+                amount: Amount::Exact(boxed(ratio(0, 1)))
             })
         );
     }
@@ -4603,7 +4648,7 @@ fn an_unactivated_measure_ends_decided_and_a_fraction_reads_the_source() {
         .map(|edge| edge.from)
         .filter(|state| {
             let (_, activated, amount) = steps(*state);
-            activated && amount == Amount::Exact(ratio(0, 1))
+            activated && amount == Amount::Exact(boxed(ratio(0, 1)))
         })
         .collect();
     assert!(!activated_terminal.is_empty());
@@ -4621,7 +4666,7 @@ fn an_unactivated_measure_ends_decided_and_a_fraction_reads_the_source() {
                 let amount = if taken == remaining {
                     Amount::Censored
                 } else {
-                    Amount::Exact(ratio(i64::try_from(taken).expect("small"), 1))
+                    Amount::Exact(boxed(ratio(i64::try_from(taken).expect("small"), 1)))
                 };
                 (remaining - taken, true, amount)
             })
@@ -4664,7 +4709,7 @@ fn a_resolution_advances_the_accumulator_with_the_draws_rewards() {
     // without a fault is above 5.
     for value in [2, 4] {
         assert!(
-            held.contains(&Amount::Exact(ratio(value, 1))),
+            held.contains(&Amount::Exact(boxed(ratio(value, 1)))),
             "{value}: {held:?}"
         );
     }
@@ -4856,7 +4901,6 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         bytes,
         fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
         ),
         &Cancel::new(),
     )
@@ -4959,7 +5003,6 @@ fn exact_expected_reward_checks_every_product_initial_root() {
         bytes,
         fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
         ),
         &Cancel::new(),
     )
@@ -5051,7 +5094,6 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
             bytes,
             fsl_replay::ProbabilityDocumentLimits::for_exact(
                 &ExactProbLimits::default(),
-                fsl_replay::AccountingLimits::default().0,
             ),
             &Cancel::new(),
         )
@@ -5125,7 +5167,6 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         let claim_rows = world.package.checked().probabilistic_model().claims();
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
         );
         let mut omitted = document.clone();
         omitted = omitted.with_positive_infinity_values(Vec::new());
@@ -5213,7 +5254,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
         );
     }
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits");
-    let binding = claim_binding(&system, world.claim("Upper")).expect("the binding admits");
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Upper"));
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let mut roots = Vec::new();
     for initial in system.try_initial(&mut TestRoot::new().exec()).expect("the initial states construct") {
@@ -5235,7 +5276,6 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
             bytes,
             fsl_replay::ProbabilityDocumentLimits::for_exact(
                 &ExactProbLimits::default(),
-                fsl_replay::AccountingLimits::default().0,
             ),
             &Cancel::new(),
         )
@@ -5267,6 +5307,7 @@ fn a_budget_equal_to_the_product_size_completes() {
     let ran = |limits| {
         build_product(
             world.request("NoFault", limits),
+            &item_exec(&ExactProbLimits::default()),
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
@@ -5310,6 +5351,7 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
     };
     let (prefix, lower) = partial(build_product(
         world.request("Terminates", limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -5369,7 +5411,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
         .iter()
         .find(|edge| product.states[edge.to.index()].model == initial.model)
         .expect("the undelivered half-probability branch returns to the same model state");
-    assert_eq!(loss.probability, ratio(1, 2));
+    assert_eq!(loss.probability.as_ref(), &ratio(1, 2));
     let one_loss = &product.states[loss.to.index()];
     assert_ne!(
         initial, one_loss,
@@ -5462,7 +5504,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
                 terminal.value()
             );
         };
-        value.value().clone()
+        value.value().fixture_copy()
     };
     assert_eq!(exact_value(&eventual, "WithinTwo"), ratio(3, 4));
     assert_eq!(exact_value(&always, "Minimum"), ratio(1, 4));
@@ -5495,7 +5537,6 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
         serde_json::from_slice(certificate).expect("canonical formula document");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let claim = eventual.claim("WithinTwo");
     let identity = claim_identity(claim).expect("claim identity");
@@ -5631,6 +5672,7 @@ fn untimed_exact_admits_edges_before_relation_and_target_construction() {
             limits.limits.max_transitions = max_transitions;
             let result = build_product(
                 world.request(claim, limits),
+                &item_exec(&ExactProbLimits::default()),
                 &Cancel::new(),
                 crate::prob_world::native_operations::NativeProbabilityOperations,
             );
@@ -5666,6 +5708,7 @@ fn untimed_exact_admits_edges_before_relation_and_target_construction() {
     limits.limits.max_transitions = 3;
     let result = build_product(
         world.request("Anyhow", limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -5714,6 +5757,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     reset_product_construction_counts();
     let result = build_product(
         world.request("Reuse", limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -5732,6 +5776,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     reset_product_construction_counts();
     let (product, lower) = partial(build_product(
         world.request("Anyhow", limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -5752,6 +5797,7 @@ fn untimed_exact_counts_distinct_pending_keys_and_reuses_full_state_capacity() {
     limits.limits.max_states = 1;
     let (product, lower) = partial(build_product(
         world.request("Anyhow", limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ));
@@ -5779,6 +5825,7 @@ fn an_mdp_undefined_path_names_the_post_state_taken_at_each_draw() {
     let world = World::new(&prob_world::tossed_coin(TOSS));
     let ProbBuild::Undefined(path) = build_product(
         world.request("Tossed", ModelCheckLimits::default()),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -5789,7 +5836,7 @@ fn an_mdp_undefined_path_names_the_post_state_taken_at_each_draw() {
         panic!("one step: {:?}", path.steps);
     };
     assert_eq!(path.position, 1);
-    assert_eq!(step.probability, ratio(1, 2));
+    assert_eq!(step.probability.as_ref(), &ratio(1, 2));
     let resolved = step.resolved.as_ref().expect("the post-state taken");
     // The coin is gone: a complete product key for the selected post-state,
     // and not the initial one.
@@ -6051,12 +6098,10 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("FairGo")).expect("canonical claim identity");
-    let binding = claim_binding(&system, world.claim("FairGo"))
-        .expect("the claim binding is checked")
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("FairGo"))
         .map(|binding| binding.reference);
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let key = |state: ProbStateId| {
         fsl_replay::model_product_key(
@@ -6236,12 +6281,10 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
         let subject = world.checker();
         let claims = world.package.checked().probabilistic_model().claims();
         let item = claim_identity(world.claim("Forged")).expect("canonical claim identity");
-        let binding = claim_binding(&system, world.claim("Forged"))
-            .expect("the claim binding is checked")
+        let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Forged"))
             .map(|binding| binding.reference);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
         );
         let key = |state: ProbStateId| {
             fsl_replay::model_product_key(
@@ -6362,16 +6405,16 @@ fn until_minimum_retains_absorbing_failure_in_qualitative_analysis() {
             &target,
             objective,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &item_exec(&ExactProbLimits::default()),
         )
         .unwrap();
         assert_eq!(
             result.values[start(&product).index()],
-            ExtRational::Finite(ratio(numerator, denominator))
+            ExtRational::Finite(boxed(ratio(numerator, denominator)))
         );
         for (index, labels) in product.labels.iter().enumerate() {
             if !labels[0] && !labels[1] {
-                assert_eq!(result.values[index], ExtRational::Finite(ratio(0, 1)));
+                assert_eq!(result.values[index], ExtRational::Finite(boxed(ratio(0, 1))));
             }
         }
     }
@@ -6394,9 +6437,9 @@ fn until_avoidance_cannot_cross_an_already_reached_target() {
         choice: ProductAction::TerminalStutter,
         action: None,
         draw: None,
-        probability: ratio(1, 1),
-        elapsed: ratio(0, 1),
-        rewards: Vec::new(),
+        probability: boxed(ratio(1, 1)),
+        elapsed: boxed(ratio(0, 1)),
+        rewards: boxed(Vec::new()),
     };
     let product = ProbProduct {
         states,
@@ -6414,15 +6457,15 @@ fn until_avoidance_cannot_cross_an_already_reached_target() {
         &[false, true, false],
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .unwrap();
     assert_eq!(
         result.values,
         vec![
-            ExtRational::Finite(ratio(1, 1)),
-            ExtRational::Finite(ratio(1, 1)),
-            ExtRational::Finite(ratio(0, 1))
+            ExtRational::Finite(boxed(ratio(1, 1))),
+            ExtRational::Finite(boxed(ratio(1, 1))),
+            ExtRational::Finite(boxed(ratio(0, 1)))
         ]
     );
 }
@@ -6454,22 +6497,20 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
         &target,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item_exec(&ExactProbLimits::default()),
     )
     .expect("the product has a fair minimum")
     .values;
-    assert_eq!(values, [(); 2].map(|()| ExtRational::Finite(ratio(1, 1))));
+    assert_eq!(values, [(); 2].map(|()| ExtRational::Finite(boxed(ratio(1, 1)))));
 
     let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the model is admitted");
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("Returns")).expect("canonical claim identity");
-    let binding = claim_binding(&system, world.claim("Returns"))
-        .expect("the claim binding is checked")
+    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("Returns"))
         .map(|binding| binding.reference);
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let mut rows = product
         .ids()
@@ -6575,12 +6616,10 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
         let subject = world.checker();
         let claims = world.package.checked().probabilistic_model().claims();
         let item = claim_identity(world.claim("FairGo")).expect("canonical claim identity");
-        let binding = claim_binding(&system, world.claim("FairGo"))
-            .expect("the claim binding is checked")
+        let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim("FairGo"))
             .map(|binding| binding.reference);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
         );
         let key = |state: ProbStateId| {
             fsl_replay::model_product_key(
@@ -6910,6 +6949,7 @@ fn digest(build: &ProbBuild) -> (u64, usize) {
 fn digest_of(world: &World, claim: &str, limits: ModelCheckLimits) -> (u64, usize) {
     let build = build_product(
         world.request(claim, limits),
+        &item_exec(&ExactProbLimits::default()),
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
@@ -7191,7 +7231,7 @@ fn qsl4434_expected_reward_bounds_cover_every_initial_state() {
                 ));
                 continue;
             };
-            if lower.value() > &ratio(10, 1) || entries.len() != 2 {
+            if fixture_less(&ratio(10, 1), lower.value()) || entries.len() != 2 {
                 wrong.push(format!(
                     "{order:?} {bound}: lower {:?} (claim value 10), {} of 2 entries",
                     lower.value(),

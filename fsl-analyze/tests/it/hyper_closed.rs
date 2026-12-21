@@ -57,7 +57,7 @@ fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::Hy
         outcome,
         &settlement_request,
         &mut output_owner,
-        &mut TestRoot::new().exec(),
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the outcome settles");
     (record.label(), record)
@@ -133,7 +133,7 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
             outcome,
             &settlement_request,
             &mut output,
-            &mut TestRoot::new().exec(),
+            &mut TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("checker-free outcome settles uncertified");
         assert_eq!(record.label(), ResultLabel::Proved);
@@ -495,13 +495,17 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
 #[test]
 fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() {
     let declaration = "hyper Possible using ep over behaviours (v: V::Vault) \
-        exists trace b of V { eventually [0, 2] holds(v.h @ b = 0) }";
+        exists trace b of V { eventually [0, 2] holds(\
+            (v.h @ b + 4294967296) * (v.h @ b + 4294967296) = 0) }";
     let world = World::new(Vault::Secure, false, &[(1, 0)], declaration);
     let run = world
         .run_single_metered(
             ModelCheckLimits::default(),
             None,
-            crate::counter::ZERO,
+            filament_exact::ValueLimits {
+                integer_bits: 64,
+                ..crate::route::value_limits()
+            },
             &Cancel::new(),
         )
         .expect("the run is not refused");
@@ -511,16 +515,17 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
     let ExistentialOutcome::NoDecision { end, .. } = &instance.outcome else {
         panic!("no decision, not a trap: {instance:?}");
     };
-    assert!(
-        matches!(
-            end,
-            RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(_)
-            }
-        ),
-        "{end:?}"
-    );
+    let cause = match end {
+        RunEnd::Stopped { cause, limit: None } => cause,
+        RunEnd::StoppedShared { cause, limit: None } => cause.as_ref(),
+        _ => panic!("the body value limit must stop the run: {end:?}"),
+    };
+    let IncompleteCause::Stopped { stop } = cause else {
+        panic!("the value stop is retained: {cause:?}");
+    };
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(64));
 }
 
 /// A universe naming no selected model's population is refused

@@ -1162,7 +1162,9 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
         let arguments: Vec<CallArgument> = parameter
             .map(|parameter| CallArgument {
                 parameter: parameter.to_owned(),
-                value: filament_exact::Value::Integer(filament_exact::Integer::from(value)),
+                value: filament_exact::Value::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(i128::from(value)),
+                ),
             })
             .into_iter()
             .collect();
