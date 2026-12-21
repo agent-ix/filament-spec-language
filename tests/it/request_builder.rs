@@ -227,6 +227,7 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
                 )
                 .expect("a nonempty range"),
             )]),
+            (fixture.bounds(), fixture.storage()),
         )
         .expect("one bound of the domain's kind");
     let written = follow_up.finish();

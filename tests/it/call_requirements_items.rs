@@ -58,6 +58,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
             value: Value::Integer(fixture_integer_value(3)),
         }],
         accounting: fsl_replay_base::limits::default_value_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

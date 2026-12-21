@@ -3156,7 +3156,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     );
     let wire_storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
-        limits.subject.emit.storage_bytes,
+        limits.subject.emit.use_location_storage,
     );
     let key = |item: &ResolvedItem, subject: &SubjectSelection| {
         let ResolvedItem::Claim(claim) = item else {

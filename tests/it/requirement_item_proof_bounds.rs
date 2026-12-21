@@ -15,11 +15,11 @@ use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::{
     items_from_requirements, BoundRefusal, ExtentClassification, RequirementItem,
 };
 use fsl_route::Registry;
-use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::request_builder::package;
@@ -50,7 +50,7 @@ fn range(lower: i64, upper: i64) -> FiniteBound {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("a non-empty range")
+    .expect("a non-empty range")
 }
 
 fn copy_finite_bound(bound: &FiniteBound) -> FiniteBound {
@@ -64,8 +64,9 @@ fn copy_finite_bound(bound: &FiniteBound) -> FiniteBound {
                     .expect("fixture integer range copies within bounds"),
             )
         }
-        FiniteBound::Depth { maximum } => FiniteBound::depth(maximum.get())
-            .expect("a copied depth remains nonzero"),
+        FiniteBound::Depth { maximum } => {
+            FiniteBound::depth(maximum.get()).expect("a copied depth remains nonzero")
+        }
         FiniteBound::Variants { members } => FiniteBound::variants(members.iter().cloned())
             .expect("copied variants remain nonempty and unique"),
     }
@@ -74,11 +75,15 @@ fn copy_finite_bound(bound: &FiniteBound) -> FiniteBound {
 /// The bounded follow-up of `item` with `bound` for its one unbounded
 /// domain, and that domain with the kind FSL classified for it.
 fn bounded(item: &RequirementItem, bound: FiniteBound) -> (RequirementItem, ProofBound) {
+    let fixture = FixtureContext::new();
     let [(domain, kind)] = item.unbounded() else {
         panic!("one unbounded domain: {:?}", item.unbounded());
     };
     let follow_up = item
-        .bounded(&BTreeMap::from([(domain.clone(), copy_finite_bound(&bound))]))
+        .bounded(
+            &BTreeMap::from([(domain.clone(), copy_finite_bound(&bound))]),
+            (fixture.bounds(), fixture.storage()),
+        )
         .expect("one bound of the domain's kind");
     let expected = ProofBound::new(domain.clone(), Some(*kind), bound).expect("a paired bound");
     (follow_up, expected)
@@ -139,7 +144,10 @@ fn a_follow_up_from_a_later_record_has_its_own_index_and_the_original_occurrence
             })
             .collect();
         let before = (item.index(), item.extent());
-        let follow_up = item.bounded(&bounds).expect("one integer range per domain");
+        let fixture = FixtureContext::new();
+        let follow_up = item
+            .bounded(&bounds, (fixture.bounds(), fixture.storage()))
+            .expect("one integer range per domain");
         assert_eq!(follow_up.index(), RequestIndex::new(0));
         assert_eq!(follow_up.occurrence(), item.occurrence());
         assert_eq!(follow_up.extent(), ExtentClassification::Bounded);
@@ -148,8 +156,12 @@ fn a_follow_up_from_a_later_record_has_its_own_index_and_the_original_occurrence
             .iter()
             .map(|(domain, kind)| {
                 assert_eq!(*kind, DomainKind::Integer);
-                ProofBound::new(domain.clone(), Some(*kind), copy_finite_bound(&bounds[domain]))
-                    .expect("a paired bound")
+                ProofBound::new(
+                    domain.clone(),
+                    Some(*kind),
+                    copy_finite_bound(&bounds[domain]),
+                )
+                .expect("a paired bound")
             })
             .collect();
         assert_eq!(follow_up.proof_bounds(), expected.as_slice());
@@ -212,6 +224,7 @@ fn a_temporal_follow_up_carries_its_extent_bounds_at_its_occurrence() {
 #[trace("TC-438", "FR-097-AC-10")]
 #[test]
 fn subject_proof_bounds_are_independent_of_the_extent() {
+    let fixture = FixtureContext::new();
     let graph = super::fairness_item_path::graph_of("always eventually holds(c.versionNumber = 2)");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     let [model] = items.as_slice() else {
@@ -232,7 +245,7 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
         (key(0), FiniteBound::cardinality(2)),
     ]);
     let with = model
-        .with_subject_proof_bounds(&bounds)
+        .with_subject_proof_bounds(&bounds, (fixture.bounds(), fixture.storage()))
         .expect("populations");
     let expected: Vec<_> = bounds
         .iter()
@@ -242,7 +255,7 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
                 Some(DomainKind::Population),
                 copy_finite_bound(bound),
             )
-                .expect("a paired bound")
+            .expect("a paired bound")
         })
         .collect();
     assert_eq!(with.temporal_proof_bounds(), Some(expected.as_slice()));
@@ -271,18 +284,21 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
     };
     let refusals = [
         trace
-            .with_subject_proof_bounds(&bounds)
+            .with_subject_proof_bounds(&bounds, (fixture.bounds(), fixture.storage()))
             .expect_err("a supplied trace has no subject"),
-        set.with_subject_proof_bounds(&bounds)
+        set.with_subject_proof_bounds(&bounds, (fixture.bounds(), fixture.storage()))
             .expect_err("not temporal"),
         model
-            .with_subject_proof_bounds(&BTreeMap::from([(
-                node.clone(),
-                FiniteBound::cardinality(3),
-            )]))
+            .with_subject_proof_bounds(
+                &BTreeMap::from([(node.clone(), FiniteBound::cardinality(3))]),
+                (fixture.bounds(), fixture.storage()),
+            )
             .expect_err("not a population"),
         model
-            .with_subject_proof_bounds(&BTreeMap::from([(key(0), range(0, 3))]))
+            .with_subject_proof_bounds(
+                &BTreeMap::from([(key(0), range(0, 3))]),
+                (fixture.bounds(), fixture.storage()),
+            )
             .expect_err("not a cardinality"),
     ];
     assert_eq!(refusals[0], BoundRefusal::NoModelSubject);
@@ -311,10 +327,11 @@ fn subject_proof_bounds_are_independent_of_the_extent() {
 #[trace("TC-438", "FR-097-AC-4")]
 #[test]
 fn bounded_refuses_a_bounded_item_and_an_infinite_trace_item() {
+    let fixture = FixtureContext::new();
     let set = item("function f using v(s: Set<Int[0, 9999]>): Integer pure { size(s) + 1 }");
     let (follow_up, _) = bounded(&set, FiniteBound::cardinality(8));
     let again = follow_up
-        .bounded(&BTreeMap::new())
+        .bounded(&BTreeMap::new(), (fixture.bounds(), fixture.storage()))
         .expect_err("a bounded item has no follow-up");
     assert_eq!(again, BoundRefusal::NoUnboundedDomain);
 
@@ -334,10 +351,10 @@ fn bounded_refuses_a_bounded_item_and_an_infinite_trace_item() {
         panic!("one infinite-trace domain: {:?}", temporal.unbounded());
     };
     let refusal = temporal
-        .bounded(&BTreeMap::from([(
-            formula.clone(),
-            FiniteBound::cardinality(8),
-        )]))
+        .bounded(
+            &BTreeMap::from([(formula.clone(), FiniteBound::cardinality(8))]),
+            (fixture.bounds(), fixture.storage()),
+        )
         .expect_err("no finite bound stands for an infinite-trace formula");
     assert_eq!(
         refusal,
