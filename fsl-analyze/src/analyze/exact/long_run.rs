@@ -899,7 +899,6 @@ fn every_scheduler(
         exec,
         reached_count.saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
     ) {
-    ) {
         return document_failure(error, subject, exec);
     }
     for (state, model) in product.states.iter().enumerate() {
