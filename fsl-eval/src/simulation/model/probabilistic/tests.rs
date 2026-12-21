@@ -35,11 +35,13 @@ fn through_probability_wire<T>(
     use_input: impl FnOnce(crate::simulation::model::ModelCheckInput<'_>) -> T,
 ) -> T {
     with_bare_witnesses(world, EqualitySupply::Emitted, |bare| {
-        let input = crate::simulation::model::PackageModelInput::of(
+        let mut bounds = crate::test_support::context();
+        let input = crate::simulation::model::PackageModelInput::of_bounded(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &bounds.0,
+            &bounds.1,
         )
         .unwrap_or_else(|pending| panic!("the equality-supplied package input admits: {pending}"));
         use_input(input.input())
@@ -1985,11 +1987,13 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
             &mut join_budget,
         )
         .expect("the bytes view admits its supply");
-    let input = crate::simulation::model::PackageModelInput::of(
+    let (bounds, storage) = crate::test_support::context();
+    let input = crate::simulation::model::PackageModelInput::of_bounded(
         &bare,
         world.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
     let rebuilt = input.input().probabilistic;
@@ -2102,11 +2106,13 @@ fn through_the_wire<T>(
     use_input: impl FnOnce(crate::simulation::model::ModelCheckInput<'_>) -> T,
 ) -> T {
     with_bare(world, |bare| {
-        let input = crate::simulation::model::PackageModelInput::of(
+        let (bounds, storage) = crate::test_support::context();
+        let input = crate::simulation::model::PackageModelInput::of_bounded(
             bare,
             world.packages(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
         use_input(input.input())

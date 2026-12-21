@@ -438,11 +438,12 @@ mod tests {
                 &mut joins,
             )
             .unwrap();
-        let prepared = PackageModelInput::of(
+        let prepared = PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &mut joins,
+            joins.bounds(),
+            joins.storage(),
         )
         .unwrap();
         let input = prepared.input();
