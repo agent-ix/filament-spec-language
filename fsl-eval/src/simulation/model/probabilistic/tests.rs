@@ -35,7 +35,7 @@ fn through_probability_wire<T>(
     use_input: impl FnOnce(crate::simulation::model::ModelCheckInput<'_>) -> T,
 ) -> T {
     with_bare_witnesses(world, EqualitySupply::Emitted, |bare| {
-        let mut bounds = crate::test_support::context();
+        let bounds = crate::test_support::context();
         let input = crate::simulation::model::PackageModelInput::of_bounded(
             bare,
             world.packages(),

@@ -4156,7 +4156,6 @@ mod tests {
         )
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
-        let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let rows = fsl_package_read::source_read::identity_rows(
             read.emission(),
             admitted,
