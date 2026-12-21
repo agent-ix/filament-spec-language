@@ -2,7 +2,7 @@
 //! Checked programs through the public replay run spine (QSL-2116).
 
 use filament_exact::{
-    from_admitted, from_admitted_slots, Cancel, CardinalityBound, CollectionKind, CollectionType,
+    form_collection, from_admitted_slots, Cancel, CardinalityBound, CollectionKind, CollectionType,
     Decimal, FieldValue, Integer, NodeKey, PathSegment, Rational, Value, ValueType,
 };
 use fsl_replay::spine::{Call, CallArgument, CallOutcome, DependencyInput, SpineLimits};
@@ -31,6 +31,8 @@ pub enum EvalCheckedError {
 /// being embedded in the source or argument.
 #[implements("FR-100-AC-24")]
 pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
     let value = i64::from(data.first().copied().unwrap_or(0) % 32);
     let selector = data.get(1).copied().unwrap_or(0) % 10;
     let second = i64::from(data.get(2).copied().unwrap_or(0) % 32);
@@ -47,7 +49,8 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
         ),
         1 => {
             let denominator = data.get(2).copied().unwrap_or(0) % 2 + 1;
-            let rational = Rational::new(Integer::one(), Integer::from(i64::from(denominator)))
+            let denominator = Integer::from(i64::from(denominator));
+            let rational = Rational::from_parts(&Integer::one(), &denominator, &bounds, &storage)
                 .expect("the generated denominator is nonzero");
             (
                 "",
@@ -65,7 +68,10 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             "x = decimal(3, 0)",
             Some(CallArgument {
                 parameter: "x".to_owned(),
-                value: Value::Decimal(Decimal::new(Integer::from(value % 10), 0)),
+                value: Value::Decimal(
+                    Decimal::from_coefficient(Integer::from(value % 10), 0, &bounds, &storage)
+                        .expect("the generated decimal is bounded"),
+                ),
             }),
         ),
         3 => ("", "(): Float64[exact]", "convert<Float64[exact]>(3)", None),
@@ -84,13 +90,17 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             let bound = Some(
                 CardinalityBound::new(1, 3).expect("the generated collection bound is nonempty"),
             );
-            let collection = from_admitted(
-                CollectionType::new(CollectionKind::Sequence, ValueType::Integer, bound),
+            let collection = form_collection(
+                &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, bound),
                 vec![
                     Value::Integer(Integer::from(second)),
                     Value::Integer(Integer::from(third)),
                 ],
-            );
+                &bounds,
+                &storage,
+            )
+            .completed()
+            .expect("the generated collection is bounded");
             (
                 "",
                 "(xs: Sequence<Integer>[1, 3]): Boolean",
@@ -102,16 +112,22 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             )
         }
         8 => {
-            let declaration = NodeKey::new(
-                PACKAGE_NAME,
+            let declaration = NodeKey::construct(
+                PACKAGE_NAME.to_owned(),
                 vec![PathSegment::Text("Sample".to_owned())],
                 0,
+                &bounds,
+                &storage,
             )
             .expect("the generated record identity is valid");
             let record = from_admitted_slots(
                 declaration,
                 vec![FieldValue::Present(Value::Integer(Integer::from(second)))].into_boxed_slice(),
-            );
+                &bounds,
+                &storage,
+            )
+            .completed()
+            .expect("the generated record is bounded");
             (
                 "record Sample { amount: Integer; }\n",
                 "(sample: Sample): Boolean",
@@ -195,8 +211,8 @@ mod tests {
     fn a_generated_program_runs_to_an_outcome() {
         for selector in 0..10 {
             let input = super::from_bytes(&[7, selector]);
-            let outcome = super::run(&input)
-                .unwrap_or_else(|error| panic!("selector {selector}: {error:?}"));
+            let outcome =
+                super::run(&input).unwrap_or_else(|error| panic!("selector {selector}: {error:?}"));
             assert!(
                 matches!(outcome, fsl_replay::spine::CallOutcome::Completed(_)),
                 "selector {selector}: {outcome:?}"
