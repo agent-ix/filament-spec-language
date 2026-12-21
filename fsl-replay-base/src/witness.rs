@@ -323,7 +323,37 @@ fn percent_decode(
             index += 1;
         }
     }
-    Ok(String::from_utf8(bytes).ok())
+    utf8_from_bytes(&bytes, bounds)
+}
+
+fn utf8_from_bytes(
+    bytes: &[u8],
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<String>, filament_exact::Stop> {
+    let mut text = String::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&lead) = bytes.get(index) {
+        bounds.poll()?;
+        let width = match lead {
+            0x00..=0x7f => 1,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return Ok(None),
+        };
+        let Some(end) = index.checked_add(width) else {
+            return Ok(None);
+        };
+        let Some(sequence) = bytes.get(index..end) else {
+            return Ok(None);
+        };
+        let Ok(character) = std::str::from_utf8(sequence) else {
+            return Ok(None);
+        };
+        text.push_str(character);
+        index = end;
+    }
+    Ok(Some(text))
 }
 
 /// The declared type of one harness argument (ADR-013 O-25): how its
