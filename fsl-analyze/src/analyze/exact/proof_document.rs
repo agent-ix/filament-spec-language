@@ -78,6 +78,7 @@ impl<'a> Cx<'a> {
     ) -> T {
         let mut context = self.exec.ctx_mut();
         let mut scope = Scope {
+            item: self.exec,
             exec: &mut *context,
             storage: &mut self.storage,
         };
@@ -532,6 +533,7 @@ pub(super) fn graph(
     let cancel = cx.exec.cancel();
     let mut context = cx.exec.ctx_mut();
     let mut scope = Scope {
+        item: cx.exec,
         exec: &mut *context,
         storage: &mut cx.storage,
     };
