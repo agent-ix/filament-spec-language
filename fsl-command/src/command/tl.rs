@@ -358,7 +358,15 @@ pub(super) fn lower_over_package(
         .map_err(|stop| super::ctx_stop(&route_ctx, stop))?,
     );
     let observed =
-        match package_observed::observe(bare, &claim, &key, lowering, run, initial.as_ref())? {
+        match package_observed::observe(
+            bare,
+            &claim,
+            &key,
+            lowering,
+            run,
+            initial.as_ref(),
+            &route_ctx,
+        )? {
             package_observed::Observation::Valued(observed) => observed,
             package_observed::Observation::Reported(reported) => {
                 return Ok(PackageLowered::Reported(reported));
