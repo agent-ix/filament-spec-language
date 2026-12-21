@@ -147,6 +147,8 @@ mod dependency_join_cause_tests {
     #[test]
     fn pending_package_form_message_omits_the_internal_node_identity() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let cause = package_input_refusal(
             fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package::UnreadModelForm::TimedGuardFamilies,
@@ -157,7 +159,7 @@ mod dependency_join_cause_tests {
                 },
             },
             "package",
-            &fixture.exec(),
+            route_stop,
         );
         let message = cause.to_string();
         assert!(
@@ -762,6 +764,7 @@ fn run_package_with<R>(
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::source::PackageClauseRefusal,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
@@ -789,7 +792,10 @@ fn package_clause_refusal(
             fault.catalog_code().cause(),
         ),
         PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
-            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
+            return super::ctx_stop(exec, stop);
+        }
+        PackageClauseRefusal::Stopped(stop) => {
+            return super::stop_cause(stop, |stop| exec.route().stop_record(stop));
         }
         PackageClauseRefusal::Arena
         | PackageClauseRefusal::Shape
@@ -833,6 +839,7 @@ mod package_intake_tests {
 
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let budget = NativeJoinBudget::new(3, 7);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(7),
@@ -884,7 +891,7 @@ mod package_intake_tests {
             let cause = package_input_refusal(
                 PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
                 "test",
-                &route_ctx,
+                &route_stop,
             );
             assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
             assert_eq!(cause.category().exit_code(), 22);
@@ -906,6 +913,7 @@ mod package_intake_tests {
     fn package_input_failures_preserve_the_typed_form() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
             catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -952,7 +960,7 @@ mod package_intake_tests {
             (PendingPackageForm::Reward(slot()), "runtime_invariant"),
         ];
         for (failure, code) in failures {
-            let cause = package_input_refusal(failure, "test", &route_ctx);
+            let cause = package_input_refusal(failure, "test", &route_stop);
             assert_eq!(cause.code().as_str(), code, "{cause:?}");
             assert!(!matches!(
                 cause,
@@ -965,7 +973,7 @@ mod package_intake_tests {
                 ..record()
             }))),
             "test",
-            &route_ctx,
+            &route_stop,
         );
         assert_eq!(cause.code().as_str(), "incomplete_population");
     }
@@ -977,6 +985,7 @@ mod package_intake_tests {
     fn timed_clause_ambiguities_keep_distinct_typed_causes() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let route_ctx = fixture.exec();
+        let route_stop = |stop| super::super::ctx_stop(&route_ctx, stop);
         let node = || fsl_package::CheckedNodeId {
             package: "test/timed".into(),
             path: Vec::new(),
@@ -988,7 +997,7 @@ mod package_intake_tests {
                 count: 2,
             },
             "test/timed",
-            &route_ctx,
+            &route_stop,
         );
         assert!(matches!(
             precondition,
@@ -1017,7 +1026,7 @@ mod package_intake_tests {
                 count: 2,
             },
             "test/timed",
-            &route_ctx,
+            &route_stop,
         );
         assert!(matches!(
             postcondition,
@@ -1045,6 +1054,15 @@ mod package_intake_tests {
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn a_known_package_clause_retains_its_build_refusal() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
         let form = fsl_semantics::check::PackageClauseForm {
             name: "C".to_owned(),
             span: Span { start: 0, end: 0 },
@@ -1084,21 +1102,35 @@ mod package_intake_tests {
             )
             .expect("a bounded node"),
         );
-        let fsl_analyze::analyze::ClauseItemRefusal::Build(refusal) =
-            fsl_analyze::analyze::ClauseItemRefusal::from(
-                fsl_eval::simulation::model::PendingClauseForm::Build(refusal),
-            )
-        else {
-            panic!("a selected clause keeps its builder refusal rather than becoming unknown");
-        };
-        let cause = package_clause_refusal(node, refusal);
-        assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
-        assert_eq!(cause.category().exit_code(), 22);
-        let RunCause::AnalyzePackage { message, cause, .. } = cause else {
-            panic!("typed limit");
-        };
-        assert!(message.contains("configured_bound: 0"), "{message}");
-        assert_eq!(cause.as_deref(), Some("node-count-exceeded"));
+        for (refusal, bound) in [
+            (
+                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3WorkUnits, 7, 8)),
+                7,
+            ),
+            (refusal, 0),
+        ] {
+            let fsl_analyze::analyze::ClauseItemRefusal::Build(refusal) =
+                fsl_analyze::analyze::ClauseItemRefusal::from(
+                    fsl_eval::simulation::model::PendingClauseForm::Build(refusal),
+                )
+            else {
+                panic!("a selected clause keeps its builder refusal rather than becoming unknown");
+            };
+            let cause = package_clause_refusal(node.clone(), refusal, &exec);
+            assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
+            assert_eq!(cause.category().exit_code(), 22);
+            let RunCause::AnalyzePackage { message, cause, .. } = cause else {
+                panic!("typed limit");
+            };
+            assert!(
+                message.contains(&format!("configured_bound: {bound}")),
+                "{message}"
+            );
+            assert!(matches!(
+                cause.as_deref(),
+                Some("work-budget-exceeded" | "node-count-exceeded")
+            ));
+        }
     }
 
     /// A bounded value stop remains a stage-limit cause, while cancellation
@@ -4187,7 +4219,7 @@ fn package_loop_proofs_unreadable(
                             return Err(package_input_refusal(
                                 refusal,
                                 bare.package().name(),
-                                route_ctx,
+                                |stop| super::ctx_stop(route_ctx, stop),
                             ));
                         }
                     }

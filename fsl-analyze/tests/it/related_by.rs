@@ -21,6 +21,7 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelTraceSubject, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -69,7 +70,8 @@ fn related_attempt_document() -> Vec<u8> {
 fn related_documents(model: &[u8]) -> (ModelDocuments, DocumentRef) {
     let mut documents = ModelDocuments {
         document: model.to_vec(),
-        packages: fsl_model_intake::package_input([model]).expect("the related model admits"),
+        packages: fsl_model_intake::package_input([model], fixture_bounds(), fixture_storage())
+            .expect("the related model admits"),
         snapshots: BTreeMap::new(),
     };
     let cell = |key: &str| {

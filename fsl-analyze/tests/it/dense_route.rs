@@ -184,6 +184,8 @@ fn analyzed(
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node, &exec).expect("letters");
     let reductions = Reductions::default();
+    let provision =
+        crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     let item = TimedItem {
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         request: ZoneCheckRequest {
@@ -204,10 +206,7 @@ fn analyzed(
             identity: system.identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &world.package,
-                world.request().limits.emit,
-            ))),
+            package_provision: Ok(Some(&provision)),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Clause {

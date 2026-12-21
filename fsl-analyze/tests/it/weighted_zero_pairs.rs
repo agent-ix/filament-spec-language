@@ -126,7 +126,7 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         &mut exec.ctx_mut(),
     )
     .unwrap();
-    let binding = crate::exact_probabilistic::fixture_claim_binding(&system, world.claim(name))
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
         .unwrap()
         .reference;
     let mut pending = vec![system.try_initial(&mut exec.ctx_mut()).unwrap().remove(0)];

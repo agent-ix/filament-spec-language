@@ -535,8 +535,11 @@ fn the_liveness_checker_enforces_its_own_edge_limit_and_deadline() {
         ..enough
     };
     let check = |limits, cancel: &Cancel| {
+        let provision =
+            crate::timed_world::package_provision(&world.package, world.request().limits.emit);
         let (request, obligation, limits) =
-            crate::zone_search::proof_inputs(&world, limits).expect("the original proof subject");
+            crate::zone_search::proof_inputs(&world, &provision, limits)
+                .expect("the original proof subject");
         fsl_replay::check_zone_certificate(
             request,
             &obligation,

@@ -179,7 +179,7 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
             .expect("the fixture identity fits");
         let clause = OccurrenceKey::new(
             crate::fixture_ids::node_key([3]),
-            filament_exact::Origin::new(filament_exact::Role::new("temporal"), 0),
+            fsl_replay_base::test_support::fixture_origin("temporal", 0),
         );
         let graph = world.package().checker_record();
         let temporal = [ModelTemporalItem {

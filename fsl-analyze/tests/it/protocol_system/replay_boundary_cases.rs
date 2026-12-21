@@ -13,13 +13,13 @@ fn replay_rederives_each_blocked_thread_location_and_reason() {
     assert_eq!(witness.blocked.len(), 2);
     let mut changed = Vec::new();
     for index in 0..witness.blocked.len() {
-        let mut missing = witness.clone();
+        let mut missing = witness.fixture_copy();
         missing.blocked.remove(index);
         changed.push(missing);
-        let mut location = witness.clone();
+        let mut location = witness.fixture_copy();
         location.blocked[index].rest_point.node = Some("Main/Other".to_owned());
         changed.push(location);
-        let mut reason = witness.clone();
+        let mut reason = witness.fixture_copy();
         reason.blocked[index].cause = WaitCause::Precondition {
             clause: "OtherPrecondition".to_owned(),
         };
@@ -49,7 +49,7 @@ fn an_untimed_protocol_refuses_delay_on_each_step_and_at_the_endpoint() {
     let witness = violated(&case.deadlock("Fill"));
     assert_eq!(witness.prefix.len(), 2);
     for index in 0..witness.prefix.len() {
-        let mut changed = witness.clone();
+        let mut changed = witness.fixture_copy();
         changed.prefix[index].delay = Some(crate::zone_support::exact(0, 1));
         let error = case
             .replay("Fill", changed)

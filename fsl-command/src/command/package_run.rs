@@ -39,6 +39,7 @@ pub struct PreparedPackageRun {
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    read_limits: fsl_package_base::V2ReadLimits,
     /// The originating request's resolved E4 output byte ceiling.
     emit_output_bytes: u64,
     work: Work,
@@ -231,6 +232,7 @@ pub(super) struct AdmittedCommandPackage {
     pub(super) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     pub(super) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(super) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    pub(super) read_limits: fsl_package_base::V2ReadLimits,
     pub(super) relationship_navigation: Option<std::collections::BTreeSet<String>>,
     pub(super) snapshot: Option<Vec<u8>>,
     /// The observation files [`admit_files`] read, in the order it was given.
@@ -558,6 +560,7 @@ pub(super) fn prepare(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
+        read_limits: admitted.read_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Call(Box::new(spine_call), requirements),
@@ -692,6 +695,11 @@ fn prepare_clause(
         observation.path = Some(file.clone());
         observations.insert(key.clone(), observation);
     }
+    let bounds = route_bounds(
+        overrides.accounting_over(super::call_accounting(&clause.accounting)),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let ledger = match clause.selection.ledger_path() {
         Some(_) => admitted
             .observations
@@ -783,6 +791,7 @@ fn prepare_clause(
             definition_catalog: admitted.definition_catalog,
             packages: admitted.packages,
             model_limits: admitted.model_limits,
+            read_limits: admitted.read_limits,
             emit_output_bytes: super::overrides::stated_emit(overrides).unwrap_or_else(|| {
                 fsl_replay::spine::PackageEmissionLimits::default().output_bytes
             }),
@@ -818,6 +827,7 @@ fn prepare_clause(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
+        read_limits: admitted.read_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Clause(Box::new(work)),
@@ -847,6 +857,20 @@ fn execute_clause(
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let (name, trace, over, ledger) = match &work.selection {
+        fsl_replay_spine::spine::ClauseRunSelection::SampledTemporal {
+            name,
+            trace,
+            ledger,
+        } => (name.as_str(), trace, None, ledger.as_ref()),
+        fsl_replay_spine::spine::ClauseRunSelection::Temporal {
+            name,
+            trace,
+            over,
+            ledger,
+        } => (name.as_str(), trace, Some(over), ledger.as_ref()),
+        _ => return Err(invalid("clause.selection", "the selection is not temporal")),
+    };
     let ClauseInputs {
         packages,
         model_limits,
@@ -870,7 +894,7 @@ fn execute_clause(
     let bounds = route_bounds(work.accounting, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let model = if matches!(trace, fsl_replay_spine::spine::TraceInput::Timed { .. }) {
+    let model = if matches!(trace, &fsl_replay_spine::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             bare,
             packages,
@@ -1089,6 +1113,24 @@ fn selection_not_read(
     }
 }
 
+fn read_stop(exec: &fsl_foundation::exec::Exec<'_>, stop: filament_exact::Stop) -> RunCause {
+    match exec.stop_record(stop) {
+        Ok(record) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record))),
+        Err(_) => RunCause::TlFault("a stopped route reports a bounded stop".to_owned()),
+    }
+}
+
+fn clause_read_failure(error: fsl_replay_spine::spine::ClauseReadError) -> RunCause {
+    match error {
+        fsl_replay_spine::spine::ClauseReadError::Invalid(error) => {
+            invalid(&error.at, error.reason)
+        }
+        fsl_replay_spine::spine::ClauseReadError::Stopped(record) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+        }
+    }
+}
+
 /// FR-1039: prepare a `tl_lowering` request over a selected package. Its
 /// member decodes as the source route decodes it; a `cross_evaluate` builds
 /// states over the package's model world, so it needs the handoff's rows
@@ -1138,6 +1180,7 @@ fn prepare_lowering(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
+        read_limits: admitted.read_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Lowering(Box::new(LoweringWork {
@@ -1383,6 +1426,7 @@ fn finish_admit_files(
         definition_catalog: core.definition_catalog,
         packages: core.packages,
         model_limits: stage.model,
+        read_limits: stage.imports,
         relationship_navigation,
         snapshot: None,
         observations,
@@ -1807,6 +1851,7 @@ fn execute_inner(
         dependencies,
         packages,
         model_limits,
+        read_limits,
         emit_output_bytes,
         work,
         certification,
@@ -2031,6 +2076,8 @@ fn execute_inner(
             return Ok(result);
         }
     };
+    let output_bounds = route_bounds(call.accounting, execution_cancel);
+    let output_exec = fsl_replay_spine::route::route_exec(&output_bounds);
     let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
             snapshot.observation.reference.clone(),
@@ -2179,6 +2226,7 @@ fn execute_inner(
                 fsl_replay::spine::relationship_call_outcome(admission, &producer)
             {
                 let mut result = output::spine_run_result_for_package(
+                    &output_exec,
                     &selection,
                     &call.function,
                     outcome,
@@ -2228,32 +2276,32 @@ fn execute_inner(
                 "prepared requirement settlement needs the run registry",
             )
         })?;
-        let call_bounds = route_bounds(call.accounting, execution_cancel);
-        let call_context = fsl_replay_spine::route::route_ctx(
-            &call_bounds,
-            filament_eval::StorageLimits::default(),
-        );
-        Some(settle_value_call(ValueCall {
-            bare: &bare,
-            bytes: &package_bytes,
-            dependencies: &dependencies,
-            identities: &identities,
-            packages: &packages,
-            function: &call.function,
-            requirements,
-            settle,
-            certification,
-            limits: item_limits,
-            budget,
-            definition_catalog: &definition_catalog,
-            bounds: call_context.bounds(),
-            storage: call_context.builder(),
-            cancel: execution_cancel,
-        })?)
+        Some(settle_value_call(
+            ValueCall {
+                bare: &bare,
+                bytes: &package_bytes,
+                dependencies: &dependencies,
+                identities: &identities,
+                packages: &packages,
+                function: &call.function,
+                requirements,
+                settle,
+                certification,
+                limits: item_limits,
+                budget,
+                read_limits,
+                definition_catalog: &definition_catalog,
+                bounds: route_ctx.bounds(),
+                storage: route_ctx.builder(),
+                cancel: execution_cancel,
+            },
+            &route_ctx,
+        )?)
     } else {
         None
     };
     let mut result = output::spine_run_result_for_package_with_items(
+        &output_exec,
         &selection,
         &call.function,
         outcome,
@@ -2276,6 +2324,7 @@ struct ValueCall<'a> {
     certification: CertificationPolicy,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     budget: filament_contract_model::NativeJoinBudget,
+    read_limits: fsl_package_base::V2ReadLimits,
     definition_catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
     bounds: &'a filament_exact::Bounds,
     storage: &'a filament_exact::StorageBudget,
@@ -2295,34 +2344,40 @@ fn settle_value_call(
         certification,
         limits,
         budget,
+        read_limits,
         definition_catalog,
         bounds,
         storage,
         cancel,
     }: ValueCall<'_>,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
     use fsl_analyze::analyze::document::{PackageRun, SubjectSelection};
+    let identity_limits = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: limits
+            .engines
+            .get(fsl_foundation::Setting::IdentityInputBytes)
+            .unwrap_or_else(|| {
+                fsl_foundation::Setting::IdentityInputBytes
+                    .default_bound()
+                    .expect("published identity bound")
+            }),
+    };
     let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(
         bytes,
-        limits.read,
-        filament_semantic_value::identity_limits::IdentityLimits {
-            input_bytes: fsl_foundation::Setting::IdentityInputBytes
-                .default_bound()
-                .expect("published identity bound"),
-        },
-        cancel,
+        read_limits,
+        identity_limits,
+        settle.cancel,
     )
     .map_err(|_| RunCause::AnalyzeFault)?;
-    let context =
-        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
-    let resolved = super::settle::resolve_held_claims_in(&graph, requirements, &context)?;
+    let resolved = super::settle::resolve_held_claims_in(&graph, requirements, context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
         bare,
         &mut graph,
         function,
         resolved.as_ref(),
         requirements,
-        &context,
+        context,
     )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
@@ -2332,7 +2387,7 @@ fn settle_value_call(
             fsl_package::IdentityFileRefusal::Rows(rows) => rows
                 .stop()
                 .cloned()
-                .map(|stop| route_stop(&context, stop))
+                .map(|stop| route_stop(context, stop))
                 .unwrap_or(RunCause::AnalyzeFault),
             _ => RunCause::AnalyzeFault,
         })?;
@@ -2766,6 +2821,7 @@ fn prepare_claim(
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
         model_limits: admitted.model_limits,
+        read_limits: admitted.read_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Claim(Box::new(ClaimWork { call, selection })),

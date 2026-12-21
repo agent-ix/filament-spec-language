@@ -19,10 +19,12 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, Status, StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{Workspace, HANDOFF};
+use crate::recording_fixture::native_fixture_bounds;
 
 pub(super) use crate::recording_fixture::origin::{
     advance, authored_checkpoint, authored_observation, authored_retry_checkpoint,
@@ -39,10 +41,13 @@ fn with_routes(inspect: impl Fn(&ProtocolSystem<'_, Sc>)) {
 #[test]
 fn origin_empty_initial_selector_is_enumerated_on_source_and_package() {
     with_routes(|system| {
+        let bounds = native_fixture_bounds(system);
+        let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
         let initials = system
-            .initial_iter()
+            .try_initial(&mut ctx)
+            .expect("authentic initial states")
+            .into_iter()
             .enumerate()
-            .map(|(selector, state)| (selector, state.expect("authentic initial state")))
             .collect::<Vec<_>>();
         assert_eq!(initials.len(), 1, "one supplied initial model snapshot");
         let (selector, initial) = &initials[0];
@@ -52,7 +57,7 @@ fn origin_empty_initial_selector_is_enumerated_on_source_and_package() {
             "origin activation belongs to the initial state"
         );
         let (expansion, cut) = system
-            .successors_bounded(initial)
+            .successors_bounded(initial, &mut ctx)
             .expect("initial successors");
         assert_eq!(
             cut,
@@ -74,11 +79,14 @@ fn origin_empty_initial_selector_is_enumerated_on_source_and_package() {
 #[test]
 fn origin_compensation_path_is_enumerated_on_source_and_package() {
     with_routes(|system| {
+        let bounds = native_fixture_bounds(system);
+        let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
         let initial = system
-            .initial_iter()
+            .try_initial(&mut ctx)
+            .expect("initial states")
+            .into_iter()
             .next()
-            .expect("initial selector")
-            .expect("initial state");
+            .expect("initial selector");
         let mut states = vec![initial];
         for kind in [
             StepKind::Attempt,
@@ -90,7 +98,7 @@ fn origin_compensation_path_is_enumerated_on_source_and_package() {
             let mut next_states = Vec::new();
             for state in states {
                 let (expansion, cut) = system
-                    .successors_bounded(&state)
+                    .successors_bounded(&state, &mut ctx)
                     .expect("bounded genuine successors");
                 assert_eq!(
                     cut,
@@ -286,7 +294,7 @@ fn advance_registered(
         step.kind() == kind && step.registration().is_some_and(|key| {
             key.template == row.template() && key.thread == *row.thread() && key.ordinal == row.ordinal()
         }) && balance.is_none_or(|balance| matches!(step.binder_record(), Some(NativeValue::Composite(record))
-            if matches!(record.slots(), [FieldValue::Present(NativeValue::Integer(actual))] if actual.to_string() == balance)))
+            if matches!(record.slots(), [FieldValue::Present(NativeValue::Integer(actual))] if actual.fixture_to_string() == balance)))
     })
 }
 
@@ -304,9 +312,11 @@ pub(super) fn authored_mixed_checkpoint(
         MixedCheckpoint::PendingPrecedence => 3,
     };
     assert_eq!(definitions.len(), expected_count);
-    let mut initial = system.initial_iter().enumerate();
-    let (selector, initial_state) = initial.next().expect("the actual initial selector");
-    let mut state = initial_state.expect("actual initial state");
+    let root = crate::route::TestRoot::with_cancel(cancel);
+    let mut ctx = root.exec();
+    let mut initial = system.try_initial(&mut ctx).expect("actual initial states")
+        .into_iter().enumerate();
+    let (selector, mut state) = initial.next().expect("the actual initial selector");
     assert!(initial.next().is_none(), "one supplied initial snapshot");
     drop(initial);
     let mut instances = system.recording_instances(&state);
@@ -427,7 +437,7 @@ pub(super) fn authored_mixed_checkpoint(
         budget,
         selector,
         &steps,
-        cancel,
+        &mut ctx,
         |view| {
             let rows = system
                 .recording_registrations(view.checkpoint(prefix.len()).unwrap(), instance)
@@ -779,8 +789,10 @@ finish Done as (done: Boolean) { done };
 /// The closed recording of `COMPLETE`'s one execution, with the native
 /// lifecycle prefix that covers its two observations.
 pub(super) fn complete_recording(system: &ProtocolSystem<'_, Sc>) -> Value {
-    let (selector, initial) = system.initial_iter().enumerate().next().unwrap();
-    let initial = initial.unwrap();
+    let bounds = native_fixture_bounds(system);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
+    let (selector, initial) = system.try_initial(&mut ctx).expect("initial states")
+        .into_iter().enumerate().next().expect("initial selector");
     let (work, after_work) = advance(system, &initial, |step| {
         step.kind() == StepKind::Event
             && matches!(
