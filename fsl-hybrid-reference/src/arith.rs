@@ -2,7 +2,7 @@
 //! Outward rounding of enclosure bounds to multiples of `2^-bits` (FR-1019
 //! "Arithmetic") and the exact grid arithmetic the refutation search uses.
 
-use filament_exact::{Integer, Rational, RationalArithmetic};
+use filament_exact::{Integer, Rational};
 use crate::{model_kernel::{Resources, Stop}, numeric::Numbers};
 use fsl_replay::{HybridBox, HybridInterval};
 
@@ -13,7 +13,7 @@ fn power(bits: u32, numbers: Numbers<'_>) -> Result<Integer, filament_exact::Sto
 /// The greatest multiple of `2^-bits` not above `value`.
 pub(crate) fn floor_to(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
     let scale = power(bits, numbers)?;
-    let scaled = numbers.rational_arithmetic(RationalArithmetic::Multiply(value, &numbers.from_integer(&scale)?))?;
+    let scaled = numbers.mul(value, &numbers.from_integer(&scale)?)?;
     let (floor, _) = numbers.floor_divide(scaled.numerator(), scaled.denominator())?;
     numbers.ratio(&floor, &scale)
 }
@@ -21,7 +21,7 @@ pub(crate) fn floor_to(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Res
 /// The least multiple of `2^-bits` not below `value`.
 pub(crate) fn ceil_to(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
     let scale = power(bits, numbers)?;
-    let scaled = numbers.rational_arithmetic(RationalArithmetic::Multiply(value, &numbers.from_integer(&scale)?))?;
+    let scaled = numbers.mul(value, &numbers.from_integer(&scale)?)?;
     let (floor, rest) = numbers.floor_divide(scaled.numerator(), scaled.denominator())?;
     let up = if rest.is_zero() {
         floor
@@ -46,7 +46,7 @@ pub(crate) fn box_round(bx: &HybridBox, bits: u32, resources: &Resources<'_>) ->
 }
 
 fn eighth(width: &Rational, numbers: Numbers<'_>) -> Result<Rational, filament_exact::Stop> {
-    numbers.rational_arithmetic(RationalArithmetic::Multiply(width, &numbers.ratio(&Integer::one(), &Integer::from(8_i64))?))
+    numbers.mul(width, &numbers.ratio(&Integer::one(), &Integer::from(8_i64))?)
 }
 
 /// `bx` widened by one eighth of each width plus `2^-bits`, rounded outward
@@ -57,16 +57,16 @@ pub(crate) fn widen(bx: &HybridBox, bits: u32, resources: &Resources<'_>) -> Res
     bx.iter()
         .map(|x| -> Result<HybridInterval, Stop> { Ok(match (&x.lower, &x.upper) {
             (Some(lower), Some(upper)) => {
-                let width = numbers.rational_arithmetic(RationalArithmetic::Subtract(upper, lower))?;
-                let margin = numbers.rational_arithmetic(RationalArithmetic::Add(&eighth(&width, numbers)?, &epsilon))?;
+                let width = numbers.sub(upper, lower)?;
+                let margin = numbers.add(&eighth(&width, numbers)?, &epsilon)?;
                 HybridInterval {
-                    lower: Some(floor_to(&numbers.rational_arithmetic(RationalArithmetic::Subtract(lower, &margin))?, bits, numbers)?),
-                    upper: Some(ceil_to(&numbers.rational_arithmetic(RationalArithmetic::Add(upper, &margin))?, bits, numbers)?),
+                    lower: Some(floor_to(&numbers.sub(lower, &margin)?, bits, numbers)?),
+                    upper: Some(ceil_to(&numbers.add(upper, &margin)?, bits, numbers)?),
                 }
             }
             _ => HybridInterval {
-                lower: x.lower.as_ref().map(|value| numbers.copy_rational(value)).transpose()?,
-                upper: x.upper.as_ref().map(|value| numbers.copy_rational(value)).transpose()?,
+                lower: x.lower.as_ref().map(|value| numbers.copy(value)).transpose()?,
+                upper: x.upper.as_ref().map(|value| numbers.copy(value)).transpose()?,
             },
         }) })
         .collect()
@@ -84,8 +84,8 @@ pub(crate) fn midpoint(bx: &HybridBox, resources: &Resources<'_>) -> Result<Opti
     let mut result = Vec::with_capacity(bx.len());
     for interval in bx {
         let (Some(lower), Some(upper)) = (&interval.lower, &interval.upper) else { return Ok(None); };
-        let sum = numbers.rational_arithmetic(RationalArithmetic::Add(lower, upper))?;
-        result.push(numbers.rational_arithmetic(RationalArithmetic::Multiply(&sum, &half))?);
+        let sum = numbers.add(lower, upper)?;
+        result.push(numbers.mul(&sum, &half)?);
     }
     Ok(Some(result))
 }
@@ -95,14 +95,14 @@ pub(crate) fn corner(bx: &HybridBox, upper: bool, resources: &Resources<'_>) -> 
     let numbers = resources.numbers();
     bx.iter().map(|interval| {
         let value = if upper { &interval.upper } else { &interval.lower };
-        value.as_ref().map(|value| numbers.copy_rational(value).map_err(Stop::from)).transpose()
+        value.as_ref().map(|value| numbers.copy(value).map_err(Stop::from)).transpose()
     }).collect()
 }
 
 /// The least integer `n` with `n * 2^-bits >= value`, as a non-negative
 /// integer (0 for a negative value).
 pub(crate) fn grid_count(value: &Rational, bits: u32, numbers: Numbers<'_>) -> Result<Integer, filament_exact::Stop> {
-    let up = numbers.rational_arithmetic(RationalArithmetic::Multiply(&ceil_to(value, bits, numbers)?, &numbers.from_integer(&power(bits, numbers)?)?))?;
+    let up = numbers.mul(&ceil_to(value, bits, numbers)?, &numbers.from_integer(&power(bits, numbers)?)?)?;
     if up.numerator().is_negative() {
         Ok(Integer::zero())
     } else {

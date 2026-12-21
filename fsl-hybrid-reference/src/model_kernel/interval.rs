@@ -4,7 +4,7 @@
 //! These operations inspect the native interval's stored endpoints. They do
 //! not evaluate a checked expression or introduce an accounting boundary.
 
-use filament_exact::{Integer, OrderingOperator, Rational, RationalArithmetic, ValueType};
+use filament_exact::{Integer, OrderingOperator, Rational, ValueType};
 use fsl_replay::{HybridInterval, HybridTri};
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
 use ix_trace_rs::implements;
@@ -13,7 +13,7 @@ use super::resources::{Resources, Stop};
 /// A native point interval.
 pub(super) fn point(value: Rational, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
     Ok(HybridInterval {
-        lower: Some(resources.numbers().copy_rational(&value)?),
+        lower: Some(resources.numbers().copy(&value)?),
         upper: Some(value),
     })
 }
@@ -30,8 +30,8 @@ pub(super) fn whole() -> HybridInterval {
 pub(super) fn negate(value: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
     let numbers = resources.numbers();
     Ok(HybridInterval {
-        lower: value.upper.as_ref().map(|end| numbers.rational_arithmetic(RationalArithmetic::Negate(end))).transpose()?,
-        upper: value.lower.as_ref().map(|end| numbers.rational_arithmetic(RationalArithmetic::Negate(end))).transpose()?,
+        lower: value.upper.as_ref().map(|end| numbers.neg(end)).transpose()?,
+        upper: value.lower.as_ref().map(|end| numbers.neg(end)).transpose()?,
     })
 }
 
@@ -66,12 +66,12 @@ pub(super) fn hull(a: &HybridInterval, b: &HybridInterval, resources: &Resources
             .lower
             .as_ref()
             .zip(b.lower.as_ref())
-            .map(|(a, b)| if numbers.compare(a, b, OrderingOperator::LessOrEqual)? { numbers.copy_rational(a) } else { numbers.copy_rational(b) }).transpose()?,
+            .map(|(a, b)| if numbers.compare(a, b, OrderingOperator::LessOrEqual)? { numbers.copy(a) } else { numbers.copy(b) }).transpose()?,
         upper: a
             .upper
             .as_ref()
             .zip(b.upper.as_ref())
-            .map(|(a, b)| if numbers.compare(a, b, OrderingOperator::GreaterOrEqual)? { numbers.copy_rational(a) } else { numbers.copy_rational(b) }).transpose()?,
+            .map(|(a, b)| if numbers.compare(a, b, OrderingOperator::GreaterOrEqual)? { numbers.copy(a) } else { numbers.copy(b) }).transpose()?,
     })
 }
 
@@ -80,13 +80,13 @@ pub(super) fn intersect(a: &HybridInterval, b: &HybridInterval, resources: &Reso
     let numbers = resources.numbers();
     let value = HybridInterval {
         lower: match (&a.lower, &b.lower) {
-            (Some(a), Some(b)) => Some(if numbers.compare(a, b, OrderingOperator::GreaterOrEqual)? { numbers.copy_rational(a)? } else { numbers.copy_rational(b)? }),
-            (Some(value), None) | (None, Some(value)) => Some(numbers.copy_rational(value)?),
+            (Some(a), Some(b)) => Some(if numbers.compare(a, b, OrderingOperator::GreaterOrEqual)? { numbers.copy(a)? } else { numbers.copy(b)? }),
+            (Some(value), None) | (None, Some(value)) => Some(numbers.copy(value)?),
             (None, None) => None,
         },
         upper: match (&a.upper, &b.upper) {
-            (Some(a), Some(b)) => Some(if numbers.compare(a, b, OrderingOperator::LessOrEqual)? { numbers.copy_rational(a)? } else { numbers.copy_rational(b)? }),
-            (Some(value), None) | (None, Some(value)) => Some(numbers.copy_rational(value)?),
+            (Some(a), Some(b)) => Some(if numbers.compare(a, b, OrderingOperator::LessOrEqual)? { numbers.copy(a)? } else { numbers.copy(b)? }),
+            (Some(value), None) | (None, Some(value)) => Some(numbers.copy(value)?),
             (None, None) => None,
         },
     };
@@ -100,7 +100,7 @@ pub(super) fn divide(numerator: &HybridInterval, denominator: &HybridInterval, r
         return Ok(whole());
     }
     let reciprocal = |end: &Option<Rational>| match end {
-        Some(value) => numbers.rational_arithmetic(RationalArithmetic::Divide(&numbers.from_integer(&Integer::one())?, value)).map(Some),
+        Some(value) => numbers.divide_rational(&numbers.from_integer(&Integer::one())?, value).map(Some),
         None => Ok(Some(numbers.from_integer(&Integer::zero())?)),
     };
     let (Some(lower), Some(upper)) = (
@@ -168,7 +168,7 @@ pub(super) fn compare(
 ) -> Result<HybridTri, Stop> {
     let numbers = resources.numbers();
     let difference = arithmetic(ArithmeticOp::Sub, a, b, resources)?;
-    let negative_delta = numbers.rational_arithmetic(RationalArithmetic::Negate(delta))?;
+    let negative_delta = numbers.neg(delta)?;
     let below = |end: &Option<Rational>, bound: &Rational, strict| -> Result<bool, Stop> {
         end.as_ref().map(|end| numbers.compare(end, bound, if strict {
             OrderingOperator::Less
