@@ -51,7 +51,8 @@ pub(super) fn with_input<T>(
     let mut budget = limits
         .native_join_budget()
         .with_execution(context.bounds(), context.storage());
-    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
+    let supply = fsl_package::source_supply(&read, context.bounds(), context.storage())
+        .expect("the source witness supply admits");
     let bare = supply.bare(&read, &mut budget).unwrap();
     let analyze = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
