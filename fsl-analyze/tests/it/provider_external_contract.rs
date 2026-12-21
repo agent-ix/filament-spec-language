@@ -396,16 +396,19 @@ impl ExternalProvider for ScalarQueryProvider {
         let selection = request
             .scalar_query_selection(item.index())
             .expect("the request pairs this exact value target");
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let before = exec.builder().live();
         let query = provider::encode_scalar_smt_query(
             &selection,
             &fsl_replay::SmtEncodingLimits::default(),
             output_admission,
-            &crate::route::TestRoot::with_cancel(cancel).exec(),
+            &exec,
         )
         .expect("the source-checked div target encodes");
         *self.0.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
-            output_admission.output_bytes(),
+            exec.builder().live().saturating_sub(before),
             selection.item().occurrence().clone(),
         ));
         Ok(vec![ProviderAnswer::new(
@@ -418,7 +421,7 @@ impl ExternalProvider for ScalarQueryProvider {
 }
 
 /// FR-1065 derives canonical zero-divisor bytes from the exact provider item
-/// and charges those retained bytes to the original analyze output owner.
+/// and reserves those retained bytes on the route's storage owner.
 #[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
 #[test]
 fn scalar_query_selection_is_request_bound_and_canonical() {
@@ -446,11 +449,11 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, charged_bytes, claim)) = recorded else {
+    let Some((bytes, reserved_bytes, claim)) = recorded else {
         panic!("the provider encoded its paired scalar query")
     };
     assert_eq!(claim, fixture.claim);
-    assert!(charged_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
+    assert!(reserved_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
     assert_eq!(
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
