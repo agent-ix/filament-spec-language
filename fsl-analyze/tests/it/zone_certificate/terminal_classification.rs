@@ -182,36 +182,33 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
         limits,
     )
     .expect("strict package admission");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
-    )
-    .expect("identity witnesses");
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage)
+        .expect("identity witnesses");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        &bounds,
+        &storage,
     )
-        .expect("equality witnesses");
-    let mut budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    .expect("equality witnesses");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .expect("the original witnesses join");
     let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         Default::default(),
-        budget.bounds(),
-        budget.storage(),
+        &bounds,
+        &storage,
     )
     .expect("package-native model input");
     let mut simulation = world.request();
