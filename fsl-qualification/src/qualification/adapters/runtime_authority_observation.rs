@@ -3,9 +3,7 @@
 
 use crate::runtime_authority::PlanAuthorityQualificationError;
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_contract_model::{
-    CheckedMonitorClockReadErrorCode, CheckedPackageLimit,
-};
+use filament_contract_model::{CheckedMonitorClockReadErrorCode, CheckedPackageLimit};
 use filament_exact::{Bounds, NodeKey, Rational, StorageBudget};
 use filament_observation::authority::{
     self,
@@ -37,8 +35,7 @@ fn text(bytes: &[u8]) -> Result<&str, Failure> {
 
 #[implements("FR-1062-AC-3")]
 fn node(key: &NodeKey, bounds: &Bounds, storage: &StorageBudget) -> Result<Value, Failure> {
-    node_wire::node_key_to_json(key, bounds, storage)
-        .map_err(Failure::unclassified_kernel_stop)
+    node_wire::node_key_to_json(key, bounds, storage).map_err(Failure::unclassified_kernel_stop)
 }
 
 #[implements("FR-1062-AC-3")]
@@ -51,7 +48,10 @@ fn ratio(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> Result<V
         .denominator()
         .to_decimal_text(bounds, storage)
         .map_err(Failure::unclassified_kernel_stop)?;
-    Ok(json!({"numerator":*numerator, "denominator":*denominator}))
+    Ok(json!({
+        "numerator": numerator.as_str(),
+        "denominator": denominator.as_str()
+    }))
 }
 
 #[implements("FR-1062-AC-3")]
@@ -123,27 +123,31 @@ fn nominal(
                 let terms = value.terms().iter().map(|(key, exponent)|Ok(json!({"node":node(key, bounds, storage)?,"exponent":exponent.to_string()}))).collect::<Result<Vec<_>,Failure>>()?;
                 json!({"variant":"dimension","base":value.is_base(),"terms":terms,"owner":original_owner})
             }
-            NominalPayload::Unit(value) => json!({"variant":"unit","dimension":node(value.dimension())?,"target":value.target().map(node).transpose()?,"factor":ratio(value.factor()),"offset":ratio(value.offset()),"owner":original_owner}),
-            NominalPayload::DimensionEquivalence(value) => json!({"variant":"dimension-equivalence","dimensions":[node(&value.dimensions()[0])?,node(&value.dimensions()[1])?],"scale":ratio(value.scale()),"owner":original_owner}),
+            NominalPayload::Unit(value) => json!({"variant":"unit","dimension":node(value.dimension(), bounds, storage)?,"target":value.target().map(|key| node(key, bounds, storage)).transpose()?,"factor":ratio(value.factor(), bounds, storage)?,"offset":ratio(value.offset(), bounds, storage)?,"owner":original_owner}),
+            NominalPayload::DimensionEquivalence(value) => json!({"variant":"dimension-equivalence","dimensions":[node(&value.dimensions()[0], bounds, storage)?,node(&value.dimensions()[1], bounds, storage)?],"scale":ratio(value.scale(), bounds, storage)?,"owner":original_owner}),
         })
     }).transpose()?;
     let dependencies = value
         .dependencies
         .iter()
-        .map(node)
+        .map(|key| node(key, bounds, storage))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(
-        json!({"key":node(&value.key)?,"form":value.form.as_str(),"origin":origin,"dependencies":dependencies,"nominal":payload}),
+        json!({"key":node(&value.key, bounds, storage)?,"form":value.form.as_str(),"origin":origin,"dependencies":dependencies,"nominal":payload}),
     )
 }
 
 #[implements("FR-1062-AC-3")]
-fn admitted(value: &AdmittedPlanAuthority) -> Result<Value, Failure> {
+fn admitted(
+    value: &AdmittedPlanAuthority,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, Failure> {
     let time = value.checked_time_source();
     let source = match &time.source {
         TimeSourceKind::Dense => json!({"variant":"dense"}),
         TimeSourceKind::Tick { operation, period } => {
-            json!({"variant":"tick","operation":operation,"period":ratio(period)})
+            json!({"variant":"tick","operation":operation,"period":ratio(period, bounds, storage)?})
         }
     };
     Ok(json!({
@@ -155,13 +159,13 @@ fn admitted(value: &AdmittedPlanAuthority) -> Result<Value, Failure> {
         "checked_tick_period":value.checked_tick_period().map(|tick|json!({"numerator":tick.numerator,"denominator":tick.denominator})),
         "checked_time_source":{
             "model":time.model,"span":time.span,"declared_in":time.declared_in,
-            "model_node":node(&time.model_node)?,
+            "model_node":node(&time.model_node, bounds, storage)?,
             "tick_operation_key":time.tick_operation_key.as_ref().map(|key|json!({"package":key.package,"node":key.node})),
             "tick_operation_span":time.tick_operation_span,
-            "tick_operation_anchor":time.tick_operation_anchor.as_ref().map(node).transpose()?,
-            "source":source,"unit":time.unit,"unit_node":node(&time.unit_node)?,
-            "time_dimension":node(&time.time_dimension)?,
-            "nominal_nodes":time.nominal_nodes.iter().map(nominal).collect::<Result<Vec<_>,_>>()?
+            "tick_operation_anchor":time.tick_operation_anchor.as_ref().map(|key| node(key, bounds, storage)).transpose()?,
+            "source":source,"unit":time.unit,"unit_node":node(&time.unit_node, bounds, storage)?,
+            "time_dimension":node(&time.time_dimension, bounds, storage)?,
+            "nominal_nodes":time.nominal_nodes.iter().map(|node| nominal(node, bounds, storage)).collect::<Result<Vec<_>,_>>()?
         }
     }))
 }
@@ -211,7 +215,7 @@ fn refusal(value: &OwnerRefusal) -> Result<(&'static str, Value), Failure> {
                 }
                 PlanAuthorityRefusal::ClockRead(error) => (
                     "clock-read",
-                    json!({"code":clock_code(error.code),"at":error.at,"occurrence":error.occurrence}),
+                    json!({"code":clock_code(error.code),"at":error.at,"occurrence":format!("{:?}", error.occurrence)}),
                 ),
                 PlanAuthorityRefusal::Order(_)
                 | PlanAuthorityRefusal::ReadCatalogUnavailable(_)
@@ -227,9 +231,11 @@ fn refusal(value: &OwnerRefusal) -> Result<(&'static str, Value), Failure> {
 #[implements("FR-1062-AC-3")]
 pub(super) fn observe(
     native: &Result<AdmittedPlanAuthority, OwnerRefusal>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Deep, Failure> {
     let (variant, payload) = match native {
-        Ok(value) => ("admitted", admitted(value)?),
+        Ok(value) => ("admitted", admitted(value, bounds, storage)?),
         Err(error) => refusal(error)?,
     };
     Ok(Deep::new(
@@ -279,5 +285,4 @@ mod tests {
             ))
         ));
     }
-
 }

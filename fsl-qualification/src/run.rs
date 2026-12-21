@@ -340,13 +340,7 @@ impl Prepared {
             &storage,
         )
         .map_err(prerequisite(CaseStage::Read))?;
-        let models = select(
-            &parsed,
-            &packages,
-            defaults.model,
-            &bounds,
-            &storage,
-        )
+        let models = select(&parsed, &packages, defaults.model, &bounds, &storage)
             .map_err(prerequisite(CaseStage::Check))?
             .into_value();
         Ok(Self {
@@ -362,7 +356,10 @@ impl Prepared {
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-        let bounds = Bounds::new(fsl_replay_base::limits::default_value_limits(), cancel.clone());
+        let bounds = Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            cancel.clone(),
+        );
         let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         check(
             &self.parsed,
@@ -492,11 +489,12 @@ fn run_execute(
     let (checked, _) = Prepared::new(&input.unit, &[], parameters)?.checked()?;
     let bounds = fsl_replay_spine::route::route_bounds(parameters.accounting, cancel);
     let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
-    let function = QualifiedName::unqualified(input.function, &bounds, &storage)
-        .map_err(|error| match error {
+    let function = QualifiedName::unqualified(input.function, &bounds, &storage).map_err(
+        |error| match error {
             fsl_foundation::QualifiedNameError::Stopped(stop) => CaseError::stopped(stop),
             _ => CaseError::at(CaseStage::Execute),
-        })?;
+        },
+    )?;
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
             name: function,
@@ -793,13 +791,10 @@ impl Subject {
                     .iter()
                     .find(|claim| claim.name() == *name)
                     .ok_or(CaseError::at(CaseStage::Check))?;
-                let claim = fsl_semantics::check::schedule_claim_occurrence(
-                    selected,
-                    &bounds,
-                    &storage,
-                )
-                .map_err(CaseError::stopped)?
-                .ok_or(CaseError::at(CaseStage::Check))?;
+                let claim =
+                    fsl_semantics::check::schedule_claim_occurrence(selected, &bounds, &storage)
+                        .map_err(CaseError::stopped)?
+                        .ok_or(CaseError::at(CaseStage::Check))?;
                 let candidate = Candidate::new(BackendId::new("en-7"));
                 NegotiatedItem {
                     item: ClaimItem {
