@@ -1181,9 +1181,10 @@ fn the_trap_is_the_first_initial_state_with_no_witness() {
         &[(0, 0), (1, 0)],
         &clause("", "always holds(v.l @ b = 0)"),
     );
-    let lassos = witnessed(&single(&both, unsampled()).outcome).to_vec();
+    let result = single(&both, unsampled());
+    let lassos = witnessed(&result.outcome);
     assert_eq!(lassos.len(), 2);
-    for witness in &lassos {
+    for witness in lassos {
         assert_eq!(witness.lasso.loop_entry, 0);
         assert_eq!(witness.lasso.path.steps.len(), 1);
         assert_eq!(input(&witness.lasso.path.steps[0]), 0);

@@ -1063,6 +1063,7 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         TestRoot::new().bounds(),
         TestRoot::new().exec().builder(),
     )
+    .expect("the terminal rows are returned")
     .expect("the terminal rows read");
     let [first_row, second_row] = &rows[..] else {
         panic!("two terminal rows: {rows:?}");
@@ -1079,7 +1080,7 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
             TestRoot::new().bounds(),
             TestRoot::new().exec().builder()
         ),
-        Ok(second_row.declaration.clone())
+        Ok(Ok(second_row.declaration.clone()))
     );
     assert_ne!(first_row.declaration, second_row.declaration);
 }

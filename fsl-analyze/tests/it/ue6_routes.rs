@@ -353,9 +353,16 @@ fn ue6_state_graph_undefined_beats_refused_in_either_order() {
         };
         assert_eq!(stem.steps.len(), 2);
         assert_eq!(site.transition, None);
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         assert_eq!(
             site.locus,
-            crate::state_graph::system(&world, &["c"]).state_clause_locus(undefined)
+            Some(
+                crate::state_graph::system(&world, &["c"])
+                    .state_clause_locus(undefined, &exec)
+                    .expect("the clause locus reads within the fixture bounds")
+                    .expect("the undefined clause has a locus"),
+            )
         );
     }
 }

@@ -1128,7 +1128,6 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
         &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the bounded planner entry read completes")
-    .expect("the planner entry is valid");
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     let evidence = read.task_search.expect("the evidence is retained");
     assert_eq!(
@@ -1182,7 +1181,6 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
         &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the bounded planner entry read completes")
-    .expect("the planner entry is valid");
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     assert!(read.task_search.is_some_and(|found| found.limit.is_none()));
 }
@@ -1239,7 +1237,6 @@ fn a_closed_search_without_a_certificate_settles_certificate_unchecked() {
         &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
     .expect("the bounded planner entry read completes")
-    .expect("the planner entry is valid");
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     assert!(read.task_search.is_none());
 }
