@@ -27,8 +27,12 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
-    let packages = fsl_model_intake::package_input([crate::support::spine_model::DOCUMENT])
-        .expect("the model fixture enters intake");
+    let packages = fsl_model_intake::package_input(
+        [crate::support::spine_model::DOCUMENT],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model fixture enters intake");
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|f| panic!("fault: {f:?}"));
     let parsed = parse(
         &ParseRequest {
@@ -41,9 +45,15 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     )
     .map_err(fault)?
     .into_value();
-    let models = select(&parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
-        .map_err(fault)?
-        .into_value();
+    let models = select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(fault)?
+    .into_value();
     Ok(check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -232,7 +242,12 @@ fn widget_with_edge(
             }},
         }));
     let bytes = serde_json::to_vec(&document).expect("serializes");
-    fsl_model_intake::package_input([bytes.as_slice()]).expect("the package enters")
+    fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the package enters")
 }
 
 /// `unit` over `packages` through parse, select and check.
@@ -256,9 +271,15 @@ fn spine_check_over(
     )
     .map_err(fault)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, fixture.bounds(), fixture.storage())
-        .map_err(fault)?
-        .into_value();
+    let models = select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(fault)?
+    .into_value();
     Ok(check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -360,7 +381,12 @@ fn widget_with_touch() -> fsl_semantics::model::intake::ModelPackageInput {
         "frame": {"modifies": [], "creates": [], "deletes": []},
     }]);
     let bytes = serde_json::to_vec(&document).expect("serializes");
-    fsl_model_intake::package_input([bytes.as_slice()]).expect("the package enters")
+    fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the package enters")
 }
 
 /// FR-048-AC-2 and AC-3: a checked protocol retains each channel's roles,
