@@ -662,7 +662,7 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     )
         .expect("the package has a graph");
     let claim = graph
-        .structural_value(&item["request"]["claim"]["node"])
+        .structural_value_bounded(&item["request"]["claim"]["node"], exec.bounds(), exec.builder())
         .expect("the claim node resolves");
     assert_eq!(item["certificate"]["identity"]["node_id"], claim, "{item}");
 }

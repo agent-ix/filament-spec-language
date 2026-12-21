@@ -843,11 +843,12 @@ fn a_decisive_counterexample_carries_one_record_and_a_missing_root_is_refused() 
     let found = counterexample(run(&package, "Warehouse"));
     let record = &found.separating_witness;
     assert!(record.quantifier.is_none() && record.index.is_none());
+    let DecidingElement::Protocol(deciding_node) = &record.deciding_element else {
+        panic!("the counterexample is decided by its protocol node");
+    };
     assert_eq!(
-        record.deciding_element,
-        DecidingElement::Protocol(
-            fsl_replay::shared_wire::node_id_text::node_text(&named(&package, "PickedUp")).unwrap()
-        )
+        deciding_node,
+        &fsl_replay::shared_wire::node_id_text::node_text(&named(&package, "PickedUp")).unwrap()
     );
     assert_eq!(
         record.trace_position.as_ref().map(|p| p.as_str()),
