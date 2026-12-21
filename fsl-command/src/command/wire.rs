@@ -546,7 +546,10 @@ impl Accounting {
             (Setting::ValueScaleExpansion, self.scale_expansion),
             (Setting::ValueTextInputBytes, self.text_input_bytes),
             (Setting::ValueTextScalars, self.text_scalars),
-            (Setting::ValueNormalizedScalars, self.normalized_scalars),
+            (
+                Setting::ValueNormalizedScalars,
+                self.normalized_scalars,
+            ),
             (Setting::ValueUnitEdges, self.unit_edges),
             (Setting::ValueValueOccurrences, self.value_occurrences),
         ]

@@ -280,7 +280,14 @@ pub(super) fn run(
         observation_input_bytes: limits.clause.observation.document_bytes,
     };
     let value = limits.clause.accounting;
+    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let routed = RoutedItems {
+        bounds: route_ctx.bounds().clone(),
+        storage: route_ctx.builder().clone(),
         population_paths: Default::default(),
         certification: None,
         documents,

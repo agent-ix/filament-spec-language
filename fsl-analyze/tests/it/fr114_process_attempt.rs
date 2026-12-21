@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_exact::Identifier;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_identifier, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
@@ -90,7 +90,7 @@ fn flow_process_model() -> fsl_semantics::model::intake::SelectedModel {
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, fixture_bounds(), fixture_storage())
     else {
         panic!("the Flow process fixture normalizes");
     };
@@ -143,6 +143,8 @@ fn check_flow_attempt_unit(
         unit,
         vec![flow_process_model()],
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the process attempt unit assembles")
     .check(
@@ -205,12 +207,12 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
         .count();
     assert_eq!(anchor_count, 1, "one operation_anchor node for go");
     assert_eq!(frame_count, 1, "one frame node for go");
-    let name = |text: &str| Identifier::new(text).expect("a model identifier");
     let selection = graph
-        .resolve_operation(&name("Config"), &name("Flow"), &name("go"))
+        .resolve_operation(&fixture_identifier("Config"), &fixture_identifier("Flow"), &fixture_identifier("go"))
         .expect("the process operation resolves");
     let (context, operation_frame) = graph
-        .operation_frame(&selection)
+        .operation_frame(&selection, fixture_bounds(), fixture_storage())
+        .expect("bounded operation frame lookup")
         .expect("the checked graph has the process operation frame");
     assert_eq!(context, attempt_receiver);
     assert_eq!(operation_frame.anchor(), attempt_anchor);

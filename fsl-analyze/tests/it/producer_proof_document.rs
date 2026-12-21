@@ -27,6 +27,7 @@ fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
@@ -34,8 +35,8 @@ fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
             analysis_request,
             crate::route::value_limits(),
         )],
-        &Cancel::new(),
-        &crate::route::TestRoot::new().exec(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

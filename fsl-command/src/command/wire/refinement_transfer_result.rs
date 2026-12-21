@@ -45,14 +45,17 @@ impl Labelled for RefinementTransferDocument {
 }
 
 fn write_node<S: Serializer>(node: &NodeKey, serializer: S) -> Result<S::Ok, S::Error> {
-    node_key_to_json(node)
-        .map_err(S::Error::custom)?
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    node_key_to_json(node, bounds, storage)
+        .map_err(|stop| S::Error::custom(format!("{stop:?}")))?
         .serialize(serializer)
 }
 
 fn read_node<'de, D: Deserializer<'de>>(decoder: D) -> Result<NodeKey, D::Error> {
     let value = serde_json::Value::deserialize(decoder)?;
-    node_key_from_json(&value).map_err(D::Error::custom)
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    node_key_from_json(&value, bounds, storage)
+        .map_err(|stop| D::Error::custom(format!("{stop:?}")))
 }
 
 /// The refinement the transfers follow from.

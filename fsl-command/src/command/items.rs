@@ -728,17 +728,13 @@ pub(super) fn run_bytes(
                     fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
                     None,
                 ) => {
-                    use filament_exact::Stop;
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
                     // strict read-back still stops the request before execution.
-                    let item_limit = matches!(
-                        &result,
-                        Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Stop::ValueLimit { .. }
-                        )))
-                    );
+                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(stop))) = &result {
+                        return Err(super::ctx_stop(&route_ctx, stop.clone()));
+                    }
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
@@ -748,10 +744,7 @@ pub(super) fn run_bytes(
                         )?),
                         &route_ctx,
                     );
-                    match item {
-                        Err(cause) if !item_limit => return Err(cause),
-                        item => ItemExecution::ValueInvariants(item),
-                    }
+                    ItemExecution::ValueInvariants(item)
                 }
                 _ => return Err(RunCause::ItemsFault),
             };

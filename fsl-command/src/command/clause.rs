@@ -227,6 +227,7 @@ fn read_with_source(
             limits,
             observation_limits,
             accounting: super::call_accounting(&clause.accounting),
+            cancel: intake.bounds().cancel().clone(),
             clocks: request.clocks.clone(),
             ledger,
         },

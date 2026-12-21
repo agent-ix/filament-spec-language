@@ -539,6 +539,8 @@ enum Readout<'d> {
 /// A `package` request (FR-850): the package the strict reader admitted
 /// from the request's bytes, with the request's other members.
 struct PackageSelection {
+    bounds: filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
     engine_set: Option<EngineSet>,
     admitted: AdmittedHandoff,
     members: Box<RunMembers>,
@@ -657,6 +659,8 @@ fn run_package_with<R>(
     let options = &effective_options;
     let engines = engines_with(providers, options)?;
     let PackageSelection {
+        bounds: _,
+        storage: _,
         engine_set: _,
         admitted,
         members,
@@ -1255,6 +1259,8 @@ fn read<'d>(
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
+            bounds: intake.bounds().clone(),
+            storage: intake.storage().clone(),
             engine_set,
             admitted,
             members,
@@ -1484,6 +1490,8 @@ pub(super) fn admit_generate_inputs(
                 })?;
             Ok(super::generate::GenerateAdmittedInputs::Source(Box::new(
                 super::generate::GenerateSourceInputs {
+                    bounds: intake.bounds().clone(),
+                    storage: intake.storage().clone(),
                     package_name: super::package_name(input.source.source().identity()),
                     spine_limits: caller.spine(),
                     program: input.source,
@@ -1513,6 +1521,8 @@ pub(super) fn admit_generate_inputs(
         }
         Readout::Package(selection) => {
             let PackageSelection {
+                bounds,
+                storage,
                 engine_set: _,
                 admitted,
                 members,
@@ -1533,6 +1543,8 @@ pub(super) fn admit_generate_inputs(
             let members = *members;
             Ok(super::generate::GenerateAdmittedInputs::Package(Box::new(
                 super::generate::GeneratePackageInputs {
+                    bounds,
+                    storage,
                     package_name: admitted.package.name().to_owned(),
                     package: std::sync::Arc::new(admitted.package),
                     package_bytes: admitted.package_bytes,
@@ -2206,6 +2218,8 @@ fn run_input_with<R>(
         request,
     } = input;
     let routed = RoutedItems {
+        bounds: intake.bounds().clone(),
+        storage: intake.storage().clone(),
         request,
         documents,
         population_paths,
@@ -2266,6 +2280,10 @@ fn run_input_with<R>(
 /// program: an analyze request's, or a monitor request's provider-routed
 /// `items` (FR-644).
 pub(super) struct RoutedItems {
+    /// The request's value bounds shared by all package projections.
+    pub bounds: filament_exact::Bounds,
+    /// The request's storage owner shared by all package projections.
+    pub storage: filament_exact::StorageBudget,
     /// The supplied documents, each under its own identity.
     pub documents: DocumentProvision,
     /// Original file spellings for finite population admission diagnostics.
@@ -2715,6 +2733,7 @@ fn settle_over_admitted_package<R>(
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
     settle: &Settle<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
     over_admitted_package(
@@ -2723,6 +2742,7 @@ fn settle_over_admitted_package<R>(
         catalog,
         routed,
         settle,
+        route_ctx,
         super::settle::admitted_read_of(
             package,
             selections,
@@ -2783,6 +2803,7 @@ pub(super) fn over_admitted_package<R>(
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
     settle: &Settle<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     read: Option<fsl_package::AdmittedPackageRead<'_>>,
     run: impl FnOnce(
         PackageRun<'_>,
@@ -2792,24 +2813,21 @@ pub(super) fn over_admitted_package<R>(
     let Some(read) = read else {
         return AdmittedAttempt::Fallback(std::collections::BTreeMap::new());
     };
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        settle.cancel,
-    );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
-    let protocol_ordinals = match source_protocol_control_ordinals(package, &read, &route_ctx) {
+    let protocol_ordinals = match source_protocol_control_ordinals(
+        package,
+        &read,
+        route_ctx.bounds(),
+        route_ctx.builder(),
+    ) {
         Ok(ordinals) => ordinals,
-        Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
+        Err(stop) => return AdmittedAttempt::Settled(Err(super::ctx_stop(route_ctx, stop))),
     };
     let mut budget = routed.limits.read.native_join_budget();
     let supply = match fsl_package::source_supply(&read, &mut budget) {
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let equality = match supply.equality_bytes(&read, &budget) {
+    let equality = match supply.equality_bytes(&read) {
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
@@ -2819,7 +2837,11 @@ pub(super) fn over_admitted_package<R>(
     };
     // The package program refuses a loop proof it cannot project as a finished
     // item, where the source settlement runs it: that request keeps the source.
-    match package_loop_proofs_unreadable(&bare, routed.items.as_deref(), &route_ctx) {
+    match package_loop_proofs_unreadable(
+        &bare,
+        routed.items.as_deref(),
+        route_ctx,
+    ) {
         Ok(true) => return AdmittedAttempt::Fallback(protocol_ordinals),
         Ok(false) => {}
         Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
@@ -2860,8 +2882,12 @@ pub(super) fn over_admitted_package<R>(
 fn source_protocol_control_ordinals(
     package: &fsl_package::CheckedPackage,
     read: &fsl_package::AdmittedPackageRead<'_>,
-    route_ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> std::result::Result<
+    std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    filament_exact::Stop,
+> {
     use fsl_package::AnalysisView;
 
     let view = fsl_package::BarePackage::new(read.admitted());
@@ -2877,13 +2903,7 @@ fn source_protocol_control_ordinals(
             continue;
         };
         for control in execution.controls {
-            let admitted_key = view
-                .node_key(
-                    &control.node.node_id,
-                    route_ctx.bounds(),
-                    route_ctx.builder(),
-                )
-                .map_err(|stop| super::ctx_stop(route_ctx, stop))?;
+            let admitted_key = view.node_key(&control.node.node_id, bounds, storage)?;
             let source_control = admitted_key
                 .as_ref()
                 .and_then(|admitted_key| {
@@ -2993,7 +3013,14 @@ fn with_settled_items<'u, R>(
         {
             package_route_attempted = true;
             let attempt = settle_over_admitted_package(
-                package, packages, selections, catalog, routed, settle, &mut visit,
+                package,
+                packages,
+                selections,
+                catalog,
+                routed,
+                settle,
+                &route_ctx,
+                &mut visit,
             );
             match attempt {
                 AdmittedAttempt::Settled(outcome) => return outcome,
@@ -3009,7 +3036,13 @@ fn with_settled_items<'u, R>(
             routed.limits,
             settle.cancel,
         ) {
-            protocol_ordinals = source_protocol_control_ordinals(package, &read, &route_ctx)?;
+            protocol_ordinals = source_protocol_control_ordinals(
+                package,
+                &read,
+                route_ctx.bounds(),
+                route_ctx.builder(),
+            )
+            .map_err(|stop| super::ctx_stop(route_ctx, stop))?;
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
@@ -3043,11 +3076,6 @@ fn with_settled_items<'u, R>(
             message: ambiguity.to_string(),
         })?;
     let subject = &routed.subject;
-    let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
-    let mut route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
     let mut resolved = resolve_items_with_protocol_ordinals(
         ItemResolutionSubject { package, subject },
         routed.items.as_deref(),
@@ -3056,7 +3084,6 @@ fn with_settled_items<'u, R>(
         &binding,
         &routed.limits,
         &protocol_ordinals,
-        &mut route_ctx,
     );
     routed
         .limits
@@ -3269,13 +3296,17 @@ fn admit_package<'d>(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let supplied = super::package_input_from_selected_models(&intake, &request.models, &documents)
-        .map_err(|cause| match cause {
-            RunCause::ClauseRequest { member, reason } if member == "models" => {
-                RunCause::AnalyzeRequest { member, reason }
-            }
-            cause => cause,
-        })?;
+    let supplied = super::package_input_from_selected_models(
+        &intake,
+        &request.models,
+        &documents,
+    )
+    .map_err(|cause| match cause {
+        RunCause::ClauseRequest { member, reason } if member == "models" => {
+            RunCause::AnalyzeRequest { member, reason }
+        }
+        cause => cause,
+    })?;
     let model_sources = request
         .models
         .iter()
@@ -4169,14 +4200,14 @@ fn package_loop_proofs_unreadable(
             if members.is_empty() {
                 continue;
             }
-            let key = bare
+            let Some(key) = bare
                 .node_key(
                     &control.node.node_id,
                     route_ctx.bounds(),
                     route_ctx.builder(),
                 )
-                .map_err(|stop| super::ctx_stop(route_ctx, stop))?;
-            let Some(key) = key else {
+                .map_err(|stop| super::ctx_stop(route_ctx, stop))?
+            else {
                 return Err(RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidPackage,
                     cause: Some("established-invariant-broken".to_owned()),

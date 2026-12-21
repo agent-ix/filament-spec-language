@@ -338,7 +338,6 @@ pub(super) fn lower_over_package(
         .declaration_key(route_ctx.bounds(), route_ctx.builder())
         .map_err(|stop| super::ctx_stop(&route_ctx, stop))?
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
-        .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
     // FR-931 "Cross-evaluation": the native valuation is read before the
     // lowering, as the source route reads it, and only a request that asks
     // for it builds the package's model world.
