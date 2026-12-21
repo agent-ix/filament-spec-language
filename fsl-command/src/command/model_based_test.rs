@@ -891,10 +891,9 @@ pub(super) fn prepare(
     )
     .map_err(failure)?
     .into_value();
-    let admitted =
-        fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
-            .map_err(failure)?
-            .into_value();
+    let admitted = fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
+        .map_err(failure)?
+        .into_value();
     let checked = match &integer_division {
         Some(law) => fsl_replay::spine::check(
             &parsed,

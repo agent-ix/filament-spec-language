@@ -111,7 +111,9 @@ pub(super) fn execute(
         normalization,
         &mut budget,
     )
-    .map_err(|cause| super::super::analyze::package_input_refusal(cause, bare.package().name()))?;
+    .map_err(|cause| {
+        super::super::analyze::package_input_refusal(cause, bare.package().name(), &route)
+    })?;
     let model = model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits {

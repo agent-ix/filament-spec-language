@@ -195,7 +195,7 @@ fn exact_rational(
         exec.bounds(),
         exec.storage().budget(),
     )
-        .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
+    .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
 }
 
 /// The request-stage cause a session refusal stands for.
@@ -790,20 +790,22 @@ fn read_inputs(
     let has_target = target.is_some();
     let routed = read_routed(intake, &mut request, caller, has_target)?;
     let target = target
-        .map(|(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
-            Ok(fsl_replay::MonitorTarget {
-                counter: target.counter,
-                unit: target.unit,
-                width_bits: target.width_bits,
-                uncertainty: exact_rational(target.uncertainty, exec)?,
-                max_event_rate: target
-                    .max_event_rate
-                    .map(|value| exact_rational(value, exec))
-                    .transpose()?,
-                max_reading_gap: target.max_reading_gap,
-                max_activations,
-            })
-        })
+        .map(
+            |(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
+                Ok(fsl_replay::MonitorTarget {
+                    counter: target.counter,
+                    unit: target.unit,
+                    width_bits: target.width_bits,
+                    uncertainty: exact_rational(target.uncertainty, exec)?,
+                    max_event_rate: target
+                        .max_event_rate
+                        .map(|value| exact_rational(value, exec))
+                        .transpose()?,
+                    max_reading_gap: target.max_reading_gap,
+                    max_activations,
+                })
+            },
+        )
         .transpose()?;
     if let Some(target) = target.as_ref() {
         let Some(prepare) = target_preparer.as_mut() else {

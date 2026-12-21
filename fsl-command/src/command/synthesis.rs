@@ -776,22 +776,31 @@ fn run_value_synthesis(
         None => None,
     };
     if let (Some(objective), Some(key)) = (&run.objective, searched_objective) {
+        let ctx = run.ctx.borrow();
+        let rendered = integer_value(key, &ctx).map_err(|stop| super::ctx_stop(&ctx, stop))?;
         document = document.with_objective(serde_json::json!({
             "direction": objective.direction.as_str(),
             "expression": objective.text,
-            "value": integer_value(key),
+            "value": rendered,
         }));
     }
     if let Some(cause) = limits.cancellation() {
         return Ok(unchecked(document, cause));
     }
-    let checked = check_candidate(checker, &value, searched_objective);
+    let checked = {
+        let ctx = run.ctx.borrow();
+        check_candidate(checker, &value, searched_objective, &ctx)
+    };
     if let Some(cause) = limits.cancellation() {
         return Ok(unchecked(document, cause));
     }
     let verdict = match checked {
         Ok(verdict) => verdict,
-        Err(cause) => return Ok(unchecked(document, cause)),
+        Err(CheckCandidateStop::Search(cause)) => return Ok(unchecked(document, cause)),
+        Err(CheckCandidateStop::Kernel(stop)) => {
+            let ctx = run.ctx.borrow();
+            return Err(super::ctx_stop(&ctx, stop));
+        }
     };
     match verdict {
         Verdict::Agrees => {
@@ -817,6 +826,11 @@ enum Verdict {
     Disagrees(Value),
 }
 
+enum CheckCandidateStop {
+    Search(StopCause),
+    Kernel(filament_exact::Stop),
+}
+
 /// Evaluate the `satisfies` block, and the objective when the search ranked by
 /// one, on `candidate` through `checker` and compare with what the search
 /// found. A limit stopping the checker is the only `Err`: an undefined or
@@ -825,16 +839,18 @@ fn check_candidate(
     checker: &mut impl CandidateEvaluator,
     candidate: &ExactValue,
     searched_objective: Option<&Integer>,
-) -> Result<Verdict, StopCause> {
+    ctx: &EvalContext<'_>,
+) -> Result<Verdict, CheckCandidateStop> {
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
         Ok(value) => Ok(Ok(value)),
         Err(Halt::Stop(cause)) => Err(cause),
         Err(Halt::Refuse(refusal)) => Ok(Err(refusal)),
     };
-    let block = defined(checker.block(candidate))?;
+    let block = defined(checker.block(candidate)).map_err(CheckCandidateStop::Search)?;
     let objective = searched_objective
         .map(|_| defined(checker.objective(candidate)))
-        .transpose()?;
+        .transpose()
+        .map_err(CheckCandidateStop::Search)?;
     let holds = matches!(block, Ok(filament_exact::Value::Boolean(true)));
     let same_objective = match (searched_objective, &objective) {
         (None, _) => true,
@@ -844,27 +860,36 @@ fn check_candidate(
     if holds && same_objective {
         return Ok(Verdict::Agrees);
     }
-    let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| match evaluated {
-        Ok(filament_exact::Value::Integer(value)) => integer_value(value),
-        Ok(filament_exact::Value::Boolean(holds)) => serde_json::json!(holds),
-        Ok(other) => serde_json::json!({"value": format!("{other:?}")}),
-        Err(fault) => serde_json::json!({"undefined": fault.to_string()}),
+    let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| -> Result<_, CheckCandidateStop> {
+        match evaluated {
+            Ok(filament_exact::Value::Integer(value)) => integer_value(value, ctx)
+                .map_err(CheckCandidateStop::Kernel),
+            Ok(filament_exact::Value::Boolean(holds)) => Ok(serde_json::json!(holds)),
+            Ok(other) => Ok(serde_json::json!({"value": format!("{other:?}")})),
+            Err(fault) => Ok(serde_json::json!({"undefined": fault.to_string()})),
+        }
     };
+    let searched = searched_objective
+        .map(|value| integer_value(value, ctx).map_err(CheckCandidateStop::Kernel))
+        .transpose()?;
+    let checked_block = seen(&block)?;
+    let checked_objective = objective.as_ref().map(seen).transpose()?;
     Ok(Verdict::Disagrees(serde_json::json!({
         "kind": "checker-disagrees",
         "search": {
             "satisfies": true,
-            "objective": searched_objective.map(integer_value),
+            "objective": searched,
         },
         "checker": {
-            "satisfies": seen(&block),
-            "objective": objective.as_ref().map(seen),
+            "satisfies": checked_block,
+            "objective": checked_objective,
         },
     })))
 }
 
-fn integer_value(value: &Integer) -> Value {
-    serde_json::json!({"type": "integer", "value": value.to_string()})
+fn integer_value(value: &Integer, ctx: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
+    let text = crate::bounded::integer_text(value, ctx.bounds(), ctx.builder())?;
+    Ok(serde_json::json!({"type": "integer", "value": text.as_str()}))
 }
 
 /// The evaluator itself failed on a checked synthesis expression.
