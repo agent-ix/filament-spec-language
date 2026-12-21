@@ -277,7 +277,7 @@ impl Encode for RecordOctets<'_> {
 /// The item's storage, admitted under the route's execution context.
 struct Charges<'item, 'exec> {
     limits: ProbabilityDocumentLimits,
-    admission: NativeProbabilityAdmission<'item, 'exec>,
+    admission: NativeProbabilityAdmission<'item, 'item, 'exec>,
     retained: u64,
 }
 

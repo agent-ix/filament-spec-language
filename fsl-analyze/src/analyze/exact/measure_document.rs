@@ -368,9 +368,11 @@ fn measure_product_key<'borrow, 'ctx>(
 );
 
 /// A reservation charged to the item's shared admission.
-struct Charged<'a, 'b, 'c, 'd>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd>>);
+struct Charged<'a, 'b, 'c, 'd, 'e>(
+    &'a RefCell<&'b mut NativeProbabilityAdmission<'c, 'd, 'e>>,
+);
 
-impl Reservation for Charged<'_, '_, '_, '_> {
+impl Reservation for Charged<'_, '_, '_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.0
             .borrow_mut()
@@ -382,7 +384,7 @@ impl Reservation for Charged<'_, '_, '_, '_> {
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_, '_>>,
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
@@ -404,7 +406,7 @@ fn parse(
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_, '_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
