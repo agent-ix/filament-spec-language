@@ -3,11 +3,14 @@
 
 use super::*;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
+use filament_canonical::{Error as CanonicalError, Sink, Writer};
+use filament_exact::{Integer, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_engine_probabilistic::exact_probabilistic::route::FundingDenied;
 use fsl_eval::context::EvalContext;
+use fsl_eval::probabilistic::ProbabilisticKeyBudget;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
 use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey};
@@ -54,6 +57,7 @@ pub(super) struct NativeProbabilityAdmission<'item, 'exec> {
     item: &'item mut ItemExec<'exec>,
     leases: Vec<filament_exact::StorageLease>,
     stopped: Option<ProbabilityDocumentError>,
+    key_stop: Option<Stop>,
 }
 
 impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
@@ -64,6 +68,7 @@ impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
             item,
             leases: Vec::new(),
             stopped: None,
+            key_stop: None,
         }
     }
 
@@ -216,6 +221,33 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         NativeProbabilityAdmission::reserve(self, bytes)
             .map_err(|_| filament_canonical::ReservationDenied)
+    }
+}
+
+impl ProbabilisticKeyBudget for NativeProbabilityAdmission<'_, '_> {
+    fn integer_text(&mut self, value: &Integer, max_bytes: u64) -> Result<String, CanonicalError> {
+        fsl_foundation::scalar_wire::integer_text(
+            value,
+            max_bytes,
+            self.item.ctx().bounds(),
+            self.item.ctx().builder(),
+        )
+        .map_err(|stop| {
+            self.key_stop.get_or_insert(stop);
+            CanonicalError::ReservationDenied { requested: 0 }
+        })
+    }
+
+    fn encode_reference<S: Sink + ?Sized>(
+        &mut self,
+        reference: &filament_exact::ObjectReference,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), CanonicalError> {
+        fsl_eval::simulation::model::encode_reference(reference, writer)
+    }
+
+    fn take_stop(&mut self) -> Option<Stop> {
+        self.key_stop.take()
     }
 }
 
