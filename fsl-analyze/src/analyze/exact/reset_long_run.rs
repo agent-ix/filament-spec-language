@@ -639,14 +639,14 @@ fn product_key(
             ..
         } => {
             if let Stage::Draw { draw, .. } = stage {
-                let bytes = system
-                    .pending_transition_key_bytes_with_budget(
-                        &choice.scheduled,
-                        &draw.random,
-                        candidate.identity,
-                        &mut exec.ctx_mut(),
-                    )
-                    .map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
+                let pending_key = system.pending_transition_key_bytes_with_budget(
+                    &choice.scheduled,
+                    &draw.random,
+                    candidate.identity,
+                    &mut exec.ctx_mut(),
+                );
+                let bytes =
+                    pending_key.map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
                 candidate.reserve(bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)

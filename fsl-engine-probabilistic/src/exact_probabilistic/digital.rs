@@ -3309,13 +3309,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             return Ok(());
         };
         let mut admission = admission.borrow_mut();
-        let (timed, findings) = self
-            .timed
-            .actions_with_budget_and_findings(
-                model,
-                IdentityLimits::default(),
-                &mut self.item.ctx_mut(),
-            )
+        let admitted = self.timed.actions_with_budget_and_findings(
+            model,
+            IdentityLimits::default(),
+            &mut self.item.ctx_mut(),
+        );
+        let (timed, findings) = admitted
             .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
         self.source_findings(&findings)?;
         let timed = timed.ok_or_else(|| self.source_premise_refusal())?;
@@ -3507,15 +3506,13 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .as_ref()
             .ok_or_else(|| fault("source-caller-admission-exists"))?;
         let mut admission = admission.borrow_mut();
-        let expansion = self
-            .timed
-            .guarded_expansion_with_budget(
-                model,
-                IdentityLimits::default(),
-                &mut self.item.ctx_mut(),
-            )
-            .map_err(|error| admission_error(admission.refusal(error)))?
-            .map_err(|stop| self.source_timed_refusal(stop))?;
+        let expansion = self.timed.guarded_expansion_with_budget(
+            model,
+            IdentityLimits::default(),
+            &mut self.item.ctx_mut(),
+        );
+        let expansion = expansion.map_err(|error| admission_error(admission.refusal(error)))?;
+        let expansion = expansion.map_err(|stop| self.source_timed_refusal(stop))?;
         if let Some(cause) = self.cancel.tripped() {
             return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
         }
@@ -4391,13 +4388,12 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let actions = match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
-                let (actions, findings) = self
-                    .system
-                    .actions_with_budget_and_findings(
-                        model,
-                        IdentityLimits::default(),
-                        &mut self.item.ctx_mut(),
-                    )
+                let admitted = self.system.actions_with_budget_and_findings(
+                    model,
+                    IdentityLimits::default(),
+                    &mut self.item.ctx_mut(),
+                );
+                let (actions, findings) = admitted
                     .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
                 self.source_findings(&findings)?;
                 actions.ok_or_else(|| self.source_premise_refusal())?
@@ -4446,15 +4442,14 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let urgent = match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
-                let result = self
-                    .timed
-                    .is_urgent_with_steps_and_budget(
-                        model,
-                        &steps,
-                        IdentityLimits::default(),
-                        &mut self.item.ctx_mut(),
-                    )
-                    .map_err(|error| admission_error(admission.refusal(error)))?;
+                let result = self.timed.is_urgent_with_steps_and_budget(
+                    model,
+                    &steps,
+                    IdentityLimits::default(),
+                    &mut self.item.ctx_mut(),
+                );
+                let result =
+                    result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))?
             }
@@ -4491,14 +4486,13 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
-                let result = self
-                    .timed
-                    .invariants_with_budget(
-                        model,
-                        IdentityLimits::default(),
-                        &mut self.item.ctx_mut(),
-                    )
-                    .map_err(|error| admission_error(admission.refusal(error)))?;
+                let result = self.timed.invariants_with_budget(
+                    model,
+                    IdentityLimits::default(),
+                    &mut self.item.ctx_mut(),
+                );
+                let result =
+                    result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))
             }

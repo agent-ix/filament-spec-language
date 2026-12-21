@@ -572,7 +572,7 @@ impl Product<'_, '_> {
                 self.abstract_system,
                 index,
                 discrete.state(),
-                &mut run.ctx(),
+                run.ctx_mut(),
             );
             let judged = self.judge(verdict, run)?;
             let candidate_blocks = match &judged {
@@ -849,9 +849,10 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("refinement-step"))?;
             let (lower, upper) = run.bounds_for(successor.zone.dim())?;
             if let std::collections::btree_map::Entry::Vacant(slot) = judged.entry(successor.step) {
+                let concrete = run.timed.system();
                 let result = check_step(
                     &self.refinement,
-                    run.timed.system(),
+                    concrete,
                     self.abstract_system,
                     &self.positions[q],
                     &ConcreteStep {
@@ -859,7 +860,7 @@ impl Product<'_, '_> {
                         transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(step.transition().clone())),
                         post: step.post(),
                     },
-                    &mut run.ctx(),
+                    run.ctx_mut(),
                 );
                 let edge = match self.judge(result.verdict, run)? {
                     Judgement::Passes(next, taken) => Edge::Passes(next, taken),
@@ -1012,7 +1013,7 @@ impl Product<'_, '_> {
     /// together with those edges.
     fn auxiliary_invariants(
         &self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         q: usize,
         zone: &mut Dbm,
     ) -> Result<(), Halt> {
@@ -1035,7 +1036,7 @@ impl Product<'_, '_> {
 
     /// One candidate's invariants at its clock block index.
     fn candidate_invariants_at(
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         block: usize,
         candidate: &ModelState,
@@ -1043,7 +1044,8 @@ impl Product<'_, '_> {
         let state = timed
             .system()
             .pre_state(candidate.clone(), timed.system().declared_anchor());
-        let mut constraints = run.timed(timed.invariants(&state, &mut run.ctx()))?;
+        let read = timed.invariants(&state, run.ctx_mut());
+        let mut constraints = run.timed(read)?;
         sort_constraints(run, &mut constraints)?;
         auxiliary_constraints(
             run,
@@ -1056,7 +1058,7 @@ impl Product<'_, '_> {
     /// invariant is false: where no candidate run goes on.
     fn auxiliary_invariant_failure(
         &self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         q: usize,
         zone: &Dbm,
     ) -> Result<Option<Dbm>, Halt> {
@@ -1100,7 +1102,7 @@ impl Product<'_, '_> {
     /// auxiliary invariant failure path, as for one candidate.
     fn alive_at_zero(
         &mut self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         q: usize,
         zone: &mut Dbm,
     ) -> Result<usize, Halt> {
@@ -1245,7 +1247,7 @@ impl Product<'_, '_> {
     /// [`Self::pattern_pieces`] of `zone` over `candidates`; a piece where
     /// none holds has an empty alive list.
     fn entry_pieces(
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         zone: Dbm,
         candidates: &[ModelState],
@@ -1263,7 +1265,7 @@ impl Product<'_, '_> {
     /// `Some(None)` when the row's operation has no guarded step.
     fn rows(
         &self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         source: usize,
         target: usize,
@@ -1300,8 +1302,9 @@ impl Product<'_, '_> {
             Taken::Abstract(transitions) => {
                 let mut found = Vec::new();
                 for (block, _, state) in &candidate_states {
+                    let read = timed.guarded_steps(state, run.ctx_mut());
                     if let Some(step) = run
-                        .timed(timed.guarded_steps(state, &mut run.ctx()))?
+                        .timed(read)?
                         .into_iter()
                         .find(|step| transitions.contains(step.transition()))
                     {
@@ -1347,12 +1350,17 @@ impl Product<'_, '_> {
                     {
                         let step = match &row.transition {
                             None => None,
-                            Some(transition) => Some(
-                                run.timed(timed.guarded_steps(state, &mut run.ctx()))?
-                                    .into_iter()
-                                    .find(|step| step.transition() == transition)
-                                    .ok_or(ZoneCheckRefusal::Fault("auxiliary-candidate-step"))?,
-                            ),
+                            Some(transition) => {
+                                let read = timed.guarded_steps(state, run.ctx_mut());
+                                Some(
+                                    run.timed(read)?
+                                        .into_iter()
+                                        .find(|step| step.transition() == transition)
+                                        .ok_or(ZoneCheckRefusal::Fault(
+                                            "auxiliary-candidate-step",
+                                        ))?,
+                                )
+                            }
                         };
                         found.push(Row {
                             block: *block,
@@ -1380,7 +1388,7 @@ impl Product<'_, '_> {
     /// abstract clock guard's failures, with the operation they name.
     fn step_pieces(
         &mut self,
-        run: &Run<'_, '_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         source: usize,
         target: usize,
         taken: &Taken,
@@ -1776,7 +1784,9 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("candidate-clock-layout"))?;
             invariants.push(Self::candidate_invariants_at(run, timed, block, candidate)?);
         }
-        let concrete = run.timed(run.timed.invariants(&state, &mut run.ctx()))?;
+        let timed = run.timed;
+        let read = timed.invariants(&state, run.ctx_mut());
+        let concrete = run.timed(read)?;
         let mut base = run.nodes[node].zone.clone();
         run.up_zone(&mut base)?;
         run.constrain(&mut base, &concrete)?;
@@ -2114,9 +2124,17 @@ impl Product<'_, '_> {
         }
         let state: &ModelSimState = &lifted.state;
         stages.push(Stage {
-            invariants: run.timed(run.timed.invariants(state, &mut run.ctx()))?,
+            invariants: {
+                let timed = run.timed;
+                let read = timed.invariants(state, run.ctx_mut());
+                run.timed(read)?
+            },
             elapses: run.elapses(state)?,
-            target: run.timed(run.timed.invariants(step.post(), &mut run.ctx()))?,
+            target: {
+                let timed = run.timed;
+                let read = timed.invariants(step.post(), run.ctx_mut());
+                run.timed(read)?
+            },
             step: Some((step.clone(), part)),
             position: Vec::new(),
             position_resets: Vec::new(),
