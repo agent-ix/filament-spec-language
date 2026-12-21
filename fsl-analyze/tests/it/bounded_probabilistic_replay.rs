@@ -16,6 +16,31 @@ use super::state_probabilistic_replay::copy_witness;
 use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use ix_trace_rs::trace;
 
+fn bounded_object_reference(
+    reference: &filament_exact::ObjectReference,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::ObjectReference {
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identity fits route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture object reference fits route bounds")
+}
+
 const CLAIMS: &str = "
 probabilistic Min using ev on M over (m: M::Msg) under every scheduler on origin
 { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }
@@ -533,8 +558,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     };
     let fixture = FixtureContext::new();
     witness.binding = reference.map(|reference| {
-        reference.checked_copy(fixture.bounds(), fixture.storage())
-            .expect("the claim binding copies within fixture limits")
+        bounded_object_reference(reference, fixture.bounds(), fixture.storage())
     });
     witness.scheduler.clear();
     let mut scheduler = std::collections::BTreeMap::new();

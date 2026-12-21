@@ -60,19 +60,12 @@ fn model_system<'a>(
     missing_b: bool,
 ) -> ModelSystem<'a> {
     let initial = request.snapshots.keys().next().unwrap().clone();
-    let bounds = filament_exact::Bounds::new(
-        fsl_replay_base::test_support::prelude::scalar_limits(),
-        filament_exact::Cancel::new(),
-    );
-    let mut context = fsl_eval::context::EvalContext::route_root(
-        &bounds,
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
         filament_eval::StorageLimits {
             pending_bytes: 1 << 30,
             builder_bytes: 1 << 30,
-        },
-        fsl_eval::context::StorageSettings {
-            builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
         },
     );
     ModelSystem::new(
@@ -386,13 +379,21 @@ fn replay_read_witness(
         final_delay: None,
         closure_stutters: Vec::new(),
     };
+    let route = fsl_replay_base::test_support::FixtureContext::new()
+        .with_cancel(cancel.clone());
+    let mut context = fsl_replay_spine::route::route_ctx(
+        route.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 30,
+            builder_bytes: 1 << 30,
+        },
+    );
     fsl_replay::evaluate_model_trace(
         &system,
         &payload,
         node.clause(),
         &letters,
-        request.accounting,
-        cancel,
+        &mut context,
     )
 }
 
@@ -884,6 +885,15 @@ fn package_result(fixture: &Fixture) -> Value {
     else {
         panic!("a temporal selection")
     };
+    let route = fsl_replay_base::test_support::FixtureContext::new()
+        .with_limits(request.accounting);
+    let mut context = fsl_replay_spine::route::route_ctx(
+        route.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 30,
+            builder_bytes: 1 << 30,
+        },
+    );
     let report = fsl_replay::spine::run_package_temporal(
         &fsl_replay_clause::spine::clause::PackageTemporalRequest {
             bounds: Default::default(),
@@ -892,15 +902,14 @@ fn package_result(fixture: &Fixture) -> Value {
             model_limits: request.limits.model,
             snapshots: &request.snapshots,
             observation_limits: request.observation_limits,
-            accounting: request.accounting,
             name,
             trace,
             over: Some(over),
             ledger: None,
             sources: &[],
             authentication: None,
-            cancel: &filament_exact::Cancel::new(),
         },
+        &mut context,
     );
     let bytes = write_clause_run_result_for(&report, Some(&request.selection))
         .expect("the package route's model report writes");

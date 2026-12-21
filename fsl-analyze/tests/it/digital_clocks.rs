@@ -1665,7 +1665,14 @@ fn free_delay_refusal_names_product_key_and_transition() {
     assert_eq!(product_key[0], "filament.probability-product-key/v1");
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+    let outcome = OutcomeItem::wire_from_terminal_using(
+        terminal,
+        &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(
+            root.bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ),
+    )
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert_eq!(outcome["cause"]["kind"], "not-stochastic");
@@ -1724,7 +1731,14 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
     ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+    let outcome = OutcomeItem::wire_from_terminal_using(
+        terminal,
+        &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(
+            root.bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ),
+    )
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert!(outcome.get("measured").is_none(), "{outcome}");

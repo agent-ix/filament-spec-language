@@ -6,7 +6,6 @@
 
 use filament_semantic_value::checking::CheckMode;
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{BackendId, SourceIdentity};
@@ -32,6 +31,8 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[trace("TC-1173", "FR-404-AC-2", "FR-071-AC-33")]
 #[test]
 fn a_members_item_bounds_build_a_request_that_replays() {
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let invocation = invocation_ref("q-call");
     let observation = filament_semantic_value::value_path::ObservationIdentity {
         authority: "test".to_owned(),
@@ -52,6 +53,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
             value: Value::Integer(fixture_integer_value(3)),
         }],
         accounting: fsl_replay_base::limits::default_value_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -72,7 +74,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         source_documents,
         call: &call,
         objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
+        exec: &exec,
     })
     .expect("the call runs");
 

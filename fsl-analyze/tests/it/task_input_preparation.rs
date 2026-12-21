@@ -28,9 +28,9 @@ fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<
     )
     .expect("strict authentic task admission");
     let mut original = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut original)
+    let identities = fsl_package::identity_rows(&emission, &admitted, original.bounds(), original.storage())
         .expect("original identity witnesses");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut original)
+    let equality = fsl_package::equality_witness(&emission, &admitted, original.bounds(), original.storage())
         .expect("original equality witnesses");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -78,7 +78,8 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
                 owner.refinement_model(),
                 input.operations,
                 &selected,
-                &original,
+                original.bounds(),
+                original.storage(),
             )
             .expect("selected-only original task join");
         assert_eq!(tasks.len(), 1);
@@ -94,7 +95,8 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
             owner.refinement_model(),
             input.operations,
             &selected,
-            &original,
+            original.bounds(),
+            original.storage(),
         );
         assert!(matches!(result, Err(TaskInputRefusal::Preparation(
             Stop::Physical(PhysicalStop::WorkspaceLimit { bound: actual, .. }),
@@ -106,7 +108,8 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
                 owner.refinement_model(),
                 input.operations,
                 &selected,
-                &original,
+                original.bounds(),
+                original.storage(),
             )
             .expect("released storage admits the same selected occurrence");
         assert_eq!(retried, tasks);
@@ -158,7 +161,8 @@ fn single_selected_task_input_observes_its_deadline() {
             owner.refinement_model(),
             owner.input().operations,
             &selected,
-            &baseline,
+            baseline.bounds(),
+            baseline.storage(),
         )
         .unwrap();
         let fixture = FixtureContext::new().with_deadline();
@@ -168,7 +172,8 @@ fn single_selected_task_input_observes_its_deadline() {
             owner.refinement_model(),
             owner.input().operations,
             &selected,
-            &original,
+            original.bounds(),
+            original.storage(),
         );
         assert!(matches!(
             result,

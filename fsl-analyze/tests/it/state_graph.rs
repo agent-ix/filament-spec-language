@@ -86,13 +86,9 @@ pub(crate) const AB: &[&str] = &["a", "b"];
 
 pub(crate) fn run(
     request: StateGraphRequest<'_>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRun {
-    check_state_graph(
-        request,
-        output_owner,
-        &mut crate::route::TestRoot::new().exec(),
-    )
+    check_state_graph(request, &mut crate::route::TestRoot::new().exec())
     .expect("the subject is checked")
 }
 
@@ -1194,7 +1190,6 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
             copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             &(replay.settlement),
@@ -1320,7 +1315,6 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
             copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             &(replay.settlement),
@@ -1471,7 +1465,6 @@ fn combined_reductions_are_reported_in_canonical_order() {
             copy_path(&witness.path),
             witness.source.clone(),
             &["a", "b", "c"],
-            &mut graph_output_owner,
         );
         assert!(matches!(
             &(replay.settlement),
@@ -2035,7 +2028,6 @@ fn the_deadlock_item_and_the_subject_refusals() {
     );
     let refusal = check_state_graph(
         world.request(&["c"], vec![world.item("Big")], no_samples()),
-        &mut graph_output_owner,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("an unbounded root refuses");
@@ -2109,7 +2101,6 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
         });
         check_state_graph(
             request,
-            &mut output,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the checked config graph admits duplicate declarations")
@@ -2188,7 +2179,6 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
         request.fingerprint = fingerprint;
         check_state_graph(
             request,
-            output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the state graph is explored")
@@ -2328,7 +2318,6 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         check_state_graph(
             request,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the state graph is explored")
@@ -2386,7 +2375,6 @@ fn spill_storage_operation_failures_are_typed_refusals() {
         request.spill_memory_ceiling_bytes = Some(1024);
         let refusal = check_state_graph(
             request,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("an injected scratch failure refuses the check");
@@ -2625,7 +2613,6 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
             vec![world.item("ReachesTwo")],
             ModelCheckLimits::default(),
         ),
-        &mut graph_output_owner,
         &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
     )
     .expect("checked");
@@ -3124,7 +3111,6 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["a", "b", "c"],
             Default::default(),
-            &mut graph_output_owner,
         )
         .expect("the trap replays over the concrete closure");
     assert!(matches!(
@@ -3171,7 +3157,6 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["j"],
             Default::default(),
-            &mut graph_output_owner,
         )
         .expect("the POR trap replays over the concrete closure");
     assert!(matches!(
@@ -3901,7 +3886,6 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
             },
             &["c"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the evidence is replayed");
     assert!(
@@ -4262,7 +4246,6 @@ fn a_state_graph_request_naming_no_constraint_is_refused() {
         request.reductions.constraint = Some(name.to_owned());
         let refused = check_state_graph(
             request,
-            &mut graph_output_owner,
             &mut crate::route::TestRoot::new().exec(),
         );
         assert!(
@@ -4550,7 +4533,6 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             &["a", "b", "c"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )
     };
@@ -4616,7 +4598,6 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )
     };
