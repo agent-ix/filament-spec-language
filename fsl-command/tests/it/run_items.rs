@@ -539,12 +539,14 @@ fn items_check_refusal_message_carries_no_debug_structure() {
     .err()
     .expect("a program that fails checking refuses the items request");
     let envelope = error.value().unwrap().to_string();
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = fsl_inspect::render_outcome(
         &error.outcome_document(),
         fsl_inspect::RenderForm::Text,
         &fsl_command::render_sources(error.sources()),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the refusal renders")
     .value()

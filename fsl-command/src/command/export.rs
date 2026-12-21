@@ -31,8 +31,14 @@ struct Program {
     version: String,
 }
 
-fn producer_error(error: fsl_export::ExportError) -> RunCause {
+fn producer_error(
+    error: fsl_export::ExportError,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> RunCause {
     match error {
+        fsl_export::ExportError::Stopped(stop) => {
+            super::stop_cause(stop, |stop| exec.stop_record(stop))
+        }
         fsl_export::ExportError::Mapper { construct, reason } => {
             RunCause::ExportMapper { construct, reason }
         }
@@ -211,7 +217,22 @@ fn run_document(
             cancel,
         )?;
         super::poll_cancel(cancel)?;
-        let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            cancel,
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let clauses = fsl_export::package_clauses(
+            &admitted.package,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(|failure| match failure {
+            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
+            fsl_export::MapFailure::Stopped(stop) => {
+                super::stop_cause(stop, |stop| exec.stop_record(stop))
+            }
+        })?;
         let models = admitted
             .models
             .iter()
@@ -250,8 +271,15 @@ fn run_document(
                 !request.universes.is_empty(),
             ),
             &request.limits.effective(),
+            exec.bounds(),
+            exec.builder(),
         )
-        .map_err(producer_error)?;
+        .map_err(|failure| match failure {
+            fsl_export::MapFailure::Export(error) => producer_error(error, &exec),
+            fsl_export::MapFailure::Stopped(stop) => {
+                super::stop_cause(stop, |stop| exec.stop_record(stop))
+            }
+        })?;
         return finish(
             &request,
             &mapped,
@@ -633,8 +661,15 @@ fn compile_and_map(
                 &models,
                 &selection,
                 &effective,
+                _intake.bounds(),
+                _intake.storage(),
             )
-            .map_err(producer_error)
+            .map_err(|error| match error {
+                fsl_export::MapFailure::Export(error) => producer_error(error, &_intake.exec()),
+                fsl_export::MapFailure::Stopped(stop) => {
+                    super::stop_cause(stop, |stop| _intake.exec().stop_record(stop))
+                }
+            })
         },
     )?;
     let (mapped, derivation) = mapped;

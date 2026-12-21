@@ -126,9 +126,16 @@ fn lifecycle_outcome() -> JsonValue {
         "bound": u64::MAX,
         "renderer": {"form": "text", "profile": "filament.inspect-view/v1"},
     });
+    let render_context = fsl_replay::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let query = ViewDocument::from_bytes(request.to_string().as_bytes())
         .expect("the request reads")
-        .bind("fixture", checked.package(), emitted.emission())
+        .bind(
+            "fixture",
+            checked.package(),
+            emitted.emission(),
+            render_context.bounds(),
+            render_context.storage(),
+        )
         .expect("the request binds");
     let rendered = query_view(
         query.subject,
@@ -137,6 +144,8 @@ fn lifecycle_outcome() -> JsonValue {
         InspectLimits::default(),
         RenderLimits::default(),
         &cancel,
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the package view renders")
     .into_value()

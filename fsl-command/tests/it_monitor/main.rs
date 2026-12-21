@@ -28,3 +28,14 @@ mod monitor_plan_vectors;
 mod monitor_protocol_stream;
 #[path = "../it/negotiation.rs"]
 mod negotiation;
+
+/// Read package documents under a fresh bounded fixture context.
+pub(crate) fn fixture_package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<
+    fsl_model_intake::ModelPackageInput,
+    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::intake::ModelRefusal>,
+> {
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input(documents, context.bounds(), context.storage())
+}
