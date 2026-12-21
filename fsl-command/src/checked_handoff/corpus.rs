@@ -1036,13 +1036,6 @@ mod tests {
                 loci: vec![],
                 cause: None,
                 locus: None,
-                contract_version: None,
-                document_pointer: None,
-                extension_detail: None,
-                protocol_detail: None,
-                type_argument_detail: None,
-                selected_function_name: None,
-                clause_occurrence: None,
             }))
         }
 
