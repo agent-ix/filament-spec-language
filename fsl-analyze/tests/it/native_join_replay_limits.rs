@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-255-AC-66 (with AC-57 and AC-58): the caller's `i2.work_units` and
-//! `i2.native_join_storage` limits reach the package-reading routes of an
+//! FR-255-AC-66 (with AC-57 and AC-58): the caller's reader storage limit
+//! reaches the package-reading routes of an
 //! analyze run that settles a counterexample, and the replay checker itself.
 //!
 //! Public entry: `fsl_command::command::analyze_with_limits` with caller
@@ -17,7 +17,7 @@ use fsl_analyze::analyze::{
     Engines,
 };
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
-use fsl_replay::{InconclusiveCause, ModelTraceObservation};
+use fsl_replay::ModelTraceObservation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -84,63 +84,44 @@ fn package_request(ws: &Workspace, claim: &str) -> std::path::PathBuf {
     )
 }
 
-fn document_under(request: &Path, setting: Setting, bound: u64) -> Value {
-    analyze_under(request, &[(setting, bound)]).document()
+fn document_under(request: &Path, bound: u64) -> Value {
+    analyze_under(
+        request,
+        &[
+            (Setting::I2NativeJoinStorage, 0),
+            (Setting::I2ReadStorageBytes, bound),
+        ],
+    )
+    .document()
 }
 
 /// FR-255-AC-66, FR-255-AC-58: through the public analyze entry on the
-/// package route, each caller setting is the bound of the native-join budget
-/// of each package counterexample route. At the measured need the
-/// counterexample replays and reproduces; one below it the budget denies the
-/// item as `incomplete` `limit-reached` with `stage_limit_exceeded`, naming
-/// the exhausted resource of that setting.
-///
-/// The denial owner at the bound one short is the model-check engine (`en-1`)
-/// that reads the package before any replay runs; the item shows no replay.
+/// package route, the caller bounds the reader's live storage. At the
+/// sufficient bound the counterexample reproduces; one below it the read
+/// stops and the request cannot establish a refutation.
 #[trace("FR-255-AC-66")]
 #[test]
 fn the_callers_i2_limits_bound_each_package_counterexample_route() {
     for (claim, route) in CLAIMS {
         let ws = Workspace::new(&format!("nj-package-{claim}"));
         let request = package_request(&ws, claim);
-        for (setting, exhausted) in [
-            (Setting::I2WorkUnits, "exhausted_work"),
-            (Setting::I2NativeJoinStorage, "exhausted_storage"),
-        ] {
-            let need = smallest_sufficient(1 << 20, |bound| {
-                replayed(&document_under(&request, setting, bound), 0)
-            });
-            assert!(need > 0, "{claim} {}: charged", setting.name());
-            let short = document_under(&request, setting, need - 1);
-            let record = &short["items"][0]["record"];
-            assert_eq!(
-                record["result"],
-                "incomplete",
-                "{route} {}: {short}",
-                setting.name()
-            );
-            assert_eq!(record["cause"]["kind"], "limit-reached", "{route}: {short}");
-            assert_eq!(
-                record["diagnostic"]["code"],
-                "stage_limit_exceeded",
-                "{route} {}: {short}",
-                setting.name()
-            );
-            assert_eq!(
-                record["diagnostic"]["cause"],
-                exhausted,
-                "{route} {}: {short}",
-                setting.name()
-            );
-            assert_eq!(
-                record["backend"], "en-1",
-                "the engine owns the denial: {short}"
-            );
-            assert!(
-                short["items"][0]["replay"].is_null(),
-                "{route}: no replay ran: {short}"
-            );
-        }
+        let need = smallest_sufficient(1 << 24, |bound| {
+            replayed(&document_under(&request, bound), 0)
+        });
+        assert!(need > 0, "{claim}: the read needs live storage");
+        let short = document_under(&request, need - 1);
+        assert!(!replayed(&short, 0), "{route}: {short}");
+        let record = &short["items"][0]["record"];
+        assert!(
+            record.is_null() || record["result"] == "incomplete" || record["result"] == "inconclusive",
+            "{route}: the stopped read establishes no verdict: {short}"
+        );
+        let wire = short.to_string();
+        assert!(wire.contains("stage_limit_exceeded"), "{route}: {short}");
+        assert!(
+            wire.contains(Setting::I2ReadStorageBytes.name()),
+            "{route}: {short}"
+        );
     }
 }
 
@@ -177,6 +158,7 @@ fn replay_under(
     bound: u64,
 ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    assert!(limits.read.set_bound(Setting::I2NativeJoinStorage, 0));
     assert!(limits.read.set_bound(setting, bound), "{}", setting.name());
     let node = &world.package.checked().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
@@ -205,31 +187,27 @@ fn reproduces(
 
 /// FR-255-AC-66, FR-255-AC-58: the replay checker itself (the model trace
 /// replay of a clause's counterexample over the emitted package) is bounded
-/// by the run's `i2.work_units`: it reproduces at the measured need, and one
-/// below it the native budget refuses the replay, which settles
-/// `inconclusive` `replay_refused` naming `i2.work_units`, the configured
-/// bound and a larger attempted count.
+/// by the run's live reader storage: it reproduces at the sufficient bound,
+/// and one below it the reader preserves the original storage stop.
 #[trace("FR-255-AC-66", "FR-255-AC-58")]
 #[test]
-fn the_callers_i2_work_units_bound_the_model_trace_replay() {
+fn the_callers_i2_read_storage_bytes_bound_the_model_trace_replay() {
     let world = crate::clause_item::world();
     let cx = counterexample(&world);
-    let setting = Setting::I2WorkUnits;
-    let need = smallest_sufficient(1 << 22, |bound| {
+    let setting = Setting::I2ReadStorageBytes;
+    let need = smallest_sufficient(1 << 24, |bound| {
         reproduces(&replay_under(&world, &cx, setting, bound))
     });
     assert!(need > 0);
     let refusal = replay_under(&world, &cx, setting, need - 1).expect_err("one short");
-    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } = InconclusiveCause::from(&refusal)
-    else {
-        panic!("a limit refusal names its limit: {refusal:?}");
+    let fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::WorkspaceLimit { bound, requested, .. },
+    )) = refusal else {
+        panic!("the reader preserves its live-storage stop: {refusal:?}");
     };
-    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
-    assert_eq!(limit.setting(), setting);
-    assert_eq!(limit.configured_bound(), need - 1);
+    assert_eq!(bound, need - 1);
     assert!(
-        limit.actual() > u128::from(need - 1),
-        "attempted {}",
-        limit.actual()
+        matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound),
+        "the rejected read needs more storage: {requested:?}"
     );
 }

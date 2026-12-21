@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Integer, Rational, Undefined};
+use filament_exact::{Cancel, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
     check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
@@ -22,6 +22,7 @@ use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_eval::context::EvalContext;
 use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -1113,19 +1114,16 @@ fn certified_delayed_send(item: &Value) -> &Value {
         step["transition"]["operation"], "ix://test/timed/Call/send",
         "{item}"
     );
-    let numerator: Integer = step["delay"]["numerator"]
-        .as_str()
-        .expect("a delay numerator")
-        .parse()
-        .expect("an integer");
-    let denominator: Integer = step["delay"]["denominator"]
-        .as_str()
-        .expect("a delay denominator")
-        .parse()
-        .expect("an integer");
-    let delay = Rational::new(numerator, denominator).expect("an exact delay");
+    let numerator = fixture_integer(step["delay"]["numerator"].as_str().expect("a delay numerator"));
+    let denominator = fixture_integer(
+        step["delay"]["denominator"]
+            .as_str()
+            .expect("a delay denominator"),
+    );
+    let delay = Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
+        .expect("an exact delay");
     assert!(
-        delay >= Rational::from_integer(Integer::from(1_i64)),
+        !fixture_less(&delay, &fixture_rational(1, 1)),
         "the send guard requires at least 1 ms: {item}"
     );
     step
@@ -1284,7 +1282,7 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         .filter(|step| step.operation().contains("ix://test/timed/Call/send"))
         .collect();
     assert!(!sends.is_empty(), "the send has genuine successors");
-    let whole = |value: i64| Rational::from_integer(Integer::from(value));
+    let whole = |value: i64| fixture_rational(value, 1);
     for send in &sends {
         // Composition keeps the first clause as the display owner. Both
         // clauses' independent bounds remain in the joined part below.
@@ -1295,8 +1293,11 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         assert_eq!(part.len(), 2, "both independent constraints: {send:?}");
         assert!(part.iter().all(|constraint| constraint.place() == 0));
         let enabled = |value| {
-            part.iter()
-                .all(|constraint| constraint.holds(&[whole(value)][..]))
+            part.iter().all(|constraint| {
+                constraint
+                    .holds(&[whole(value)][..], fixture_bounds(), fixture_storage())
+                    .expect("the fixture comparison fits")
+            })
         };
         assert!(!enabled(0), "the first clause excludes an early send");
         assert!(enabled(1));
@@ -1772,7 +1773,7 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
         assert_eq!(counterexample.prefix.len(), 1, "{keys:?}: Timeout(a)");
         assert_eq!(
             counterexample.prefix[0].delay,
-            Some(Rational::from_integer(Integer::from(0_u64))),
+            Some(fixture_rational(0, 1)),
             "{keys:?}"
         );
     }
@@ -2997,7 +2998,7 @@ fn a_tampered_undefined_position_state_is_rejected() {
         locked_undefined_world("always eventually holds(true)"),
     ];
     for (index, world) in worlds.iter().enumerate() {
-        let certificate = proved(claim(world, ZoneCheckLimits::default(), &Cancel::new()));
+        let mut certificate = proved(claim(world, ZoneCheckLimits::default(), &Cancel::new()));
         let rejects = |tampered: &crate::zone_search::Certificate, what: &str| {
             let verdict = crate::zone_search::check(
                 world,
@@ -3021,20 +3022,20 @@ fn a_tampered_undefined_position_state_is_rejected() {
             .filter(|node| node.automaton_state == reserved)
             .count();
         assert_eq!(past > 0, index < 2, "world {index}");
-        for (at, node) in certificate.nodes.iter().enumerate() {
-            let mut tampered = certificate.clone();
-            tampered.nodes[at].automaton_state = if node.automaton_state == reserved {
+        for at in 0..certificate.nodes.len() {
+            let original = certificate.nodes[at].automaton_state;
+            certificate.nodes[at].automaton_state = if original == reserved {
                 defined
             } else {
                 reserved
             };
-            rejects(&tampered, &format!("node {at}"));
+            rejects(&certificate, &format!("node {at}"));
+            certificate.nodes[at].automaton_state = original;
         }
-        let mut tampered = certificate.clone();
-        for node in &mut tampered.nodes {
+        for node in &mut certificate.nodes {
             node.automaton_state = reserved;
         }
-        rejects(&tampered, "every node reserved");
+        rejects(&certificate, "every node reserved");
     }
 }
 
@@ -3050,7 +3051,7 @@ fn no_component_reason_certifies_a_divergent_undefined_reading() {
 
     let fair =
         unfair_phase_world("fair weak M::Call::go; always eventually holds(mod_defined(c.phase))");
-    let certificate = proved(claim(&fair, ZoneCheckLimits::default(), &Cancel::new()));
+    let mut certificate = proved(claim(&fair, ZoneCheckLimits::default(), &Cancel::new()));
     let open = unfair_phase_world("always eventually holds(mod_defined(c.phase))");
     let reasons = [
         None,
@@ -3059,18 +3060,17 @@ fn no_component_reason_certifies_a_divergent_undefined_reading() {
         Some(ComponentReason::Lacks(AcceptanceSet::Position)),
         Some(ComponentReason::Lacks(AcceptanceSet::Automaton(0))),
     ];
+    certificate.obligation.kind = fsl_route::deadlock::ObligationKind::Authored(
+        crate::zone_search::claim_occurrence(&open),
+    );
     for reason in reasons {
-        let mut forged = certificate.clone();
-        forged.obligation.kind = fsl_route::deadlock::ObligationKind::Authored(
-            crate::zone_search::claim_occurrence(&open),
-        );
         if let Some(reason) = &reason {
-            let components = forged.components.as_mut().expect("a component part");
+            let components = certificate.components.as_mut().expect("a component part");
             components.reasons.fill(reason.clone());
         }
         let verdict = crate::zone_search::check(
             &open,
-            &forged,
+            &certificate,
             fsl_replay::CertificateCheckLimits::default(),
         );
         assert!(
