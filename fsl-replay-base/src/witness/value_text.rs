@@ -12,7 +12,7 @@
 use filament_exact::{NodeKey, Stop};
 use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use filament_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
 use filament_exact::Integer;
@@ -137,8 +137,25 @@ fn node_text(node: &NodeKey, w: &WireLimits<'_>) -> Result<String, Stop> {
     crate::id_text::node_text(node, w)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+fn hex(bytes: &[u8], w: &WireLimits<'_>) -> Result<String, Stop> {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let capacity = bytes.len().checked_mul(2).ok_or(Stop::Physical(
+        filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        },
+    ))?;
+    let mut text = String::new();
+    text.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: capacity,
+        })
+    })?;
+    for byte in bytes {
+        w.bounds.poll()?;
+        text.push(char::from(DIGITS[(*byte >> 4) as usize]));
+        text.push(char::from(DIGITS[(*byte & 0x0f) as usize]));
+    }
+    Ok(text)
 }
 
 fn push_in_order<'v>(tasks: &mut Vec<Task<'v>>, steps: Vec<Task<'v>>) {
@@ -234,11 +251,7 @@ enum Piece {
 /// and a [`Piece::Child`] naming the matching entry of `ids` for each
 /// placeholder, found by scanning the shell outside its strings. The bytes
 /// are moved once; nothing of a child is copied into its parent.
-fn cut(
-    shell: &[u8],
-    ids: &[usize],
-    w: &WireLimits<'_>,
-) -> Result<Vec<Piece>, ValueTextError> {
+fn cut(shell: &[u8], ids: &[usize], w: &WireLimits<'_>) -> Result<Vec<Piece>, ValueTextError> {
     let invariant = |invariant| CanonicalError::Internal { invariant };
     let mut pieces = Vec::new();
     let mut literal = Vec::new();
@@ -772,7 +785,7 @@ fn value_steps<'v>(
                     "object_type",
                     Task::Owned(crate::id_text::effective_text(object_type).unwrap_or_default()),
                 ),
-                ("identity", Task::Owned(hex(identity))),
+                ("identity", Task::Owned(hex(identity, w)?)),
             ],
             vec![],
         ),
@@ -1006,8 +1019,14 @@ impl WitnessValue {
             EntryReadError::Stopped(stop) => BoundedWitnessReadError::Stopped(stop),
         })?;
         let mut collection = None;
-        check_collections_located(&canonical, &mut collection).map_err(
-            |fault| match collection {
+        check_collections_located(
+            &canonical,
+            &mut collection,
+            &WireLimits::new(bounds, storage),
+        )
+        .map_err(|error| match error {
+            EntryReadError::Stopped(stop) => BoundedWitnessReadError::Stopped(stop),
+            EntryReadError::Fault(fault) => match collection {
                 Some(index) => BoundedWitnessReadError::LocatedValue {
                     fault,
                     visit: collections[index],
@@ -1015,7 +1034,7 @@ impl WitnessValue {
                 },
                 None => Value(fault),
             },
-        )?;
+        })?;
         Ok(value)
     }
 
@@ -1027,15 +1046,16 @@ impl WitnessValue {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, EntryReadError> {
-        let bytes = unescape(escaped)?;
+        let w = WireLimits::new(bounds, storage);
+        let bytes = unescape(escaped, &w)?;
         let document = read(&bytes, u64::MAX).map_err(|_| EntryFault::Json)?;
         let canonical =
             to_vec(&document.root(), Limits::new(u64::MAX)).map_err(|_| EntryFault::Json)?;
-        if canonical != bytes {
+        if compare_slices(&canonical, &bytes, &w)? != std::cmp::Ordering::Equal {
             return Err(EntryFault::NotJcs.into());
         }
-        let value = build(document.root(), &WireLimits::new(bounds, storage))?;
-        check_collections(&bytes)?;
+        let value = build(document.root(), &w)?;
+        check_collections(&bytes, &w)?;
         Ok(value)
     }
     );
@@ -1048,11 +1068,12 @@ impl WitnessValue {
 /// Reverse the four replacements. A `%` that begins none of them, an escape
 /// in lowercase hex, and a raw `;`, `<` or `>` (which no escaped text holds)
 /// are refused.
-fn unescape(text: &str) -> Result<Vec<u8>, EntryFault> {
+fn unescape(text: &str, w: &WireLimits<'_>) -> Result<Vec<u8>, EntryReadError> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while let Some(&byte) = bytes.get(index) {
+        w.bounds.poll()?;
         match byte {
             b'%' => {
                 let replaced = match bytes.get(index + 1..index + 3) {
@@ -1060,12 +1081,12 @@ fn unescape(text: &str) -> Result<Vec<u8>, EntryFault> {
                     Some(b"3B") => b';',
                     Some(b"3C") => b'<',
                     Some(b"3E") => b'>',
-                    _ => return Err(EntryFault::Escape),
+                    _ => return Err(EntryFault::Escape.into()),
                 };
                 out.push(replaced);
                 index += 3;
             }
-            b';' | b'<' | b'>' => return Err(EntryFault::Escape),
+            b';' | b'<' | b'>' => return Err(EntryFault::Escape.into()),
             other => {
                 out.push(other);
                 index += 1;
@@ -1131,19 +1152,29 @@ fn declaration_member(
 }
 
 /// Whether `text` is lowercase hex of exactly `digits` digits.
-fn lower_hex(text: &str, digits: usize) -> bool {
-    text.len() == digits
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+fn lower_hex(text: &str, digits: usize, w: &WireLimits<'_>) -> Result<bool, Stop> {
+    if text.len() != digits {
+        return Ok(false);
+    }
+    for byte in text.bytes() {
+        w.bounds.poll()?;
+        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn bits_member(members: &[(&str, NodeRef<'_>)], digits: usize) -> Result<u64, EntryFault> {
+fn bits_member(
+    members: &[(&str, NodeRef<'_>)],
+    digits: usize,
+    w: &WireLimits<'_>,
+) -> Result<u64, EntryReadError> {
     let text = string_member(members, "bits")?;
-    if !lower_hex(text, digits) {
-        return Err(EntryFault::Spelling);
+    if !lower_hex(text, digits, w)? {
+        return Err(EntryFault::Spelling.into());
     }
-    u64::from_str_radix(text, 16).map_err(|_| EntryFault::Spelling)
+    u64::from_str_radix(text, 16).map_err(|_| EntryFault::Spelling.into())
 }
 
 /// The rational `numerator`/`denominator` members: reduced, with a positive
@@ -1168,18 +1199,20 @@ fn rational_members(
 }
 
 /// An identity as lowercase hex of whole bytes.
-fn identity_bytes(text: &str) -> Result<Vec<u8>, EntryFault> {
-    if !text.len().is_multiple_of(2) || !lower_hex(text, text.len()) {
-        return Err(EntryFault::Spelling);
+fn identity_bytes(text: &str, w: &WireLimits<'_>) -> Result<Vec<u8>, EntryReadError> {
+    if !text.len().is_multiple_of(2) || !lower_hex(text, text.len(), w)? {
+        return Err(EntryFault::Spelling.into());
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|start| {
-            text.get(start..start + 2)
-                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .ok_or(EntryFault::Spelling)
-        })
-        .collect()
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for start in (0..text.len()).step_by(2) {
+        w.bounds.poll()?;
+        let byte = text
+            .get(start..start + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .ok_or(EntryFault::Spelling)?;
+        bytes.push(byte);
+    }
+    Ok(bytes)
 }
 
 /// What a collection's elements must satisfy.
@@ -1257,16 +1290,21 @@ enum Open {
 /// element's bytes are its own span of `bytes`: one scan finds every span,
 /// and nothing is encoded again at any nesting depth. The scan runs on an
 /// explicit stack.
-fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
-    check_collections_located(bytes, &mut None)
+fn check_collections(bytes: &[u8], w: &WireLimits<'_>) -> Result<(), EntryReadError> {
+    check_collections_located(bytes, &mut None, w)
 }
 
 #[implements("FR-862-AC-13")]
-fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Result<(), EntryFault> {
+fn check_collections_located(
+    bytes: &[u8],
+    location: &mut Option<usize>,
+    w: &WireLimits<'_>,
+) -> Result<(), EntryReadError> {
     let mut stack: Vec<Open> = Vec::new();
     let mut position = 0;
     let mut next_collection = 0;
     while let Some(&byte) = bytes.get(position) {
+        w.bounds.poll()?;
         match byte {
             b'{' => {
                 stack.push(Open::Object {
@@ -1292,9 +1330,9 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
                     }
                     Open::Object { start, members, .. } => {
                         let mut collection = false;
-                        let result = check_object(bytes, &members, &mut collection);
+                        let result = check_object(bytes, &members, &mut collection, w);
                         if collection {
-                            if result.is_err() {
+                            if matches!(&result, Err(EntryReadError::Fault(_))) {
                                 *location = Some(next_collection);
                             }
                             next_collection += 1;
@@ -1306,7 +1344,7 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
             }
             b',' | b':' => position += 1,
             b'"' => {
-                let end = string_end(bytes, position)?;
+                let end = string_end(bytes, position, w)?;
                 match stack.last_mut() {
                     Some(Open::Object { key, .. }) if key.is_none() => {
                         *key = Some((position + 1, end - 1));
@@ -1316,10 +1354,14 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
                 position = end;
             }
             _ => {
-                let end = bytes
-                    .get(position..)
-                    .and_then(|rest| rest.iter().position(|b| matches!(b, b',' | b'}' | b']')))
-                    .map_or(bytes.len(), |offset| position + offset);
+                let mut end = position;
+                while let Some(&next) = bytes.get(end) {
+                    w.bounds.poll()?;
+                    if matches!(next, b',' | b'}' | b']') {
+                        break;
+                    }
+                    end += 1;
+                }
                 deliver(&mut stack, (position, end), None)?;
                 position = end;
             }
@@ -1329,16 +1371,17 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
 }
 
 /// The end (one past the closing quote) of the string starting at `start`.
-fn string_end(bytes: &[u8], start: usize) -> Result<usize, EntryFault> {
+fn string_end(bytes: &[u8], start: usize, w: &WireLimits<'_>) -> Result<usize, EntryReadError> {
     let mut position = start + 1;
     while let Some(&byte) = bytes.get(position) {
+        w.bounds.poll()?;
         match byte {
             b'\\' => position += 2,
             b'"' => return Ok(position + 1),
             _ => position += 1,
         }
     }
-    Err(EntryFault::Json)
+    Err(EntryFault::Json.into())
 }
 
 /// Hand a finished value to the array or object holding it.
@@ -1360,13 +1403,9 @@ fn check_object(
     bytes: &[u8],
     members: &[(Span, Span, Option<Vec<Span>>)],
     collection: &mut bool,
-) -> Result<(), EntryFault> {
-    let named = |name: &[u8]| {
-        members
-            .iter()
-            .find(|((start, end), ..)| bytes.get(*start..*end) == Some(name))
-    };
-    let Some(((_, _), (start, end), _)) = named(b"type") else {
+    w: &WireLimits<'_>,
+) -> Result<(), EntryReadError> {
+    let Some(((_, _), (start, end), _)) = named_member(bytes, members, b"type", w)? else {
         return Ok(());
     };
     let kind = match bytes.get(*start..*end) {
@@ -1376,31 +1415,91 @@ fn check_object(
         _ => return Ok(()),
     };
     *collection = true;
-    let Some((_, _, Some(elements))) = named(b"elements") else {
+    let Some((_, _, Some(elements))) = named_member(bytes, members, b"elements", w)? else {
         return Ok(());
     };
     // No order or distinctness check applies below two elements.
     if elements.len() < 2 {
         return Ok(());
     }
-    let keys: Vec<&[u8]> = elements
-        .iter()
-        .map(|(start, end)| bytes.get(*start..*end).ok_or(EntryFault::Shape))
-        .collect::<Result<_, _>>()?;
     let ordered = match kind {
-        CollectionKind::Set => keys.windows(2).all(|pair| pair[0] < pair[1]),
-        CollectionKind::Bag => keys.windows(2).all(|pair| pair[0] <= pair[1]),
+        CollectionKind::Set | CollectionKind::Bag => {
+            let mut ordered = true;
+            for pair in elements.windows(2) {
+                w.bounds.poll()?;
+                let left = bytes.get(pair[0].0..pair[0].1).ok_or(EntryFault::Shape)?;
+                let right = bytes.get(pair[1].0..pair[1].1).ok_or(EntryFault::Shape)?;
+                let ordering = compare_slices(left, right, w)?;
+                let valid = if matches!(kind, CollectionKind::Set) {
+                    ordering == std::cmp::Ordering::Less
+                } else {
+                    ordering != std::cmp::Ordering::Greater
+                };
+                if !valid {
+                    ordered = false;
+                    break;
+                }
+            }
+            ordered
+        }
         CollectionKind::OrderedSet => {
-            let distinct: HashSet<&[u8]> = keys.iter().copied().collect();
-            distinct.len() == keys.len()
+            let mut distinct = true;
+            for index in 0..elements.len() {
+                w.bounds.poll()?;
+                let left = elements[index];
+                let left = bytes.get(left.0..left.1).ok_or(EntryFault::Shape)?;
+                for right in &elements[index + 1..] {
+                    w.bounds.poll()?;
+                    let right = bytes.get(right.0..right.1).ok_or(EntryFault::Shape)?;
+                    if compare_slices(left, right, w)? == std::cmp::Ordering::Equal {
+                        distinct = false;
+                        break;
+                    }
+                }
+                if !distinct {
+                    break;
+                }
+            }
+            distinct
         }
         CollectionKind::Sequence => true,
     };
     if ordered {
         Ok(())
     } else {
-        Err(EntryFault::Elements)
+        Err(EntryFault::Elements.into())
     }
+}
+
+fn named_member<'a>(
+    bytes: &[u8],
+    members: &'a [(Span, Span, Option<Vec<Span>>)],
+    name: &[u8],
+    w: &WireLimits<'_>,
+) -> Result<Option<&'a (Span, Span, Option<Vec<Span>>)>, EntryReadError> {
+    for member in members {
+        w.bounds.poll()?;
+        let ((start, end), _, _) = member;
+        if bytes.get(*start..*end) == Some(name) {
+            return Ok(Some(member));
+        }
+    }
+    Ok(None)
+}
+
+fn compare_slices(
+    left: &[u8],
+    right: &[u8],
+    w: &WireLimits<'_>,
+) -> Result<std::cmp::Ordering, EntryReadError> {
+    for (left, right) in left.iter().zip(right) {
+        w.bounds.poll()?;
+        match left.cmp(right) {
+            std::cmp::Ordering::Equal => {}
+            ordering => return Ok(ordering),
+        }
+    }
+    Ok(left.len().cmp(&right.len()))
 }
 
 /// The value `root` holds, read on an explicit heap stack.
@@ -1666,12 +1765,12 @@ fn visit<'d>(
         "float32" => {
             let members = exact_object(node, &["type", "bits"])?;
             let bits =
-                u32::try_from(bits_member(&members, 8)?).map_err(|_| EntryFault::Spelling)?;
+                u32::try_from(bits_member(&members, 8, w)?).map_err(|_| EntryFault::Spelling)?;
             values.push(WitnessValue::Float32(bits));
         }
         "float64" => {
             let members = exact_object(node, &["type", "bits"])?;
-            values.push(WitnessValue::Float64(bits_member(&members, 16)?));
+            values.push(WitnessValue::Float64(bits_member(&members, 16, w)?));
         }
         "reference" => {
             let members = exact_object(node, &["type", "universe", "object_type", "identity"])?;
@@ -1686,7 +1785,7 @@ fn visit<'d>(
                     w,
                 )?
                 .ok_or(EntryFault::Spelling)?,
-                identity: identity_bytes(string_member(&members, "identity")?)?,
+                identity: identity_bytes(string_member(&members, "identity")?, w)?,
             });
         }
         "option" => {
