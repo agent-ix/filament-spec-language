@@ -383,25 +383,35 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
     let start = BODY.find("self.versionNumber").unwrap();
     let end = start + "self.versionNumber".len();
     assert_eq!((region.start(), region.end()), (start as u64, end as u64));
-    let evaluation_at = |location| filament_eval::Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Refused(
-            filament_exact::Refusal::IntegerOutOfDomain {
-                target: Box::new(filament_exact::IntegerInterval::spanning(
-                    filament_exact::Integer::from(0_i64),
-                    filament_exact::Integer::from(9_i64),
-                )),
-            },
-        )),
-        location: Some(location),
-        losses: Vec::new(),
-        frame_depth: 0,
-        peak_live_occurrences: 0,
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let evaluation_at = |location| {
+        let interval = filament_exact::IntegerInterval::construct(
+            filament_exact::Integer::from(0_i64),
+            filament_exact::Integer::from(9_i64),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture interval is bounded");
+        let target =
+            filament_exact::StorageBox::admitted(interval, fixture.bounds(), fixture.storage())
+                .expect("the fixture interval is retained");
+        filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::Refused(
+                    filament_exact::Refusal::IntegerOutOfDomain { target },
+                ),
+            ))),
+            location: Some(location),
+            losses: Vec::new(),
+            peak_live_occurrences: 0,
+        }
     };
     let converted = super::super::convert_operation_outcome(
         evaluation_at(location.clone()),
         graph,
         clause,
         &sources,
+        &fixture.exec(),
     )
     .unwrap();
     let fsl_replay_spine::spine::CallOutcome::Refused(
@@ -444,6 +454,7 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
         graph,
         clause,
         &sources,
+        &fixture.exec(),
     )
     .unwrap();
     let fsl_replay_spine::spine::CallOutcome::Refused(
