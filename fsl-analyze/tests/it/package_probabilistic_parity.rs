@@ -576,11 +576,12 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let mut budget = limits.native_join_budget(fixture_bounds());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
-        &mut budget,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
@@ -595,7 +596,8 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff supply joins");
     let package_form = {
