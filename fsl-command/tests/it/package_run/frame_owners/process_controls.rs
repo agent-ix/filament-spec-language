@@ -158,7 +158,7 @@ fn admit_flow(
 ) -> (filament_contract_model::CheckedPackageV2, fsl_semantics::model::intake::ModelPackageInput) {
     let bytes = std::fs::read(dir.join("handoff/checked-package.json")).unwrap();
     let model = std::fs::read(dir.join("spine-model.semantic-ir.json")).unwrap();
-    let documents = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let documents = crate::fixture_package_input([model.as_slice()]).unwrap();
     let evidence = fsl_package::checked_package_evidence(&documents, &Default::default()).unwrap();
     let limits = V2ReadLimits::fixture();
     let package = fsl_package::admit_checked_package_with_catalog(

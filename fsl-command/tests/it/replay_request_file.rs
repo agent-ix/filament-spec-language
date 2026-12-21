@@ -545,12 +545,14 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
         "{row}"
     );
     let sources = fsl_command::render_sources(result.sources());
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let json = render_outcome(
         outcome,
         RenderForm::Json,
         &sources,
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("public JSON outcome renders");
     let document: Value = serde_json::from_slice(json.value().bytes()).unwrap();
@@ -562,7 +564,8 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
         RenderForm::Text,
         &sources,
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("public text outcome renders");
     let mut lines = text.value().as_str().lines();
@@ -720,7 +723,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     let unit = config_version::unit_text();
     let identity = SourceIdentity::new("agent-ix", "test:frame-command-boundary");
     let models =
-        fsl_model_intake::package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+        crate::fixture_package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let name = |text| filament_exact::Identifier::new(text).unwrap();
     let site = call_site(
         &fsl_cst::ParserContext::new(),

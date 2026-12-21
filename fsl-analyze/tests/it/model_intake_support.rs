@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test-only outer-adapter helpers for replay fixtures.
 
+use fsl_eval::context::EvalContext;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use std::borrow::Borrow;
 #[path = "model_intake_support_core.rs"]
 mod common;
@@ -74,6 +76,36 @@ pub(crate) fn replay_model_trace_from_package<P>(
 where
     P: fsl_replay::FamilyPayload + Borrow<fsl_replay::TemporalCounterexample>,
 {
+    let fixture = FixtureContext::new()
+        .with_limits(wire.value_limits)
+        .with_cancel(cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    replay_model_trace_from_package_with_context(
+        wire,
+        supply,
+        subject,
+        envelope,
+        reference_budget,
+        limits,
+        &mut ctx,
+    )
+}
+
+pub(crate) fn replay_model_trace_from_package_with_context<P>(
+    wire: fsl_replay::ReplayRequestWire,
+    supply: fsl_replay::HandoffSupply<'_>,
+    subject: &fsl_replay::ModelTraceSubject,
+    envelope: &fsl_replay::WitnessEnvelope<P>,
+    reference_budget: ReplayReferenceBudget,
+    limits: fsl_replay::ReplayLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<fsl_replay::TemporalCounterexample>,
+{
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_trace_from_package(
         fsl_replay::ReplayRequestInput {
@@ -86,7 +118,7 @@ where
         fsl_replay::ReplayControls {
             reference_budget,
             replay_limits: limits,
-            cancel,
+            ctx,
         },
     )
 }
@@ -110,6 +142,7 @@ pub(crate) fn replay_model_graph(
         None,
         fsl_replay::ModelCheckLimits::default().identity,
         limits,
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -134,6 +167,7 @@ pub(crate) fn replay_model_graph_with_temporal_selections(
         None,
         fsl_replay::ModelCheckLimits::default().identity,
         limits,
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -142,6 +176,21 @@ pub(crate) fn replay_model_graph_from_package(
     supply: fsl_replay::HandoffSupply<'_>,
     subject: &fsl_replay::ModelTraceSubject,
     limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    replay_model_graph_from_package_with_context(wire, supply, subject, limits, &mut ctx)
+}
+
+pub(crate) fn replay_model_graph_from_package_with_context(
+    wire: fsl_replay::ReplayRequestWire,
+    supply: fsl_replay::HandoffSupply<'_>,
+    subject: &fsl_replay::ModelTraceSubject,
+    limits: fsl_replay::ReplayLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_graph_from_package(
@@ -157,7 +206,7 @@ pub(crate) fn replay_model_graph_from_package(
             reference_budget: None,
             identity: fsl_replay::ModelCheckLimits::default().identity,
             replay_limits: limits,
-            cancel: &filament_exact::Cancel::new(),
+            ctx,
         },
     )
 }
@@ -191,103 +240,38 @@ where
     )
 }
 
-/// Measure this dependency-free handoff with the native owner independently
-/// of the replay request. Both the package read and the following supply join
-/// draw on this budget. A refusal before the join cannot satisfy the test.
+/// A dependency-free handoff must reproduce with ordinary storage and carry
+/// the caller's physical storage stop when its original live owner is empty.
 pub(crate) fn assert_native_join_limits(
     wire: &fsl_replay::ReplayRequestWire,
     supply: fsl_replay::HandoffSupply<'_>,
-    replay: impl Fn(fsl_replay::ReplayRequestWire) -> Result<(), fsl_replay::ReplayRefusal>,
+    replay: impl Fn(
+        fsl_replay::ReplayRequestWire,
+        &mut EvalContext<'_>,
+    ) -> Result<(), fsl_replay::ReplayRefusal>,
 ) {
-    use fsl_foundation::Setting;
-    use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows, V2ReadLimits};
+    use filament_exact::{PhysicalStop, Stop, StorageClass};
 
     assert!(supply.dependencies.is_empty());
-    let packages = packages_for_wire(wire);
-    let evidence = fsl_package::checked_package_evidence(&packages, &Default::default())
-        .expect("domain documents");
-    let limits = V2ReadLimits::fixture();
-    let mut budget = limits.native_join_budget();
-    let package = fsl_package::admit_checked_package_with_catalog(
-        wire.package.bytes(),
-        &evidence,
-        supply.definition_catalog,
-        limits,
-        &mut budget,
-    )
-    .expect("package admission");
-    let before = budget.consumed();
-    let identities =
-        ReadIdentityRows::read(supply.identities, &package, &mut budget).expect("identity rows");
-    let equality = ReadEqualityRows::read(supply.equality.expect("equality bytes"), &package)
-        .expect("equality rows");
-    BarePackage::new(&package)
-        .with_dependency_artifacts(&[], &mut budget)
-        .expect("no dependencies")
-        .with_supply(
-            BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            &mut budget,
-        )
-        .expect("supply joins");
-    let need = budget.consumed();
-    assert!(
-        need.work > before.work && need.storage > before.storage,
-        "{before:?} -> {need:?}"
-    );
-    // FR-533 reads the population catalog *after* the final native charge,
-    // using remaining allowances without adding those costs to consumed().
-    // Fund it for reproduction, but bracket the native charge itself below.
-    let catalog = package
-        .selected_model_population_catalog(
-            filament_contract_model::CheckedModelPopulationCatalogLimits {
-                work: u64::MAX,
-                entries: u64::MAX,
-            },
-        )
-        .expect("the fixture's selected populations");
-    for (setting, bound, tail) in [
-        (Setting::I2WorkUnits, need.work, catalog.work()),
-        (
-            Setting::I2NativeJoinStorage,
-            need.storage,
-            catalog.entries(),
-        ),
-    ] {
-        let under = |n| {
-            let mut request = wire.clone();
-            request.stage_limits.insert(setting.name().to_owned(), n);
-            replay(request)
-        };
-        // At the exact native need the join has completed. Only the
-        // subsequent catalog may run out of its zero remaining allowance.
-        if let Err(refusal) = under(bound) {
-            assert!(tail > 0);
-            assert_replay_limit(&refusal, setting, 0);
-        }
-        under(bound + tail).expect("reproduces with the catalog funded");
-        let refusal = under(bound - 1).expect_err("one short denies the native join");
-        assert_eq!(
-            assert_replay_limit(&refusal, setting, bound - 1),
-            u128::from(bound)
-        );
-    }
-}
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
+    let mut storage = filament_eval::StorageLimits::default();
+    let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
+    replay(wire.fixture_copy(), &mut ctx).expect("reproduces with the original storage owner");
 
-fn assert_replay_limit(
-    refusal: &fsl_replay::ReplayRefusal,
-    setting: fsl_foundation::Setting,
-    bound: u64,
-) -> u128 {
-    use fsl_replay::InconclusiveCause;
-    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } = InconclusiveCause::from(refusal)
-    else {
-        panic!("expected a typed replay limit: {refusal:?}");
-    };
-    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
-    assert_eq!(limit.setting(), setting);
-    assert_eq!(limit.configured_bound(), bound);
-    limit.actual()
+    storage.builder_bytes = 0;
+    let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
+    let refusal = replay(wire.fixture_copy(), &mut ctx).expect_err("no native storage");
+    assert!(
+        matches!(
+            refusal,
+            fsl_replay::ReplayRefusal::ValueMaterialization(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Builder,
+                    bound: 0,
+                    ..
+                }
+            ))
+        ),
+        "the original live storage stop must be retained: {refusal:?}"
+    );
 }

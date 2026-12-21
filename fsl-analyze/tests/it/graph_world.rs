@@ -32,6 +32,7 @@ use fsl_replay::{
     ModelTraceSubject, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, WitnessPath, WitnessSource,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 use fsl_semantics::check::admit_integer_division;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -279,7 +280,12 @@ impl World {
         starts: &[&[Object<'_>]],
         mode: CheckMode,
     ) -> Self {
-        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n{profiles}\
@@ -517,7 +523,12 @@ impl World {
             envelope: GraphEvidenceEnvelope::new(
                 crate::fixture_ids::obligation_identity(),
                 fsl_route::deadlock::ItemObligation {
-                    subject: fsl_replay::SubjectIdentity::of(subject),
+                    subject: fsl_replay::SubjectIdentity::of(
+                        subject,
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("fixture identity fits"),
                     kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
                         occurrence.clone(),
                     ),
@@ -526,6 +537,7 @@ impl World {
                 occurrence.clone(),
                 occurrence.node().clone(),
                 Vec::new(),
+                UNLIMITED,
                 Vec::new(),
                 BackendId::new("fsl-en-1"),
                 document,
@@ -561,17 +573,27 @@ impl World {
     > {
         let selected = fsl_replay::checked_subject(
             &request.subject.simulation,
-            request.subject.proof_bounds.clone(),
+            request
+                .subject
+                .proof_bounds
+                .iter()
+                .map(FixtureCheckedCopy::fixture_copy)
+                .collect(),
         )
         .expect("the original source owner");
         let simulation = request.subject.simulation.clone();
-        let proof_bounds = request.subject.proof_bounds.clone();
+        let proof_bounds = request
+            .subject
+            .proof_bounds
+            .iter()
+            .map(FixtureCheckedCopy::fixture_copy)
+            .collect::<Vec<_>>();
         let claims = request
             .items
             .iter()
             .map(|item| item.claim)
             .collect::<Vec<_>>();
-        let clocks = request.temporal_clock_selections.clone();
+        let clocks = request.temporal_clock_selections.to_vec();
         let mut method = fsl_replay::StateGraphMethod {
             limits: request.limits,
             max_depth: request
@@ -586,7 +608,7 @@ impl World {
         };
         let root = crate::route::TestRoot::with_cancel(cancel);
         let mut exec = root.exec();
-        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel, &mut exec)?;
+        let run = fsl_analyze::model_check::check_state_graph(request, owner, &mut exec)?;
         method.seed = run.seed;
         let mut replay = Vec::new();
         for (claim, instances) in claims.iter().zip(&run.items) {
@@ -610,12 +632,23 @@ impl World {
                     } => Some(GraphEvidence::Witness {
                         paths: paths
                             .iter()
-                            .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                            .map(|path| {
+                                (
+                                    WitnessPath::Path(
+                                        path.path
+                                            .copy_within(fixture_bounds(), fixture_storage())
+                                            .expect("the fixture path fits"),
+                                    ),
+                                    path.source.clone(),
+                                )
+                            })
                             .collect(),
                         over,
                     }),
                     fsl_replay::StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
-                        stem: stem.clone(),
+                        stem: stem
+                            .copy_within(fixture_bounds(), fixture_storage())
+                            .expect("the fixture stem fits"),
                         closure: fsl_replay::TrapClosure::StateGraph,
                         over,
                     }),
@@ -624,14 +657,30 @@ impl World {
                         first,
                         second,
                     } => Some(GraphEvidence::PathPair {
-                        stem: stem.clone(),
-                        first: first.clone(),
-                        second: second.clone(),
+                        stem: stem
+                            .copy_within(fixture_bounds(), fixture_storage())
+                            .expect("the fixture stem fits"),
+                        first: first
+                            .iter()
+                            .map(|step| {
+                                step.copy_within(fixture_bounds(), fixture_storage())
+                                    .expect("the fixture step fits")
+                            })
+                            .collect(),
+                        second: second
+                            .iter()
+                            .map(|step| {
+                                step.copy_within(fixture_bounds(), fixture_storage())
+                                    .expect("the fixture step fits")
+                            })
+                            .collect(),
                         over,
                     }),
                     fsl_replay::StateGraphOutcome::Undefined { stem, undefined } => {
                         Some(GraphEvidence::Undefined {
-                            stem: stem.clone(),
+                            stem: stem
+                                .copy_within(fixture_bounds(), fixture_storage())
+                                .expect("the fixture stem fits"),
                             undefined: undefined.clone(),
                             over,
                         })
@@ -644,7 +693,10 @@ impl World {
                         &evidence,
                         &ModelSubject {
                             simulation: simulation.clone(),
-                            proof_bounds: proof_bounds.clone(),
+                            proof_bounds: proof_bounds
+                                .iter()
+                                .map(FixtureCheckedCopy::fixture_copy)
+                                .collect(),
                         },
                         ReplayLimits::default(),
                         owner,
@@ -669,7 +721,6 @@ impl World {
                 replay,
             },
             owner,
-            cancel,
             &mut exec,
             None,
         )
@@ -765,13 +816,19 @@ impl World {
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
             fsl_route::deadlock::ItemObligation {
-                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys)),
+                subject: fsl_replay::SubjectIdentity::of(
+                    &self.subject(identity_keys),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture identity fits"),
                 kind,
                 reductions: Default::default(),
             },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
+            UNLIMITED,
             Vec::new(),
             BackendId::new("fsl-en-1"),
             document,
@@ -809,14 +866,14 @@ impl World {
             profile_selections: Vec::new(),
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),
-            source: ReplaySource::ModelGraph(Box::new(envelope)),
+            source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             invocation: None,
             observation: None,
             source_invocation: None,
             obligation_identity: obligation,
             backend: "fsl-en-1".to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
-            accounting_limits: UNLIMITED,
+            value_limits: UNLIMITED,
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -838,6 +895,8 @@ impl World {
         };
         let packages = fsl_model_intake::package_input_from_documents(
             wire.documents.iter().map(Vec::as_slice),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("model documents admit");
         let native = self.subject(keys);
@@ -860,6 +919,7 @@ impl World {
                 reference_budget,
                 identity,
                 limits,
+                fixture_bounds().cancel(),
             )?
         else {
             panic!("state-graph replay returns its typed result arm")
@@ -874,10 +934,20 @@ impl World {
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &self.extra.model.key(self.extra.model.object),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the universe derives")
         .expect("the type is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(key).expect("an id"))
+        ObjectReference::construct(
+            universe,
+            effective,
+            ObjectId::construct(key.to_owned(), fixture_bounds(), fixture_storage())
+                .expect("an id"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the reference fits")
     }
 
     /// The checked claim `name`.
@@ -929,7 +999,9 @@ impl World {
                     .model
                     .key(&format!("{}/{field}", self.extra.model.object)),
             ) {
-            Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+            Some(Value::Integer(value)) => {
+                value.fixture_to_string().parse().expect("a small value")
+            }
             other => panic!("{key}.{field} is not an integer: {other:?}"),
         }
     }

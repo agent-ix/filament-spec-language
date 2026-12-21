@@ -128,7 +128,7 @@ fn world_source(source: &str) -> World {
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "monitor-incremental");
     let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no domain package");
+        crate::fixture_package_input(std::iter::empty::<&[u8]>()).expect("no domain package");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -2782,15 +2782,6 @@ fn aggregate_cache_state<'a>(
             .unwrap();
     }
     state
-}
-
-#[test]
-#[trace("FR-643-AC-12", "FR-820-AC-2", "FR-820-AC-3")]
-#[ignore = "QSL-4939: section 7 removes exact shared Meter work counts and per-work denial asserted here"]
-fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
-    // The ignored test's exact Meter totals and per-work denial were removed
-    // by QSL-4939 section 7; the stateful cancellation test below still checks
-    // rollback and retry across aggregate cache reads.
 }
 
 #[test]

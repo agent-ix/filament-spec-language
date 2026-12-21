@@ -15,9 +15,7 @@ use super::{
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{CheckedOperationInterval, CheckedProtocolActivation};
-use filament_exact::Stop;
 use filament_walk::{walk, Arena, Children, Id, Walk};
-use fsl_eval::context::EvalContext;
 use fsl_package::checked_views::{
     temporal_subject, ActivationArgument, FormulaNodeUse, FormulaOperation, OperatorDirection,
 };
@@ -507,180 +505,183 @@ impl Walk for Build<'_, '_> {
 #[implements("FSpec-FR-813-AC-24")]
 pub(super) fn read(
     graph: &Graph<'_>,
-    ctx: &EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     name: &str,
     position: usize,
     timed_models: &[TimedModelNodes],
     target: Target,
-) -> Result<Lower<ClauseRead>, Stop> {
+) -> Lower<ClauseRead> {
     let node = graph.node(position);
-    let view = match temporal_subject(graph.package, &node.node_id, ctx.bounds(), ctx.builder())? {
-        Ok(view) => view,
-        Err(_) => {
-            return Ok(Err(refusal(
+    let view = temporal_subject(graph.package, &node.node_id, bounds, storage)
+        .map_err(|stop| Refusal {
+            construct: CONSTRUCT.to_owned(),
+            detail: "temporal subject admission stopped".to_owned(),
+            node: Some(position),
+            obligation: None,
+            stop: Some(stop),
+        })?
+        .map_err(|_| {
+            refusal(
                 CONSTRUCT,
                 "a clause the package does not read as a temporal clause",
-            )))
+            )
+        })?;
+    let activation_rows = graph.package.protocol_activation_relation();
+    for protocol in view.requirements() {
+        if let Some(row) = activation_rows
+            .iter()
+            .find(|row| &row.clause == *protocol && row.required_temporal == node.node_id)
+        {
+            if let CheckedProtocolActivation::Each { trigger } = &row.activation {
+                let trigger_position = at_node(graph, trigger)?;
+                let trigger_node = graph.node(trigger_position);
+                let construct = format!("{}/{}", trigger_node.node_tag, trigger_node.semantic_form);
+                return defer_at(
+                    trigger_position,
+                    &construct,
+                    "a required temporal clause on a protocol `on each` activation row",
+                );
+            }
+        }
+    }
+    if let Some(protocol) = view.requirements().first() {
+        let protocol_position = at_node(graph, protocol)?;
+        let protocol_node = graph.node(protocol_position);
+        let construct = format!("{}/{}", protocol_node.node_tag, protocol_node.semantic_form);
+        return defer_at(
+            protocol_position,
+            &construct,
+            "a protocol-required temporal clause that this build does not lower",
+        );
+    }
+    if let ActivationArgument::Each { trigger, .. } = view.activation() {
+        return defer_at(
+            at_node(graph, trigger)?,
+            "temporal/activation",
+            "an activation other than `on origin`",
+        );
+    }
+    if let Some(capture) = view.captures().first() {
+        return defer_at(
+            at_node(graph, capture)?,
+            "temporal/capture",
+            "a capture of the activation",
+        );
+    }
+    if !view.capture_names().is_empty() {
+        // The capture is read as a name, with no node of its own.
+        return defer_at(position, "temporal/capture", "a capture of the activation");
+    }
+    let over = graph
+        .position(view.over())
+        .ok_or_else(|| refusal(CONSTRUCT, "the `over` binder names no package node"))?;
+    let (context, context_node) = super::context_of(graph, over)?;
+    super::refuse_guard_families(graph, timed_models, context_node)?;
+    let profile =
+        fsl_semantics::check::temporal_profile_from_identity(&view.profile().definition.identity);
+    let timed_model = timed_models
+        .iter()
+        .find(|model| model.model == graph.node(context_node).node_id);
+    let timed_root = match (profile, timed_model) {
+        (Some(TemporalProfile::Timed), Some(model))
+            if model.source.kind == CheckedTimeSourceKind::Dense =>
+        {
+            Some(at_node(graph, &model.metadata.node_id)?)
+        }
+        (Some(TemporalProfile::InfiniteTrace), None) => None,
+        (_, Some(model)) => {
+            return defer_at(
+                at_node(graph, &model.metadata.node_id)?,
+                "timed_model/timed_model",
+                "a timed model outside the dense model-time profile",
+            );
+        }
+        _ => {
+            // A profile selection is a lock row, so name the clause node.
+            return defer_at(
+                position,
+                "temporal/profile",
+                "a profile outside the supported infinite-trace and dense model-time forms",
+            );
         }
     };
-    let read = (|| -> Lower<ClauseRead> {
-        let activation_rows = graph.package.protocol_activation_relation();
-        for protocol in view.requirements() {
-            if let Some(row) = activation_rows
-                .iter()
-                .find(|row| &row.clause == *protocol && row.required_temporal == node.node_id)
-            {
-                if let CheckedProtocolActivation::Each { trigger } = &row.activation {
-                    let trigger_position = at_node(graph, trigger)?;
-                    let trigger_node = graph.node(trigger_position);
-                    let construct = format!("{}/{}", trigger_node.node_tag, trigger_node.semantic_form);
-                    return defer_at(
-                        trigger_position,
-                        &construct,
-                        "a required temporal clause on a protocol `on each` activation row",
-                    );
-                }
-            }
-        }
-        if let Some(protocol) = view.requirements().first() {
-            let protocol_position = at_node(graph, protocol)?;
-            let protocol_node = graph.node(protocol_position);
-            let construct = format!("{}/{}", protocol_node.node_tag, protocol_node.semantic_form);
-            return defer_at(
-                protocol_position,
-                &construct,
-                "a protocol-required temporal clause that this build does not lower",
-            );
-        }
-        if let ActivationArgument::Each { trigger, .. } = view.activation() {
-            return defer_at(
-                at_node(graph, trigger)?,
-                "temporal/activation",
-                "an activation other than `on origin`",
-            );
-        }
-        if let Some(capture) = view.captures().first() {
-            return defer_at(
-                at_node(graph, capture)?,
-                "temporal/capture",
-                "a capture of the activation",
-            );
-        }
-        if !view.capture_names().is_empty() {
-            // The capture is read as a name, with no node of its own.
-            return defer_at(position, "temporal/capture", "a capture of the activation");
-        }
-        let over = graph
-            .position(view.over())
-            .ok_or_else(|| refusal(CONSTRUCT, "the `over` binder names no package node"))?;
-        let (context, context_node) = super::context_of(graph, over)?;
-        super::refuse_guard_families(graph, timed_models, context_node)?;
-        let profile =
-            fsl_semantics::check::temporal_profile_from_identity(&view.profile().definition.identity);
-        let timed_model = timed_models
-            .iter()
-            .find(|model| model.model == graph.node(context_node).node_id);
-        let timed_root = match (profile, timed_model) {
-            (Some(TemporalProfile::Timed), Some(model))
-                if model.source.kind == CheckedTimeSourceKind::Dense =>
-            {
-                Some(at_node(graph, &model.metadata.node_id)?)
-            }
-            (Some(TemporalProfile::InfiniteTrace), None) => None,
-            (_, Some(model)) => {
-                return defer_at(
-                    at_node(graph, &model.metadata.node_id)?,
-                    "timed_model/timed_model",
-                    "a timed model outside the dense model-time profile",
-                );
-            }
-            _ => {
-                // A profile selection is a lock row, so name the clause node.
-                return defer_at(
-                    position,
-                    "temporal/profile",
-                    "a profile outside the supported infinite-trace and dense model-time forms",
-                );
-            }
-        };
-        if timed_root.is_some() && target == Target::Tla {
-            check_dense_tla_operators(graph, view.formula_graph())?;
-        }
-        let start = Scope {
-            future: false,
-            past: false,
-            conj: true,
-            window: if timed_root.is_some() {
-                WindowScope::Origin
-            } else {
-                WindowScope::Unsupported
-            },
-        };
-        let mut build = Build {
-            graph,
-            uses: view.formula_graph(),
-            formulas: Formulas::default(),
-            done: Vec::new(),
-            atom: 0,
-            refuse_at: None,
-        };
-        if let ControlFlow::Break(refusal) = walk(&mut build, (0, start)) {
-            return Err(refusal);
-        }
-        let Build {
-            formulas,
-            mut done,
-            atom,
-            refuse_at,
-            ..
-        } = build;
-        let tf = done
-            .pop()
-            .ok_or_else(|| refusal(CONSTRUCT, "an empty formula"))?;
-        let leaves = view.predicate_leaves();
-        if atom != leaves.len() {
-            return refuse(CONSTRUCT, "a formula whose atoms the package does not list");
-        }
-        let atoms = leaves
-            .iter()
-            .map(|leaf| {
-                graph
-                    .position(leaf)
-                    .ok_or_else(|| refusal(CONSTRUCT, "an atom names no package node"))
-            })
-            .collect::<Lower<Vec<_>>>()?;
-        let binder = super::parameter_name(graph, over)
-            .ok_or_else(|| refusal(CONSTRUCT, "the `over` binder has no name"))?;
-        let formula_sites = if target == Target::Tla && timed_root.is_none() {
-            view.formula_graph()
-                .iter()
-                .map(|usage| {
-                    Ok(FormulaSite {
-                        position: at_node(graph, usage.node)?,
-                        operands: usage.operands.clone(),
-                    })
-                })
-                .collect::<Lower<Vec<_>>>()?
+    if timed_root.is_some() && target == Target::Tla {
+        check_dense_tla_operators(graph, view.formula_graph())?;
+    }
+    let start = Scope {
+        future: false,
+        past: false,
+        conj: true,
+        window: if timed_root.is_some() {
+            WindowScope::Origin
         } else {
-            Vec::new()
-        };
-        Ok(ClauseRead {
-            name: name.to_owned(),
-            position,
-            context,
-            context_node,
-            binder: mangle("p_", &binder),
-            over,
-            formulas,
-            tf,
-            formula_sites,
-            refuse_at,
-            atoms,
-            fairness: super::fairness_of(graph, position)?,
-            timed_root,
+            WindowScope::Unsupported
+        },
+    };
+    let mut build = Build {
+        graph,
+        uses: view.formula_graph(),
+        formulas: Formulas::default(),
+        done: Vec::new(),
+        atom: 0,
+        refuse_at: None,
+    };
+    if let ControlFlow::Break(refusal) = walk(&mut build, (0, start)) {
+        return Err(refusal);
+    }
+    let Build {
+        formulas,
+        mut done,
+        atom,
+        refuse_at,
+        ..
+    } = build;
+    let tf = done
+        .pop()
+        .ok_or_else(|| refusal(CONSTRUCT, "an empty formula"))?;
+    let leaves = view.predicate_leaves();
+    if atom != leaves.len() {
+        return refuse(CONSTRUCT, "a formula whose atoms the package does not list");
+    }
+    let atoms = leaves
+        .iter()
+        .map(|leaf| {
+            graph
+                .position(leaf)
+                .ok_or_else(|| refusal(CONSTRUCT, "an atom names no package node"))
         })
-    })();
-    Ok(read)
+        .collect::<Lower<Vec<_>>>()?;
+    let binder = super::parameter_name(graph, over)
+        .ok_or_else(|| refusal(CONSTRUCT, "the `over` binder has no name"))?;
+    let formula_sites = if target == Target::Tla && timed_root.is_none() {
+        view.formula_graph()
+            .iter()
+            .map(|usage| {
+                Ok(FormulaSite {
+                    position: at_node(graph, usage.node)?,
+                    operands: usage.operands.clone(),
+                })
+            })
+            .collect::<Lower<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    Ok(ClauseRead {
+        name: name.to_owned(),
+        position,
+        context,
+        context_node,
+        binder: mangle("p_", &binder),
+        over,
+        formulas,
+        tf,
+        formula_sites,
+        refuse_at,
+        atoms,
+        fairness: super::fairness_of(graph, position)?,
+        timed_root,
+    })
 }
 
 /// Locate unsupported operators while their checked node IDs are still

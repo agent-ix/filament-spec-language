@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Identifier, NodeKey, Value};
+use filament_exact::{Cancel, NodeKey, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -36,6 +36,7 @@ use fsl_replay::{
     ReplaySource, StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope,
     WitnessPacket,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::reductions::Reductions;
 
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -45,8 +46,8 @@ use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
 use crate::route::TestRoot;
-use fsl_eval::context::EvalContext;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+use fsl_eval::context::EvalContext;
 
 const PACKAGE: &str = "test/sym";
 /// The infinite-trace profile alias every unit declares.
@@ -197,7 +198,6 @@ pub(crate) struct Clause<'c> {
 
 /// What this file holds next to the shared world.
 pub(crate) struct ReductionExtra {
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
     /// The universe of `counters`; `None` gives the subject no universe.
     pub(crate) keys: Option<Vec<String>>,
     text: String,
@@ -239,7 +239,12 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let document = document(shape);
-        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let has_undefined_mod = clauses
             .iter()
             .any(|clause| clause.formula.contains("6 mod (2 - x.v)"));
@@ -299,13 +304,11 @@ impl World {
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-        let checked: Vec<CheckedTemporalClause> = graph
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .map(|node| node.clause().clone())
-            .collect();
-        assert_eq!(checked.len(), clauses.len(), "{declared}");
+        assert_eq!(
+            graph.checked().temporal_clauses().len(),
+            clauses.len(),
+            "{declared}"
+        );
         let mut world = Self {
             package: CheckedPackage::link(graph),
             documents: ModelDocuments {
@@ -315,7 +318,6 @@ impl World {
             },
             initial: Vec::new(),
             extra: ReductionExtra {
-                clauses: checked,
                 keys: Some(keys.iter().map(|key| (*key).to_owned()).collect()),
                 text,
             },
@@ -339,8 +341,6 @@ impl World {
             AnchorKind, ClauseSelection, ClauseSelectionInput, SelectedAnchor, SelectedObject,
         };
 
-        let root = TestRoot::new();
-        let mut exec = root.exec();
         run_clause(ClauseRunRequest {
             clocks: Default::default(),
             source: ClauseRunSource::Program {
@@ -371,7 +371,9 @@ impl World {
             }),
             limits: SpineLimits::default(),
             observation_limits: ObservationLimits::default(),
-        }, &mut exec)
+            accounting: UNLIMITED,
+            cancel: Cancel::new(),
+        })
         .expect("the clause run reports")
     }
 
@@ -415,17 +417,17 @@ impl World {
         }
     }
 
+    pub(crate) fn clause(&self, index: usize) -> &CheckedTemporalClause {
+        self.package.checked().temporal_clauses()[index].clause()
+    }
+
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
-        let nodes = translate(
-            &self.extra.clauses[index],
-            1 << 20,
-            Cancel::new(),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let nodes = translate(self.clause(index), 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         (Letters::new(self, index, atoms), nodes)
     }
 
@@ -433,8 +435,7 @@ impl World {
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         let root = TestRoot::new();
         let mut exec = root.exec();
-        ModelSystem::new(self.subject().simulation, &mut exec)
-            .expect("the subject admits")
+        ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits")
     }
 
     /// The run of clause `clause` (`None`: the deadlock-freedom item), its
@@ -450,7 +451,7 @@ impl World {
         let letters = clause.map(|index| Letters::new(self, index, atoms));
         let item = match (clause, &letters) {
             (Some(index), Some(letters)) => ModelCheckItem::Clause {
-                clause: &self.extra.clauses[index],
+                clause: self.clause(index),
                 letters,
             },
             _ => ModelCheckItem::DeadlockFreedom,
@@ -469,7 +470,7 @@ impl World {
                 smt_run: Default::default(),
                 reductions,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -483,7 +484,7 @@ impl World {
         max_depth: Option<usize>,
     ) -> fsl_analyze::analyze::AnalyzeRecord {
         let letters = Letters::new(self, clause_index, atoms);
-        let clause = &self.extra.clauses[clause_index];
+        let clause = self.clause(clause_index);
         let request_item = ModelCheckItem::Clause {
             clause,
             letters: &letters,
@@ -509,7 +510,10 @@ impl World {
             fsl_analyze::model_check::ModelCheckRequest::clause_claim(&self.subject(), clause)
                 .expect("the package lists the clause");
         let certificate = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                    .expect("the fixture proof bounds fit")
+            },
             &self.subject(),
             &[],
             &certificate_item,
@@ -523,6 +527,7 @@ impl World {
             stutter_closure: false,
             certificate,
             engines: Default::default(),
+            value: UNLIMITED,
             replay: Ok(self.replay_data(clause_index)),
         };
         let analyze_item =
@@ -541,6 +546,7 @@ impl World {
             &engines,
             vec![analyze_item],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -563,7 +569,9 @@ impl World {
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current, &mut exec).expect("the state expands");
+            let expansion = system
+                .successors(&current, &mut exec)
+                .expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -601,7 +609,7 @@ fn envelope_witness_source() -> EnvelopeSource {
 }
 
 fn selected() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("Noop").expect("an identifier")]).expect("a name")
+    QualifiedName::parse("Noop", fixture_bounds(), fixture_storage()).expect("a name")
 }
 
 /// A compiled unit as FR-128 recompiles it: its source identity,
@@ -682,7 +690,7 @@ pub(crate) fn replay_unit_result(
                 fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
             ),
         ),
-        source: witness_source(),
+        source: std::sync::Arc::new(witness_source()),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -702,7 +710,7 @@ pub(crate) fn replay_unit_result(
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "fsl-en-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -727,13 +735,16 @@ pub(crate) fn replay_unit_result(
             family_payload: Some(payload),
         },
         ReplayLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("a complete packet reconstructs");
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("model documents admit");
-    let root = TestRoot::with_cancel(cancel);
-    let mut exec = root.exec();
+    let packages = fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("model documents admit");
     fsl_replay::replay_model_trace_with_temporal_selections(
         wire,
         &packages,
@@ -744,7 +755,7 @@ pub(crate) fn replay_unit_result(
         None,
         &unit.temporal_clock_selections,
         ReplayLimits::default(),
-        &mut exec,
+        cancel,
     )
 }
 
@@ -817,17 +828,23 @@ impl World {
                 limits: &ModelCheckLimits::default(),
                 certificate:
                     &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                        fsl_analyze::analyze::checked_model_subject,
+                        |subject| {
+                            fsl_analyze::analyze::checked_model_subject(
+                                subject,
+                                &TestRoot::new().exec(),
+                            )
+                            .expect("the fixture proof bounds fit")
+                        },
                         &self.subject(),
                         &[],
                         &ModelCheckItem::Clause {
-                            clause: &self.extra.clauses[clause],
+                            clause: self.clause(clause),
                             letters: &letters,
                         },
                         Some(
                             &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
                                 &self.subject(),
-                                &self.extra.clauses[clause],
+                                self.clause(clause),
                             )
                             .expect("the package lists the clause"),
                         ),
@@ -837,10 +854,9 @@ impl World {
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Ok(self.replay_data(clause)),
-                cancel: &Cancel::new(),
-                exec: &mut TestRoot::new().exec(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         record
@@ -891,7 +907,7 @@ pub(crate) fn value(state: &ModelSimState, object: &str) -> i64 {
         .fields
         .get(&key("Counter/v"))
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{object}.v is not an integer: {other:?}"),
     }
 }
@@ -925,15 +941,11 @@ impl Letters {
     /// The letters of clause `index` of `world`, its atoms read by `atoms`
     /// and their footprints derived from the checked conditions.
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
-        let clause = &world.extra.clauses[index];
-        let holds = translate(
-            clause,
-            1 << 20,
-            Cancel::new(),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let clause = world.clause(index);
+        let holds = translate(clause, 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         let system = world.system();
         let root = TestRoot::new();
@@ -986,7 +998,7 @@ impl ModelLetters for Letters {
         })
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         let (_, reads) = self
             .guard
             .as_ref()
@@ -994,7 +1006,7 @@ impl ModelLetters for Letters {
         reads.clone()
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         let index = self
             .holds
             .iter()

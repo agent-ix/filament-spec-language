@@ -4,10 +4,9 @@
 use crate::evidence::{InitialSnapshot, ReplayDerivation};
 use crate::{
     map_package, package_clauses, ClauseFact, EffectiveLimits, MapSelection, Mapped,
-    PopulationBound, Result,
+    PopulationBound,
 };
 use filament_contract_model::CheckedPackageV2;
-use fsl_eval::context::EvalContext;
 use fsl_replay::spine::CheckedUnit;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -19,13 +18,14 @@ use serde_json::Value;
 pub fn map_compiled_package(
     checked: &CheckedUnit,
     admitted: &CheckedPackageV2,
-    exec: &EvalContext<'_>,
     source: (&str, &str, &str),
     models: &[Vec<u8>],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-) -> Result<Mapped> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> crate::map::MapResult<Mapped> {
     let (source_text, source_authority, source_identity) = source;
     let graph = checked.package().checker_record();
     let clauses = graph
@@ -79,20 +79,21 @@ pub fn map_compiled_package(
         // Hyperproperty claims come from the admitted package's name rows,
         // as on the package route, so both routes classify them alike.
         .chain(
-            package_clauses(admitted, exec)?
+            package_clauses(admitted, bounds, storage)?
                 .into_iter()
                 .filter(ClauseFact::is_hyperproperty),
         )
         .collect::<Vec<_>>();
     map_package(
         admitted,
-        exec,
         source_identity,
         &clauses,
         models,
         initial,
         selection,
         limits,
+        bounds,
+        storage,
     )
 }
 
@@ -114,21 +115,19 @@ pub fn produce_compiled_source_export(
     models: &[Vec<u8>],
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
-) -> Result<(Mapped, ReplayDerivation)> {
-    let bounds = fsl_replay_spine::route::route_bounds(accounting, &cancel);
-    let exec = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> crate::map::MapResult<(Mapped, ReplayDerivation)> {
     let mapped = map_compiled_package(
         &checked,
         admitted,
-        &exec,
         (source_text, source_authority, &package_identity),
         models,
         initial.as_ref().map(InitialSnapshot::document),
         selection,
         limits,
+        bounds,
+        storage,
     )?;
     let derivation = ReplayDerivation::new(
         cancel,

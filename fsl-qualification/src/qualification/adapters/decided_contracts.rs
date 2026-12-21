@@ -243,6 +243,11 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         Err(error) => return document_failure(error, &request_file.path),
     };
     let (source, source_bytes) = inputs.one(InputKind::Source)?;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let identity =
         fsl_foundation::SourceIdentity::new("agent-ix", format!("qualification:{}", source.path));
     let limits = fsl_replay::spine::SpineLimits::default();
@@ -256,7 +261,11 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         cancel,
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
-    let packages = fsl_model_intake::package_input(inputs.models())
+    let packages = fsl_model_intake::package_input(
+        inputs.models(),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
     let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, cancel)
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
@@ -280,6 +289,8 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         "qualification",
         checked.value().package(),
         emitted.emission(),
+        exec.bounds(),
+        exec.storage().budget(),
     ) {
         Ok(query) => query,
         Err(error) => return document_failure(error, &request_file.path),
@@ -291,19 +302,30 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
         fsl_inspect::InspectLimits::default(),
         fsl_replay::RenderLimits::default(),
         cancel,
+        exec.bounds(),
+        exec.storage().budget(),
     ) {
         Ok(result) => result.into_value(),
-        Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
+        Err(fsl_inspect::InspectFailure::Stage(
+            fsl_foundation::diagnostic::StageFailure::Refused(cause),
+        )) => {
             return Ok(match cause {
                 fsl_inspect::query::QueryCause::Inspect(cause) => inspect_refusal(cause),
                 fsl_inspect::query::QueryCause::Render(cause) => render_refusal(cause),
             });
         }
+        Err(fsl_inspect::InspectFailure::Stopped(stop)) => {
+            return Err(Failure::decode("/bound", format!("bounded inspection stopped: {stop:?}")));
+        }
         Err(error) => return Err(Failure::decode("/bound", format!("{error:?}"))),
     };
     let bytes = result.rendered.bytes().to_vec();
     Ok(Execution {
-        actual: fsl_foundation::unique_json::Deep::new(result.document()),
+        actual: fsl_foundation::unique_json::Deep::new(
+            result
+                .document(exec.bounds(), exec.storage().budget())
+                .map_err(|stop| Failure::decode("/bound", format!("bounded inspection stopped: {stop:?}")))?,
+        ),
         bytes: Some(bytes),
         partition: if result.complete {
             Partition::Result
