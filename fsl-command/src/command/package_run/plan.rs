@@ -31,7 +31,7 @@ pub(super) fn prepare(
         plan_refusal,
         request::{read, Route},
     };
-    let route_bounds = super::super::route_bounds(
+    let route_bounds = super::route_bounds(
         overrides.accounting_over(fsl_replay_base::limits::default_value_limits()),
         cancel,
     );
@@ -93,7 +93,7 @@ pub(super) fn prepare(
             fsl_foundation::diagnostic::StageFailure::Refused(
                 fsl_analyze::plan::PlanRefusal::Reader(error),
             ),
-            |stop| intake.stop(stop),
+            &route_ctx,
         )
     })?;
     super::super::plan::select(
@@ -193,7 +193,7 @@ pub(super) fn execute(
         settle.cancel,
     )
     .map_err(|failure| {
-        super::super::plan::plan_refusal(failure, |stop| super::route_stop(&ctx, stop))
+        super::super::plan::plan_refusal(failure, &ctx)
     })?;
     let inputs = PlanInputs {
         backend: work.named.backend,
@@ -226,6 +226,6 @@ pub(super) fn execute(
         &mut intake,
         &limits,
         settle,
-        &route,
+        &ctx,
     )
 }

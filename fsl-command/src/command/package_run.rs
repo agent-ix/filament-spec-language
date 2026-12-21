@@ -204,7 +204,7 @@ fn package_model_failure(
             fsl_package_read::BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::Stopped(stop),
             ) => route_stop(ctx, stop),
-            failure => invalid(pointer, failure.to_string()),
+            failure => invalid(pointer, format!("{failure:?}")),
         },
         failure => invalid(pointer, failure.to_string()),
     }
@@ -2077,6 +2077,10 @@ fn execute_inner(
         }
     };
     let output_bounds = route_bounds(call.accounting, execution_cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &output_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let output_exec = fsl_replay_spine::route::route_exec(&output_bounds);
     let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
@@ -2381,15 +2385,13 @@ fn settle_value_call(
     )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
-    let context =
-        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
     let identity_bytes = identities
         .to_bytes(bare.package(), bounds, storage)
         .map_err(|refusal| match refusal {
             fsl_package::IdentityFileRefusal::Rows(rows) => rows
                 .stop()
                 .cloned()
-                .map(|stop| route_stop(&context, stop))
+                .map(|stop| route_stop(context, stop))
                 .unwrap_or(RunCause::AnalyzeFault),
             _ => RunCause::AnalyzeFault,
         })?;
