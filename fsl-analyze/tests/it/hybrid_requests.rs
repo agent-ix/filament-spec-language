@@ -902,7 +902,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let dep_file =
         |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
-    let setup = FixtureContext::new();
+    let setup_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, setup_storage) = fsl_package_base::V2ReadLimits::fixture().execution_resources(setup_bounds.cancel());
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let dependency = AdmittedDependencyPackage::read(
@@ -910,24 +911,19 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         &evidence,
         &catalog,
         fsl_package_base::V2ReadLimits::bounded(1 << 24),
-        setup.bounds(),
-        setup.storage(),
+        setup_bounds,
+        &setup_storage,
     )
     .unwrap();
     let identity_bytes = dep_file("identities.json");
     let equality_bytes = dep_file("equality.json");
-    let identity_rows = ReadIdentityRows::read(
-        &identity_bytes,
-        dependency.package(),
-        setup.bounds(),
-        setup.storage(),
-    )
-    .unwrap();
+    let identity_rows =
+        ReadIdentityRows::read(&identity_bytes, dependency.package(), setup_bounds, &setup_storage).unwrap();
     let equality_rows = ReadEqualityRows::read(
         &equality_bytes,
         dependency.package(),
-        setup.bounds(),
-        setup.storage(),
+        setup_bounds,
+        &setup_storage,
     )
     .expect("dependency equality rows admit");
     let dependencies = [DependencyArtifact::from_admission(
@@ -936,7 +932,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         (equality_bytes.into(), equality_rows),
     )];
     let bare = BarePackage::new(compiled.admitted())
-        .with_dependency_artifacts(&dependencies, setup.bounds(), setup.storage())
+        .with_dependency_artifacts(&dependencies, setup_bounds, &setup_storage)
         .unwrap();
     let identities = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();

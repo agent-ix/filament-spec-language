@@ -135,11 +135,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     .collect();
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, &packages, limits).expect("package");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
@@ -154,7 +156,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("supply joins");
     let row = bare.claim_name("Same").expect("claim name");

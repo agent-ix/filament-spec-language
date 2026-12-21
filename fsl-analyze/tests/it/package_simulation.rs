@@ -197,12 +197,12 @@ fn assert_exploration_parity(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("actual producer bytes admit through the strict reader");
-    let budget = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let (witness_bounds, witness_storage) = limits.execution_resources(fixture_bounds().cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = ReadEqualityRows::read(
@@ -218,16 +218,16 @@ fn assert_exploration_parity(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("actual supply joins");
     let package_input = PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         input.limits.subject.normalization,
-        budget.bounds(),
-        budget.storage(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let binding = input.subject.binding(compiled.packages(), &input.documents);

@@ -1888,11 +1888,19 @@ mod tests {
             )
             .expect("the retained union bindings seal the declared union");
         assert_eq!(
-            types.composite(holder.key().clone()).unwrap().name(),
+            types
+                .composite(holder.key(), fixture_bounds(), fixture_storage())
+                .expect("bounded composite lookup")
+                .expect("retained composite declaration")
+                .name(),
             "Holder"
         );
         assert_eq!(
-            types.composite(shape.key().clone()).unwrap().name(),
+            types
+                .composite(shape.key(), fixture_bounds(), fixture_storage())
+                .expect("bounded composite lookup")
+                .expect("retained composite declaration")
+                .name(),
             "Shape"
         );
         assert_eq!(*pair_key, pair.key().clone());

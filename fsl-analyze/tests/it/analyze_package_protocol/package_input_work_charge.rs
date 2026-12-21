@@ -223,20 +223,22 @@ impl<'a> ProtocolBytes<'a> {
         limits: V2ReadLimits,
         check: impl FnOnce(&BarePackage<'_>, &Bounds, &StorageBudget) -> T,
     ) -> T {
-        let fixture = FixtureContext::new();
-        let bounds = fixture.bounds();
-        let storage = fixture.storage();
-        let admitted = fsl_package::admit_checked_package(self.package, packages, limits)
-        .expect("the earlier original strict read is admitted");
-        let identities = fsl_package::ReadIdentityRows::read(
-            &self.identities,
-            &admitted,
-            bounds,
-            storage,
+        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+        let evidence = fsl_package::checked_package_evidence(packages, &Default::default())
+            .expect("the selected package evidence admits");
+        let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
+            self.package,
+            &evidence,
+            limits,
+            &bounds,
+            &storage,
         )
-        .expect("the earlier original identity file is admitted");
+        .expect("the earlier original strict read is admitted");
+        let identities =
+            fsl_package::ReadIdentityRows::read(&self.identities, &admitted, &bounds, &storage)
+                .expect("the earlier original identity file is admitted");
         let equality = fsl_package::ReadEqualityRows::read(
-            &self.equality, &admitted, bounds, storage,
+            &self.equality, &admitted, &bounds, &storage,
         )
         .expect("the original equality file reads");
         let bare = BarePackage::new(&admitted)
@@ -245,11 +247,11 @@ impl<'a> ProtocolBytes<'a> {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                bounds,
-                storage,
+                &bounds,
+                &storage,
             )
             .expect("the earlier original supply join is admitted");
-        check(&bare, bounds, storage)
+        check(&bare, &bounds, &storage)
     }
 }
 

@@ -636,19 +636,20 @@ fn with_strict_package_input<Output>(
         V2ReadLimits::fixture(),
     )
     .expect("strict package admission");
-    let mut budget = V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity supply");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality supply");
     let bare = BarePackage::new(&admitted)
@@ -657,16 +658,16 @@ fn with_strict_package_input<Output>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            budget.bounds(),
-            budget.storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("bare package supply");
     let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
-        budget.bounds(),
-        budget.storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     run(&input)
@@ -1095,7 +1096,13 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             max_candidates: cap,
         };
         let document = serde_json::to_value(grant).unwrap();
-        crate::provider_schema_support::assert_valid(&schema, &document, "native diagnostic grant");
+        let delivered =
+            crate::provider_schema_support::with_max_frontier_visits(document.clone(), cap);
+        crate::provider_schema_support::assert_valid(
+            &schema,
+            &delivered,
+            "native diagnostic grant",
+        );
         assert_eq!(document["retained_bytes"], cap.to_string());
         assert_eq!(
             document["expansion_limits"]["max_candidates"],
@@ -1110,7 +1117,9 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
         );
         let mut malformed = document;
         malformed["scalar_limits"]["integer_bits"] = serde_json::json!(cap);
-        assert!(!schema.is_valid(&malformed));
+        let malformed_delivered =
+            crate::provider_schema_support::with_max_frontier_visits(malformed.clone(), cap);
+        assert!(!schema.is_valid(&malformed_delivered));
         assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
 
         let owner = grant.budget(&Cancel::new());

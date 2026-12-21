@@ -14,6 +14,7 @@ use fixture::*;
 #[trace("FR-621-AC-34", "FR-621-AC-35", "FR-895-AC-58")]
 fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    let budget = original_budget(&Cancel::new());
     // This is numeric representation admission, not a constructed native fact.
     let original: Value = serde_json::from_str(
         r#"{"items":[{"request_index":0,"payload":1.25},{"request_index":1,"payload":2.50}]}"#,
@@ -23,10 +24,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
     candidate["items"][0]["ordinary_detail"] =
         serde_json::from_str(r#"{"ratio":1.125,"small":1e-7}"#).unwrap();
     let bytes = serde_json::to_vec(&candidate).unwrap();
-    assert_eq!(
-        ordinary(&original_budget(1_000_000), &bytes, &original)?,
-        candidate
-    );
+    assert_eq!(ordinary(&budget, &bytes, &original)?, candidate);
     let mut changed = candidate.clone();
     changed["items"][1]["payload"] = serde_json::from_str("2.75").unwrap();
     let mut relabelled = changed.clone();
@@ -42,7 +40,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
         let bytes = serde_json::to_vec(&value).unwrap();
         assert!(
             matches!(
-                ordinary(&original_budget(1_000_000), &bytes, &original),
+                ordinary(&budget, &bytes, &original),
                 Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
                     if pointer == expected
             ),
@@ -52,7 +50,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
     let outside = br#"{"extra":1.25,"items":[{"payload":1.25},{"payload":2.50}]}"#;
     assert!(matches!(
         ordinary_under(
-            &original_budget(1_000_000),
+            &budget,
             u64::MAX,
             &Cancel::new(),
             outside,
@@ -65,7 +63,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
     let extra = br#"{"items":[{"payload":1.25},{"payload":2.50},{"payload":9.75}]}"#;
     assert!(matches!(
         ordinary_under(
-            &original_budget(1_000_000),
+            &budget,
             u64::MAX,
             &Cancel::new(),
             extra,
@@ -79,72 +77,64 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
 }
 #[test]
 #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
-fn mixed_item_number_reads_keep_route_storage_bound_visit_latch_and_cancellation(
+fn mixed_item_number_reads_keep_route_storage_bound_and_both_cancellation_sources(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
     let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
-    let read =
-        |storage: u64, cancel: &Cancel, visits: u64, ordinary_item: &dyn Fn(usize) -> bool| {
-            ordinary_under(
-                &original_budget(visits),
-                storage,
-                cancel,
-                bytes,
-                &original,
-                ordinary_item,
-            )
-        };
+    let budget = original_budget(&Cancel::new());
     let first = |position: usize| position == 0;
-    read(u64::MAX, &Cancel::new(), 1_000_000, &first)?;
+    let read = |storage, cancel: &Cancel| {
+        ordinary_under(&budget, storage, cancel, bytes, &original, &first)
+    };
+    read(u64::MAX, &Cancel::new())?;
 
     // The smallest live-storage bound that admits the read: one byte less is
     // a storage stop that keeps the kernel's own stop.
     let (mut low, mut high) = (0_u64, 1_u64 << 24);
     while low < high {
         let mid = low + (high - low) / 2;
-        if read(mid, &Cancel::new(), 1_000_000, &first).is_ok() {
+        if read(mid, &Cancel::new()).is_ok() {
             high = mid;
         } else {
             low = mid + 1;
         }
     }
     assert!(low > 0);
-    read(low, &Cancel::new(), 1_000_000, &first)?;
+    read(low, &Cancel::new())?;
     assert!(matches!(
-        read(low - 1, &Cancel::new(), 1_000_000, &first),
+        read(low - 1, &Cancel::new()),
         Err(crate::NativeProtocolPrefixRefusal::Stopped {
             stop: filament_exact::Stop::Physical(_),
             ..
         })
     ));
 
-    // The original ledger's visit latch still refuses, and the callback sees no
-    // new leaf after the first denial.
-    let calls = Cell::new(0);
-    let counting = |position: usize| {
-        calls.set(calls.get() + 1);
-        position == 0
-    };
-    let denied = read(u64::MAX, &Cancel::new(), 0, &counting);
-    if let Err(crate::NativeProtocolPrefixRefusal::Visits { .. }) = &denied {
-        assert_eq!(
-            calls.get(),
-            0,
-            "no new leaf is inspected after the original allowance"
-        );
-    }
-
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let error = read(u64::MAX, &cancel, 1_000_000, &first).unwrap_err();
-        assert!(matches!(
-            error,
-            crate::NativeProtocolPrefixRefusal::Stopped {
-                stop: filament_exact::Stop::Cancelled { cause: stopped },
-                ..
-            } if stopped == cause
-        ));
+        let calls = Cell::new(0);
+        let counting = |position| {
+            calls.set(calls.get() + 1);
+            first(position)
+        };
+        let cancelled_original = ordinary_under(
+            &original_budget(&cancel),
+            u64::MAX,
+            &Cancel::new(),
+            bytes,
+            &original,
+            &counting,
+        );
+        assert_eq!(calls.get(), 0, "no row is inspected after the original stop");
+        for error in [cancelled_original, read(u64::MAX, &cancel)] {
+            assert!(matches!(
+                error,
+                Err(crate::NativeProtocolPrefixRefusal::Stopped {
+                    stop: filament_exact::Stop::Cancelled { cause: stopped },
+                    ..
+                }) if stopped == cause
+            ));
+        }
     }
     Ok(())
 }

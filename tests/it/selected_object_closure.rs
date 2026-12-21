@@ -48,7 +48,7 @@ fn fixture_with_source(document: &Value, source_text: &str) -> Fixture {
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     };
     let output = directory.path().join("handoff");

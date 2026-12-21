@@ -217,6 +217,9 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(Outcome::stopped(record));
                     return Ok(result);
                 }
+                if let RunRefusal::KernelStop(stop) = refusal.as_ref() {
+                    return Err(NativeRunResultError::Stopped(stop.clone()));
+                }
                 let cause = match refusal.as_ref() {
                     RunRefusal::Cancelled(_)
                     | RunRefusal::Supplied(_)
@@ -252,6 +255,7 @@ impl ClauseDispositionWire for Disposition {
                     | RunRefusal::PrepareLimit(_)
                     | RunRefusal::RelationshipRequest { .. }
                     | RunRefusal::Stopped(_)
+                    | RunRefusal::KernelStop(_)
                     | RunRefusal::Cancelled(_) => None,
                     RunRefusal::Unsupported(entry) => Some(entry.catalog_code().cause()),
                     RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
@@ -451,7 +455,7 @@ impl ClauseDispositionWire for Disposition {
                         record = record.fields(BTreeMap::from([("path", member.clone())]));
                     }
                     // A stop returned above; a catalog refusal names no fields.
-                    RunRefusal::Stopped(_) | RunRefusal::ReferenceCatalog(_) => {}
+                    RunRefusal::Stopped(_) | RunRefusal::KernelStop(_) | RunRefusal::ReferenceCatalog(_) => {}
                     RunRefusal::PackageProjection(view) => {
                         let mut fields = BTreeMap::from([
                             ("package", view.package().to_owned()),
