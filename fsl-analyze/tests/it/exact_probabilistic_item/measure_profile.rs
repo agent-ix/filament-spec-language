@@ -690,12 +690,8 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
             assert!(
                 matches!(
                     actual,
-                    Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
-                        if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                            && stop.setting.as_deref() == Some("exact_prob.storage_bytes")
-                            && stop.bound == Some(0)
-                            && stop.needed.is_some_and(|needed|
-                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+                    Err(fsl_replay::ProbabilityDocumentError::Limit { limit, bound, actual })
+                        if limit == expected && bound == 0 && actual > bound
                 ),
                 "{expected:?}: {actual:?}"
             );
