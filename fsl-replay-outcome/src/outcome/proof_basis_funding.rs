@@ -294,14 +294,6 @@ fn copy(
             .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
             .size();
             storage(owner, bytes)?;
-            if keep_native_solver {
-                return Ok(FundedBasis::Native(ProofBasis::BoundedSolver {
-                    method: *method,
-                    horizon,
-                    jumps: *jumps,
-                    exhaustive: exhaustive.clone(),
-                }));
-            }
             let mut dimensions = Vec::new();
             dimensions
                 .try_reserve_exact(exhaustive.len())
@@ -309,6 +301,14 @@ fn copy(
             for dimension in exhaustive {
                 owner.wire.bounds.poll()?;
                 dimensions.push(*dimension);
+            }
+            if keep_native_solver {
+                return Ok(FundedBasis::Native(ProofBasis::BoundedSolver {
+                    method: *method,
+                    horizon,
+                    jumps: *jumps,
+                    exhaustive: dimensions,
+                }));
             }
             FundedBasis::BoundedSolver {
                 method: *method,
