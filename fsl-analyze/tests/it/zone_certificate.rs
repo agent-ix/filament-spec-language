@@ -584,10 +584,13 @@ fn a_locked_node_is_checked_for_divergence() {
     );
     let mut no_admitted = copy_certificate(&certificate);
     no_admitted.admitted = None;
-    assert!(!matches!(
-        verdict(&world, &no_admitted),
-        ZoneCertificateVerdict::Accepted
-    ));
+    assert_verdict(
+        &verdict(&world, &no_admitted),
+        &rejected(
+            CertificateRule::Malformed,
+            CertificateLocus::CertificateMember("admitted"),
+        ),
+    );
     let locked = certificate
         .nodes
         .iter()

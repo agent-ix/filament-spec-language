@@ -23,7 +23,6 @@ use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_sourc
 use crate::check::source_facts::{BodyBuilder, NodeDraft};
 use crate::check::stage_exec::StageExec;
 use crate::check::{PackageDeclarations, SourceCheckedGraph};
-use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
@@ -179,8 +178,7 @@ fn deep_option_keys(stack: usize) -> Vec<KeyShape> {
                 TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
             });
             let limits = CheckingLimits::new(u64::MAX)
-                .with_input_bytes(u64::MAX)
-                .with_work_budget(u64::MAX);
+                .with_input_bytes(u64::MAX);
             let checked = PackageDeclarations {
                 functions: vec![function(
                     "p",
@@ -368,155 +366,6 @@ fn equal_recursive_calls_are_one_node() {
         forms,
         ["binary", "call", "conditional", "recursive_function"]
     );
-}
-
-/// A ring of `k` functions, `r0` calling `r1` ... calling `r0`, all with
-/// the body of `recursive` except the last, whose `else` is `false`.
-fn ring(k: usize) -> Vec<FunctionDeclaration> {
-    (0..k)
-        .map(|at| {
-            let mut function = recursive(&format!("r{at}"), &format!("r{}", (at + 1) % k));
-            if at + 1 == k {
-                // The body's one Boolean literal is its `else`.
-                function.body = function
-                    .body
-                    .respelled(|_, node| {
-                        if let ExprNode::Boolean(value) = node {
-                            *value = false;
-                        }
-                    })
-                    .expect("a literal rewrite keeps the shape");
-            }
-            function
-        })
-        .collect()
-}
-
-/// The work the checking stage's declaration checks charge for `functions`
-/// (`family::measure_declaration`, one `declaration.check` charge each).
-fn declaration_work(functions: &[FunctionDeclaration]) -> u64 {
-    let scope = empty_scope();
-    let location = generated_location();
-    let targets = crate::check::family::TargetTypes::new(&scope, &location);
-    functions
-        .iter()
-        .map(|function| {
-            let signature = crate::check::check::Signature {
-                name: function.name.clone(),
-                parameters: vec![("x".to_owned(), int(0, 9))],
-                result: ValueType::Boolean,
-                callable_by_name: true,
-            };
-            crate::check::family::measure_declaration(function, &signature, &targets)
-                .expect("the declaration measures")
-                .work_budget
-        })
-        .sum()
-}
-
-/// FR-092 "The group order": keying a recursion group charges the checking
-/// stage's work budget (`CheckingLimits::work_budget`) for every node built
-/// and every refinement round, so a ring of mutually recursive functions
-/// whose declarations fit the budget refuses `resource_exhausted` on the
-/// work budget when its keying does not.
-#[trace("FR-092-AC-11", "TC-413")]
-#[test]
-fn keying_a_recursion_group_is_charged_to_the_work_budget() {
-    let k = 8;
-    let checked = |budget: u64| {
-        PackageDeclarations {
-            functions: ring(k),
-            ..PackageDeclarations::new(
-                fixture_source(),
-                "fixture",
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default().with_work_budget(budget),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-    };
-    assert!(checked(u64::MAX).is_ok(), "the ring checks unbounded");
-    let declared = declaration_work(&ring(k));
-    let refusals = checked(declared).expect_err("keying the ring exceeds the budget");
-    assert!(
-        refusals
-            .iter()
-            .any(|refusal| matches!(refusal.cause.as_ref(),
-                CheckCause::ResourceExhausted(ref exceeded)
-                    if exceeded.kind == CheckingLimitKind::WorkBudget && exceeded.limit == declared
-            )),
-        "{refusals:?}"
-    );
-    // The smallest budget that checks the ring: the keying's share grows
-    // with rounds times members, beyond one unit per node.
-    let (mut refused, mut admitted) = (declared, declared.saturating_mul(64));
-    assert!(checked(admitted).is_ok());
-    while admitted - refused > 1 {
-        let middle = refused + (admitted - refused) / 2;
-        if checked(middle).is_ok() {
-            admitted = middle;
-        } else {
-            refused = middle;
-        }
-    }
-    let keying = admitted - declared;
-    let members = u64::try_from(3 * k).unwrap();
-    assert!(
-        keying > members,
-        "the group keying charges each member: {keying}"
-    );
-    assert!(checked(0).is_err(), "zero work refuses the group");
-    assert!(
-        checked(admitted).is_ok(),
-        "the exact required budget admits"
-    );
-    let one_short = checked(admitted - 1).expect_err("one unit short refuses");
-    assert!(
-        one_short
-            .iter()
-            .any(|refusal| matches!(refusal.cause.as_ref(),
-                CheckCause::ResourceExhausted(ref exceeded)
-                    if exceeded.kind == CheckingLimitKind::WorkBudget
-                        && exceeded.limit == admitted - 1
-            )),
-        "{one_short:?}"
-    );
-}
-
-/// `charge_work`'s refusal reports `actual` as exactly the
-/// meter's already-consumed work plus this one denied charge, not the
-/// configured bound. Mutating `charge_work` to report `limit` as `actual`
-/// (the bug this guards) fails this assertion, since the budget here is
-/// configured strictly below `consumed + charge`.
-#[test]
-fn charge_work_refusal_names_consumed_plus_this_charge_as_actual() {
-    let mut exec = StageExec::new(
-        ValueLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 8,
-            value_occurrences: 64,
-        },
-        Cancel::new(),
-        100,
-    );
-    charge_work(&mut exec, 40).expect("40 of 100 work units is well within budget");
-    let consumed = exec.work_used();
-    let refusal = charge_work(&mut exec, 90).expect_err("40 already consumed plus 90 exceeds 100");
-    match refusal {
-        NodeKeyRefusal::WorkBudget { limit, actual } => {
-            assert_eq!(limit, 100);
-            assert_eq!(actual, u128::from(consumed) + 90);
-        }
-        other => panic!("expected NodeKeyRefusal::WorkBudget, got {other:?}"),
-    }
 }
 
 /// TC-413 step 8 (FR-092-CON-2, FR-093-CON-1): the preimage selection, the

@@ -19,13 +19,13 @@ pub(super) fn checked_package() -> CheckedPackage {
         crate::shared_world::OperationClauses::Unparsed,
         Vec::new(),
     )
-    .expect("the empty model package fixture assembles")
+    .unwrap_or_else(std::panic::panic_any)
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )
-    .expect("the empty model package fixture checks");
+    .unwrap_or_else(std::panic::panic_any);
     CheckedPackage::link(graph)
 }
 
