@@ -4189,7 +4189,15 @@ mod tests {
             };
             let world = fixture::World::with(variant, &text);
             let request = fsl_package::EmitRequest::fixture().through_original_operation();
-            let emitted = fsl_package::emit(world.package(), &request).unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let mut owner = fsl_package::UseEmissionBudget::new(
+                fsl_package::EmitLimits::fixture(),
+                &cancel,
+            );
+            let emitted = fsl_package::source_emission_operation(world.package(), &mut owner)
+                .unwrap()
+                .emit(&request)
+                .unwrap();
             let read = fsl_package::read_evaluation_emission(
                 world.package(),
                 &emitted,
