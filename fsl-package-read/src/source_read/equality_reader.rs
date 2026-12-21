@@ -7,7 +7,8 @@ use filament_contract_model::{
     CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, SelectedEqualityApplicationRow,
     SelectedEqualityFactRow,
 };
-use filament_contract_model::LeasedEqualityDecision;
+use filament_contract_model::{AdmittedEqualityBoundedReadError, LeasedEqualityDecision};
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 use fsl_package_base::{Emission, EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole};
@@ -48,14 +49,15 @@ fn admitted_equality(
     package: &CheckedPackageV2,
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<LeasedEqualityDecision, fsl_package_base::NativeJoinFailure> {
     // Read the admitted equality decision for one exact emitted application.
     // The producer rows supply only identity correspondence; IR validates
     // them against this package's admitted decision before returning it.
-    let rows = equality_rows(emission, budget)?;
-    admitted_equality_from(emission, &rows, package, application, occurrence, budget)
-        .map_err(fsl_package_base::NativeJoinFailure::Equality)
+    let rows = equality_rows(emission, bounds, storage)?;
+    admitted_equality_from(emission, &rows, package, application, occurrence, bounds, storage)
+        .map_err(propagate_stop)
 }
 }
 
@@ -67,17 +69,28 @@ pub(crate) fn admitted_equality_from(
     package: &CheckedPackageV2,
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<LeasedEqualityDecision, Box<filament_contract_model::AdmittedEqualityReadError>> {
-    package.admitted_equality(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<LeasedEqualityDecision, AdmittedEqualityBoundedReadError> {
+    package.admitted_equality_bounded(
         application,
         occurrence,
         &rows.application_rows,
         &rows.fact_rows,
         emission.selected_source_unit_rows(),
-        budget,
+        bounds,
+        storage,
     )
-    .map_err(Box::new)
+}
+
+#[cfg(feature = "test-support")]
+fn propagate_stop(error: AdmittedEqualityBoundedReadError) -> fsl_package_base::NativeJoinFailure {
+    match error {
+        AdmittedEqualityBoundedReadError::Refused(error) =>
+            fsl_package_base::NativeJoinFailure::Equality(Box::new(error)),
+        AdmittedEqualityBoundedReadError::Stopped(stop) =>
+            crate::row_ledger::stopped("equality_decision")(stop).into(),
+    }
 }
 
 /// The producer's equality witness of this emission for the package
@@ -86,30 +99,28 @@ pub(crate) fn admitted_equality_from(
 ///
 /// # Errors
 ///
-/// A compact [`NativeRowError`] on an unpaid materialization charge. No
-/// partial witness is returned and the original first denial is retained.
+/// The original stop when cancellation or the storage owner interrupts the
+/// read. No partial witness is returned.
 #[implements("FR-531-AC-29")]
 pub fn equality_witness(
     emission: &Emission,
     package: &CheckedPackageV2,
-    owner: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<crate::ReadEqualityRows, NativeRowError> {
-    {
-        let mut ledger =
-            NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("equality_witness"))?;
-        let budget = &mut ledger;
-        let locus = charge::start(budget, "equality_witness")?;
-        charge::text(budget, locus, package.name())?;
-        charge::items(budget, locus, emission.selected_source_unit_rows().len())?;
-        for (index, unit) in emission.selected_source_unit_rows().iter().enumerate() {
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(index),
-                form: "equality_source_unit_row",
-            };
-            charge::source_unit(budget, locus, unit)?;
-        }
+    let mut ledger = NativeLedger::new(bounds, storage)
+        .map_err(crate::row_ledger::stopped("equality_witness"))?;
+    let locus = charge::start(&mut ledger, "equality_witness")?;
+    charge::text(&mut ledger, locus, package.name())?;
+    charge::items(&mut ledger, locus, emission.selected_source_unit_rows().len())?;
+    for (index, unit) in emission.selected_source_unit_rows().iter().enumerate() {
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(index),
+            form: "equality_source_unit_row",
+        };
+        charge::source_unit(&mut ledger, locus, unit)?;
     }
-    let rows = equality_rows(emission, owner)?;
+    let rows = materialize_equality_rows(emission, &mut ledger)?;
     Ok(crate::ReadEqualityRows::of_rows(
         package,
         rows.application_rows,
@@ -122,11 +133,19 @@ test_support_api! {
 /// Every producer equality row of this emission, in IR's row types.
 fn equality_rows(
     emission: &Emission,
-    owner: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<EqualityRows, NativeRowError> {
-    let mut ledger =
-        NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("equality_rows"))?;
-    let budget = &mut ledger;
+    let mut ledger = NativeLedger::new(bounds, storage)
+        .map_err(crate::row_ledger::stopped("equality_rows"))?;
+    materialize_equality_rows(emission, &mut ledger)
+}
+}
+
+fn materialize_equality_rows(
+    emission: &Emission,
+    budget: &mut NativeLedger<'_>,
+) -> Result<EqualityRows, NativeRowError> {
     let locus = charge::start(budget, "equality_rows")?;
     charge::items(
         budget,
@@ -392,5 +411,4 @@ fn equality_rows(
         application_rows,
         fact_rows,
     })
-}
 }

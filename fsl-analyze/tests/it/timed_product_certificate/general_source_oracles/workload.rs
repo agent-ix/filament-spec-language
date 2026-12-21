@@ -192,7 +192,7 @@ fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
         let origin = initial(&timed, &mut exec);
         let before = wait(&timed, &origin, &ratio(1, 1), &mut exec);
         let raw = system
-            .actions(before.discrete())
+            .actions(before.discrete(), &mut exec)
             .expect("expands")
             .expect("defined kernel");
         assert_eq!(raw.len(), 1);

@@ -562,7 +562,7 @@ fn stack_safe_zone_certificate_deep() {
             crate::zone_search::INFINITE,
             &format!("{}temporal Deep using inf over (c: M::Call) clock \"model-steps\" on origin {{ always holds(c.phase = 0) }}\n", crate::timed_world::DENSE),
         );
-        world.package = deep_unit(
+        world.package = std::sync::Arc::new(deep_unit(
             &document,
             crate::timed_world::unit_text(
                 crate::timed_world::PACKAGE,
@@ -570,7 +570,7 @@ fn stack_safe_zone_certificate_deep() {
                 &body,
             ),
             DEPTH + 16,
-        );
+        ));
         assert_deep_atom(&world.package.checked().temporal_clauses()[0]);
         let certificate = crate::zone_search::proved(crate::zone_search::claim(
             &world,

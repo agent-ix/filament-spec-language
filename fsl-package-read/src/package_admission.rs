@@ -138,14 +138,18 @@ pub(crate) fn admit_checked_package_with_dependencies_from_map(
     let native = filament_contract_model::NativeJoinBudget::new(limits.work, limits.storage);
     match read_checked_package(bytes, limits.for_ir(), &evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
-            match crate::internal::plan_candidate_refusal(&package, &native) {
+            match crate::internal::plan_candidate_refusal_bounded(
+                &package, native.bounds(), native.storage(),
+            ) {
                 Ok(Some(refusal)) => Err(of_reader_refusal(&refusal)),
                 Ok(None) => Ok(*package),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
         }
         CheckedPackageDispatchResult::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal(bytes, refusal, &native) {
+            match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, native.bounds(), native.storage(),
+            ) {
                 Ok(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
@@ -266,17 +270,63 @@ pub fn admit_checked_package_with_evidence(
         budget,
     ) {
         Read::AdmittedV2(package) => {
-            match crate::internal::plan_candidate_refusal(&package, budget) {
+            match crate::internal::plan_candidate_refusal_bounded(
+                &package, budget.bounds(), budget.storage(),
+            ) {
                 Ok(Some(refusal)) => Err(of_reader_refusal(&refusal)),
                 Ok(None) => Ok(*package),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
         }
         Read::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal(bytes, refusal, budget) {
+            match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, budget.bounds(), budget.storage(),
+            ) {
                 Ok(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
+        }
+        Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
+        Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
+        Read::Stopped(stop) => Err(stopped_refusal(stop)),
+    }
+}
+
+/// Admit a package and its selected dependencies under the caller's bounds
+/// and live storage owner.
+///
+/// # Errors
+/// Retains the original strict-reader refusal or typed stop.
+#[implements("FR-255-AC-16")]
+pub fn admit_checked_package_with_evidence_bounded(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+    limits: V2ReadLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    use filament_contract_model::CheckedPackageDispatchResult as Read;
+    match filament_contract_model::read_checked_package_bounded(
+        bytes,
+        limits.for_ir(),
+        evidence,
+        bounds,
+        storage,
+    ) {
+        Read::AdmittedV2(package) => {
+            match crate::internal::plan_candidate_refusal_bounded(&package, bounds, storage)
+                .map_err(stopped_refusal)?
+            {
+                Some(refusal) => Err(of_reader_refusal(&refusal)),
+                None => Ok(*package),
+            }
+        }
+        Read::Refused(refusal) => {
+            let refusal = crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, bounds, storage,
+            )
+            .map_err(stopped_refusal)?;
+            Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
         Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
         Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
@@ -303,14 +353,18 @@ pub fn read_checked_package_with_extensions(
         &catalog,
         budget,
     ) {
-        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal(&package, budget)
+        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal_bounded(
+            &package, budget.bounds(), budget.storage(),
+        )
         {
             Ok(Some(refusal)) => Read::Refused(refusal),
             Ok(None) => Read::AdmittedV2(package),
             Err(stop) => Read::Stopped(stop),
         },
         Read::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal(bytes, refusal, budget) {
+            match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, budget.bounds(), budget.storage(),
+            ) {
                 Ok(refusal) => Read::Refused(refusal),
                 Err(stop) => Read::Stopped(stop),
             }

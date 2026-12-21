@@ -15,11 +15,10 @@ use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis,
-    SharedCertificateLocus, TerminalValue, UnavailabilityCause,
+    SharedCertificateLocus, SharedOutput, TerminalValue, UnavailabilityCause,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_foundation::{BackendId, RequestIndex};
-use std::sync::Arc;
 
 /// The induction depth of a per-step simulation record (ADR-020 RE-2).
 pub const STEP_INDUCTION_DEPTH: u64 = 1;
@@ -42,7 +41,7 @@ pub enum BackendCertificate {
         at: SharedCertificateLocus,
     },
     /// A request-funded cause shared by repeated stopped records.
-    StoppedShared(Arc<IncompleteCause>),
+    StoppedShared(SharedOutput<IncompleteCause>),
     /// The check faulted (FR-314 `Fault`): the record settles `failed`.
     Fault,
 }
@@ -71,13 +70,13 @@ pub enum StepBackendOutcome {
 #[derive(Debug)]
 pub enum OtherBackendResult {
     /// A terminal value shared by request-funded source retention.
-    Shared(Arc<TerminalValue>),
+    Shared(SharedOutput<TerminalValue>),
     /// `inconclusive`, such as a solver `unknown` (`solver-inconclusive`).
     Inconclusive(InconclusiveCause),
     /// `incomplete`: a timeout, a limit or a cancellation.
     Incomplete(IncompleteCause),
     /// An incomplete cause shared by sibling request-funded results.
-    IncompleteShared(Arc<IncompleteCause>),
+    IncompleteShared(SharedOutput<IncompleteCause>),
     /// `unsupported`: a missing solver or tool.
     Unsupported(UnavailabilityCause),
     /// `failed`: a backend fault.

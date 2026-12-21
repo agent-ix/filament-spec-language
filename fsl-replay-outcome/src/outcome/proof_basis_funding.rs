@@ -11,10 +11,10 @@ use super::*;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::proof_result::{ExactBound, ExactEntry, ExactOrBounds};
 use fsl_replay_base::result::terminal_data::ExactRational;
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, StorageLease};
 use fsl_eval::simulation::{SampleProvenance, SymmetryClass};
-use fsl_foundation::budget::OutputAdmission;
-use std::sync::Arc;
+use fsl_foundation::identity_text::WireLimits;
+use fsl_replay_base::proof_result::RetainedOutput;
 
 #[cfg(test)]
 mod tests;
@@ -46,40 +46,23 @@ impl Serialize for FundedBasis {
     }
 }
 
-/// The originating output owner a copy admits its work and bytes against;
-/// a context-free projection has none. Exact values are copied under the
-/// fixed serde context, the one context output writers without a route
-/// context use.
-pub(super) struct Admission<'o>(Option<&'o mut OutputAdmission>);
-
-fn work(owner: &mut Admission<'_>, count: usize) -> Result<(), CauseCodecError> {
-    let Some(owner) = owner.0.as_deref_mut() else {
-        return Ok(());
-    };
-    owner
-        .admit_work(
-            u64::try_from(count).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-        )
-        .map_err(CauseCodecError::OutputAdmission)
+struct Admission<'a> {
+    wire: &'a WireLimits<'a>,
+    held: StorageLease,
 }
 
 fn storage(owner: &mut Admission<'_>, bytes: usize) -> Result<(), CauseCodecError> {
-    let Some(owner) = owner.0.as_deref_mut() else {
-        return Ok(());
-    };
-    owner
-        .admit_output_materialization(bytes)
-        .map_err(CauseCodecError::OutputAdmission)
+    owner.wire.bounds.poll()?;
+    let requested = owner
+        .held
+        .bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner.held.resize(requested)?;
+    Ok(())
 }
 
 fn text(source: &str, owner: &mut Admission<'_>) -> Result<String, CauseCodecError> {
-    work(
-        owner,
-        source
-            .len()
-            .checked_add(1)
-            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
-    )?;
     storage(owner, source.len())?;
     let mut copied = String::new();
     copied.try_reserve_exact(source.len()).map_err(|_| {
@@ -96,7 +79,6 @@ fn vector<T, U>(
     owner: &mut Admission<'_>,
     mut copy: impl FnMut(&T, &mut Admission<'_>) -> Result<U, CauseCodecError>,
 ) -> Result<Vec<U>, CauseCodecError> {
-    work(owner, source.len())?;
     let bytes = std::alloc::Layout::array::<U>(source.len())
         .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
         .size();
@@ -106,6 +88,7 @@ fn vector<T, U>(
         .try_reserve_exact(source.len())
         .map_err(|_| CauseCodecError::ProofBasisAllocation { requested: bytes })?;
     for value in source {
+        owner.wire.bounds.poll()?;
         copied.push(copy(value, owner)?);
     }
     Ok(copied)
@@ -115,27 +98,18 @@ fn exact(
     source: &ExactRational,
     owner: &mut Admission<'_>,
 ) -> Result<ExactRational, CauseCodecError> {
-    work(owner, 1)?;
     let value = source.value();
-    let part_bytes = |bits: u64| usize::try_from(bits.div_ceil(8)).ok();
-    let bytes = part_bytes(value.numerator().magnitude_bits())
-        .zip(part_bytes(value.denominator().magnitude_bits()))
-        .and_then(|(numerator, denominator)| numerator.checked_add(denominator))
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    // The copied magnitudes, admitted before the copy allocates them.
-    storage(owner, bytes)?;
-    let (bounds, serde_storage) = fsl_replay_base::shared_wire::serde_context();
-    let copied = value
-        .checked_copy(bounds, serde_storage)
-        .map_err(CauseCodecError::Stopped)?;
-    ExactRational::new(copied, bounds, serde_storage).map_err(CauseCodecError::Stopped)
+    let bounds = owner.wire.bounds;
+    let storage = owner.wire.storage;
+    let copied = value.checked_copy(bounds, storage)?;
+    Ok(ExactRational::new(copied, bounds, storage)?)
 }
 
 fn bound(
     source: &ExactBound,
     owner: &mut Admission<'_>,
 ) -> Result<ExactBound, CauseCodecError> {
-    work(owner, 1)?;
+    owner.wire.bounds.poll()?;
     match source {
         ExactBound::Finite(value) => exact(value, owner).map(ExactBound::Finite),
         ExactBound::Infinity => Ok(ExactBound::Infinity),
@@ -146,7 +120,7 @@ fn reference(
     source: &ObjectReference,
     owner: &mut Admission<'_>,
 ) -> Result<ObjectReference, CauseCodecError> {
-    work(owner, 1)?;
+    owner.wire.bounds.poll()?;
     Ok(source.clone())
 }
 
@@ -154,7 +128,6 @@ fn entry(
     source: &ExactEntry,
     owner: &mut Admission<'_>,
 ) -> Result<ExactEntry, CauseCodecError> {
-    work(owner, 1)?;
     let value = match &source.value {
         ExactOrBounds::Exact { value } => ExactOrBounds::Exact {
             value: exact(value, owner)?,
@@ -185,7 +158,6 @@ fn symmetry(
     source: &SymmetryClass,
     owner: &mut Admission<'_>,
 ) -> Result<SymmetryClass, CauseCodecError> {
-    work(owner, 1)?;
     Ok(SymmetryClass {
         population: filament_checked::key::DeclarationKey {
             package: text(&source.population.package, owner)?,
@@ -199,7 +171,7 @@ fn reduction(
     source: &AppliedReduction,
     owner: &mut Admission<'_>,
 ) -> Result<AppliedReduction, CauseCodecError> {
-    work(owner, 1)?;
+    owner.wire.bounds.poll()?;
     Ok(match source {
         AppliedReduction::Symmetry {
             groups,
@@ -226,7 +198,7 @@ fn witness(
     owner: &mut Admission<'_>,
 ) -> Result<fsl_replay_base::model_check::state_graph::WitnessSource, CauseCodecError> {
     use fsl_replay_base::model_check::state_graph::WitnessSource;
-    work(owner, 1)?;
+    owner.wire.bounds.poll()?;
     Ok(match source {
         WitnessSource::Explored => WitnessSource::Explored,
         WitnessSource::Unrolled { depth } => WitnessSource::Unrolled { depth: *depth },
@@ -243,32 +215,40 @@ fn witness(
     })
 }
 
-/// Copy only the owned wire projection, admitting each operation beforehand.
+/// Copy the owned wire projection under the originating bounds and storage.
 /// The original native proof and all its evidence remain borrowed and intact.
 pub(super) fn project(
     source: &ProofBasis,
-    owner: &mut OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> Result<ProofBasisOutput, CauseCodecError> {
-    copy(source, &mut Admission(Some(owner)))
+    project_using(source, wire, false)
 }
 
-/// Copy the owned wire projection of a context-free outcome item: no output
-/// owner admits it, and its exact values are copied under the fixed serde
-/// context.
-pub(super) fn project_unadmitted(source: &ProofBasis) -> Result<ProofBasisOutput, CauseCodecError> {
-    copy(source, &mut Admission(None))
+/// Keep the native inspection view for a context-free outcome item.
+pub(super) fn project_native(source: &ProofBasis) -> Result<ProofBasisOutput, CauseCodecError> {
+    project_using(source, &writer_wire_limits(), true)
+}
+
+fn project_using(
+    source: &ProofBasis,
+    wire: &WireLimits<'_>,
+    keep_native_solver: bool,
+) -> Result<ProofBasisOutput, CauseCodecError> {
+    let held = RetainedOutput::<FundedBasis>::reserve(wire.bounds, wire.storage)?;
+    let mut admission = Admission { wire, held };
+    let basis = copy(source, &mut admission, keep_native_solver)?;
+    Ok(ProofBasisOutput::Funded(RetainedOutput::from_reserved(
+        basis,
+        admission.held,
+    )))
 }
 
 fn copy(
     source: &ProofBasis,
     owner: &mut Admission<'_>,
-) -> Result<ProofBasisOutput, CauseCodecError> {
-    work(owner, 1)?;
-    storage(
-        owner,
-        fsl_replay_base::proof_result::shared_storage_bytes::<FundedBasis>(),
-    )?;
-    let copied = match source {
+    keep_native_solver: bool,
+) -> Result<FundedBasis, CauseCodecError> {
+    Ok(match source {
         ProofBasis::Checks { success_checks } => FundedBasis::Native(ProofBasis::Checks {
             success_checks: *success_checks,
         }),
@@ -313,34 +293,29 @@ fn copy(
             jumps,
             exhaustive,
         } => {
-            work(owner, 1)?;
-            let (bounds, serde_storage) = fsl_replay_base::shared_wire::serde_context();
-            let horizon = horizon
-                .checked_copy(bounds, serde_storage)
-                .map_err(CauseCodecError::Stopped)?;
-            if owner.0.is_none() {
-                // No output owner funds this copy: keep the native set.
-                return Ok(ProofBasisOutput::Funded(Arc::new(FundedBasis::Native(
-                    ProofBasis::BoundedSolver {
-                        method: *method,
-                        horizon,
-                        jumps: *jumps,
-                        exhaustive: exhaustive.clone(),
-                    },
-                ))));
-            }
-            work(owner, exhaustive.len())?;
+            let horizon = horizon.checked_copy(owner.wire.bounds, owner.wire.storage)?;
             let bytes = std::alloc::Layout::array::<
                 fsl_replay_base::proof_result::solver_basis::BoundDimension,
             >(exhaustive.len())
             .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?
             .size();
             storage(owner, bytes)?;
+            if keep_native_solver {
+                return Ok(FundedBasis::Native(ProofBasis::BoundedSolver {
+                    method: *method,
+                    horizon,
+                    jumps: *jumps,
+                    exhaustive: exhaustive.clone(),
+                }));
+            }
             let mut dimensions = Vec::new();
             dimensions
                 .try_reserve_exact(exhaustive.len())
                 .map_err(|_| CauseCodecError::ProofBasisAllocation { requested: bytes })?;
-            dimensions.extend(exhaustive.iter().copied());
+            for dimension in exhaustive {
+                owner.wire.bounds.poll()?;
+                dimensions.push(*dimension);
+            }
             FundedBasis::BoundedSolver {
                 method: *method,
                 horizon,
@@ -357,6 +332,5 @@ fn copy(
         ProofBasis::Reduced { reductions } => FundedBasis::Native(ProofBasis::Reduced {
             reductions: vector(reductions, owner, reduction)?,
         }),
-    };
-    Ok(ProofBasisOutput::Funded(Arc::new(copied)))
+    })
 }

@@ -97,6 +97,16 @@ pub enum BareUseProjectionRefusal {
     Use(#[from] crate::occurrence_source::UseSourceRefusal),
 }
 
+impl BareUseProjectionRefusal {
+    /// The original caller stop, when the selection or use read stopped.
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
+        match self {
+            Self::Selection(failure) => failure.stop(),
+            Self::Use(failure) => failure.stop(),
+        }
+    }
+}
+
 #[derive(Clone)]
 enum ProtocolFairnessOwner {
     Root {
@@ -196,14 +206,13 @@ enum ClauseTerm {
     Capture(usize),
 }
 
-/// A fairness projection preserves both the original clause refusal and a
-/// denial on the invocation's cumulative native work/storage ledger.
+/// A fairness projection preserves the original clause refusal or caller stop.
 #[derive(Debug, thiserror::Error)]
 pub enum BareFairnessRefusal {
     /// The clause or fairness target has no admitted package form.
     #[error("fairness clause refused: {0:?}")]
     Clause(BareClauseRefusal),
-    /// The existing native allowance was exhausted before the read or copy.
+    /// The caller stopped the read or copy.
     #[error(transparent)]
     Native(#[from] NativeRowError),
     /// The admitted structural identity could not be materialized.
@@ -212,6 +221,18 @@ pub enum BareFairnessRefusal {
     /// A prepaid structural-key reservation failed.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
+}
+
+impl BareFairnessRefusal {
+    /// The caller's original stop, when the fairness read stopped.
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
+        match self {
+            Self::Native(failure) => failure.stop(),
+            Self::Clause(BareClauseRefusal::Stopped(stop))
+            | Self::Structural(crate::wire_id::WireIdError::Stopped(stop)) => Some(stop),
+            _ => None,
+        }
+    }
 }
 
 impl From<BareClauseRefusal> for BareFairnessRefusal {
@@ -372,12 +393,12 @@ impl FairnessWork for UnmeteredFairness<'_> {
     }
 }
 
-struct MeteredFairness<'a, 'l> {
+struct BoundedFairness<'a, 'l> {
     budget: &'a mut NativeLedger<'l>,
     locus: NativeJoinLocus,
 }
 
-impl FairnessWork for MeteredFairness<'_, '_> {
+impl FairnessWork for BoundedFairness<'_, '_> {
     type Error = BareFairnessRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(native_row::work(self.budget, self.locus, 1)?)
@@ -462,18 +483,18 @@ impl FormWork for MeteredForm<'_, '_> {
 impl<'p> BarePackage<'p> {
     /// Read a document-held temporal clause's model-operation fairness from
     /// admitted operation members and this owner's joined identity rows.
-    /// Every visited member/identity row and retained copy is charged to the
-    /// invocation's existing native allowance before it is read or copied.
-    pub fn temporal_clause_fairness_with_budget(
+    /// The projection polls the caller's bounds and leases retained bytes.
+    pub fn temporal_clause_fairness_bounded(
         &self,
         declaration: &CheckedNodeId,
-        owner: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<FairnessConstraint>, BareFairnessRefusal> {
-        let mut ledger =
-            NativeLedger::of(&*owner).map_err(crate::row_ledger::stopped("temporal_fairness"))?;
+        let mut ledger = NativeLedger::new(bounds, storage)
+            .map_err(crate::row_ledger::stopped("temporal_fairness"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_fairness")?;
-        let mut work = MeteredFairness { budget, locus };
+        let mut work = BoundedFairness { budget, locus };
         work.visit()?;
         if self.package().node_kind(declaration)
             != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
@@ -489,20 +510,21 @@ impl<'p> BarePackage<'p> {
 
     /// Read complete operation fairness facts from the actual owning clause.
     /// Context identities and operation names come from admitted fairness
-    /// targets, alongside the exact joined object identity. Every conversion
-    /// and retained copy consumes the caller's existing native allowance.
-    pub fn temporal_clause_constraints_with_budget<'a>(
+    /// targets, alongside the exact joined object identity. The projection
+    /// uses the caller's bounds and live storage owner.
+    #[implements("FR-940-AC-74", "FR-1051-AC-43")]
+    pub fn temporal_clause_constraints_bounded<'a>(
         &'a self,
         declaration: &CheckedNodeId,
-        owner: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareClauseConstraints<'a>, BareFairnessRefusal> {
         use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
-        let owner: &NativeJoinBudget = owner;
-        let mut ledger = NativeLedger::of(owner)
+        let mut ledger = NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("temporal_clause_constraints"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_constraints")?;
-        let mut work = MeteredFairness { budget, locus };
+        let mut work = BoundedFairness { budget, locus };
         work.visit()?;
         if self.package().node_kind(declaration)
             != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
@@ -530,7 +552,7 @@ impl<'p> BarePackage<'p> {
             &mut work,
             false,
             |context, name, identity, constraint, work| {
-                let node = match keys.try_key(context, owner, work.locus) {
+                let node = match keys.try_key(context, bounds, storage, work.locus) {
                     Ok(node) => node,
                     Err(StructuralKeyMaterializationError::Wire(error)) => return Err(error.into()),
                     Err(StructuralKeyMaterializationError::Allocation(error)) => {
@@ -1053,9 +1075,10 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position: usize,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareClauseTerm, BareUseProjectionRefusal> {
-        self.project_clause_term_for_use(claim, ClauseTerm::Holds(position), budget)?
+        self.project_clause_term_for_use(claim, ClauseTerm::Holds(position), bounds, storage)?
             .ok_or_else(|| {
                 BareUseProjectionRefusal::Selection(
                     SlotSelectionFailure::MalformedNode(claim.node().clone()).into(),
@@ -1068,9 +1091,10 @@ impl<'p> BarePackage<'p> {
     pub fn project_guard_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareUseProjectionRefusal> {
-        self.project_clause_term_for_use(claim, ClauseTerm::Guard, budget)
+        self.project_clause_term_for_use(claim, ClauseTerm::Guard, bounds, storage)
     }
 
     /// Project the source-order capture of one actual claim.
@@ -1079,9 +1103,10 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         index: usize,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BareClauseTerm, BareUseProjectionRefusal> {
-        self.project_clause_term_for_use(claim, ClauseTerm::Capture(index), budget)?
+        self.project_clause_term_for_use(claim, ClauseTerm::Capture(index), bounds, storage)?
             .ok_or_else(|| {
                 BareUseProjectionRefusal::Selection(
                     SlotSelectionFailure::MalformedNode(claim.node().clone()).into(),
@@ -1094,7 +1119,8 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         slot: filament_contract_model::CheckedUseLocationSlot,
-        owner: &NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         filament_contract_model::CheckedUseLocationRoot,
         crate::occurrence_source::UseSourceRefusal,
@@ -1103,12 +1129,12 @@ impl<'p> BarePackage<'p> {
         if claim.origin().role().as_str() != "claim" {
             return Err(OccurrenceSourceRefusal::UnknownOccurrence.into());
         }
-        let mut ledger =
-            NativeLedger::of(owner).map_err(crate::row_ledger::stopped("temporal_use_root"))?;
+        let mut ledger = NativeLedger::new(bounds, storage)
+            .map_err(crate::row_ledger::stopped("temporal_use_root"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_use_root")?;
         let declaration =
-            match self.temporal_clause_node(claim.node(), owner.bounds(), owner.storage()) {
+            match self.temporal_clause_node(claim.node(), bounds, storage) {
                 Ok(declaration) => declaration,
                 Err(BareClauseRefusal::Stopped(stop)) => {
                     return Err(crate::row_ledger::stopped("temporal_use_root")(stop).into());
@@ -1140,7 +1166,8 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         term: ClauseTerm,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareUseProjectionRefusal> {
         use filament_contract_model::CheckedUseLocationSlot as Slot;
         let slot = match term {
@@ -1161,17 +1188,15 @@ impl<'p> BarePackage<'p> {
             },
             ClauseTerm::Aggregate(slot) => slot,
         };
-        let root = self.temporal_use_root(claim, slot, budget)?;
-        let bounds = budget.bounds().clone();
-        let storage = budget.storage().clone();
+        let root = self.temporal_use_root(claim, slot, bounds, storage)?;
         let Some(mut projected) =
-            self.project_clause_term_inner(claim.node(), term, false, false, &bounds, &storage)?
+            self.project_clause_term_inner(claim.node(), term, false, false, bounds, storage)?
         else {
             return Ok(None);
         };
         projected
             .projection
-            .pair_use(self.package(), &root, budget)?;
+            .pair_use(self.package(), &root, bounds, storage)?;
         Ok(Some(projected))
     }
 
@@ -2742,7 +2767,8 @@ impl<'p> BarePackage<'p> {
         let root = self.temporal_use_root(
             claim,
             filament_contract_model::CheckedUseLocationSlot::Formula,
-            budget,
+            budget.bounds(),
+            budget.storage(),
         )?;
         let row = self
             .package()
@@ -2846,18 +2872,20 @@ impl<'p> BarePackage<'p> {
 
     /// Visit the whole atom's original Formula row at its raw formula position.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
-    pub fn visit_temporal_atom_sources_with_budget(
+    pub fn visit_temporal_atom_sources_bounded(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position: usize,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         mut visit: impl FnMut(crate::occurrence_source::OccurrenceSource) -> bool,
     ) -> Result<usize, crate::occurrence_source::UseSourceRefusal> {
         use crate::occurrence_source::OccurrenceSourceRefusal;
         let root = self.temporal_use_root(
             claim,
             filament_contract_model::CheckedUseLocationSlot::Formula,
-            budget,
+            bounds,
+            storage,
         )?;
         let source = self.use_source(
             crate::UseSourceCoordinate {
@@ -2865,7 +2893,8 @@ impl<'p> BarePackage<'p> {
                 visit: u64::try_from(position)
                     .map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?,
             },
-            budget,
+            bounds,
+            storage,
         )?;
         visit(source);
         Ok(1)

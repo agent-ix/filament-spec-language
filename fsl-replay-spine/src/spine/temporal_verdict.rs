@@ -85,7 +85,7 @@ pub enum TemporalVerdict {
     /// A family semantic-incomplete cause, distinct from a bound stop.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained by a carried stream.
-    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    SharedFamilyIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The replay-owned view of the semantic incomplete cause retained by a
     /// carried window.
     SharedWindowFamilyIncomplete(std::sync::Arc<SharedWindowEvaluation>),

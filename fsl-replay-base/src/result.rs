@@ -249,18 +249,13 @@ pub fn runtime_value_path_json(
     w: &WireLimits<'_>,
 ) -> Result<serde_json::Value, CauseCodecError> {
     let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-    let work = path_output_work(path, w)?;
-    owner
-        .admit_work(work)
-        .map_err(CauseCodecError::OutputAdmission)?;
-    // RuntimeValuePathWire owns the identity strings, step vector and canonical MapKey
-    // RawValues. Reserve a conservative output-retention bound before those
-    // copies/encodings are made. The source value's retained bytes bound the
-    // counting pass; the exact encoded size is then charged as work before
-    // RuntimeValuePathWire performs the encoding that creates each RawValue.
-    let text_bound = usize::try_from(work)
+    w.bounds.poll()?;
+    // Reserve the strings, step vector and canonical map-key spelling before
+    // building the wire value. The source's retained size bounds text growth.
+    let text_size = path_output_work(path, w)?;
+    let text_bound = usize::try_from(text_size)
         .ok()
-        .and_then(|work| work.checked_mul(6))
+        .and_then(|size| size.checked_mul(6))
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
     let identity_count = path_identity_count(path)?;
     let structure_count = path
@@ -269,6 +264,9 @@ pub fn runtime_value_path_json(
         .checked_add(1)
         .and_then(|count| count.checked_add(identity_count))
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner
+        .admit_projected_nodes(filament_exact::length_amount(structure_count))
+        .map_err(CauseCodecError::OutputAdmission)?;
     let structure_bytes = structure_count
         .checked_mul(64)
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
@@ -285,24 +283,22 @@ pub fn runtime_value_path_json(
         )
         .and_then(|bytes| bytes.checked_add(structure_bound))
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    owner
-        .admit_output_bytes(materialization_bound)
-        .map_err(CauseCodecError::OutputAdmission)?;
-    // The canonical key spellings are counted under `w` before `of` encodes them.
-    let key_wire_bytes =
-        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::map_key_wire_bytes(path, w)?;
-    owner
-        .admit_work(
-            u64::try_from(key_wire_bytes)
-                .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-        )
-        .map_err(CauseCodecError::OutputAdmission)?;
+    let mut held = w.storage.reserve(filament_exact::length_amount(materialization_bound))?;
     let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path, w)?;
-    let output_bytes = wire.serialized_len()?;
-    owner
-        .admit_output_bytes(output_bytes)
-        .map_err(CauseCodecError::OutputAdmission)?;
+    reserve_projection_bytes(&mut held, wire.serialized_len()?)?;
     Ok(serde_json::to_value(wire)?)
+}
+
+fn reserve_projection_bytes(
+    held: &mut filament_exact::StorageLease,
+    bytes: usize,
+) -> Result<(), CauseCodecError> {
+    let requested = held
+        .bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    held.resize(requested)?;
+    Ok(())
 }
 
 struct ProjectedFieldsRef<'a>(&'a filament_semantic_value::catalog::projection::ProjectedFields);
@@ -326,6 +322,7 @@ impl serde::Serialize for ProjectedFieldsRef<'_> {
 pub fn projected_fields_json(
     fields: &filament_semantic_value::catalog::projection::ProjectedFields,
     owner: &mut OutputAdmission,
+    w: &WireLimits<'_>,
 ) -> Result<serde_json::Value, CauseCodecError> {
     struct Counter(usize);
     impl std::io::Write for Counter {
@@ -343,10 +340,12 @@ pub fn projected_fields_json(
     }
 
     let mut counter = Counter(0);
-    serde_json::to_writer(&mut counter, &ProjectedFieldsRef(fields))?;
+    w.bounds.poll()?;
     owner
-        .admit_output_bytes(counter.0)
+        .admit_projected_nodes(filament_exact::length_amount(fields.len().saturating_add(1)))
         .map_err(CauseCodecError::OutputAdmission)?;
+    serde_json::to_writer(&mut counter, &ProjectedFieldsRef(fields))?;
+    let _held = w.storage.reserve(filament_exact::length_amount(counter.0))?;
     Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
 }
 
@@ -367,10 +366,11 @@ pub fn incomplete_fields_json(
 ) -> Result<Option<serde_json::Value>, CauseCodecError> {
     use filament_semantic_value::catalog::projection::incomplete_fields;
     use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
+    let w = WireLimits::new(bounds, storage);
     match cause.projected_fields() {
         Ok(fields) => {
             return fields
-                .map(|fields| projected_fields_json(fields, owner))
+                .map(|fields| projected_fields_json(fields, owner, &w))
                 .transpose()
         }
         Err(IncompleteProjectionState::Pending) => {}
@@ -382,17 +382,16 @@ pub fn incomplete_fields_json(
         .ok_or(CauseCodecError::IncompleteProjection(
             IncompleteProjectionState::Pending,
         ))?;
+    let mut held = storage.reserve(0)?;
     let fields = incomplete_fields(source.as_ref(), bounds, storage, &mut |bytes| {
-        owner
-            .admit_output_materialization(bytes)
-            .map_err(CauseCodecError::IncompleteProjectionAdmission)
+        reserve_projection_bytes(&mut held, bytes)
     })
     .map_err(projection_error)?;
     let fields = fields.map_err(|_| {
         CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
     })?;
     fields
-        .map(|fields| projected_fields_json(&fields, owner))
+        .map(|fields| projected_fields_json(&fields, owner, &w))
         .transpose()
 }
 
@@ -422,11 +421,10 @@ pub fn keep_incomplete_fields_json(
     use fsl_foundation::semantic_incomplete::{
         IncompleteProjectionFailure, IncompleteProjectionState,
     };
+    let mut held = storage.reserve(0)?;
     cause
         .project_fields(bounds, storage, &mut |bytes| {
-            owner
-                .admit_output_materialization(bytes)
-                .map_err(CauseCodecError::IncompleteProjectionAdmission)
+            reserve_projection_bytes(&mut held, bytes)
         })
         .map_err(|failure| match failure {
             IncompleteProjectionFailure::Pending => {
@@ -2089,12 +2087,10 @@ mod tests {
                 }));
                 let outcome = if shared {
                     outcome
-                        .try_share_family(&mut OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: 100_000,
-                                output_bytes: 100_000,
-                            },
-                        ))
+                        .try_share_family(
+                            crate::test_support::fixture_bounds(),
+                            crate::test_support::fixture_storage(),
+                        )
                         .expect("the fixture retains its original cause")
                 } else {
                     outcome

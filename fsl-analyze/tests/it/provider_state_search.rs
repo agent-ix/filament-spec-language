@@ -99,7 +99,9 @@ fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
         let pair = json!({"request":request,"result":result});
         let admitted = read_supplied_transfer_premise(&pair, &exec).expect("published search pair");
         assert!(admitted.key().temporal.is_some());
-        let entry = read_result_entry(result, 0, ProviderParty::FirstParty, &exec).unwrap();
+        let entry = read_result_entry(result, 0, ProviderParty::FirstParty, &exec)
+            .expect("entry reading does not stop")
+            .expect("the published result entry is valid");
         match entry.record.value().native_value() {
             fsl_replay::TerminalValue::Inconclusive(
                 fsl_replay::InconclusiveCause::FingerprintCollisionBound {

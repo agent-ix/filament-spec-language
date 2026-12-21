@@ -160,7 +160,7 @@ fn package_input_refusal_inner(
                     ))),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Kernel(stop),
-                    ) => input_stop_cause(stop, message),
+                    ) => stop_cause(stop),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Limit(limit),
                     ) => RunCause::AnalyzePackage {
@@ -205,9 +205,9 @@ fn package_input_refusal_inner(
                 message: failure.to_string(),
             },
         },
-        PendingPackageForm::Model(
-            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-        ) => input_stop_cause(stop, message),
+        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            stop,
+        )) => stop_cause(stop),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -423,27 +423,9 @@ pub(in crate::command) fn input_stop_cause(
                 location: None,
             }
         }
-        value_limit @ Stop::ValueLimit { .. } => RunCause::NativeStop(value_limit),
-        Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class,
-            bound,
-            requested,
-        }) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::StageLimitExceeded,
-            cause: Some("logical-storage-exceeded".to_owned()),
-            pointer: None,
-            message: format!(
-                "stage_limit_exceeded: {} bound {bound} requires {requested:?}",
-                fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name(),
-            ),
-        },
-        Stop::Physical(PhysicalStop::Capacity { requested }) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::ResourceExhausted,
-            cause: Some("reservation-size-overflow".to_owned()),
-            pointer: None,
-            message: format!("bounded input reservation cannot represent {requested:?}"),
-        },
-        Stop::Semantic(_) => RunCause::AnalyzeFault,
+        other @ (Stop::ValueLimit { .. }
+        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. } | PhysicalStop::Capacity { .. })
+        | Stop::Semantic(_)) => RunCause::NativeStop(other),
     }
 }
 

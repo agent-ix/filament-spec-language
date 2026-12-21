@@ -75,10 +75,11 @@ impl ClosedFormSettlement {
     #[implements("FR-289-AC-3", "FR-248-AC-6", "FSpec-FR-331-AC-87")]
     pub fn into_retained_parts(
         self,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         (TerminalValue, ClosedFormOutcome, OccurrenceKey),
-        (Self, fsl_foundation::budget::OutputAdmissionFailure),
+        (Self, Stop),
     > {
         let Settled {
             value,
@@ -89,7 +90,7 @@ impl ClosedFormSettlement {
         if let Some(outcome) = outcome {
             return Ok((value, outcome, claim));
         }
-        match value.try_split_for_retention(owner) {
+        match value.try_split_for_retention(bounds, storage) {
             Ok((value, original)) => {
                 let outcome = match original {
                     TerminalValue::Incomplete(cause) => ClosedFormOutcome::Stopped(cause),

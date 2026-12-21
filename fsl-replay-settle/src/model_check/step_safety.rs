@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked per-query simulation settlement and its separate aggregate safety.
 
+use filament_exact::{length_amount, Stop, StorageLease};
 use filament_semantic_value::step_simulation::StepObligation;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_base::model_check::settle::vocabulary::Row;
 use fsl_replay_base::outcome::ItemLabel;
@@ -12,7 +13,8 @@ use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, SettlementBasis, SharedCertificateLocus,
+    Certification, InconclusiveCause, ProofBasis, RetainedOutput, SettlementBasis,
+    SharedCertificateLocus,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
@@ -91,8 +93,13 @@ pub enum StepCertificationError {
     Selection,
     /// Native query construction stopped.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
-    /// The original output owner denied retained materialization.
-    OutputAdmission(OutputAdmissionFailure),
+    /// Retaining the check's original stopped cause stopped.
+    StoppedCauseRetention {
+        /// The original stopped check result.
+        cause: Box<IncompleteCause>,
+        /// The stop that prevented shared retention.
+        stop: Stop,
+    },
     /// Preserve the native rejection when its locus cannot be retained.
     RejectedLocusAdmission {
         /// Original native rejection.
@@ -100,7 +107,7 @@ pub enum StepCertificationError {
         /// Its index in the actual checked query selection.
         record: Option<usize>,
         /// Original admission failure.
-        failure: OutputAdmissionFailure,
+        failure: Stop,
     },
 }
 
@@ -124,17 +131,16 @@ fn rejection_part(locus: &CertificateLocus) -> Option<&QueryPart> {
     }
 }
 
-/// Exact Arc allocation charged before sharing a stopped native cause.
-fn shared_cause_layout_bytes() -> usize {
-    std::alloc::Layout::new::<(
-        std::sync::atomic::AtomicUsize,
-        std::sync::atomic::AtomicUsize,
-    )>()
-    .extend(std::alloc::Layout::new::<IncompleteCause>())
-    .expect("Arc header and cause layout fits address space")
-    .0
-    .pad_to_align()
-    .size()
+fn retain_stopped_cause(
+    cause: IncompleteCause,
+    ctx: &EvalContext<'_>,
+) -> Result<BackendCertificate, StepCertificationError> {
+    RetainedOutput::admit(cause, ctx.bounds(), ctx.builder())
+        .map(BackendCertificate::StoppedShared)
+        .map_err(|(cause, stop)| StepCertificationError::StoppedCauseRetention {
+            cause: Box::new(cause),
+            stop,
+        })
 }
 
 /// Check the original request's nonempty Initial and ordered query selection.
@@ -145,7 +151,7 @@ pub fn certify_step_records<'r, 'p>(
     certificate: Option<&RefinementSmtCertificate>,
     limits: &CertificateCheckLimits,
     ctx: &mut EvalContext<'_>,
-    mut output_owner: OutputAdmission,
+    output_owner: OutputAdmission,
 ) -> Result<StepCertification<'r, 'p>, StepCertificationError> {
     let entries = request
         .package
@@ -177,27 +183,21 @@ pub fn certify_step_records<'r, 'p>(
         }
         Some(Err(rejection)) => (BackendCertificate::Unverifiable, Some(rejection)),
         Some(Ok(SmtProofCheck::Stopped(cause))) => {
-            output_owner
-                .admit_output_materialization(shared_cause_layout_bytes())
-                .map_err(StepCertificationError::OutputAdmission)?;
-            (BackendCertificate::StoppedShared(Arc::new(cause)), None)
+            (retain_stopped_cause(cause, ctx)?, None)
         }
-        Some(Ok(SmtProofCheck::Kernel(stop))) => match crate::settling::ctx_stop_cause(ctx, stop) {
-            Some(cause) => {
-                output_owner
-                    .admit_output_materialization(shared_cause_layout_bytes())
-                    .map_err(StepCertificationError::OutputAdmission)?;
-                (BackendCertificate::StoppedShared(Arc::new(cause)), None)
+        Some(Ok(SmtProofCheck::Kernel(stop))) => {
+            match crate::settling::ctx_stop_cause(ctx, stop.clone()) {
+                Some(cause) => (retain_stopped_cause(cause, ctx)?, None),
+                None => return Err(StepCertificationError::NativeConstruction(stop.into())),
             }
-            None => (BackendCertificate::Fault, None),
-        },
+        }
         Some(Ok(SmtProofCheck::Fault(_))) => (BackendCertificate::Fault, None),
     };
     let rejected = match rejection {
         Some(rejection) => {
             let record = rejection_part(&rejection.at)
                 .and_then(|part| entries.iter().position(|entry| entry_part(entry) == *part));
-            Some(retain_rejection(rejection, record, &mut output_owner)?)
+            Some(retain_rejection(rejection, record, ctx)?)
         }
         None => None,
     };
@@ -215,10 +215,10 @@ pub fn certify_step_records<'r, 'p>(
 fn retain_rejection(
     rejection: CertificateRejection,
     record: Option<usize>,
-    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<(CertificateRule, SharedCertificateLocus, Option<usize>), StepCertificationError> {
     let CertificateRejection { rule, at } = rejection;
-    let at = SharedCertificateLocus::try_new(at, output_owner).map_err(|(at, failure)| {
+    let at = SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()).map_err(|(at, failure)| {
         StepCertificationError::RejectedLocusAdmission {
             rejection: CertificateRejection { rule, at },
             record,
@@ -296,6 +296,7 @@ pub struct StepRecordsSettlement {
     pub(super) safety_basis: SettlementBasis,
     pub(super) safety_truth: Truth,
     pub(super) output_owner: OutputAdmission,
+    pub(super) storage: StorageLease,
 }
 
 /// Aggregate safety selects its own parent's original row, or owns a separate
@@ -320,7 +321,7 @@ pub enum StepSafety {
 )]
 pub fn settle_step_records(
     verdicts: &[StepRecordVerdict<'_>],
-    mut certification: StepCertification<'_, '_>,
+    certification: StepCertification<'_, '_>,
     hypotheses: &[HypothesisVerdict<'_>],
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
     replay_initial: Option<InitialRefinementReplay<'_>>,
@@ -333,10 +334,7 @@ pub fn settle_step_records(
         });
     }
     for (position, (actual, expected)) in verdicts.iter().zip(certification.entries).enumerate() {
-        certification
-            .output_owner
-            .admit_work(1)
-            .map_err(output_refusal)?;
+        ctx.bounds().poll().map_err(native_stop)?;
         if actual.kind != filament_checked::model::capability::Capability::OperationContract
             || actual.occurrence != expected.occurrence()
             || *actual.part != entry_part(expected)
@@ -374,10 +372,9 @@ fn fold_selected_records(
                 fsl_eval::simulation::ExpansionStop::allocation(usize::MAX),
             )
         })?;
-    certification
-        .output_owner
-        .admit_output_materialization(bytes)
-        .map_err(output_refusal)?;
+    let storage = ctx.bounds().poll()
+        .and_then(|()| ctx.builder().reserve(length_amount(bytes)))
+        .map_err(native_stop)?;
     let mut records = Vec::new();
     records.try_reserve_exact(verdicts.len()).map_err(|_| {
         StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
@@ -385,6 +382,7 @@ fn fold_selected_records(
         ))
     })?;
     for (index, verdict) in verdicts.iter().enumerate() {
+        ctx.bounds().poll().map_err(native_stop)?;
         records.push(match verdict.decision {
             EffectiveStepDecision::RetainedProof(certification) => StepRowSettlement::Original {
                 basis: SettlementBasis::DecisiveWitness,
@@ -454,11 +452,12 @@ fn fold_selected_records(
         safety_basis,
         safety_truth,
         output_owner: certification.output_owner,
+        storage,
     })
 }
 
-fn output_refusal(failure: OutputAdmissionFailure) -> StepSimulationRefusal {
-    StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(failure))
+fn native_stop(stop: Stop) -> StepSimulationRefusal {
+    StepSimulationRefusal::NativeConstruction(stop.into())
 }
 
 fn settled(row: Row) -> StepSimulationSettlement {

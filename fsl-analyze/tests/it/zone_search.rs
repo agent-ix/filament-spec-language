@@ -867,10 +867,8 @@ fn a_safety_proof_carries_a_reachability_certificate() {
     assert_eq!(admitted.start, 0);
     assert!(admitted.path.is_empty());
     assert_eq!(admitted.target, DivergentTarget::Quiescent(0));
-    assert_eq!(
-        certificate,
-        proved(claim(&four, ZoneCheckLimits::default(), &Cancel::new()))
-    );
+    let repeated = proved(claim(&four, ZoneCheckLimits::default(), &Cancel::new()));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
 
     let deadlock_free = proved(deadlock(&four));
     assert_eq!(
@@ -941,10 +939,11 @@ fn a_locked_node_is_listed_with_its_edges() {
 }
 
 fn edge_index(certificate: &Certificate, edge: &CertEdge) -> usize {
+    let expected = format!("{edge:#?}");
     certificate
         .edges
         .iter()
-        .position(|other| other == edge)
+        .position(|other| format!("{other:#?}") == expected)
         .expect("a listed edge")
 }
 
@@ -1730,6 +1729,8 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
         atoms.sort_by_key(|(start, _)| *start);
         let p = (atoms.len() == 2).then(|| atoms[0].1);
         let (mut held, mut failed, mut odd) = (0, 0, 0);
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         for _ in 0..1_000 {
             let unrolled = lasso(&mut stream, 3);
             let mut letters = Lasso {
@@ -1740,6 +1741,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 node,
                 &unrolled.stamps,
                 &mut |atom, at| letters.reading(atom, at),
+                &exec,
             )
             .expect("the automaton reads the lasso");
             let trace = TimedTrace::new(

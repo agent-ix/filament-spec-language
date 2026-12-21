@@ -3,6 +3,7 @@
 
 use crate::certificate::closure::CertificateRejection;
 use crate::execute::refusal::{ReplayAllocation as _, ReplayRefusal};
+use filament_exact::Stop;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
@@ -22,7 +23,7 @@ pub enum ModelCheckSettlementError {
         /// The original typed rejection returned with its locus intact.
         rejection: CertificateRejection,
         /// The original typed output-admission denial.
-        failure: OutputAdmissionFailure,
+        failure: Stop,
     },
     /// The original refinement replay result could not be retained under the
     /// request's output owner.
@@ -31,7 +32,7 @@ pub enum ModelCheckSettlementError {
         /// The original replay settlement returned unchanged on denial.
         original: Box<RefinementTraceSettlement>,
         /// The original typed output-admission denial.
-        failure: OutputAdmissionFailure,
+        failure: Stop,
     },
     /// Replay could not materialize its request-owned output and did not
     /// produce a terminal result.
@@ -41,7 +42,7 @@ pub enum ModelCheckSettlementError {
     #[error("request output admission refused run-end retention: {failure:?}")]
     RunEndAdmission {
         /// The original typed output-admission denial.
-        failure: OutputAdmissionFailure,
+        failure: Stop,
     },
 }
 
@@ -62,11 +63,18 @@ impl ModelCheckSettlementError {
     /// retained output could not be admitted.
     pub fn admission_failure(&self) -> Option<&OutputAdmissionFailure> {
         match self {
+            Self::ReplayMaterialization(refusal) => refusal.output_admission_failure(),
+            _ => None,
+        }
+    }
+
+    /// The kernel stop that prevented retaining a native result.
+    pub fn retention_stop(&self) -> Option<&Stop> {
+        match self {
             Self::OutputAdmission { failure, .. }
             | Self::ReplayRetention { failure, .. }
             | Self::RunEndAdmission { failure } => Some(failure),
-            Self::ReplayMaterialization(refusal) => refusal.output_admission_failure(),
-            Self::NativeConstruction(_) => None,
+            _ => None,
         }
     }
 
@@ -76,9 +84,7 @@ impl ModelCheckSettlementError {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
-            Self::OutputAdmission { .. }
-            | Self::ReplayRetention { .. }
-            | Self::RunEndAdmission { .. } => None,
+            _ => self.retention_stop().and_then(fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes),
         }
     }
 }

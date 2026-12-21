@@ -59,7 +59,17 @@ fn derived(terminal: &str) -> (Vec<ItemObligation<Subject>>, Vec<ItemObligation<
             package: checked.checker_record(),
         },
     ];
-    let authored = items.iter().map(ModelTemporalItem::obligation).collect();
+    let authored = items
+        .iter()
+        .map(|item| {
+            let obligation = item.obligation();
+            ItemObligation {
+                subject: (*obligation.subject).clone(),
+                kind: obligation.kind,
+                reductions: obligation.reductions,
+            }
+        })
+        .collect();
     let derived = derived_items(&items, &[], &[], OVER_M);
     for (item, obligation) in &derived {
         assert_eq!(item.item_kind(), Some(ItemKind::DeadlockFreedom));

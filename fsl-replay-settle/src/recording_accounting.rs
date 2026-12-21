@@ -183,9 +183,10 @@ impl OutcomeAccounting {
     #[doc(hidden)]
     pub fn from_admitted_terminal<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
+        warning_storage: Option<filament_exact::StorageLease>,
     ) -> Self {
         Self {
-            core: ItemAccounting::from_admitted_terminal(record).map(Some),
+            core: ItemAccounting::from_admitted_terminal(record, warning_storage).map(Some),
             original_recording: None,
             omit_partial_failure_err: false,
         }

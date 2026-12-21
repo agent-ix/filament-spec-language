@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain-data snapshot of a shared semantic incomplete cause.
 
-use alloc::{boxed::Box, string::String};
-use filament_exact::{Bounds, StorageBudget};
+use alloc::{boxed::Box, string::String, sync::Arc};
+use core::{mem::size_of, ops::Deref, sync::atomic::AtomicUsize};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::catalog::projection::{ProjectedFields, ProjectionError};
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::value_path::RuntimeValuePath;
@@ -23,6 +24,57 @@ pub struct SemanticIncomplete {
     pub value_path: Option<RuntimeValuePath>,
     /// Original typed cause retained while its owner-funded fields/path remain pending.
     pub source: Option<Box<dyn IncompleteCoded>>,
+}
+
+/// An immutable family outcome whose reservation follows every shared reader.
+pub type SharedSemanticIncomplete = Arc<RetainedSemanticIncomplete>;
+
+/// One retained semantic outcome and the lease covering its shared allocation.
+#[derive(Debug)]
+pub struct RetainedSemanticIncomplete {
+    value: SemanticIncomplete,
+    _lease: StorageLease,
+}
+
+#[repr(C)]
+struct SharedAllocation {
+    strong: AtomicUsize,
+    weak: AtomicUsize,
+    payload: RetainedSemanticIncomplete,
+}
+
+impl RetainedSemanticIncomplete {
+    /// Share the original outcome after polling and reserving its live bytes.
+    /// Allocations already owned by the payload move unchanged.
+    ///
+    /// # Errors
+    /// A stop returns the original owned payload and the unchanged kernel stop.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn admit(
+        value: Box<SemanticIncomplete>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SharedSemanticIncomplete, (Box<SemanticIncomplete>, Stop)> {
+        if let Err(stop) = bounds.poll() {
+            return Err((value, stop));
+        }
+        let bytes = size_of::<SharedAllocation>();
+        match storage.reserve(filament_exact::length_amount(bytes)) {
+            Ok(lease) => Ok(Arc::new(Self {
+                value: *value,
+                _lease: lease,
+            })),
+            Err(stop) => Err((value, stop)),
+        }
+    }
+}
+
+impl Deref for RetainedSemanticIncomplete {
+    type Target = SemanticIncomplete;
+
+    fn deref(&self) -> &Self::Target {
+        &self.value
+    }
 }
 
 /// Whether the owning family's catalog projection has run.

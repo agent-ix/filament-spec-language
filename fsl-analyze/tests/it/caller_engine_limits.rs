@@ -24,7 +24,12 @@ struct Recording<F> {
     count: Cell<usize>,
 }
 
-impl<F: Fn(&ItemForm)> Negotiate for Recording<F> {
+fn ignore_item_form(_: &ItemForm) {}
+
+impl<F> Negotiate for Recording<F>
+where
+    F: for<'item> Fn(&'item ItemForm),
+{
     fn negotiate(
         &self,
         item: &ClaimItem,
@@ -40,7 +45,7 @@ impl<F: Fn(&ItemForm)> Negotiate for Recording<F> {
 fn inspect_negotiated_form(
     request: &Path,
     settings: &[(Setting, u64)],
-    inspect: impl Fn(&ItemForm),
+    inspect: impl for<'item> Fn(&'item ItemForm),
 ) {
     let mut caller = fsl_command::command::CommandLimits::analyze();
     for (setting, bound) in settings {
@@ -239,7 +244,7 @@ fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
 
 fn assert_unsupported_spill(path: &Path) {
     let recording = Recording {
-        inspect: |_| {},
+        inspect: ignore_item_form,
         count: Cell::new(0),
     };
     let mut caller = fsl_command::command::CommandLimits::analyze();

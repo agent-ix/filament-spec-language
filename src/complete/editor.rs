@@ -112,10 +112,17 @@ pub enum DocumentFailure {
         /// All actual candidates in stable order.
         candidates: Vec<PositionProfile>,
     },
-    /// The request's output owner refused the next charge.
+    /// The request reached its projected node limit.
     OutputLimit {
-        /// The original work or materialization denial.
+        /// The original projected node denial.
         cause: OutputAdmissionFailure,
+        /// The query point in the exact requested source.
+        region: SourceRegion,
+    },
+    /// Semantic authoring stopped while checking or projecting the answer.
+    AuthoringStopped {
+        /// The original bounded operation failure.
+        stop: Box<filament_exact::Stop>,
         /// The query point in the exact requested source.
         region: SourceRegion,
     },

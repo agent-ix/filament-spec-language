@@ -358,8 +358,7 @@ pub fn execute_plan(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: limits.subject.emit.projected_nodes,
-            output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
+            projected_nodes: limits.subject.emit.projected_nodes,
         },
     );
     let dispositions = settle_in_order(plan, &plan.order, |index| {
@@ -911,7 +910,6 @@ impl Execution<'_> {
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
                     input: package.model, bytes: package.bytes, supply: package.supply,
-                    composition_budget: &self.plan.budget.0,
                     binding, node, claim: self.plan.selected(node).0,
                     declaring, declaration, callable,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),
@@ -1460,6 +1458,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::TaskCounterexampleWire(_)
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
         | crate::analyze::AnalyzeRefusal::ContractOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractInputStop(_)
         | crate::analyze::AnalyzeRefusal::ContractTerminalRetention { .. }
         | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
         | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }

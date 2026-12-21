@@ -3,7 +3,7 @@
 //! tests separately check attempt predicates and effective post-state writes.
 
 use super::*;
-use filament_exact::{Value, ValueType};
+use filament_exact::{EffectiveId, OriginalDeclarationKey, Value, ValueType};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
     classify_package_accesses, load_buffering_shapes, package_load_buffering_shapes, Capacities,
@@ -72,13 +72,34 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         let mut ctx = root.exec();
         let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx).unwrap();
         let model = ModelSystem::new(simulation, &mut ctx).unwrap();
-        let ValueType::Reference(ty) = program
+        let over_type = program
             .over_type
             .checked_copy(ctx.bounds(), ctx.builder())
-            .expect("the fixture type fits")
+            .expect("the fixture type fits");
+        let ValueType::Reference(ty) = &over_type
         else {
             panic!("reference over")
         };
+        let mut effective_type: Option<EffectiveId> = None;
+        for part in ty.owner_chain() {
+            let original = OriginalDeclarationKey::construct(
+                part.package().to_owned(),
+                part.node().to_owned(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the effective type part fits the route");
+            effective_type = Some(
+                EffectiveId::construct(
+                    effective_type.as_ref(),
+                    original,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("the effective type fits the route"),
+            );
+        }
+        let ty = effective_type.expect("the reference type has an identity");
         let over = Value::Reference(
             model
                 .written_reference(ty, &subject.over, ctx.bounds(), ctx.builder())

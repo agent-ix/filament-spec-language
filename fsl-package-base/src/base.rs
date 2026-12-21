@@ -1960,6 +1960,7 @@ impl Emission {
     }
 
     /// Validates the selected model enum rows against this admitted package.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn selected_model_enums<'a>(
         &'a self,
         package: &'a filament_contract_model::CheckedPackageV2,

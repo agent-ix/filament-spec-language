@@ -29,9 +29,13 @@ pub(crate) fn compile(model: &str) -> Vec<u8> {
         fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the authored planning model source is admitted");
-    let packages =
-        fsl_model_intake::package_input_from_sources([("example/config-version", &source)])
-            .expect("the small planning model compiles to package input");
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let packages = fsl_model_intake::package_input_from_sources(
+        [("example/config-version", &source)],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the small planning model compiles to package input");
     serde_json::to_vec(
         packages
             .get("example/config-version")

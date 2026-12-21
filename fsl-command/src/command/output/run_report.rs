@@ -19,9 +19,11 @@ pub(super) fn spine_run_document(
 ) -> super::super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let lifecycle =
-        fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission.as_deref_mut())
-            .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
+    let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.storage().budget());
+    let lifecycle = fsl_replay::OutcomeDocument::from_call(
+        &mut outcome,
+        output_admission.as_deref_mut().map(|owner| (owner, &wire)),
+    ).map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
     // FR-963: the run's category is the most severe of the call's and
     // every settled item's, the call's on a tie.
     let category = settled.as_ref().map_or(call_category, |settled| {
@@ -117,18 +119,18 @@ pub(super) fn spine_run_document(
                     let owner = output_admission
                         .as_deref_mut()
                         .ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
-                    fsl_replay::projected_fields_json(fields, owner)
+                    fsl_replay::projected_fields_json(fields, owner, &wire)
                 })
                 .transpose()
                 .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
             let value_path = cause
                 .source_value_path()
                 .map(|path| {
-                    let wire = fsl_foundation::identity_text::WireLimits::new(
-                        exec.bounds(),
-                        exec.storage().budget(),
-                    );
-                    fsl_replay::runtime_value_path_json(path, output_admission, &wire)
+                    fsl_replay::runtime_value_path_json(
+                        path,
+                        output_admission,
+                        &wire,
+                    )
                 })
                 .transpose()
                 .map_err(NativeRunResultError::Witness)

@@ -378,10 +378,8 @@ fn stream_admitted(
     // A cancellation during open returns its original cause without a stream.
     let mut monitor = match ProtocolMonitor::open(input, request(), ctx) {
         Err(refusal) => {
-            if let Some(cause) = prefix_cancelled(&refusal) {
-                return Err(super::cause_of(
-                    fsl_foundation::diagnostic::StageFailure::Cancelled(cause),
-                ));
+            if let Some(stop) = prefix_stop(&refusal) {
+                return Err(crate::command::ctx_stop(ctx, stop.clone()));
             }
             return Err(invalid("protocol", refusal.to_string()));
         }
@@ -416,19 +414,16 @@ fn stream_admitted(
             (Ok(settled), None) => monitor
                 .settled_summary(settled)
                 .ok_or(RunCause::AnalyzeFault)?,
-            (Err(failure), None) => return Err(package_run_cause(failure, name, &ctx)),
+            (Err(failure), None) => return Err(package_run_cause(failure, name, ctx)),
         }
     };
     Ok(written(&summary, name, &counts))
 }
 
-/// The caller's cancellation, when it is what stopped a record or the open.
-fn prefix_cancelled(refusal: &RecordingRefusal) -> Option<filament_exact::CancelCause> {
+/// The kernel stop that prevented the record or open from completing.
+fn prefix_stop(refusal: &RecordingRefusal) -> Option<&filament_exact::Stop> {
     match refusal.native_prefix() {
-        Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-            stop: filament_exact::Stop::Cancelled { cause },
-            ..
-        }) => Some(*cause),
+        Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped { stop, .. }) => Some(stop),
         _ => None,
     }
 }
@@ -557,9 +552,12 @@ fn stream(
                     }
                 }
                 Err(refusal) => {
-                    if let Some(cause) = prefix_cancelled(&refusal) {
-                        stopped = Some(cause);
-                        return Ok(false);
+                    if let Some(stop) = prefix_stop(&refusal) {
+                        if let filament_exact::Stop::Cancelled { cause } = stop {
+                            stopped = Some(*cause);
+                            return Ok(false);
+                        }
+                        return Err(crate::command::ctx_stop(ctx, stop.clone()));
                     }
                     window.commit_at(DeadlineCheckpoint::ProtocolRecord(index));
                     if let Some(cause) = cancel.cause() {

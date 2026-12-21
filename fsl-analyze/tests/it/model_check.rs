@@ -863,7 +863,7 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
             terminals += 1;
             assert_eq!(value(&state, "c1"), 3);
             assert!(matches!(
-                state.state().populations[&crate::counter::key("gates")]["g1"].fields
+                &*state.state().populations[&crate::counter::key("gates")]["g1"].fields
                     [&crate::counter::key("Gate/open")],
                 filament_exact::Value::Boolean(true)
             ));
@@ -1689,8 +1689,10 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     let roots = unbounded_roots(&refusal);
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);
+    let root = crate::route::TestRoot::new();
     let held: Vec<_> = system_without_universe(&world)
-        .domains(&crate::route::TestRoot::new().exec())
+        .domains(&root.exec())
+        .expect("the admitted domain list is bounded")
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();
@@ -1902,8 +1904,10 @@ fn a_population_with_no_universe_is_refused_before_exploring() {
     let roots = unbounded_roots(&refusal);
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);
+    let root = crate::route::TestRoot::new();
     let held: Vec<_> = system_without_universe(&world)
-        .domains(&crate::route::TestRoot::new().exec())
+        .domains(&root.exec())
+        .expect("the admitted domain list is bounded")
         .into_iter()
         .filter(|(_, value_type)| matches!(value_type, ValueType::Population(_)))
         .collect();

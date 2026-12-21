@@ -3070,6 +3070,7 @@ fn every_behavior_result(
             &record,
             crate::analyze::settlement::accounting::exploration_method(record.value()),
             output_owner,
+            exec,
         )
     });
     // FR-896-AC-11: the closure check reads neither a requirement nor the

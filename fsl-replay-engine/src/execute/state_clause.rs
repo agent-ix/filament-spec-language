@@ -121,6 +121,10 @@ pub fn clone_witness_with_funding(
     ctx: &EvalContext<'_>,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
+    ctx.bounds().poll().map_err(|stop| super::stop_refusal(ctx, stop))?;
+    output_admission
+        .admit_projected_nodes(1)
+        .map_err(ReplayRefusal::OutputAdmission)?;
     let path_step_bytes = record
         .value_path
         .steps
@@ -141,15 +145,10 @@ pub fn clone_witness_with_funding(
         .saturating_add(path_step_bytes)
         .saturating_add(decision_path_bytes)
         .saturating_add(operand_bytes);
-    output_admission
-        .admit_output_materialization(requested)
-        .map_err(|failure| {
-            ReplayRefusal::RuntimeValuePathComparison(
-                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
-                    failure,
-                ),
-            )
-        })?;
+    let _held = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(requested))
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
     copy_witness(record, ctx.bounds(), ctx.builder()).map_err(|stop| super::stop_refusal(ctx, stop))
 }
 
@@ -162,6 +161,7 @@ fn copy_value_path(
     use filament_semantic_value::value_path::ValuePathStep;
     let mut steps = Vec::with_capacity(path.steps.len());
     for step in &path.steps {
+        bounds.poll()?;
         steps.push(match step {
             ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
             ValuePathStep::OptionValue => ValuePathStep::OptionValue,

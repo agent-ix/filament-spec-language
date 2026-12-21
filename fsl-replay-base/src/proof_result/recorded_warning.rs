@@ -82,22 +82,20 @@ impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
     /// they do not acquire a new global funding claim (QSL-3899 scope ruling).
     ///
     /// # Errors
-    /// Returns the actual cumulative work denial before comparing source bytes.
+    /// Returns the kernel stop if comparison is interrupted.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub fn equal_using(
         &self,
         other: &Self,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<bool, fsl_foundation::budget::OutputAdmissionFailure> {
+        bounds: &filament_exact::Bounds,
+    ) -> Result<bool, filament_exact::Stop> {
+        bounds.poll()?;
         match (self.load_pair(), other.load_pair()) {
             (Some((left_load, left_store)), Some((right_load, right_store))) => Ok(
-                super::warning_retention::transitions_equal(left_load, right_load, owner)?
-                    && super::warning_retention::transitions_equal(left_store, right_store, owner)?,
+                super::warning_retention::transitions_equal(left_load, right_load, bounds)?
+                    && super::warning_retention::transitions_equal(left_store, right_store, bounds)?,
             ),
-            (Some(_), None) | (None, Some(_)) => {
-                owner.admit_work(1)?;
-                Ok(false)
-            }
+            (Some(_), None) | (None, Some(_)) => Ok(false),
             (None, None) => Ok(match (self, other) {
                 (
                     Self::StrongFairnessWouldExclude(left),

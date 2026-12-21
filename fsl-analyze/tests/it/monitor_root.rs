@@ -1026,7 +1026,12 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).expect("the plan root");
     let package = admitted(&root);
     let rows = ir_source_record_rows(&root);
-    let handoff = fsl_package::identity_rows(&root.emission(), &package, &mut native_budget)
+    let handoff = fsl_package::identity_rows(
+        &root.emission(),
+        &package,
+        native_budget.bounds(),
+        native_budget.storage(),
+    )
         .expect("the final emission retains required handoff facts");
     let bytes = handoff
         .to_bytes(&package, fixture_bounds(), fixture_storage())
@@ -1714,9 +1719,9 @@ fn reach_model_type(reached: ReachedModelType) {
         other => panic!("the genuine custom-domain plan root must read: {other:?}"),
     };
     let mut budget = NativeJoinBudget::new(100_000_000, 100_000_000);
-    let identities = fsl_package::identity_rows(&emission, &package, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, &package, budget.bounds(), budget.storage())
         .expect("same-emission identity rows");
-    let equality = fsl_package::equality_witness(&emission, &package, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &package, budget.bounds(), budget.storage())
         .expect("same-emission equality rows");
     let enums = fsl_package::test_support::selected_source_enum_rows(&emission, &mut budget)
         .expect("source enum adapter");
@@ -1735,7 +1740,8 @@ fn reach_model_type(reached: ReachedModelType) {
         .map(|(index, row)| {
             fsl_package::test_support::selected_source_collection_row_to_ir(
                 row,
-                &mut budget,
+                budget.bounds(),
+                budget.storage(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
                     form: "monitor_source_collection_row",

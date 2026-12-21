@@ -579,9 +579,9 @@ impl<'a> ClauseSubject<'a> {
         let envelope = match retained {
             Some(envelope) => envelope,
             None if clause_has_reference_literal(self.package.checker_record(), self.node) => {
-                replay_wire(&inputs, shape, payload, output_owner)?.1
+                replay_wire(&inputs, shape, payload)?.1
             }
-            None => return replay_over(&inputs, shape, payload, output_owner),
+            None => return replay_over(&inputs, shape, payload),
         };
         let root = self.limits.route_root(inputs.cancel);
         let mut exec = root.exec();
@@ -829,7 +829,6 @@ pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_replay_cancel(inputs.cancel)?;
     if shape.members.function.is_some()
@@ -844,7 +843,7 @@ pub(super) fn replay_over(
         )
         .map_err(|_| fault("package-emission"))?;
         let package = read_package(emission.package().bytes(), inputs.limits)?;
-        let (wire, target, envelope) = request_and_envelope_model_subject(
+        let (wire, target, envelope, _documents_storage) = request_and_envelope_model_subject(
             WireParts {
                 package,
                 dependencies: crate::source_acquisition::dependency_wires(inputs.package),
@@ -858,7 +857,6 @@ pub(super) fn replay_over(
             },
             &shape.occurrence,
             payload,
-            output_owner,
         )?;
         return replay_model_subject(
             wire,
@@ -881,7 +879,7 @@ pub(super) fn replay_over(
             inputs.cancel,
         );
     }
-    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
+    let (wire, envelope, _documents_storage) = replay_wire(inputs, shape, payload)?;
     replay_model_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
@@ -1074,11 +1072,11 @@ pub(super) fn replay_wire<'p, T: fsl_eval::simulation::SubjectTransition>(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &'p TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
         WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1088,7 +1086,7 @@ pub(super) fn replay_wire<'p, T: fsl_eval::simulation::SubjectTransition>(
         inputs.limits.subject.emit,
     )
     .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
-    replay_wire_over(inputs, &emission, shape, payload, output_owner)
+    replay_wire_over(inputs, &emission, shape, payload)
 }
 
 /// [`replay_wire`] over an `emission` the caller already made, so a caller
@@ -1098,11 +1096,11 @@ pub(super) fn replay_wire_over<'p, T: fsl_eval::simulation::SubjectTransition>(
     emission: &fsl_package_base::Emission,
     shape: ReplayShape,
     payload: &'p TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
         WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1121,7 +1119,6 @@ pub(super) fn replay_wire_over<'p, T: fsl_eval::simulation::SubjectTransition>(
         },
         shape,
         payload,
-        output_owner,
     )
 }
 
@@ -1157,11 +1154,11 @@ pub(crate) fn request_and_envelope<'p, T: fsl_eval::simulation::SubjectTransitio
     parts: WireParts<'_, '_>,
     shape: ReplayShape,
     payload: &'p TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
         WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1178,6 +1175,7 @@ pub(crate) fn request_and_envelope<'p, T: fsl_eval::simulation::SubjectTransitio
     } = parts;
     let root = limits.route_root(cancel);
     let exec = root.exec();
+    let (documents, documents_storage) = super::replay_documents(binding, &exec)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
     let wire = ReplayRequestWire {
@@ -1219,10 +1217,10 @@ pub(crate) fn request_and_envelope<'p, T: fsl_eval::simulation::SubjectTransitio
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(binding, output_owner)?,
+        documents,
     };
     let envelope = replay_envelope(&shape, payload, limits, backend, &exec)?;
-    Ok((wire, envelope))
+    Ok((wire, envelope, documents_storage))
 }
 
 /// FR-071-AC-34: construct the in-process request and envelope for a
@@ -1233,12 +1231,12 @@ pub(crate) fn request_and_envelope_model_subject<'p, T: fsl_eval::simulation::Su
     parts: WireParts<'_, '_>,
     occurrence: &OccurrenceKey,
     payload: &'p TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
         ModelSubjectTarget,
         WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1255,6 +1253,7 @@ pub(crate) fn request_and_envelope_model_subject<'p, T: fsl_eval::simulation::Su
     } = parts;
     let root = limits.route_root(cancel);
     let exec = root.exec();
+    let (documents, documents_storage) = super::replay_documents(binding, &exec)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let target = ModelSubjectTarget::from_occurrence(occurrence)
         .ok_or_else(|| fault("model-subject-occurrence"))?;
@@ -1281,7 +1280,7 @@ pub(crate) fn request_and_envelope_model_subject<'p, T: fsl_eval::simulation::Su
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(binding, output_owner)?,
+        documents,
     };
     let envelope = WitnessEnvelope::reconstruct_model_subject(
         WitnessPacket {
@@ -1303,7 +1302,7 @@ pub(crate) fn request_and_envelope_model_subject<'p, T: fsl_eval::simulation::Su
         exec.builder(),
     )
     .map_err(|error| envelope_refusal(error, fault("model-subject-envelope")))?;
-    Ok((wire, target, envelope))
+    Ok((wire, target, envelope, documents_storage))
 }
 
 /// The same bounded envelope for byte-request and retained source replay.
@@ -1999,7 +1998,7 @@ impl<'a> PackageClauseSubject<'a> {
         let name = named(self.source_clause.name(), exec.bounds(), exec.builder())
             .map_err(clause_refusal)?;
         let package = read_package(self.package_bytes, &self.limits)?;
-        let (wire, envelope) = request_and_envelope(
+        let (wire, envelope, _documents_storage) = request_and_envelope(
             WireParts {
                 package,
                 dependencies: Vec::new(),
@@ -2027,7 +2026,6 @@ impl<'a> PackageClauseSubject<'a> {
                 transcript: CLAUSE_TRANSCRIPT,
             },
             payload,
-            output_owner,
         )?;
         fsl_replay::replay_model_trace_from_package(
             fsl_replay::ReplayRequestInput {
@@ -3001,7 +2999,11 @@ protocol Flow using p over (input: M::Widget) on origin {
             fsl_package::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+            bytes,
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the replay package identities");
         let node = graph
             .wire_id(

@@ -7,8 +7,8 @@ use serde_json::Value;
 use fsl_foundation::Code;
 
 use super::{
-    package_name, wire, FormalSource, Intake, PreparedModelBasedTestRun, PreparedRun, Result,
-    RunCause,
+    package_name, wire, FormalSource, Intake, NativeResult, PreparedModelBasedTestRun, PreparedRun,
+    Result, RunCause,
 };
 
 #[implements("FR-1039-AC-20")]
@@ -1149,10 +1149,19 @@ pub(super) fn prepare(
     .map_err(|error| model_input_error(error, &ctx))?;
     let exit_code = record.exit_code();
     let record = result_record(&record, &package_name(source.source().identity()), &ctx)?;
+    let document = wire::ModelBasedTestDocument {
+        format: fsl_replay::spine::Label::new(),
+        model_based_test: record,
+    };
+    let value = NativeResult::model_based_test_document(
+        &document,
+        &ctx,
+        &mut super::package_run::output_owner(),
+    )?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(PreparedRun::ModelBasedTest(Box::new(
         PreparedModelBasedTestRun {
-            record,
+            value,
             exit_code,
             sources,
         },

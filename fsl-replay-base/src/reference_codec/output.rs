@@ -102,22 +102,28 @@ impl ReferenceOutputError {
     #[implements("FR-531-AC-69")]
     #[implements("FR-230-AC-78")]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
+        match self.stop()? {
+            filament_exact::Stop::Cancelled { cause } => Some(*cause),
+            _ => None,
+        }
+    }
+
+    /// Borrow the kernel stop from an admitted identity conversion.
+    #[doc(hidden)]
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
         match self {
-            Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable => {
-                None
-            }
-            Self::Codec(cause) => super::refusal::reference_cancel_cause(cause),
+            Self::Catalog(fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop)) => Some(stop),
+            Self::Codec(cause) => super::refusal::reference_stop(cause),
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Stopped(
-                            filament_exact::Stop::Cancelled { cause },
-                        ),
-                    ) => Some(*cause),
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                    ) => Some(stop),
                     _ => None,
                 }
             }
-            Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
+            Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable
+            | Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
         }
     }
 }
@@ -149,21 +155,17 @@ pub fn with_model_output_context<T>(
     storage: &filament_exact::StorageBudget,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
 ) -> Result<Option<T>, ReferenceOutputError> {
-    let Some((budget, identity)) = system.input().reference_budget() else {
+    let Some((_, identity)) = system.input().reference_budget() else {
         return Ok(None);
     };
-    // Admission is one native phase. Do not hold its lock while a codec or
-    // a caller callback is running under the retained normalization owners.
     let catalog = {
-        let mut budget = budget
-            .lock()
-            .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
             fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(
                 source,
                 model,
-                &mut budget,
+                bounds,
+                storage,
             )?
         } else {
             let owner =
@@ -177,7 +179,8 @@ pub fn with_model_output_context<T>(
             fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(
                 owner.package(),
                 model,
-                &mut budget,
+                bounds,
+                storage,
             )?
         }
     };

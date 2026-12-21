@@ -63,6 +63,8 @@ pub struct StepSimulationRecords {
     /// One terminal record per per-step simulation record, in `records`
     /// order.
     records: Vec<StepSimulationRecord>,
+    /// The live reservation for the retained row array.
+    _record_storage: filament_exact::StorageLease,
     /// The original safety half, either an indexed row or its distinct settlement.
     safety: StepSafety,
     /// The actual native basis of the selected safety settlement.
@@ -196,7 +198,7 @@ pub fn settle_step_simulations(
         certificate_limits,
         replay_initial,
         source_read,
-        mut output_owner,
+        output_owner,
     } = item;
     let entries = request
         .package
@@ -218,17 +220,10 @@ pub fn settle_step_simulations(
             hypotheses
                 .len()
                 .saturating_mul(std::mem::size_of::<super::step_input::HypothesisVerdict<'_>>()),
-        )
-        .saturating_add(
-            records
-                .len()
-                .saturating_mul(std::mem::size_of::<StepSimulationRecord>()),
         );
-    output_owner
-        .admit_output_materialization(projection_bytes)
-        .map_err(|failure| {
-            StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(failure))
-        })?;
+    let _projection_storage = ctx.bounds().poll().and_then(|()| {
+        ctx.builder().reserve(filament_exact::length_amount(projection_bytes))
+    }).map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
     let mut verdicts = Vec::new();
     verdicts.try_reserve_exact(records.len()).map_err(|_| {
         StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
@@ -245,6 +240,7 @@ pub fn settle_step_simulations(
             )
         })?;
     for record in &hypotheses {
+        ctx.bounds().poll().map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
         hypothesis_views
             .push(super::step_input::hypothesis(record).ok_or(StepSimulationRefusal::Hypotheses)?);
     }
@@ -264,17 +260,26 @@ pub fn settle_step_simulations(
         replay_initial,
         ctx,
     )?;
+    drop(verdicts);
+    drop(hypothesis_views);
+    drop(_projection_storage);
     let super::step_safety::StepRecordsSettlement {
         records: settlements,
         safety,
         output_owner,
         safety_basis,
         safety_truth,
+        storage: _settlement_storage,
     } = settled;
+    let record_bytes = records.len().saturating_mul(std::mem::size_of::<StepSimulationRecord>());
+    let record_storage = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(record_bytes))
+        .map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
     let mut output = Vec::new();
     output.try_reserve_exact(records.len()).map_err(|_| {
         StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
-            projection_bytes,
+            record_bytes,
         ))
     })?;
     for (original, decision) in records.into_iter().zip(settlements) {
@@ -282,6 +287,7 @@ pub fn settle_step_simulations(
     }
     Ok(StepSimulationRecords {
         records: output,
+        _record_storage: record_storage,
         safety,
         safety_basis,
         safety_truth,

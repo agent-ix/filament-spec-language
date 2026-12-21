@@ -34,6 +34,7 @@ mod por_world;
 mod prob_world;
 mod protocol_footprint_support;
 mod provider_schema_support;
+mod provider_test_support;
 mod refinement_protocol_support;
 mod relation_claims_support;
 mod source_value_support;
