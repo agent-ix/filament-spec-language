@@ -465,6 +465,13 @@ impl SourceGraph {
             .as_ref()
             .map_or(&product, |view| view.product.as_ref());
         let choices = if let Some(admission) = &source.caller_admission {
+            let mut poll = || {
+                source.item.poll().map_err(|record| {
+                    super::Halt::Refusal(super::ProductRefusal::Stopped(
+                        super::super::ProductStop::Record(record),
+                    ))
+                })
+            };
             let mut reserve = |bytes: Option<usize>| -> super::super::Step<()> {
                 let mut admission = admission.borrow_mut();
                 let bytes = bytes
@@ -481,6 +488,7 @@ impl SourceGraph {
             };
             choices_with(
                 evaluated,
+                &mut poll,
                 &mut |left, right| source.same_source_action(left, right),
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
@@ -489,7 +497,7 @@ impl SourceGraph {
                 })),
             )?
         } else {
-            choices(evaluated)
+            choices(evaluated, source.item)?
         };
         let mut adjacency = source.source_buffer::<Vec<usize>>(choices.len())?;
         for actions in &choices {
