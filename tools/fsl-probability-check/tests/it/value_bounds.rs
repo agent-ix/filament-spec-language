@@ -637,7 +637,7 @@ fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
 fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let mut comparison_stop = None;
+    let comparison_stop = std::cell::RefCell::new(None);
     let result = requests_offering(
         &link_under_even(">=", "rational(2,5)"),
         SNAPSHOT,
@@ -653,10 +653,11 @@ fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
                         &entry.value,
                         &super::fixture_rational(1, 1),
                     );
-                    match &outcome {
+                    match outcome {
                         filament_exact::Outcome::Completed(order) => order.is_ne(),
-                        filament_exact::Outcome::Stopped(_) => {
-                            comparison_stop = Some(outcome);
+                        filament_exact::Outcome::Stopped(stop) => {
+                            *comparison_stop.borrow_mut() =
+                                Some(filament_exact::Outcome::Stopped(stop));
                             false
                         }
                     }
@@ -666,8 +667,9 @@ fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
         },
     );
     assert!(
-        comparison_stop.is_none(),
-        "rational comparison outcome: {comparison_stop:?}"
+        comparison_stop.borrow().is_none(),
+        "rational comparison outcome: {:?}",
+        comparison_stop.borrow()
     );
     result
 }
@@ -1365,7 +1367,7 @@ fn state_predicate_and_bounded_fair_bounds_keep_their_ranking_rules() {
 fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states() {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 3;
-    let mut comparison_stop = None;
+    let comparison_stop = std::cell::RefCell::new(None);
     let (requests, settlement) = requests_offering(
         &acyclic("rational(2,5)", true),
         SNAPSHOT,
@@ -1380,18 +1382,20 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
                         &row.value,
                         &super::fixture_rational(0, 1),
                     );
-                    match &outcome {
+                    match outcome {
                         filament_exact::Outcome::Completed(order) => order.is_eq(),
-                        filament_exact::Outcome::Stopped(_) => {
-                            comparison_stop = Some(outcome);
+                        filament_exact::Outcome::Stopped(stop) => {
+                            *comparison_stop.borrow_mut() =
+                                Some(filament_exact::Outcome::Stopped(stop));
                             false
                         }
                     }
                 })
                 .expect("a state of value 0");
             assert!(
-                comparison_stop.is_none(),
-                "rational comparison outcome: {comparison_stop:?}"
+                comparison_stop.borrow().is_none(),
+                "rational comparison outcome: {:?}",
+                comparison_stop.borrow()
             );
             certificate.values.remove(unnamed);
         },
