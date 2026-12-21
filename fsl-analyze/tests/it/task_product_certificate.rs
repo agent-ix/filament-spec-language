@@ -61,6 +61,20 @@ pub(crate) type Certificate = ZoneCertificate<OccurrenceKey>;
 /// A certificate as the producer stores it.
 pub(crate) type Stored = fsl_replay::StoredZoneCertificate<OccurrenceKey>;
 
+fn fixture_zone_copy(zone: &Zone) -> Zone {
+    let root = TestRoot::new();
+    let exec = root.exec();
+    fixture_zone_result(zone.copy(&exec), "the fixture zone copies")
+}
+
+pub(crate) fn fixture_zone_result<T>(result: Result<T, fsl_replay::ZoneError>, context: &str) -> T {
+    match result {
+        Ok(copy) => copy,
+        Err(fsl_replay::ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(error) => panic!("{context}: {error:?}"),
+    }
+}
+
 /// The checker's reading of a stored certificate.
 pub(crate) fn checked(stored: &Stored) -> Certificate {
     fsl_replay::read_stored_certificate(stored, &TestRoot::new().exec()).expect("a matrix")
@@ -99,8 +113,8 @@ fn hull(left: &Zone, right: &Zone) -> Zone {
     let mut cells = Vec::new();
     for i in 0..dim {
         for j in 0..dim {
-            let a = left.bound(i, j, &exec).expect("bound");
-            let b = right.bound(i, j, &exec).expect("bound");
+            let a = fixture_zone_result(left.bound(i, j, &exec), "left zone bound");
+            let b = fixture_zone_result(right.bound(i, j, &exec), "right zone bound");
             cells.push(match (a, b) {
                 (Some(a), Some(b)) => Some(
                     if fixture_integer_less(&b.0, &a.0) || (a.0 == b.0 && (!a.1 || b.1)) {
@@ -113,7 +127,7 @@ fn hull(left: &Zone, right: &Zone) -> Zone {
             });
         }
     }
-    Zone::from_matrix(dim, cells, &exec).expect("matrix")
+    fixture_zone_result(Zone::from_matrix(dim, cells, &exec), "fixture matrix")
 }
 
 pub(crate) struct Built {
@@ -137,21 +151,24 @@ fn producer_zone(zone: &fsl_analyze::zone_check::Dbm) -> Zone {
             });
         }
     }
-    let transported = Zone::from_matrix(
-        zone.dim(),
-        cells.iter().map(|cell| {
-            cell.as_ref()
-                .map(|(value, strict)| (value.fixture_copy(), *strict))
-        }),
-        &exec,
-    )
-    .expect("producer DBM has canonical shape");
+    let transported = fixture_zone_result(
+        Zone::from_matrix(
+            zone.dim(),
+            cells.iter().map(|cell| {
+                cell.as_ref()
+                    .map(|(value, strict)| (value.fixture_copy(), *strict))
+            }),
+            &exec,
+        ),
+        "producer DBM has canonical shape",
+    );
     for row in 0..zone.dim() {
         for column in 0..zone.dim() {
             assert_eq!(
-                transported
-                    .bound(row, column, &exec)
-                    .expect("transported cell"),
+                fixture_zone_result(
+                    transported.bound(row, column, &exec),
+                    "transported cell",
+                ),
                 cells[row * zone.dim() + column],
                 "transport must not normalize a producer cell"
             );
@@ -364,7 +381,7 @@ fn build_with_expected_refusal(
             nodes.push(CertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
-                zone: vertex.zone.copy(&exec).expect("the fixture zone copies"),
+                zone: fixture_zone_copy(&vertex.zone),
                 locked: false,
                 product: None,
             });
@@ -979,10 +996,7 @@ fn the_certificate_is_the_reachable_closure() {
         let copy = CertNode {
             state_key: first.state_key.clone(),
             automaton_state: first.automaton_state,
-            zone: first
-                .zone
-                .copy(&TestRoot::new().exec())
-                .expect("the fixture zone copies"),
+            zone: fixture_zone_copy(&first.zone),
             locked: first.locked,
             product: first.product,
         };
@@ -1119,11 +1133,15 @@ fn a_node_that_does_not_cover_is_rejected() {
                         j
                     },
                 );
-                cells.push(zone.bound(i, j, &TestRoot::new().exec()).expect("bound"));
+                let root = TestRoot::new();
+                cells.push(fixture_zone_result(zone.bound(i, j, &root.exec()), "bound"));
             }
         }
-        c.nodes[last].zone =
-            Zone::from_matrix(dim, cells, &TestRoot::new().exec()).expect("matrix");
+        let root = TestRoot::new();
+        c.nodes[last].zone = fixture_zone_result(
+            Zone::from_matrix(dim, cells, &root.exec()),
+            "matrix",
+        );
     });
     assert_task_rejection(
         rejected(swapped),
@@ -1377,7 +1395,7 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
         nodes: vec![CertNode {
             state_key: location.source_key().clone(),
             automaton_state: 0,
-            zone: Zone::zero(dim, &exec).expect("the fixture zone fits"),
+            zone: fixture_zone_result(Zone::zero(dim, &exec), "the fixture zone fits"),
             locked: false,
             product: None,
         }],
@@ -1622,8 +1640,10 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
         .map(|key| CertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.into_bytes()),
             automaton_state: 0,
-            zone: Zone::universe(automaton.clocks().len() + 1, &exec)
-                .expect("the fixture zone fits"),
+            zone: fixture_zone_result(
+                Zone::universe(automaton.clocks().len() + 1, &exec),
+                "the fixture zone fits",
+            ),
             locked: false,
             product: None,
         })
@@ -2043,9 +2063,7 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
         format_args!("task-product certificate"),
     );
     let reduced = edit(&world, claim, |c| {
-        c.nodes[node].zone = first
-            .copy(&TestRoot::new().exec())
-            .expect("the fixture zone copies");
+        c.nodes[node].zone = fixture_zone_copy(first);
     });
     let (rule, at) = rejected(reduced);
     assert_eq!(rule, CertificateRule::SuccessorMissing);
@@ -2076,7 +2094,8 @@ fn rows(rows: &[[i64; 6]]) -> Zone {
         .flatten()
         .map(|&value| Some((fixture_integer_value(i128::from(value)), false)))
         .collect();
-    Zone::from_matrix(6, cells, &TestRoot::new().exec()).expect("a matrix")
+    let root = TestRoot::new();
+    fixture_zone_result(Zone::from_matrix(6, cells, &root.exec()), "a matrix")
 }
 
 /// FR-418-AC-13 (ZC-19/ZC-23 shape): the periodic task `a` (period 4 ms,
@@ -2205,10 +2224,7 @@ fn a_node_not_closed_under_delay_is_successor_missing_at_itself() {
         })
         .expect("a node with one entry region and delay successors");
     let narrowed = edit(&world, "SFp", |c| {
-        c.nodes[node].zone = quotient.vertices[entry]
-            .zone
-            .copy(&TestRoot::new().exec())
-            .expect("the fixture zone copies");
+        c.nodes[node].zone = fixture_zone_copy(&quotient.vertices[entry].zone);
     });
     assert_task_rejection(
         rejected(narrowed),

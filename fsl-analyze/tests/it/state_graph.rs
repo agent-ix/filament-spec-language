@@ -39,7 +39,7 @@ use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 fn copy_path(path: &ModelPath) -> ModelPath {
     path.copy_within(fixture_bounds(), fixture_storage())
-        .expect("the fixture path fits")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
@@ -47,7 +47,7 @@ fn copy_steps(steps: &[ModelStep]) -> Vec<ModelStep> {
         .iter()
         .map(|step| {
             step.copy_within(fixture_bounds(), fixture_storage())
-                .expect("the fixture step fits")
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
         })
         .collect()
 }

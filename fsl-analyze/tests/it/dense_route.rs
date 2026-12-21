@@ -38,12 +38,12 @@ fn bounded_occurrence(
                 bounds,
                 storage,
             )
-            .expect("fixture claim role copies within bounds"),
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             node.claim().ordinal(),
             bounds,
             storage,
         )
-        .expect("fixture claim origin copies within bounds"),
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     )
 }
 

@@ -28,8 +28,8 @@ pub(crate) enum ExactFault {
     ZeroDenominator,
     /// The value as written is past the rational-bits ceiling
     /// (`s3.rational_bits`); `bits` is its
-    /// measure (a lower bound once a written integer or a decimal scale is
-    /// past the ceiling by its digit count alone).
+    /// measure (a lower bound when a written integer cannot fit the caller's
+    /// bounds or a decimal scale is too large to measure exactly).
     AboveCeiling {
         /// The measure.
         bits: u64,
@@ -68,13 +68,14 @@ fn power_of_ten_bits(scale: Option<u64>) -> u64 {
 }
 
 /// The bit length of `|literal|`. A literal of `d` digits is at least
-/// `10^(d-1)`, so one whose digit count alone puts it past `ceiling` is
-/// measured by that lower bound without building it; any other is built
-/// under the stage's bounds and measured exactly.
+/// `10^(d-1)` when nonzero. Measure exactly under the caller's bounds
+/// whenever the integer can fit them, even after the stage ceiling is
+/// exceeded. A digit count already exceeding both limits proves the stage
+/// refusal without building the integer.
 fn literal_bits(literal: &IntegerLiteral, ceiling: u64, exact: Exact<'_>) -> Result<u64, Stop> {
     let digits = literal.as_str().trim_start_matches('-').len();
     let at_least = power_of_ten_bits(u64::try_from(digits.saturating_sub(1)).ok());
-    if at_least > ceiling {
+    if digits > 1 && at_least > ceiling && at_least > exact.bounds().limits().integer_bits {
         return Ok(at_least);
     }
     Ok(literal
@@ -82,8 +83,8 @@ fn literal_bits(literal: &IntegerLiteral, ceiling: u64, exact: Exact<'_>) -> Res
         .magnitude_bits())
 }
 
-/// FR-185's measure of `value` as written, measured against `ceiling`: past
-/// it, the measure may be the lower bound [`literal_bits`] gives.
+/// FR-185's measure of `value` as written, with a lower bound when the
+/// written integer or scale is too large to measure exactly.
 pub(crate) fn written_bits(
     value: &ExactValueForm,
     ceiling: u64,
