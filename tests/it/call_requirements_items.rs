@@ -98,14 +98,22 @@ fn check(
         fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the unit checks")
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks")
 }
 
 fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
@@ -193,8 +201,12 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
             .through_original_operation(),
     )
     .expect("the unit emits");
-    let empty_domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the fixture has no domain packages");
+    let empty_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the fixture has no domain packages");
     let read = fsl_package::read_evaluation_emission(
         checked.package(),
         &emitted,
@@ -411,7 +423,12 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
 #[test]
 fn only_value_validity_records_have_an_owner() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -449,9 +466,11 @@ fn only_value_validity_records_have_an_owner() {
 #[trace("TC-1308", "FR-046-AC-1", "FR-513-AC-3")]
 #[test]
 fn predicate_calls_from_each_clause_family_share_one_checked_callee() {
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("the ConfigVersion package is keyed by its identity");
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -1014,9 +1033,11 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         "function querySum using v(s: Sequence<Int[0, 9]>[0, 3]): Integer pure { sum<Config::VersionNumber>(x in s: x) }\n",
         "function queryUnitMap using v(s: Sequence<Quantity<meter>>[0, 3]): Sequence<Quantity<meter>>[0, 3] pure { map(x in s: x) }\n",
     );
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("ConfigVersion domain package");
     let value_fixture = FixtureContext::new();
     let sequence_type = filament_exact::CollectionType::new(
@@ -1195,9 +1216,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
 #[trace("TC-1308", "FR-046-AC-7", "FR-513-AC-6")]
 #[test]
 fn nested_predicate_query_preserves_nested_output_on_the_spine() {
-    use filament_exact::{
-        CollectionKind, CollectionType, IntegerInterval, Value, ValueType,
-    };
+    use filament_exact::{CollectionKind, CollectionType, IntegerInterval, Value, ValueType};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
 
@@ -1329,9 +1348,7 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
 #[trace("TC-1308", "FR-046-AC-4", "FR-513-AC-5")]
 #[test]
 fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
-    use filament_exact::{
-        CollectionKind, CollectionType, IntegerInterval, Value, ValueType,
-    };
+    use filament_exact::{CollectionKind, CollectionType, IntegerInterval, Value, ValueType};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
     use num_traits::ToPrimitive;

@@ -477,7 +477,10 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
             kinds(&written),
             [Some(ItemKind::Formula), Some(ItemKind::DeadlockFreedom)]
         );
-        let derived = written.items()[1].clone();
+        let derived = written.items()[1].checked_copy(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ).expect("bounded derived request item");
         let obligation = model_obligation(
             written.obligation(derived.index()).expect("its obligation"),
             &item.request.subject,
@@ -544,7 +547,10 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
         &DerivedLimits::default(),
     );
     assert_eq!(kinds(&written), [Some(ItemKind::Formula)]);
-    let formula = written.items()[0].clone();
+    let formula = written.items()[0].checked_copy(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("bounded formula request item");
     let obligation = model_obligation(
         written.obligation(formula.index()).expect("its obligation"),
         &item.request.subject,

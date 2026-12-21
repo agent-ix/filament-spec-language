@@ -15,6 +15,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
+use crate::route::TestRoot;
 use crate::timed_world::{family_world, World};
 use crate::zone_replay::{payload, replay, walk, whole};
 use crate::zone_search::{INFINITE, TIMED};
@@ -124,7 +125,7 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
             digital: false,
         },
         &crate::model_settle_support::envelope_at(counterexample, key, occurrence),
-        &filament_exact::Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("replays");
     assert!(matches!(
@@ -154,9 +155,11 @@ fn a_task_automaton_ceiling_reads_a_quantifier_family() {
          release One.a on M::Call::fire_a;\n",
     );
     let system = world.system();
-    let timed =
-        TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN).expect("a timed subject");
-    let product = TaskProductSystem::new(timed, "OneFp").expect("a checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    assert_eq!(automaton.clocks()[0].ceiling, whole(5));
+    let root = TestRoot::new();
+    let ctx = root.exec();
+    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN, &ctx)
+        .expect("a timed subject");
+    let product = TaskProductSystem::new(timed, "OneFp", &ctx).expect("a checked task product");
+    let automaton = TaskAutomaton::new(&product, &ctx).expect("a task automaton");
+    assert_eq!(*automaton.clocks()[0].ceiling, whole(5));
 }

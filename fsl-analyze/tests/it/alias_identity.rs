@@ -6,9 +6,12 @@
 //! other's, in both assignments of the packages to the units.
 
 use crate::prob_world::{Model, Operation, World};
+use crate::route::TestRoot;
 use filament_exact::{Cancel, Value};
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild};
+use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_replay::ModelCheckLimits;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 /// `Server.level` in `0..=99` of the package `package`: `grow` takes 0 to 99
@@ -59,9 +62,14 @@ fn server(
 /// The reward `reward` on the one costed `grow` edge of `claim`'s product in `world`,
 /// which carries no reward but those of `allowed`.
 fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 {
+    let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let request = world.request(claim, ModelCheckLimits::default());
+    let item = ItemExec::new(root.exec(), request.limits.max_state_edge_visits);
     let product = match build_product(
-        world.request(claim, ModelCheckLimits::default()),
-        &Cancel::new(),
+        request,
+        &item,
+        &cancel,
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
         Ok(ProbBuild::Built(product)) => product,
@@ -70,7 +78,7 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
     let costs: Vec<i64> = product
         .edges
         .iter()
-        .flat_map(|edge| &edge.rewards)
+        .flat_map(|edge| edge.rewards.iter())
         .filter_map(|(name, value)| {
             assert!(
                 allowed.contains(&name.as_str()),
@@ -78,7 +86,7 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
                 name.as_str()
             );
             let cost: i64 = match value {
-                Value::Integer(integer) => integer.to_string().parse().expect("small"),
+                Value::Integer(integer) => integer.fixture_to_string().parse().expect("small"),
                 other => panic!("{claim}: not an integer: {other:?}"),
             };
             (name.as_str() == reward).then_some(cost)
