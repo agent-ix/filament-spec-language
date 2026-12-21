@@ -118,9 +118,8 @@ pub struct CheckedHandoffRequest {
     pub emit: package_inputs::Request,
     /// The corpus to add.
     pub corpus: Corpus,
-    /// The finite work and logical-storage ceilings of the identity file's
-    /// native joins (FR-531, FR-358). The writer owns no default: the caller
-    /// states them, and one budget of them serves the write.
+    /// The caller's storage ceiling for handoff admission and witness
+    /// materialization (FR-531, FR-358).
     pub native_join: fsl_package_base::NativeJoinLimits,
 }
 
@@ -537,7 +536,16 @@ fn stage_compiled(
     // The staging route's root: the default value limits over the caller's
     // cancellation handle, with the route's builder storage.
     let bounds = route_bounds(cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let exec = fsl_foundation::exec::Exec::route_root(
+        &bounds,
+        fsl_foundation::exec::StorageOwner::new(
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                request.native_join.storage,
+            ),
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+        ),
+    );
     let bytes = compiled.emitted.package().bytes().to_vec();
     let (evidence, dependencies) = acquire_evidence(&compiled, &exec)?;
     poll_cancel(cancel)?;
@@ -588,7 +596,6 @@ fn stage_compiled(
     )?;
     files.insert("selection.json", selection.to_bytes()?)?;
     files.insert("inventory.json", inventory_file(&compiled, &bytes, &exec)?)?;
-    let mut budget = request.native_join.budget();
     let manifest = DependencyManifest {
         format: DEPENDENCIES_FORMAT,
         dependencies: dependencies
@@ -616,8 +623,6 @@ fn stage_compiled(
             emission_identity_file(
                 &dependency.emission,
                 &dependency.package,
-                &mut budget,
-                request.native_join,
                 &exec,
             )?,
         )?;
@@ -626,27 +631,18 @@ fn stage_compiled(
             emission_equality_file(
                 &dependency.emission,
                 &dependency.package,
-                &mut budget,
-                request.native_join,
                 &exec,
             )?,
         )?;
     }
     files.insert(
         "identities.json",
-        identity_file(&compiled, &package, &mut budget, request.native_join, &exec)?,
+        emission_identity_file(compiled.emitted.emission(), &package, &exec)?,
     )?;
     poll_cancel(cancel)?;
     files.insert(
         "equality.json",
-        equality_file(
-            &compiled,
-            request,
-            &package,
-            &mut budget,
-            request.native_join,
-            &exec,
-        )?,
+        emission_equality_file(compiled.emitted.emission(), &package, &exec)?,
     )?;
     if request.corpus == Corpus::Standard {
         poll_cancel(cancel)?;
@@ -876,79 +872,42 @@ fn inventory_file(
 /// `identities.json` (FR-531 "The identity file"): the selected model identity
 /// rows of the in-process unit that join the admitted `package`, in the order
 /// the emitter holds them.
-fn identity_file(
-    compiled: &EmittedPackageInputs,
-    package: &filament_contract_model::CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
-    exec: &fsl_foundation::exec::Exec<'_>,
-) -> Result<Vec<u8>, Error> {
-    emission_identity_file(compiled.emitted.emission(), package, budget, limits, exec)
-}
-
 fn emission_identity_file(
     emission: &fsl_package_base::Emission,
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    fsl_package::identity_rows(emission, package, budget)
-        .map_err(|refused| match refused {
-            fsl_package::IdentityFileRefusal::Rows(rows) => match limits.refusal(rows, budget) {
-                Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
-                None => unnameable("adapter budget denial has no unpaid charge".to_owned()),
+    let refuse = |refused| match refused {
+            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                Ok(stop) => Error::Stopped(stop),
+                Err(rows) => unnameable(format!("identity file: {rows}")),
             },
-            fsl_package::IdentityFileRefusal::Native(native)
-                if fsl_semantics::model::intake::is_native_budget_denial(&native) =>
-            {
-                match limits.refusal(native, budget) {
-                    Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
-                    None => unnameable("native budget denial has no unpaid charge".to_owned()),
-                }
-            }
             other => unnameable(format!("identity file: {other}")),
-        })?
-        .to_bytes(package, exec.bounds(), exec.storage().budget())
-        .map_err(|refused| match refused {
-            fsl_package::IdentityFileRefusal::Rows(rows) => rows
-                .stop()
-                .cloned()
-                .map(Error::Stopped)
-                .unwrap_or_else(|| unnameable(format!("identity file: {rows}"))),
-            other => unnameable(format!("identity file: {other}")),
-        })
+    };
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    fsl_package::identity_rows(emission, package, bounds, storage)
+        .map_err(refuse)?
+        .to_bytes(package, bounds, storage)
+        .map_err(refuse)
 }
 
 /// `equality.json` (FR-531 "The equality file"): the producer's equality
 /// witness rows of the in-process unit, written empty when the unit holds no
 /// equality application, in the order the emitter holds them.
-fn equality_file(
-    compiled: &EmittedPackageInputs,
-    _request: &CheckedHandoffRequest,
-    package: &filament_contract_model::CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
-    exec: &fsl_foundation::exec::Exec<'_>,
-) -> Result<Vec<u8>, Error> {
-    emission_equality_file(compiled.emitted.emission(), package, budget, limits, exec)
-}
-
 fn emission_equality_file(
     emission: &fsl_package_base::Emission,
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    fsl_package::equality_witness(emission, package, budget)
-        .map_err(|error| match limits.refusal(error, budget) {
-            Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
-            None => unnameable("equality adapter refused without a resource denial".to_owned()),
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    fsl_package::equality_witness(emission, package, bounds, storage)
+        .map_err(|error| match error.into_stop() {
+            Ok(stop) => Error::Stopped(stop),
+            Err(error) => unnameable(format!("equality file: {error}")),
         })?
-        .to_bytes(package, exec.bounds(), exec.storage().budget())
+        .to_bytes(package, bounds, storage)
         .map_err(|refused| match refused {
             fsl_package::EqualityFileRefusal::Stopped(stop) => Error::Stopped(stop),
             other => unnameable(format!("equality file: {other}")),

@@ -110,9 +110,11 @@ impl<'a> Prepared<'a> {
     pub fn new(world: &'a World, max_candidates: u64) -> Result<Self, AxisError> {
         let mut request = world.simulation();
         request.limits.expansion.max_candidates = max_candidates;
-        let system = ModelSystem::new(request).map_err(|error| fail("system", error))?;
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let mut ctx = crate::route::root(&bounds);
+        let system = ModelSystem::new(request, &mut ctx).map_err(|error| fail("system", error))?;
         let initial = system
-            .try_initial()
+            .try_initial(&mut ctx)
             .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
         let [initial] =
             <[_; 1]>::try_from(initial).map_err(|states| fail("one initial state", states))?;
@@ -127,7 +129,8 @@ impl<'a> Prepared<'a> {
     pub fn expand(
         &self,
     ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
-        self.system.successors(&self.initial)
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        self.system.successors(&self.initial, &mut crate::route::root(&bounds))
     }
 }
 

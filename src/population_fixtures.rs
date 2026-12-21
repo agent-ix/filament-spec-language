@@ -25,6 +25,7 @@
 //! derivations and re-encoded with IR's public encoder, then read by IR's
 //! public reader; nothing of IR is copied.
 
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_semantic_value::checking::CheckMode;
 use std::{
     fs, io,
@@ -233,9 +234,11 @@ fn with_population_package<T>(
         None,
         Expression::boolean(true),
     );
-    let packages = fsl_model_intake::package_input([DOMAIN_PACKAGE])
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Builder, PACKAGE_OUTPUT_BYTES);
+    let packages = fsl_model_intake::package_input([DOMAIN_PACKAGE], &bounds, &storage)
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
-    let mut declarations = assemble(&packages)?;
+    let mut declarations = assemble(&packages, &bounds, &storage)?;
     declarations.functions.extend([pop]);
     let graph = declarations
         .check(
@@ -251,6 +254,8 @@ fn with_population_package<T>(
 /// assembler, as spine `compile` runs it.
 fn assemble(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<PackageDeclarations, Error> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let stage = |stage| move |detail: String| Error::Assemble { stage, detail };
@@ -269,9 +274,11 @@ fn assemble(
         &unit.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        bounds,
+        storage,
     )
     .map_err(|refusal| stage("I1")(format!("{refusal:?}")))?;
-    PackageDeclarations::assemble(raw, "spine-model".into(), unit, models, Vec::new())
+    PackageDeclarations::assemble(raw, "spine-model".into(), unit, models, Vec::new(), bounds, storage)
         .map_err(|refusal| stage("assemble")(format!("{refusal:?}")))
 }
 
@@ -356,7 +363,9 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     }
     let library = LibraryName::new("spine-model")
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
-    let domain_packages = fsl_model_intake::package_input([DOMAIN_PACKAGE])
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Builder, NATIVE_JOIN_STORAGE);
+    let domain_packages = fsl_model_intake::package_input([DOMAIN_PACKAGE], &bounds, &storage)
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
     let mut admitted = AdmittedPackages::default();
     read_import_view(

@@ -418,7 +418,7 @@ pub(super) fn run_bytes(
                 ItemExecution::ValueInvariants(value_invariant_items(
                     result,
                     Some(&package_id),
-                    Some(value_invariant_output_owner(overrides)?),
+                    Some(super::package_run::output_owner()),
                     &route_ctx,
                 ))
             } else {
@@ -497,11 +497,7 @@ pub(super) fn run_bytes(
                         certification_override,
                         packages: input.packages.clone(),
                         extension_catalog,
-                        output_admission: super::package_run::output_owner(
-                            super::overrides::stated_emit(overrides).unwrap_or_else(|| {
-                                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
-                            }),
-                        ),
+                        output_admission: super::package_run::output_owner(),
                     });
                     ItemExecution::Batch {
                         selection: Some(Box::new(fsl_replay::spine::ProgramBatchSelection::Call {
@@ -583,13 +579,8 @@ pub(super) fn run_bytes(
                         });
                 }
                 let clause_output_owner = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(_request) => {
-                        Some(super::package_run::output_owner(
-                            fsl_package_base::internal::emit_limit_values(
-                                &super::overrides::item_limits(overrides).subject.emit,
-                            )
-                            .0,
-                        ))
+                    fsl_replay::spine::ProgramBatchSelection::Clause(_) => {
+                        Some(super::package_run::output_owner())
                     }
                     _ => None,
                 };
@@ -736,9 +727,7 @@ pub(super) fn run_bytes(
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
-                        Some(value_invariant_output_owner(
-                            overrides,
-                        )?),
+                        Some(super::package_run::output_owner()),
                         &route_ctx,
                     );
                     ItemExecution::ValueInvariants(item)
@@ -1150,15 +1139,6 @@ fn value_invariant_items(
             Err(RunCause::AnalyzeFault)
         }
     }
-}
-
-/// The output owner of a value-invariants item.
-fn value_invariant_output_owner(
-    overrides: &RequestOverrides<'_>,
-) -> Result<fsl_foundation::budget::OutputAdmission> {
-    let output_bytes = super::overrides::stated_emit(overrides)
-        .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes);
-    Ok(super::package_run::output_owner(output_bytes))
 }
 
 /// A cancelled request stops with its own refusal, never an item result.

@@ -144,9 +144,6 @@ impl Transfer<'_> {
     #[implements("FR-1030-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
-        let bounds = fsl_replay_spine::route::route_bounds(self.limits.value, self.settle.cancel);
-        let context =
-            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let result = fsl_analyze::transfer_adapter::execute_transfer_route(
             fsl_analyze::transfer_adapter::TransferRouteInput::new(
                 self.checked,
@@ -237,7 +234,7 @@ impl Transfer<'_> {
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
                                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                                    RunCause::NativeStop(stop)
+                                    super::ctx_stop(self.ctx, stop)
                                 }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
@@ -255,7 +252,7 @@ impl Transfer<'_> {
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
                             fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                RunCause::NativeStop(stop)
+                                super::ctx_stop(self.ctx, stop)
                             }
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
@@ -274,19 +271,13 @@ impl Transfer<'_> {
                                     ]),
                                 }
                             }
-                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(&context, stop)
-                            }
                         }
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        super::ctx_stop(&context, stop)
+                        super::ctx_stop(self.ctx, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
-                    }
-                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
-                        RunCause::NativeStop(stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,
@@ -322,7 +313,11 @@ impl Transfer<'_> {
         };
         Ok(RunResult {
             exit_code: result.exit_code(),
-            value: NativeResult::transfer_document(&document, &self.ctx)?,
+            value: NativeResult::transfer_document(
+                &document,
+                self.ctx,
+                &mut super::package_run::output_owner(),
+            )?,
             outcome: None,
             requirements: None,
             sources: super::super::Sources::default(),

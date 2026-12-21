@@ -2,8 +2,9 @@
 //! Checked programs through the public replay run spine (QSL-2116).
 
 use filament_exact::{
-    from_admitted, from_admitted_slots, Cancel, CardinalityBound, CollectionKind, CollectionType,
-    Decimal, FieldValue, Integer, NodeKey, PathSegment, Rational, Value, ValueType,
+    from_admitted_slots, from_admitted_small_ints, Cancel, CardinalityBound, CollectionKind,
+    CollectionType, Decimal, FieldValue, Integer, NodeKey, Outcome, PathSegment, Rational, Stop,
+    Value, ValueType,
 };
 use fsl_replay::spine::{Call, CallArgument, CallOutcome, DependencyInput, SpineLimits};
 use ix_trace_rs::implements;
@@ -20,8 +21,13 @@ pub struct GeneratedProgram {
 
 /// Build a small program from fuzzer input. All constants are bounded before
 /// being embedded in the source or argument.
+///
+/// # Errors
+/// Returns the original stop if a generated argument cannot be admitted.
 #[implements("FR-100-AC-24")]
-pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
+pub fn from_bytes(data: &[u8]) -> Result<GeneratedProgram, Stop> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
     let value = i64::from(data.first().copied().unwrap_or(0) % 32);
     let selector = data.get(1).copied().unwrap_or(0) % 10;
     let second = i64::from(data.get(2).copied().unwrap_or(0) % 32);
@@ -38,8 +44,12 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
         ),
         1 => {
             let denominator = data.get(2).copied().unwrap_or(0) % 2 + 1;
-            let rational = Rational::new(Integer::one(), Integer::from(i64::from(denominator)))
-                .expect("the generated denominator is nonzero");
+            let rational = Rational::from_parts(
+                &Integer::one(),
+                &Integer::from(i64::from(denominator)),
+                &bounds,
+                &storage,
+            )?;
             (
                 "",
                 "(x: Rational[0, 1; 1, 2]): Boolean",
@@ -56,7 +66,12 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             "x = decimal(3, 0)",
             Some(CallArgument {
                 parameter: "x".to_owned(),
-                value: Value::Decimal(Decimal::new(Integer::from(value % 10), 0)),
+                value: Value::Decimal(Decimal::from_coefficient(
+                    Integer::from(value % 10),
+                    0,
+                    &bounds,
+                    &storage,
+                )?),
             }),
         ),
         3 => ("", "(): Float64[exact]", "convert<Float64[exact]>(3)", None),
@@ -75,13 +90,12 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             let bound = Some(
                 CardinalityBound::new(1, 3).expect("the generated collection bound is nonempty"),
             );
-            let collection = from_admitted(
+            let collection = admitted(from_admitted_small_ints(
                 CollectionType::new(CollectionKind::Sequence, ValueType::Integer, bound),
-                vec![
-                    Value::Integer(Integer::from(second)),
-                    Value::Integer(Integer::from(third)),
-                ],
-            );
+                &[second, third],
+                &bounds,
+                &storage,
+            ))?;
             (
                 "",
                 "(xs: Sequence<Integer>[1, 3]): Boolean",
@@ -93,16 +107,19 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             )
         }
         8 => {
-            let declaration = NodeKey::new(
-                PACKAGE_NAME,
+            let declaration = NodeKey::construct(
+                PACKAGE_NAME.to_owned(),
                 vec![PathSegment::Text("Sample".to_owned())],
                 0,
-            )
-            .expect("the generated record identity is valid");
-            let record = from_admitted_slots(
+                &bounds,
+                &storage,
+            )?;
+            let record = admitted(from_admitted_slots(
                 declaration,
                 vec![FieldValue::Present(Value::Integer(Integer::from(second)))].into_boxed_slice(),
-            );
+                &bounds,
+                &storage,
+            ))?;
             (
                 "record Sample { amount: Integer; }\n",
                 "(sample: Sample): Boolean",
@@ -124,22 +141,29 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             None,
         ),
     };
-    GeneratedProgram {
+    Ok(GeneratedProgram {
         source: format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              {declarations}function generated using v{signature} pure {{ {body} }}\n"
         ),
         argument,
+    })
+}
+
+fn admitted(outcome: Outcome<Value>) -> Result<Value, Stop> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
     }
 }
 
 /// Run a generated function through `fsl_replay::spine::run`.
 #[implements("FR-100-AC-24")]
-pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spine::RunRefusal>> {
+pub fn run(input: GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spine::RunRefusal>> {
     let call = Call::new(
         "generated".to_owned(),
-        input.argument.clone().into_iter().collect(),
+        input.argument.into_iter().collect(),
         crate::world::AMPLE,
         Default::default(),
     );
@@ -169,7 +193,8 @@ mod tests {
     #[test]
     fn a_generated_program_runs_to_an_outcome() {
         for selector in 0..10 {
-            let outcome = super::run(&super::from_bytes(&[7, selector]))
+            let input = super::from_bytes(&[7, selector]).expect("the generated argument is admitted");
+            let outcome = super::run(input)
                 .unwrap_or_else(|error| panic!("selector {selector}: {error:?}"));
             assert!(
                 matches!(outcome, fsl_replay::spine::CallOutcome::Completed(_)),
@@ -189,7 +214,8 @@ mod tests {
             (8, "Composite"),
         ];
         for (selector, expected) in cases {
-            let input = super::from_bytes(&[7, selector, 3, 5]);
+            let input = super::from_bytes(&[7, selector, 3, 5])
+                .expect("the generated argument is admitted");
             let Some(argument) = input.argument.as_ref() else {
                 panic!("selector {selector} must generate a call argument");
             };
@@ -203,7 +229,7 @@ mod tests {
                 _ => "other",
             };
             assert_eq!(actual, expected, "selector {selector}");
-            let outcome = super::run(&input).expect("the generated call is accepted");
+            let outcome = super::run(input).expect("the generated call is accepted");
             assert!(
                 matches!(outcome, fsl_replay::spine::CallOutcome::Completed(_)),
                 "selector {selector}: {outcome:?}"

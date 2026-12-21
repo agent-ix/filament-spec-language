@@ -875,7 +875,7 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
 /// Move an already retained semantic source directly into its terminal row.
 #[implements("FSpec-FR-331-AC-87")]
 fn shared_family_row(
-    cause: std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    cause: fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
 ) -> Row {
     row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
 }

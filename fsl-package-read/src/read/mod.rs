@@ -702,7 +702,9 @@ pub fn read_checked_package_v2_at(
                     }),
                 });
             }
-            let plan_refusal = match crate::internal::plan_candidate_refusal(&package, &execution) {
+            let plan_refusal = match crate::internal::plan_candidate_refusal_bounded(
+                &package, execution.bounds(), execution.storage(),
+            ) {
                 Ok(refusal) => refusal,
                 Err(stop) => return Err(stopped_stage_failure(stop)),
             };
@@ -801,7 +803,9 @@ pub fn read_checked_package_v2_at(
         }
         CheckedPackageDispatchResult::Refused(refusal) => {
             let refusal =
-                match crate::internal::locate_plan_candidate_refusal(bytes, refusal, &execution) {
+                match crate::internal::locate_plan_candidate_refusal_bounded(
+                    bytes, refusal, execution.bounds(), execution.storage(),
+                ) {
                     Ok(refusal) => refusal,
                     Err(stop) => return Err(stopped_stage_failure(stop)),
                 };

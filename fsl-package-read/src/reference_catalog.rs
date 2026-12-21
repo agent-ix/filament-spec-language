@@ -627,7 +627,8 @@ impl<'a> ReferenceCatalog<'a> {
         let owners = model
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
-        Self::from_admitted_call(package, owners, budget)?.bind_runtime(model, budget)
+        Self::from_admitted_call(package, owners, budget.bounds(), budget.storage())?
+            .bind_runtime(model, budget)
     }
 
     /// Join model references including the source objects authenticated by
@@ -645,7 +646,9 @@ impl<'a> ReferenceCatalog<'a> {
         let owners = model
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
-        let mut catalog = Self::from_admitted_call(package.package(), owners, budget)?;
+        let mut catalog = Self::from_admitted_call(
+            package.package(), owners, budget.bounds(), budget.storage(),
+        )?;
         if package
             .witness()
             .is_ok_and(|(supply, _)| !supply.identities.source_objects().is_empty())
@@ -772,9 +775,11 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_admitted_call(
         package: &'a CheckedPackageV2,
         models: &'a [fsl_semantics::model::intake::NormalizedModel],
-        budget: &mut NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         for model in models {
+            bounds.poll().map_err(ReferenceCatalogError::Denied)?;
             let rows = model
                 .exact_declaration_rows()
                 .len()
@@ -786,7 +791,7 @@ impl<'a> ReferenceCatalog<'a> {
                 )
                 .map_err(ReferenceCatalogError::Normalization)?;
         }
-        let identities = SelectedExactIdentities::from_stage_rows(
+        let identities = SelectedExactIdentities::from_stage_rows_bounded(
             package,
             models
                 .iter()
@@ -810,14 +815,22 @@ impl<'a> ReferenceCatalog<'a> {
                     })
                 })
                 .cloned(),
-            budget,
-        )?;
+            bounds,
+            storage,
+        )
+        .map_err(|error| match error {
+            filament_contract_model::ExactTypeProjectionBoundedError::Refused(error) =>
+                ReferenceCatalogError::Projection(error),
+            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
+                ReferenceCatalogError::Denied(stop),
+        })?;
         let mut declarations = Retained::default();
         for admitted in identities.declaration_rows() {
             // Borrow the genuine producer row, not the join's owned copy.
             for model in models {
                 let mut owner = SnapshotCatalogBudget(model);
                 for row in model.exact_declaration_rows() {
+                    bounds.poll().map_err(ReferenceCatalogError::Denied)?;
                     work(&mut owner, 1)?;
                     if row.form != SelectedExactDeclarationForm::ObjectType
                         || !object_node_equal(

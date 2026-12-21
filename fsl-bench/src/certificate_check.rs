@@ -82,14 +82,16 @@ pub fn fuzz(data: &[u8]) {
 fn closure(mutation: u8, index: usize) {
     let parser = fsl_cst::ParserContext::new();
     let world = crate::mc::ring_safety(1, 4, &parser).expect("finite ring seed checks");
-    let system = ModelSystem::new(simulation(&world)).expect("ring subject admits");
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
+    let system = ModelSystem::new(simulation(&world), &mut ctx).expect("ring subject admits");
     let node = world
         .package
         .checked()
         .temporal_clauses()
         .first()
         .expect("ring clause");
-    let letters = system.clause_letters(node).expect("ring letters");
+    let letters = system.clause_letters(node, &ctx).expect("ring letters");
     let subject = || {
         let mut subject = world.subject();
         subject.simulation = simulation(&world);
@@ -113,7 +115,7 @@ fn closure(mutation: u8, index: usize) {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("ring producer runs");
     let ModelCheckOutcome::Holds {
@@ -133,7 +135,8 @@ fn closure(mutation: u8, index: usize) {
         smt_encoding: Default::default(),
     };
     let check = |certificate: &_| {
-        fsl_replay::check_closure(&request, certificate, &model_limits(), &Cancel::new())
+        let mut ctx = crate::route::root(&bounds);
+        fsl_replay::check_closure(&request, certificate, &model_limits(), &mut ctx)
     };
     assert!(matches!(
         check(&certificate),
@@ -205,17 +208,19 @@ fn zone(mutation: u8, index: usize) {
     });
     let world = World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .expect("timed seed checks");
-    let system = ModelSystem::new(simulation(&world)).expect("timed subject admits");
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
+    let system = ModelSystem::new(simulation(&world), &mut ctx).expect("timed subject admits");
     let clock_limit = NonZeroU64::new(1).expect("one clock");
     let timed =
-        TimedSystem::with_max_clocks(&system, "M", clock_limit).expect("one-clock timed reading");
+        TimedSystem::with_max_clocks(&system, "M", clock_limit, &ctx).expect("one-clock timed reading");
     let node = world
         .package
         .checked()
         .temporal_clauses()
         .first()
         .expect("safety clause");
-    let letters = system.clause_letters(node).expect("timed letters");
+    let letters = system.clause_letters(node, &ctx).expect("timed letters");
     let outcome = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -237,7 +242,7 @@ fn zone(mutation: u8, index: usize) {
             },
             reductions: &Default::default(),
         },
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("zone producer runs");
     let ZoneCheckOutcome::Holds { certificate, .. } = outcome else {
@@ -245,7 +250,8 @@ fn zone(mutation: u8, index: usize) {
     };
     let mut certificate = *certificate;
     let check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
-        let certificate = &fsl_replay::read_stored_certificate(certificate).expect("a matrix");
+        let mut ctx = crate::route::root(&bounds);
+        let certificate = &fsl_replay::read_stored_certificate(certificate, &ctx).expect("a matrix");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
                 identity: system.identity_limits(),
@@ -266,7 +272,7 @@ fn zone(mutation: u8, index: usize) {
                 max_automaton_states: 16,
                 ..Default::default()
             },
-            &Cancel::new(),
+            &mut ctx,
         )
     };
     assert!(matches!(
@@ -318,13 +324,15 @@ fn probability(mutation: u8, index: usize, byte: u8) {
     let world = World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .expect("probability seed checks");
     let simulation = simulation(&world);
-    let system = ModelSystem::new(simulation.clone()).expect("probability subject admits");
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
+    let system = ModelSystem::new(simulation.clone(), &mut ctx).expect("probability subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut ctx)
         .expect("probability initial states build");
     assert_eq!(initial.len(), 1, "one terminal initial state");
     let model_key = system
-        .state_key(&initial[0], Default::default())
+        .state_key(&initial[0], Default::default(), &ctx)
         .expect("complete model key")
         .0;
     let root = fsl_replay::model_state_product_key(None, &model_key).expect("complete unbound key");
@@ -344,7 +352,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
             universes: simulation.universes,
             limits: simulation.limits,
         },
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("checker independently admits its subject");
     let mut document = ProbabilityCertificateDocument {
@@ -358,7 +366,8 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         timed: None,
         values: vec![ExactProbabilityValue {
             state: root.clone(),
-            value: Rational::from_integer(Integer::one()),
+            value: Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, ctx.builder())
+                .expect("one is representable within the fixture bounds"),
         }],
         ranking: vec![(root, 0)],
         policy: None,
@@ -384,7 +393,13 @@ fn probability(mutation: u8, index: usize, byte: u8) {
     match mutation {
         0 => return,
         1 => {
-            document.values[0].value = Rational::from_integer(Integer::from(0_i64));
+            document.values[0].value = Rational::from_parts(
+                &Integer::zero(),
+                &Integer::one(),
+                &bounds,
+                ctx.builder(),
+            )
+            .expect("zero is representable within the fixture bounds");
             bytes = write(&document);
         }
         2 => bytes.reverse(),

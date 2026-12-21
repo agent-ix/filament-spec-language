@@ -8,7 +8,7 @@
 //! [`ModelEvaluator`]. The source route builds the input from the source
 //! package's `CheckedGraph` ([`ModelCheckInput::source`], FR-531). The package
 //! route builds it once from a [`BarePackage`]'s admitted nodes
-//! ([`PackageModelInput::of`], FR-940); it never builds a `CheckedGraph`, and
+//! ([`PackageModelInput::of_bounded`], FR-940); it never builds a `CheckedGraph`, and
 //! a node whose package form is not read yet refuses the input with a typed
 //! [`PendingPackageForm`]. Unavailable optional source-model facts remain
 //! typed beside their dependent declarations; independent items retain the
@@ -1455,32 +1455,6 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
-    /// Build the ordinary package model input under a route's bounds and
-    /// storage owner without introducing a separate work ledger.
-    pub fn of_bounded(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input_for_refinements(TraceInputRequest {
-            #[cfg(test)]
-            dense_observer: None,
-            package,
-            packages,
-            normalization,
-            timed_trace: false,
-            source_objects: false,
-            retain_unavailable_sources: false,
-            owner: InputBudget::Bounded(bounds, storage),
-            refinements: None,
-            selected_tasks: None,
-            held_keys: None,
-            ordinary_item_scope: false,
-        })
-    }
-
     /// Prepare an original declaration key through the retained canonical graph.
     ///
     /// # Errors
@@ -1695,23 +1669,31 @@ impl<'p> PackageModelInput<'p> {
     /// with single-segment names. Units outside that reconstruction are not
     /// supplied by this bridge; an operation that cannot be typed still refuses
     /// rather than being left out.
-    pub fn of(
+    pub fn of_bounded(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(
+        Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
-            false,
-            false,
-            budget,
-        )
+            timed_trace: false,
+            source_objects: false,
+            retain_unavailable_sources: false,
+            owner: InputBudget::Bounded(bounds, storage),
+            refinements: None,
+            selected_tasks: None,
+            held_keys: None,
+            ordinary_item_scope: false,
+        })
     }
 
-    /// [`Self::of`] that also refuses selected model object types with no
+    /// Package model input that also refuses selected model object types with no
     /// checked attributes: the state-machine and process object types are
     /// declared under the bounds and storage owner of `budget`.
     ///
@@ -1755,7 +1737,7 @@ impl<'p> PackageModelInput<'p> {
         Ok(self)
     }
 
-    /// [`Self::of`] under the invocation's own `budget`: the package world's
+    /// [`Self::of_bounded`] under the invocation's own `budget`: the package world's
     /// type-environment work runs under its bounds and storage owner. This keeps
     /// the ordinary reconstruction mode.
     #[implements("FR-1044-AC-16")]
@@ -1781,7 +1763,7 @@ impl<'p> PackageModelInput<'p> {
     /// is normalized once under the bounds and storage owner of `native_budget`.
     ///
     /// # Errors
-    /// As [`Self::of`]; unavailable optional source-model facts instead remain
+    /// As [`Self::of_bounded`]; unavailable optional source-model facts instead remain
     /// accessible through [`Self::source_model_refusal_for_occurrence`].
     #[implements("FR-940-AC-77", "FR-940-AC-67", "FR-940-AC-76")]
     pub fn of_item_inputs_cancellable(
@@ -1881,7 +1863,7 @@ impl<'p> PackageModelInput<'p> {
     /// their uniquely joined FR-496 operation effects.
     ///
     /// # Errors
-    /// The same typed package-form errors as [`Self::of`], including a named
+    /// The same typed package-form errors as [`Self::of_bounded`], including a named
     /// source-model refusal when an operation has no unique effect row.
     #[implements("FR-940-AC-39")]
     pub fn of_source_objects(
@@ -1924,7 +1906,7 @@ impl<'p> PackageModelInput<'p> {
     ///
     /// # Errors
     ///
-    /// Refuses the same unsupported forms as [`Self::of`], except timed model roots.
+    /// Refuses the same unsupported forms as [`Self::of_bounded`], except timed model roots.
     pub fn of_timed_trace(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2299,7 +2281,7 @@ impl<'p> PackageModelInput<'p> {
     /// declaring unit, and the `probabilistic` nodes join to them as S3's
     /// records do, retaining the carried fields, populations and effect frames.
     /// The ordinary model-check input uses this same declaration reader through
-    /// [`Self::of`]; this entry returns only its probabilistic declarations.
+    /// [`Self::of_bounded`]; this entry returns only its probabilistic declarations.
     ///
     /// # Errors
     ///
@@ -2308,7 +2290,7 @@ impl<'p> PackageModelInput<'p> {
     /// [`PendingPackageForm::SourceModel`], at the row's node, when the rows
     /// do not describe source packages or a `probabilistic` node names an
     /// operation one of whose parameter types the rows do not let a reader
-    /// rebuild; otherwise as [`Self::of`].
+    /// rebuild; otherwise as [`Self::of_bounded`].
     pub fn source_object_probabilistic_model(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,

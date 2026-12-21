@@ -654,7 +654,7 @@ impl<'p> BarePackage<'p> {
             |context, name, identity, constraint, work| {
                 let node = keys
                     .key(context, bounds, storage)
-                    .map_err(BareClauseRefusal::from)?;
+                    .map_err(clause_wire)?;
                 work.text(name)?;
                 let operation = crate::exact::identifier(name, bounds, storage)
                     .map_err(|stop| NativeRowError::stopped(stop, NativeJoinLocus {

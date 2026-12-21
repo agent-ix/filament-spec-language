@@ -220,7 +220,7 @@ pub(super) fn run(
                 )
             })?,
         };
-        let mut output_owner = super::package_run::output_owner(output_bytes);
+        let mut output_owner = super::package_run::output_owner();
         let value =
             effective_limits(RunRoute::PlanSynthesis, RequestLimits::default(), overrides)?.value;
         return run_hybrid_plan(
@@ -238,6 +238,7 @@ pub(super) fn run(
             &request,
             deadline,
             &mut output_owner,
+            output_bytes,
         );
     }
     let lengths = lengths(checked).map_err(super::synthesis::after_package_read)?;
@@ -442,13 +443,17 @@ pub(super) fn run(
         objective: &objective,
         limits: &request.limits,
     };
+    let output_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        emit_output_bytes,
+    );
     let document = plan_request::plan_outcome(
         header,
         &mut result,
         rendered.as_ref(),
-        Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        Some(&mut super::package_run::output_owner()),
         intake.bounds(),
-        intake.storage(),
+        &output_storage,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -547,7 +552,6 @@ pub(super) fn run_package(
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     cancel: &Cancel,
-    mut ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
@@ -635,11 +639,19 @@ pub(super) fn run_package(
             effective.spine.model,
             &mut budget,
         )
-        .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?
+        .map_err(|original| {
+            super::analyze::package_input_refusal(original, package, |stop| {
+                super::ctx_stop(&ctx, stop)
+            })
+        })?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
         let projected = owner
-            .project_plan(bare, &claim.declaration, ctx)
-            .map_err(|original| super::analyze::package_input_refusal(original, package, ctx))?;
+            .project_plan(bare, &claim.declaration, &mut ctx)
+            .map_err(|original| {
+                super::analyze::package_input_refusal(original, package, |stop| {
+                    super::ctx_stop(&ctx, stop)
+                })
+            })?;
         let objective = package_objective(
             bare,
             owner.refinement_world(),
@@ -691,7 +703,7 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
-            ctx,
+            &mut ctx,
             |system, rules, result, render_ctx| {
                 render(
                     None,
@@ -732,7 +744,7 @@ pub(super) fn run_package(
                     super::analyze::package_input_refusal(
                         fsl_eval::simulation::model::PendingPackageForm::Model(original),
                         package,
-                        ctx,
+                        |stop| super::ctx_stop(&ctx, stop),
                     )
                 }
                 PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
@@ -748,10 +760,12 @@ pub(super) fn run_package(
                 ))
                 | PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackageInput(original),
-                )) => super::analyze::package_input_refusal(*original, package, ctx),
+                )) => super::analyze::package_input_refusal(*original, package, |stop| {
+                    super::ctx_stop(&ctx, stop)
+                }),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
-                )) => super::package_run::clause_form_not_read(ctx, *original),
+                )) => super::package_run::clause_form_not_read(&ctx, *original),
                 PlanExecutionError::Search(PlanAdapterError::Source(
                     PlanReaderError::PackageUnsupported(reason),
                 )) => RunCause::SynthesisRequest {
@@ -769,6 +783,10 @@ pub(super) fn run_package(
         })?;
         (result, rendered, objective)
     };
+    let output_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        emit_output_bytes,
+    );
     let document = plan_request::plan_outcome(
         OutcomeHeader {
             package,
@@ -778,9 +796,9 @@ pub(super) fn run_package(
         },
         &mut result,
         rendered.as_ref(),
-        Some(&mut super::package_run::output_owner(emit_output_bytes)),
+        Some(&mut super::package_run::output_owner()),
         ctx.bounds(),
-        ctx.builder(),
+        &output_storage,
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -819,6 +837,7 @@ fn run_hybrid_plan(
     request: &PlanRequest,
     deadline: &RouteDeadline<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    output_bytes: u64,
 ) -> super::Result<(u8, Json)> {
     let HybridPlanContext {
         package_name,
@@ -937,13 +956,17 @@ fn run_hybrid_plan(
             } else {
                 Some(output_owner)
             };
+            let output_storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                output_bytes,
+            );
             let outcome = plan_request::plan_outcome(
                 header,
                 &mut result,
                 rendered.as_ref(),
                 output_admission,
                 ctx.bounds(),
-                ctx.builder(),
+                &output_storage,
             )
             .map_err(plan_failure)?;
             Ok((plan_request::exit_code(result.status), outcome))
@@ -961,16 +984,23 @@ fn source_failure(
     intake: &Intake<'_>,
     ctx: &EvalContext<'_>,
 ) -> RunCause {
+    use fsl_eval::automaton::PolicyStateError;
     let error = match error {
+        PlanReaderError::Policy(PolicyStateError::Stopped(stop))
+        | PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        PlanReaderError::Policy(PolicyStateError::Cancelled(cause)) => {
+            return super::ctx_stop(ctx, Stop::Cancelled { cause });
+        }
         PlanReaderError::Policy(policy) => {
             return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         error => error,
     };
     let location = match &error {
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::Native(stop) => {
+            if let Some(kernel) = stop.kernel.as_deref() {
+                return super::ctx_stop(ctx, kernel.clone());
+            }
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
                     requested,
@@ -979,14 +1009,6 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
-        PlanReaderError::Stopped(stop) => return RunCause::NativeStop(stop),
-        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-            return RunCause::NativeStop(stop);
-        }
-        PlanReaderError::Policy(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
-            return RunCause::NativeStop(filament_exact::Stop::Cancelled { cause });
-        }
-        PlanReaderError::Policy(error) => return method_failure(&error.to_string()),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
@@ -997,7 +1019,6 @@ fn source_failure(
         | PlanReaderError::Policy(_) => {
             return method_failure(&error.to_string());
         }
-        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::ConflictingIdentity(conflict) => {
             return match conflict.admission_failure() {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
@@ -1008,11 +1029,6 @@ fn source_failure(
                 }
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };
-        }
-        PlanReaderError::Policy(_) | PlanReaderError::Stopped(_) => {
-            return method_failure(
-                "a stopped or policy-rejected plan reader reached source mapping",
-            )
         }
     };
     let broken = || RunCause::SynthesisRequest {
@@ -1268,7 +1284,7 @@ fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
                     let value = rendered_argument(text)?;
-                    Ok::<(String, Json), RunCause>((name.clone(), value))
+                    Ok((name.clone(), value))
                 })
                 .collect::<Result<_, PlanRenderError>>()?;
             let delay = rules

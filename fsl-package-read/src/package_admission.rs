@@ -138,14 +138,18 @@ pub(crate) fn admit_checked_package_with_dependencies_from_map(
     let native = filament_contract_model::NativeJoinBudget::new(limits.work, limits.storage);
     match read_checked_package(bytes, limits.for_ir(), &evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
-            match crate::internal::plan_candidate_refusal(&package, &native) {
+            match crate::internal::plan_candidate_refusal_bounded(
+                &package, native.bounds(), native.storage(),
+            ) {
                 Ok(Some(refusal)) => Err(of_reader_refusal(&refusal)),
                 Ok(None) => Ok(*package),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
         }
         CheckedPackageDispatchResult::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal(bytes, refusal, &native) {
+            match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, native.bounds(), native.storage(),
+            ) {
                 Ok(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
@@ -266,14 +270,18 @@ pub fn admit_checked_package_with_evidence(
         budget,
     ) {
         Read::AdmittedV2(package) => {
-            match crate::internal::plan_candidate_refusal(&package, budget) {
+            match crate::internal::plan_candidate_refusal_bounded(
+                &package, budget.bounds(), budget.storage(),
+            ) {
                 Ok(Some(refusal)) => Err(of_reader_refusal(&refusal)),
                 Ok(None) => Ok(*package),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
         }
         Read::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal(bytes, refusal, budget) {
+            match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, budget.bounds(), budget.storage(),
+            ) {
                 Ok(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
                 Err(stop) => Err(stopped_refusal(stop)),
             }
@@ -303,14 +311,18 @@ pub fn read_checked_package_with_extensions(
         &catalog,
         budget,
     ) {
-        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal(&package, budget)
+        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal_bounded(
+            &package, budget.bounds(), budget.storage(),
+        )
         {
             Ok(Some(refusal)) => Read::Refused(refusal),
             Ok(None) => Read::AdmittedV2(package),
             Err(stop) => Read::Stopped(stop),
         },
         Read::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal(bytes, refusal, budget) {
+            match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, budget.bounds(), budget.storage(),
+            ) {
                 Ok(refusal) => Read::Refused(refusal),
                 Err(stop) => Read::Stopped(stop),
             }

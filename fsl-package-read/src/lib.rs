@@ -314,8 +314,7 @@ pub mod internal {
         }
     }
     pub use crate::plan_candidate::{
-        locate_plan_candidate_refusal, locate_plan_candidate_refusal_bounded,
-        plan_candidate_refusal, plan_candidate_refusal_bounded,
+        locate_plan_candidate_refusal_bounded, plan_candidate_refusal_bounded,
     };
     #[doc(hidden)]
     pub mod read {

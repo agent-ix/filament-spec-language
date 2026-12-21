@@ -166,7 +166,7 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original family cause retained in its native shared storage.
     SharedFamilySemanticIncomplete(
-        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
     ),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(T),

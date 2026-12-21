@@ -880,11 +880,12 @@ fn execute_clause(
             &mut budget,
         )
     } else {
-        fsl_eval::simulation::model::PackageModelInput::of(
+        fsl_eval::simulation::model::PackageModelInput::of_bounded(
             bare,
             packages,
             model_limits,
-            &mut budget,
+            ctx.bounds(),
+            ctx.builder(),
         )
     }
     .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?;
@@ -985,11 +986,12 @@ fn execute_state(
     };
     let bounds = route_bounds(value_limits, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let model = fsl_eval::simulation::model::PackageModelInput::of(
+    let model = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         bare,
         inputs.packages,
         inputs.model_limits,
-        &mut budget,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .map_err(|refusal| package_model_failure(&ctx, "clause.selection", refusal))?
     .with_reference_budget(

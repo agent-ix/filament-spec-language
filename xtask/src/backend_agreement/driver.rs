@@ -365,7 +365,7 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     }
 }
 
-fn recheck_kernel_stop(stop: filament_exact::Stop) -> Recheck {
+pub(super) fn recheck_kernel_stop(stop: filament_exact::Stop) -> Recheck {
     use filament_exact::{PhysicalStop, Stop};
     let (code, cause) = match stop {
         Stop::Cancelled { cause } => ("cancelled", fsl_foundation::stop_record::StopCause::from(cause).as_str()),

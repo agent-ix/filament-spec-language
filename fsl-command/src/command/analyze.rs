@@ -777,12 +777,6 @@ fn package_clause_refusal(
     use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Stopped(stop) => {
-            return RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop));
-        }
-        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
-            return RunCause::NativeStop(stop)
-        }
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
@@ -800,11 +794,9 @@ fn package_clause_refusal(
             fsl_foundation::Code::RuntimeInvariant,
             fault.catalog_code().cause(),
         ),
-        PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+        PackageClauseRefusal::Stopped(stop)
+        | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
             return super::ctx_stop(exec, stop);
-        }
-        PackageClauseRefusal::Stopped(stop) => {
-            return super::stop_cause(stop, |stop| exec.route().stop_record(stop));
         }
         PackageClauseRefusal::Arena
         | PackageClauseRefusal::Shape

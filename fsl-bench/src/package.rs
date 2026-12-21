@@ -7,7 +7,7 @@
 //! per selected model.
 
 use crate::world::{Model, Operation};
-use filament_exact::{NodeKey, PathSegment};
+use filament_exact::{Bounds, NodeKey, NodeKeyView, PathSegment, PathSegmentView, StorageBudget};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -40,13 +40,15 @@ pub fn emit_limits(count: usize) -> fsl_package::EmitLimits {
 /// Compile one timed-model workload and prepare its read input.
 #[implements("NFR-141-AC-1")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();
-    let input = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+    let input = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice), &bounds, &storage)
         .map_err(|error| format!("model package admission: {error:?}"))?;
     let unit = source(count);
     let identity = fsl_foundation::SourceIdentity::new("bench", "package");
-    let cancel = filament_exact::Cancel::new();
+    let cancel = bounds.cancel();
     let mut limits = fsl_replay::spine::SpineLimits::default();
     limits.source = limits
         .source
@@ -59,11 +61,11 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
             bytes: unit.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(|error| format!("source parse: {error:?}"))?
     .into_value();
-    let selected = fsl_replay::spine::select(&parsed, &input, limits.model, &cancel)
+    let selected = fsl_replay::spine::select(&parsed, &input, limits.model, &bounds, &storage)
         .map_err(|error| format!("model selection: {error:?}"))?
         .into_value();
     let checked = fsl_replay::spine::check(
@@ -73,14 +75,15 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
             &selected,
             &fsl_replay::spine::DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .map_err(|error| format!("source check: {error:?}"))?
     .into_value();
     let checked_package = checked.package();
     let emit_limits = emit_limits(count);
-    let mut emission_owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
+    let mut emission_owner = fsl_package::UseEmissionBudget::new(emit_limits, cancel);
     let emission = fsl_package::source_emission_operation(checked_package, &mut emission_owner)
         .and_then(|mut operation| {
             operation.emit(
@@ -107,8 +110,14 @@ pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
 pub fn packages_for_request(
     request: &fsl_replay::ReplayRequestWire,
 ) -> Result<fsl_semantics::model::intake::ModelPackageInput, String> {
-    fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-        .map_err(|error| format!("model package intake: {error:?}"))
+    let bounds = crate::route::bounds(request.value_limits);
+    let storage = crate::route::builder();
+    fsl_model_intake::package_input_from_documents(
+        request.documents.iter().map(Vec::as_slice),
+        &bounds,
+        &storage,
+    )
+    .map_err(|error| format!("model package intake: {error:?}"))
 }
 
 // Fixed benchmark phase policy: strict admission measures completed reads.
@@ -218,20 +227,29 @@ pub fn replay_request(
     if !invocation.is_named() {
         return Err("replay probe invocation reference is incomplete".to_owned());
     }
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    let exec = fsl_foundation::exec::Exec::route_root(
+        &bounds,
+        fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
+    );
     let name =
-        fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::new("replay_probe")
+        fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::construct("replay_probe".to_owned(), &bounds, &storage)
             .map_err(|error| format!("function name: {error:?}"))?])
         .map_err(|error| format!("qualified function name: {error:?}"))?;
-    let packages = fsl_model_intake::package_input(fixture.documents.iter().map(Vec::as_slice))
+    let packages = fsl_model_intake::package_input(fixture.documents.iter().map(Vec::as_slice), &bounds, &storage)
         .map_err(|error| format!("model package intake: {error:?}"))?;
     let site = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("bench", "package"),
         fsl_replay::CallSiteUnit::new("package", "package.native", unit.as_bytes()),
-        &packages,
-        &fsl_replay::spine::DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &packages,
+            dependencies: &fsl_replay::spine::DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &name,
+        &exec,
     )
     .map_err(|error| format!("replay call site: {error:?}"))?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
@@ -255,7 +273,7 @@ pub fn replay_request(
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "fsl-bench".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: crate::world::AMPLE,
+        value_limits: crate::world::AMPLE,
         stage_limits: replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -310,19 +328,19 @@ pub fn write_replay_probe_artifact(
             .map(|segment| segment.as_str().to_owned())
             .collect(),
         occurrence: OccurrenceParts {
-            node: NodeKeyParts::from_key(occurrence.node()),
+            node: NodeKeyParts::from_key(occurrence.node().view()),
             role: occurrence.origin().role().as_str().to_owned(),
             ordinal: occurrence.origin().ordinal(),
         },
         obligation: ObligationParts {
-            node: NodeKeyParts::from_key(request.obligation_identity.node()),
+            node: NodeKeyParts::from_key(request.obligation_identity.node().view()),
             model: request
                 .obligation_identity
                 .model()
                 .map(|model| model.as_str().to_owned()),
             ordinal: request.obligation_identity.ordinal(),
         },
-        parameter: NodeKeyParts::from_key(&assignment.parameter),
+        parameter: NodeKeyParts::from_key(assignment.parameter.view()),
         authority: authority.clone(),
         identity: identity.clone(),
         source_document: source_document.clone(),
@@ -415,38 +433,40 @@ enum NodePathPart {
 }
 
 impl NodeKeyParts {
-    fn from_key(key: &NodeKey) -> Self {
+    fn from_key(key: NodeKeyView<'_>) -> Self {
         Self {
             package: key.package().to_owned(),
             path: key
                 .path()
                 .into_iter()
                 .map(|segment| match segment {
-                    PathSegment::Text(text) => NodePathPart::Text(text),
-                    PathSegment::Node(node) => NodePathPart::Node(Box::new(Self::from_key(&node))),
+                    PathSegmentView::Text(text) => NodePathPart::Text(text.to_owned()),
+                    PathSegmentView::Node(node) => NodePathPart::Node(Box::new(Self::from_key(node))),
                 })
                 .collect(),
             ordinal: key.ordinal(),
         }
     }
 
-    fn into_key(self) -> Result<NodeKey, String> {
+    fn into_key(self, bounds: &Bounds, storage: &StorageBudget) -> Result<NodeKey, filament_exact::Stop> {
         let path = self
             .path
             .into_iter()
             .map(|segment| match segment {
                 NodePathPart::Text(text) => Ok(PathSegment::Text(text)),
-                NodePathPart::Node(node) => node.into_key().map(PathSegment::Node),
+                NodePathPart::Node(node) => node.into_key(bounds, storage).map(PathSegment::Node),
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        NodeKey::new(self.package, path, self.ordinal)
-            .map_err(|error| format!("rebuild replay probe node key: {error:?}"))
+            .collect::<Result<Vec<_>, _>>()?;
+        NodeKey::construct(self.package, path, self.ordinal, bounds, storage)
     }
 }
 
 impl ReplayProbeArtifact {
     #[implements("NFR-141-AC-3", "NFR-141-AC-4")]
     fn into_request(self) -> Result<fsl_replay::ReplayRequestWire, String> {
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
+        let key_error = |stop| format!("rebuild replay probe node key: {stop:?}");
         let invocation = self.invocation.into_ref();
         if !invocation.is_named() {
             return Err("prepared replay probe invocation reference is incomplete".to_owned());
@@ -455,22 +475,23 @@ impl ReplayProbeArtifact {
             .function
             .into_iter()
             .map(|segment| {
-                filament_exact::Identifier::new(segment)
+                filament_exact::Identifier::construct(segment, &bounds, &storage)
                     .map_err(|error| format!("rebuild replay probe function name: {error:?}"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let function = fsl_replay::QualifiedName::new(function)
             .map_err(|error| format!("rebuild replay probe qualified name: {error:?}"))?;
+        let role = filament_exact::Role::construct(self.occurrence.role, &bounds, &storage)
+            .map_err(|stop| format!("rebuild replay probe role: {stop:?}"))?;
+        let origin = filament_exact::Origin::construct(role, self.occurrence.ordinal, &bounds, &storage)
+            .map_err(|stop| format!("rebuild replay probe origin: {stop:?}"))?;
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-            self.occurrence.node.into_key()?,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(self.occurrence.role),
-                self.occurrence.ordinal,
-            ),
+            self.occurrence.node.into_key(&bounds, &storage).map_err(key_error)?,
+            origin,
         );
         let model = self.obligation.model.map(fsl_package::ModelIdentity::new);
         let obligation = fsl_package::ObligationIdentity::new(
-            self.obligation.node.into_key()?,
+            self.obligation.node.into_key(&bounds, &storage).map_err(key_error)?,
             model,
             self.obligation.ordinal,
         );
@@ -483,7 +504,7 @@ impl ReplayProbeArtifact {
             dependencies: Vec::new(),
             replay_target: fsl_replay::RequestTargetWire::function(function, occurrence),
             source: fsl_replay::ReplaySource::Input(vec![fsl_replay::CanonicalAssignment {
-                parameter: self.parameter.into_key()?,
+                parameter: self.parameter.into_key(&bounds, &storage).map_err(key_error)?,
                 value: fsl_replay::WitnessValue::Integer(1),
             }]),
             invocation: Some(invocation.clone()),
@@ -495,7 +516,7 @@ impl ReplayProbeArtifact {
             obligation_identity: obligation,
             backend: "fsl-bench".to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: crate::world::AMPLE,
+            value_limits: crate::world::AMPLE,
             stage_limits: replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,

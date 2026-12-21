@@ -2426,7 +2426,9 @@ pub enum AnalyzeRefusal {
         /// Original claim in its original allocation, including reading and refutation.
         original: Box<crate::protocol_analysis::ClaimReport>,
         /// Original request-owner refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: filament_exact::Stop,
+        /// The execution context's portable record, when the stop has one.
+        record: Option<Box<fsl_foundation::stop_record::StopRecord>>,
     },
     /// An owned finite claim reached its borrowed projection before source retention.
     #[error("finite replay family cause was not retained before terminal projection")]
@@ -2958,6 +2960,25 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
+            Self::FiniteReplayRetention { failure, record, .. } => {
+                if let Some(record) = record {
+                    return OutcomeDocument::from_run_refusal(
+                        operation,
+                        &fsl_replay::spine::RunRefusal::Stopped(record.clone()),
+                    );
+                }
+                if let Some(requested) = fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure) {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
+                OutcomeDocument::new(operation, None, code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        "finite replay source retention stopped",
+                    )])
+            }
             Self::ProviderOutputAdmission(failure)
             | Self::InterfaceMismatchRetention { failure, .. }
             | Self::ContractOutputAdmission(failure)
@@ -2967,7 +2988,6 @@ impl AnalyzeRefusal {
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
-            | Self::FiniteReplayRetention { failure, .. }
             | Self::ClosedFormRetention { failure, .. }
             | Self::CertificationRetention { failure, .. }
             | Self::TaskProofRetention { failure, .. }
@@ -5992,6 +6012,7 @@ fn analyze_items_with_context(
                 engines,
                 item,
                 cancel,
+                exec,
                 &mut settled,
                 diagnostic,
                 output_admission,
@@ -6389,6 +6410,7 @@ fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     settled: &mut crate::provider::Settled,
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -6536,6 +6558,7 @@ fn run(
         engine,
         report,
         cancel,
+        exec,
         claim,
         diagnostic_route,
         backend,
@@ -6581,6 +6604,7 @@ fn settle_finished_report(
     engine: &Engine,
     report: EngineReport,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     claim: Option<OccurrenceKey>,
     diagnostic_route: bool,
     backend: BackendId,
@@ -6589,7 +6613,7 @@ fn settle_finished_report(
     deadline_stop: Option<filament_exact::CancelCause>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     if has_replay_materialization_failure(&report) {
-        return settle(index, kind, engine, report, output_admission);
+        return settle(index, kind, engine, report, output_admission, exec);
     }
     let record = |settlement| AnalyzeRecord::of(index, settlement);
     // Protocol settlement captures genuine request cancellation before its
@@ -6610,7 +6634,7 @@ fn settle_finished_report(
         // The engine ran: keep its accounting owner so the incomplete item
         // still reports its limits, warnings and tool (FR-621-AC-37).
         let (terminal_record, owner) = if matches!(report, EngineReport::Provider(_)) {
-            let ran = settle(index, kind, engine, report, output_admission)?;
+            let ran = settle(index, kind, engine, report, output_admission, exec)?;
             (
                 TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
                 Some(*ran.accounting),
@@ -6637,7 +6661,7 @@ fn settle_finished_report(
     let mut record = AnalyzeRecord {
         claim,
         diagnostic_route,
-        ..settle(index, kind, engine, report, output_admission)?
+        ..settle(index, kind, engine, report, output_admission, exec)?
     };
     if !defer_accounting {
         settlement::accounting::finish(&mut record, engine, output_admission);
@@ -7001,6 +7025,7 @@ fn settle(
     engine: &Engine,
     report: EngineReport,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &EvalContext<'_>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     // Unwrap report decorators iteratively to avoid one large stack frame per
     // adapter layer.
@@ -7204,13 +7229,15 @@ fn settle(
                 FiniteReplayReport::Claim(mut claim) => {
                     if claim.refuted.is_none() {
                         claim.evaluation = match claim.evaluation {
-                            Ok(outcome) => match outcome.try_share_family(output_admission) {
+                            Ok(outcome) => match outcome.try_share_family(exec.bounds(), exec.builder()) {
                                 Ok(outcome) => Ok(outcome),
                                 Err((original, failure)) => {
                                     claim.evaluation = Ok(original);
+                                    let record = exec.portable_stop(failure.clone(), None).ok();
                                     return Err(AnalyzeRefusal::FiniteReplayRetention {
                                         original: claim,
                                         failure,
+                                        record,
                                     });
                                 }
                             },
@@ -7543,6 +7570,7 @@ fn settle(
                     engine,
                     EngineReport::Refused(items::native_construction(stop)),
                     output_admission,
+                    exec,
                 )?,
                 Refusal::NativeGraphAllocation {
                     _original: _,
@@ -7556,6 +7584,7 @@ fn settle(
                         engine,
                         EngineReport::Refused(refusal),
                         output_admission,
+                        exec,
                     )?
                 }
                 Refusal::NativeProduct(original) => {
@@ -7583,6 +7612,7 @@ fn settle(
                         engine,
                         EngineReport::Refused(refusal),
                         output_admission,
+                        exec,
                     )?
                 }
                 Refusal::NativeStatistical(issue) => match issue.allocation() {

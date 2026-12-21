@@ -390,6 +390,8 @@ impl World {
         cache: Option<&mut BTreeMap<Vec<u8>, Vec<PreparedModel>>>,
         parser: &fsl_cst::ParserContext,
     ) -> Result<Self, WorldError> {
+        let bounds = crate::route::bounds(AMPLE);
+        let storage = crate::route::builder();
         let document = model.document();
         let unit = model.unit();
         let parsed = parser
@@ -415,12 +417,14 @@ impl World {
         let (packages, models) = if let Some(prepared) = prepared {
             (prepared.packages.clone(), prepared.models.clone())
         } else {
-            let packages = fsl_model_intake::package_input([document.as_slice()])
+            let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
                 .map_err(|e| refused("intake", e))?;
             let models = admit_unit(
                 &built.selections().models,
                 &packages,
                 ModelNormalizationLimits::default(),
+                &bounds,
+                &storage,
             )
             .map_err(|e| refused("model selection", e))?
             .with_parsed_operation_clauses(|text| {
@@ -428,7 +432,7 @@ impl World {
                     parser,
                     text,
                     fsl_cst::SyntaxLimits::default(),
-                    &filament_exact::Cancel::new(),
+                    bounds.cancel(),
                 )
             })
             .map_err(|e| refused("operation clauses", e))?;
@@ -447,6 +451,8 @@ impl World {
             built,
             models,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .map_err(|e| refused("assemble", e))?
         .check(

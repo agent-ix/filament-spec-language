@@ -312,7 +312,12 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
             }
         };
         let rows =
-            crate::source_read::identity_rows::identity_rows(&self.emission, admitted, budget)
+            crate::source_read::identity_rows::identity_rows(
+                &self.emission,
+                admitted,
+                budget.bounds(),
+                budget.storage(),
+            )
                 .map_err(|refusal| match refusal {
                     crate::IdentityFileRefusal::Native(native) => exhausted(*native),
                     crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
@@ -329,13 +334,19 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
         // with model tuples and source units. Source enum rows use the same
         // identity-file join as the bytes route.
         let identities = identities
-            .with_admitted_type_rows(
+            .with_admitted_type_rows_bounded(
                 admitted,
                 self.emission.selected_tuple_declaration_rows(),
                 self.emission.selected_source_unit_rows(),
-                budget,
+                budget.bounds(),
+                budget.storage(),
             )
-            .map_err(exhausted)?;
+            .map_err(|error| match error {
+                filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) =>
+                    WitnessSupplyFailure::Fault,
+                filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
+                    WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop)),
+            })?;
         Ok(EvaluationWitnesses {
             identities: Some(identities),
         })

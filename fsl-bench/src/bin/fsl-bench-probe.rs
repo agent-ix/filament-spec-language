@@ -464,23 +464,30 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     let started = Instant::now();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: fsl_bench::package::OUTPUT_WORK_UNITS,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     #[cfg(feature = "counters")]
     let (result, parse_calls) =
         fsl_bench::counters::replay_with_parse_calls(request, &packages, limits, &mut output_owner);
     #[cfg(not(feature = "counters"))]
-    let (result, parse_calls) = (
-        fsl_replay::replay(fsl_replay::ReplayJob::new(
+    let (result, parse_calls) = {
+        let bounds = fsl_bench::route::bounds(request.value_limits);
+        let mut ctx = fsl_bench::route::root(&bounds);
+        let storage = fsl_bench::route::builder();
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
             fsl_replay::decode_replay_request(request, limits),
             &packages,
             limits,
+            &mut ctx,
             &mut output_owner,
-        )),
-        0_u64,
-    );
+            &storage,
+        ));
+        (result, 0_u64)
+    };
+    if let Err(refusal) = &result {
+        eprintln!("replay probe stopped or refused: {refusal:?}");
+    }
     let row = package::ReplayProbeRow {
         count,
         wall_ms: started.elapsed().as_secs_f64() * 1e3,

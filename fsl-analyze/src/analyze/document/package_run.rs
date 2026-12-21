@@ -818,7 +818,7 @@ fn with_package_settlement<R>(
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()
-        .then(|| default_selections(package, &binding, &subject, &limits, &mut budget, &mut exec))
+        .then(|| default_selections(package, &binding, &subject, &limits, &mut exec))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let hybrid_reader = package.hybrid_reader();
@@ -5431,7 +5431,6 @@ fn default_selections(
     binding: &SubjectBinding<'_>,
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
@@ -5476,12 +5475,23 @@ fn default_selections(
         let kinds = if is_component_composition(view, &row.declaration) {
             // FR-1044: a component composition is a default item; FSpec
             // FR-491 selects an `assume-guarantee` declaration by name only.
-            let assume_guarantee = view
+            use fsl_package::CompositionViewRefusal;
+            let assume_guarantee = match view
                 .composition(&row.declaration, exec.bounds(), exec.builder())
-                .is_ok_and(|composition| {
+            {
+                Ok(composition) => {
                     fsl_semantics::check::CompositionRule::from_spelling(composition.rule())
                         == Some(fsl_semantics::check::CompositionRule::AssumeGuarantee)
-                });
+                }
+                Err(CompositionViewRefusal::Native(error)) => match error.into_stop() {
+                    Ok(stop) => return Err(super::stopped(exec, stop).into()),
+                    Err(_) => false,
+                },
+                Err(CompositionViewRefusal::StructuralKey(
+                    fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                )) => return Err(super::stopped(exec, stop).into()),
+                Err(_) => false,
+            };
             if assume_guarantee {
                 continue;
             }
@@ -5525,7 +5535,6 @@ fn default_selections(
             binding,
             subject,
             limits,
-            budget,
             exec,
             &selected.protocol,
             &mut items,
@@ -5549,7 +5558,6 @@ fn append_protocol_defaults(
     binding: &SubjectBinding<'_>,
     subject: &SubjectSelection,
     limits: &AnalyzeLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
     exec: &mut EvalContext<'_>,
     protocol: &str,
     items: &mut Vec<ItemSelection>,
@@ -5598,10 +5606,14 @@ fn append_protocol_defaults(
         ));
     }
     let mut has_race_candidate = || {
-        let Ok(input) =
-            PackageModelInput::of(view, binding.packages, limits.subject.normalization, budget)
-        else {
-            return Ok(None);
+        let input = match PackageModelInput::of_bounded(
+            view, binding.packages, limits.subject.normalization, exec.bounds(), exec.builder(),
+        ) {
+            Ok(input) => input,
+            Err(error) => match error.into_stop() {
+                Ok(stop) => return Err(stop),
+                Err(_) => return Ok(None),
+            },
         };
         let Ok(Some(protocol)) = protocol_binding(subject, &input) else {
             return Ok(None);

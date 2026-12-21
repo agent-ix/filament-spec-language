@@ -28,7 +28,6 @@ use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Cancel;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
     check_model, check_state_graph, FingerprintBits, FingerprintOptions, FingerprintSeed,
@@ -297,10 +296,11 @@ fn run_state_graph_subject(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
     let run = check_state_graph(
         StateGraphRequest {
             subject,
@@ -317,7 +317,7 @@ fn run_state_graph_subject(
             retained: None,
         },
         &mut output_owner,
-        &Cancel::new(),
+        &mut ctx,
     )
     .map_err(|refusal| fail("check_state_graph", refusal))?;
     if !run.graph.open.is_empty() {
@@ -401,6 +401,8 @@ fn check_item_with_options(
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
 ) -> Result<ModelCheckOutcome, AxisError> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
     check_model(
         ModelCheckRequest {
             workers: 1,
@@ -415,7 +417,7 @@ fn check_item_with_options(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut ctx,
     )
     .map_err(|refusal| fail("check_model", refusal))
 }
@@ -572,6 +574,8 @@ pub fn run_engine_probe(
         letters: &letters,
     };
     let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
     let mut subject = world.subject();
     subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
     let outcome = check_model_with_probe_counters(
@@ -595,8 +599,8 @@ pub fn run_engine_probe(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
         &probe,
+        &mut ctx,
     )
     .map_err(|refusal| fail("check_model engine probe", refusal))?;
     if !matches!(
@@ -691,10 +695,12 @@ pub fn run_observation(world: &World) -> Result<Work, AxisError> {
 pub fn observation_case(
     world: &World,
 ) -> Result<(ModelSystem<'_>, fsl_semantics::model::state::ModelState), AxisError> {
-    let system = ModelSystem::new(world.simulation())
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
+    let system = ModelSystem::new(world.simulation(), &mut ctx)
         .map_err(|failure| fail("ModelSystem::new", failure))?;
     let initial = system
-        .initial_states()
+        .initial_states(&ctx)
         .map_err(|stop| fail("ModelSystem::initial_states", stop))?
         .first()
         .ok_or_else(|| fail("initial state", "none"))?
@@ -710,10 +716,10 @@ pub fn observation_case(
         .populations
         .retain(|population, _| population == &world.population);
     let system = system
-        .with_initial_states([(state.clone(), anchor)])
+        .with_initial_states([(state.clone(), anchor)], &ctx)
         .map_err(|failure| fail("ModelSystem::with_initial_states", failure))?;
     system
-        .observe(&state)
+        .observe(&state, &ctx)
         .map_err(|failure| fail("observation", failure))?;
     Ok((system, state))
 }
@@ -788,14 +794,17 @@ pub fn run_reach(world: &World, workers: NonZeroUsize) -> Result<Work, AxisError
         capacities: Vec::new(),
         memory,
     };
-    let model = ModelSystem::new(subject.model.simulation.clone())
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
         .map_err(|failure| fail("ModelSystem::new", failure))?;
-    let system = ProtocolSystem::new(model, &subject, Sc)
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut ctx)
         .map_err(|refusal| fail("ProtocolSystem::new", refusal))?;
     let reached = system
         .reachable(
             workers,
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| crate::route::root(&bounds),
         )
         .map_err(|refusal| fail("reachable", refusal))?;
     let edges: usize = reached.states.iter().map(|state| state.steps.len()).sum();
@@ -847,8 +856,10 @@ pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<Wor
 /// [`AxisError`] when the subject has no initial state or the key has no
 /// encoding.
 pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
     let initial = system
-        .try_initial()
+        .try_initial(&mut ctx)
         .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
     let state = initial
         .first()
@@ -857,6 +868,7 @@ pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx,
         )
         .map_err(|refusal| fail("state_key", refusal))?;
     Ok(Work {
@@ -969,6 +981,8 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
         .ok_or_else(|| fail("claim", "P95 is not checked"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|e| fail("sampler", e))?;
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
     let outcome = check_statistical(
         StatisticalRequest {
             workers,
@@ -982,7 +996,7 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut ctx,
     )
     .map_err(|refusal| fail("check_statistical", refusal))?;
     match outcome {
@@ -1020,6 +1034,8 @@ pub fn run_identity_probe(
         _ => return Err(fail("identity probe axis", axis)),
     };
     let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut ctx = crate::route::root(&bounds);
     let mut subject = world.subject();
     subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
     let work = match axis {
@@ -1045,14 +1061,14 @@ pub fn run_identity_probe(
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
                 },
-                &Cancel::new(),
                 &probe,
+                &mut ctx,
             )
             .map_err(|error| fail("identity probe", error))?;
             model_work(&outcome, letters.evaluations())?.0
         }
         "encode" => {
-            let system = ModelSystem::new(subject.simulation)
+            let system = ModelSystem::new(subject.simulation, &mut ctx)
                 .map_err(|error| fail("identity probe", error))?;
             let first = run_encode(&system)?;
             let second = run_encode(&system)?;

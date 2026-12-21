@@ -1452,10 +1452,20 @@ pub(super) fn run_bytes(
     }
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
-    let identities = fsl_package::identity_rows(emission, &admitted, &mut budget)
-        .map_err(|failure| refused("/request/synthesis", format!("identity rows: {failure:?}")))?;
-    let equality = fsl_package::equality_witness(emission, &admitted, &mut budget)
-        .map_err(|failure| refused("/request/synthesis", format!("equality rows: {failure:?}")))?;
+    let (bounds, storage) = (request_context.bounds(), request_context.builder());
+    let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
+        .map_err(|failure| match failure {
+            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                Ok(stop) => super::RunCause::NativeStop(stop),
+                Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
+            },
+            failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+        })?;
+    let equality = fsl_package::equality_witness(emission, &admitted, bounds, storage)
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => super::RunCause::NativeStop(stop),
+            Err(failure) => refused("/request/synthesis", format!("equality rows: {failure:?}")),
+        })?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())
         .with_supply(
@@ -1465,11 +1475,12 @@ pub(super) fn run_bytes(
             },
             &mut budget,
         )
-        .map_err(|failure| {
-            refused(
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => super::RunCause::NativeStop(stop),
+            Err(failure) => refused(
                 "/request/synthesis",
                 format!("package admission: {failure:?}"),
-            )
+            ),
         })?;
     let (check_world, check_projected) =
         read_value_synthesis(&bare, &claim.declaration, &request_context)?;

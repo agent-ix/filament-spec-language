@@ -22,7 +22,7 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal};
 use fsl_semantics::check::{EnumBinding, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, SelectedModels};
+use fsl_semantics::model::intake::{admit_units, SelectedModels};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -47,8 +47,10 @@ pub struct WideningAssemblyFixture {
 /// cannot be parsed and selected.
 pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let bytes = crate::model::widening_redefinitions_document(types);
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
     let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("the benchmark package reads");
+        fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage).expect("the benchmark package reads");
     let text = b"language \"ix:native\" edition \"1-draft\";\nmodel Bench = \"bench/model\";\n";
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = parser_context
@@ -63,11 +65,12 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let unit = fsl_forms::build_unit(&parsed).expect("the benchmark unit builds");
     let selections = [unit.selections().models.as_slice()];
     let model_limits = ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX);
-    let models = admit_units_with_cancel(
+    let models = admit_units(
         &selections,
         &packages,
         model_limits,
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .expect("the benchmark model admits");
     WideningAssemblyFixture {
@@ -84,13 +87,16 @@ pub fn assemble_widening_model(
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let mut limits = AssemblyLimits::default();
     limits.environment.ancestor_steps = u64::MAX;
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
     PackageDeclarations::assemble_units(
         "fsl-bench".to_owned(),
         vec![(fixture.source, fixture.unit)],
         fixture.models,
         Vec::new(),
         limits,
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
 }
 

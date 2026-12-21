@@ -75,8 +75,6 @@ pub use crate::value::node_path;
 mod clock_reference_tests;
 #[cfg(test)]
 mod document_admission_tests;
-#[cfg(test)]
-pub(crate) mod test_exact;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_owned_operation_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -88,6 +86,8 @@ mod node_path_tests;
 mod refusal_region_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_debug_tests;
+#[cfg(test)]
+pub(crate) mod test_exact;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::node::CollectionLoss;
 use ix_trace_rs::implements;
@@ -95,8 +95,8 @@ mod abstraction;
 mod assemble;
 mod authoring;
 pub use authoring::{
-    AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
-    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile,
+    AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryFailure, AuthoringQueryKind,
+    AuthoringQueryOutput, CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile,
     ResolvedDeclarationType,
 };
 mod call_target;
@@ -106,10 +106,10 @@ mod check;
 mod checked_dispatch;
 mod claims;
 mod clock_order;
-mod declaration_copy;
-pub(crate) mod exact_ops;
 mod composition;
+mod declaration_copy;
 mod dispatch_link;
+pub(crate) mod exact_ops;
 mod guarantee;
 mod induction;
 mod numeric_conversion;
@@ -129,8 +129,8 @@ pub use clock_order::{
 };
 pub use composition::{
     composition_components, strongly_connected_components, strongly_connected_components_bounded,
-    BoundedCompositionGraphRefusal, CheckedComponent, CheckedComposition,
-    ClauseRef, ComponentGuaranteeKey, ComponentPackages, ComponentSubject, CompositionClauseFacts,
+    BoundedCompositionGraphRefusal, CheckedComponent, CheckedComposition, ClauseRef,
+    ComponentGuaranteeKey, ComponentPackages, ComponentSubject, CompositionClauseFacts,
     CompositionCycle, CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee,
     CompositionItem, CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot,
     CompositionSlotKey, CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember,
@@ -2255,7 +2255,9 @@ impl PackageDeclarations {
     fn synthesis_domain_type(&self, name: &str) -> Option<DomainType<'_>> {
         self.aliases
             .iter()
-            .find_map(|(alias, value_type)| (alias == name).then_some(DomainType::Alias(value_type)))
+            .find_map(|(alias, value_type)| {
+                (alias == name).then_some(DomainType::Alias(value_type))
+            })
             .or_else(|| {
                 self.enums
                     .iter()
@@ -2451,7 +2453,9 @@ impl PackageDeclarations {
             clause_inputs,
             &remaining,
             &environment,
-            pending.as_ref().map(|pending| pending as &dyn check::StagedReads),
+            pending
+                .as_ref()
+                .map(|pending| pending as &dyn check::StagedReads),
             &functions,
             &mut spans,
             &mut budget,
@@ -2588,9 +2592,7 @@ impl SourceCheckedGraph {
             dispatch_producer_decisions: self
                 .dispatch_producer_decisions
                 .iter()
-                .map(|(key, decision)| {
-                    Ok((key.clone(), decision.checked_copy(bounds, storage)?))
-                })
+                .map(|(key, decision)| Ok((key.clone(), decision.checked_copy(bounds, storage)?)))
                 .collect::<Result<_, filament_exact::Stop>>()?,
             clause_populations: self.clause_populations.clone(),
             form_spans: self.form_spans.clone(),
@@ -2780,23 +2782,25 @@ impl SourceCheckedGraph {
             .retract_step_relations(exact)
             .map_err(|stop| vec![AbstractionRefusal::Stopped(stop)])?;
         let lowered_relations = graph.step_relation_lowerings.clone();
-        finish_step_relations(&mut graph, relations, lowered_relations, None, exact).map_err(|found| {
-            found
-                .into_iter()
-                .map(|refusal| match *refusal.cause {
-                    CheckCause::Abstraction(cause) => *cause,
-                    // A stop is the observed cause, never a finding.
-                    CheckCause::Stopped(stop) => AbstractionRefusal::Stopped(stop),
-                    // Every other refusal of the derivation is an invariant.
-                    _ => AbstractionRefusal::Internal(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "check.abstraction",
-                            "step-relations-derive-for-a-bound-relation",
+        finish_step_relations(&mut graph, relations, lowered_relations, None, exact).map_err(
+            |found| {
+                found
+                    .into_iter()
+                    .map(|refusal| match *refusal.cause {
+                        CheckCause::Abstraction(cause) => *cause,
+                        // A stop is the observed cause, never a finding.
+                        CheckCause::Stopped(stop) => AbstractionRefusal::Stopped(stop),
+                        // Every other refusal of the derivation is an invariant.
+                        _ => AbstractionRefusal::Internal(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "check.abstraction",
+                                "step-relations-derive-for-a-bound-relation",
+                            ),
                         ),
-                    ),
-                })
-                .collect::<Vec<_>>()
-        })?;
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )?;
         *shared = std::sync::Arc::new(graph);
         Ok(())
     }
@@ -2825,7 +2829,9 @@ impl SourceCheckedGraph {
         relations
             .iter()
             .zip(facts.iter())
-            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts, exact))
+            .map(|(relation, facts)| {
+                hyper_clause::RelationDraft::of_published(relation, facts, exact)
+            })
             .collect()
     }
 }
@@ -4688,7 +4694,8 @@ impl SourceCheckedGraph {
         else {
             return Ok(None);
         };
-        Ok(self.checked
+        Ok(self
+            .checked
             .operation_frames()
             .iter()
             .find(|frame| {
@@ -5005,7 +5012,8 @@ impl SourceCheckedGraph {
         impl Iterator<Item = (filament_exact::NodeKey, filament_exact::Origin, &Location)>,
         filament_exact::Stop,
     > {
-        self.occurrences.iter(exact_ops::Exact::new(bounds, storage))
+        self.occurrences
+            .iter(exact_ops::Exact::new(bounds, storage))
     }
 
     /// This package's requirement records (ADR-012 §13.5, ADR-011 E7): one

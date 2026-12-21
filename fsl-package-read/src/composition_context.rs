@@ -6,6 +6,7 @@ use filament_contract_model::{
     NativeJoinBudget, NativeJoinLocus, SelectedExactDeclarationRow, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, NodeKey};
+use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeLedger, NativeRowError};
 use crate::{BarePackage, BareSelectionFailure, OwnedNodeRef};
@@ -19,12 +20,11 @@ pub struct CompositionModelContext<'a> {
     node: NodeKey,
 }
 
-/// Borrowed joined model facts resolved under one bounded execution context.
-/// Unlike [`CompositionModelContext`], this view retains no copied node key.
+/// Joined model facts and their key resolved under the caller's execution bounds.
 pub struct BoundedCompositionModelContext<'a> {
     document: &'a str,
     identity: &'a EffectiveId,
-    node: &'a NodeKey,
+    node: NodeKey,
 }
 
 impl BoundedCompositionModelContext<'_> {
@@ -38,9 +38,9 @@ impl BoundedCompositionModelContext<'_> {
         self.identity
     }
 
-    /// The borrowed structural declaration identity.
+    /// The structural declaration identity materialized under the caller's bounds.
     pub fn node(&self) -> &NodeKey {
-        self.node
+        &self.node
     }
 }
 impl CompositionModelContext<'_> {
@@ -91,15 +91,15 @@ pub enum CompositionModelContextRefusal {
 }
 
 impl<'p> BarePackage<'p> {
-    /// Resolve authenticated model targets as one borrowed semantic context.
+    /// Resolve authenticated model targets as one semantic context.
     /// Each owner and declaration row is visited under `bounds`; the result
-    /// borrows its witness rows and performs no projected key allocation.
+    /// borrows its witness rows and owns the bounded structural key.
     #[implements("FR-940-AC-65", "FR-1051-AC-43")]
     pub fn model_context_bounded<'a>(
         &'a self,
         candidates: &[OwnedNodeRef<'p>],
         bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BoundedCompositionModelContext<'a>, CompositionModelContextRefusal> {
         let locus = NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
@@ -107,6 +107,7 @@ impl<'p> BarePackage<'p> {
         };
         let stopped = |stop| CompositionModelContextRefusal::Native(NativeRowError::stopped(stop, locus));
         bounds.poll().map_err(stopped)?;
+        let mut keys = StructuralKeys::default();
         let mut common: Option<BoundedCompositionModelContext<'a>> = None;
         for candidate in candidates {
             bounds.poll().map_err(stopped)?;
@@ -146,7 +147,10 @@ impl<'p> BarePackage<'p> {
             let selected = BoundedCompositionModelContext {
                 document: &row.selected_document,
                 identity,
-                node: &row.structural_node,
+                node: keys.key(&row.structural_node, bounds, storage).map_err(|error| match error {
+                    WireIdError::Stopped(stop) => stopped(stop),
+                    error => error.into(),
+                })?,
             };
             if let Some(previous) = &common {
                 if !bounded_equal_text(previous.document, selected.document, bounds)
