@@ -250,8 +250,16 @@ pub(crate) fn reproduces(
     else {
         return Ok(Err(ReplayMismatch::NoObligationIdentity));
     };
-    let Ok(identifier) = fsl_replay::Identifier::new(node.clause().name().to_owned()) else {
-        return Ok(Err(ReplayMismatch::NotAnIdentifier));
+    let identifier = match fsl_replay::Identifier::construct(
+        node.clause().name().to_owned(),
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Ok(identifier) => identifier,
+        Err(filament_exact::Stop::Semantic(
+            filament_exact::SemanticStop::InvalidIdentifier,
+        )) => return Ok(Err(ReplayMismatch::NotAnIdentifier)),
+        Err(stop) => return Err(stop.into()),
     };
     let Ok(name) = fsl_replay::QualifiedName::new(vec![identifier]) else {
         return Ok(Err(ReplayMismatch::InvalidQualifiedName));
@@ -261,20 +269,22 @@ pub(crate) fn reproduces(
         Ok(target) => target,
         Err(_) => return Ok(Err(ReplayMismatch::InternalTarget)),
     };
-    let run_limits = fsl_replay::spine::default_accounting();
+    let run_limits = assembled.replay.accounting;
+    let payload = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: None,
+        fairness: node.clause().fairness().to_vec(),
+        kind: CounterexampleKind::Formula,
+        lasso,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
     for over_binding in candidates {
-        let payload = TemporalCounterexample {
-            initial_state,
-            prefix: steps.clone(),
-            over_binding: Some(over_binding),
-            fairness: node.clause().fairness().to_vec(),
-            kind: CounterexampleKind::Formula,
-            lasso: lasso.clone(),
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
-        };
+        let mut payload = payload.copy_within(ctx.bounds(), ctx.builder())?;
+        payload.over_binding = Some(over_binding);
         let packet = WitnessPacket {
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
@@ -373,9 +383,19 @@ fn trace_snapshot(
         for type_key in &population.member_types {
             let type_node = some!(fsl_semantics::model::key::declaring_node_key(
                 type_key,
-                &replay.package_identity
-            ));
-            let type_node = some!(fsl_foundation::node_wire::node_key_to_text(&type_node).ok());
+                &replay.package_identity,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(ExpansionStop::from)?);
+            let type_node = match fsl_foundation::node_wire::node_key_to_text(
+                &type_node,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(type_node) => type_node,
+                Err(stop) => return Err(stop.into()),
+            };
             let variable = some!(name_map.iter().find_map(|entry| {
                 (entry["node"].as_str() == Some(type_node.as_str()))
                     .then(|| entry["name"].as_str())
@@ -406,8 +426,9 @@ fn trace_snapshot(
                         &field.value_type,
                         field.optional,
                         system,
-                        name_map
-                    ));
+                        name_map,
+                        ctx,
+                    )?);
                     snapshot_fields.insert(field.name.clone(), value);
                 }
                 if encoded.len() != snapshot_fields.len() {
@@ -446,61 +467,76 @@ fn snapshot_value(
     optional: bool,
     system: &ModelSystem<'_>,
     name_map: &[Value],
-) -> Option<Value> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, ExpansionStop> {
     match value_type {
-        ValueType::Boolean => Some(json!({"boolean": raw.as_bool()?})),
+        ValueType::Boolean => Ok(raw.as_bool().map(|value| json!({"boolean": value}))),
         ValueType::Integer | ValueType::Int(_) => {
-            Some(json!({"integer": raw.as_number()?.to_string()}))
+            Ok(raw
+                .as_number()
+                .map(|value| json!({"integer": value.to_string()})))
         }
         ValueType::Reference(target) => {
-            let key = raw.as_str()?;
+            let Some(key) = raw.as_str() else {
+                return Ok(None);
+            };
             if key == "NoParent" && optional {
-                return Some(json!({"absent": {}}));
+                return Ok(Some(json!({"absent": {}})));
             }
             if key == "NoParent" {
-                return None;
+                return Ok(None);
             }
-            let type_key = system.reference_model().type_key(target.clone())?;
+            let Some(type_key) = system.reference_model().type_key(target.clone()) else {
+                return Ok(None);
+            };
             let populations = system
                 .populations()
                 .iter()
                 .filter(|population| population.member_types.contains(type_key))
                 .collect::<Vec<_>>();
             let [population] = populations.as_slice() else {
-                return None;
+                return Ok(None);
             };
-            Some(json!({
+            Ok(Some(json!({
                 "present": {
                     "reference": {
                         "population": population.key.node,
                         "key": key
                     }
                 }
-            }))
+            })))
         }
         ValueType::Enum(shape) => {
-            let text = raw.as_str()?;
-            let matches = shape
-                .variants()
-                .filter_map(|variant| {
-                    let token = crate::lower::enum_member_name(variant.case());
-                    if text != token {
-                        return None;
-                    }
-                    let owner =
-                        fsl_foundation::node_wire::node_key_to_text(variant.owner()).ok()?;
-                    let matches = name_map
-                        .iter()
-                        .filter(|entry| {
-                            entry["name"].as_str() == Some(token.as_str())
-                                && entry["binding"].as_str() == Some(owner.as_str())
-                        })
-                        .count();
-                    (matches == 1).then_some(variant)
-                })
-                .collect::<Vec<_>>();
+            let Some(text) = raw.as_str() else {
+                return Ok(None);
+            };
+            let mut matches = Vec::new();
+            for variant in shape.variants() {
+                let token = crate::lower::enum_member_name(variant.case());
+                if text != token {
+                    continue;
+                }
+                let owner = match fsl_foundation::node_wire::node_key_to_text(
+                    variant.owner(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
+                    Ok(owner) => owner,
+                    Err(stop) => return Err(stop.into()),
+                };
+                let count = name_map
+                    .iter()
+                    .filter(|entry| {
+                        entry["name"].as_str() == Some(token.as_str())
+                            && entry["binding"].as_str() == Some(owner.as_str())
+                    })
+                    .count();
+                if count == 1 {
+                    matches.push(variant);
+                }
+            }
             let [variant] = matches.as_slice() else {
-                return None;
+                return Ok(None);
             };
             let mut owner_path = variant.owner().view().path();
             let (
@@ -515,14 +551,14 @@ fn snapshot_value(
                 owner_path.next(),
             )
             else {
-                return None;
+                return Ok(None);
             };
-            Some(json!({"variant":{"type":enum_type,"case":variant.case()}}))
+            Ok(Some(json!({"variant":{"type":enum_type,"case":variant.case()}})))
         }
         ValueType::Float(float_type) if float_type.width() == IeeeWidth::Binary64 => {
-            float_snapshot(raw)
+            Ok(float_snapshot(raw))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 

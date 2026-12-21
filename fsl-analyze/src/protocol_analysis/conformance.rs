@@ -879,6 +879,10 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                              _deciding: Option<&filament_exact::NodeKey>,
                              context: &mut EvalContext<'_>,
                              check: &mut dyn FnMut(&mut EvalContext<'_>) -> bool| {
+        let published: Result<
+            Arc<RecordingConformanceOutput>,
+            super::recording::RecordingRefusal,
+        > = (|| {
         let funds: &mut dyn PublicationFunds = &mut funds;
         let raw = recording_output_funded(
             assessment, identity, system, original, context, funds, locus,
@@ -1019,6 +1023,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         })();
         prepare_publication.map_err(|error| error.with_safe_output(raw.clone()))?;
         Ok(raw)
+        })();
+        Ok::<_, filament_exact::Stop>(published)
     };
     let assessed = super::recording::assess_recording_native(request, exec, &mut before_prefix);
     drop(before_prefix);

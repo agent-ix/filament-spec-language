@@ -686,9 +686,7 @@ fn world_built_in_with_protocol_selection_and_source(
     };
     let initial = vec![documents.write("s0", package, vec![population])];
     World {
-        package: std::sync::Arc::new(
-            prepared.link().expect("the original prepared source owner"),
-        ),
+        package: std::sync::Arc::new(prepared.link().expect("the original prepared source owner")),
         documents,
         initial,
         extra: TimedExtra {
@@ -764,12 +762,8 @@ impl World {
             filament_exact::ObjectReference::construct(
                 universe,
                 effective,
-                filament_exact::ObjectId::construct(
-                    key.to_owned(),
-                    ctx.bounds(),
-                    ctx.builder(),
-                )
-                .expect("an id"),
+                filament_exact::ObjectId::construct(key.to_owned(), ctx.bounds(), ctx.builder())
+                    .expect("an id"),
                 ctx.bounds(),
                 ctx.builder(),
             )

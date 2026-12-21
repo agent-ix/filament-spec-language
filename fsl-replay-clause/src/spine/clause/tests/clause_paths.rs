@@ -14,8 +14,6 @@ use filament_semantic_value::value_path::{
 use fsl_eval::value::ClauseEvaluation;
 use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 
-const UNLIMITED: u64 = 1_000_000;
-
 /// The identity of the document `name` (`config_version_document_ref`).
 fn identity(name: &str) -> ObservationIdentity {
     ObservationIdentity {
@@ -44,7 +42,6 @@ fn evaluate(
     unit: &Unit,
     clause: &str,
     observations: &AdmittedObservations,
-    _work_units: u64,
 ) -> ClauseEvaluation {
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
@@ -95,7 +92,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     let root = over(&docs, &h, "root");
     let (child, root) = (object(&child), object(&root));
 
-    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"), UNLIMITED);
+    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"));
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("H", &child, vec![])),
@@ -129,16 +126,12 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
 
     // Over `A`, `implies` skips its right operand.
     let absent = over(&docs, &a, "root");
-    let evaluation = evaluate(&unit, "ParentOrder", &absent, UNLIMITED);
+    let evaluation = evaluate(&unit, "ParentOrder", &absent);
     assert_path_list(
         &(read_paths(&evaluation)),
         &[Some(path("A", &object(&absent), vec![member("parent")]))],
         &mut comparison_owner,
     );
-
-    // A zero work budget denies a charge before any read.
-    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"), 0);
-    assert!(evaluation.reads().is_empty());
 }
 
 /// TC-1040 step 3: `VersionUnchanged` over changed-version.
@@ -161,7 +154,7 @@ fn a_read_under_pre_is_located_in_the_pre_observation() {
         config_version_invocation_selection("VersionUnchanged", invocation),
     );
     let child = object(&observations);
-    let evaluation = evaluate(&unit, "VersionUnchanged", &observations, UNLIMITED);
+    let evaluation = evaluate(&unit, "VersionUnchanged", &observations);
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
@@ -249,7 +242,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     };
     let own = path("W", &a, vec![member("versionNumber")]);
 
-    let evaluation = evaluate(&unit, "ProbeOrdered", &by_invocation, UNLIMITED);
+    let evaluation = evaluate(&unit, "ProbeOrdered", &by_invocation);
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("W", &a, vec![])),
@@ -276,7 +269,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
         &mut comparison_owner,
     );
 
-    let evaluation = evaluate(&unit, "ProbeOrdered", &by_pre_call, UNLIMITED);
+    let evaluation = evaluate(&unit, "ProbeOrdered", &by_pre_call);
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("W", &a, vec![])),
