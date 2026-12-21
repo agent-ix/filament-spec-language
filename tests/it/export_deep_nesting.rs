@@ -13,10 +13,8 @@ const DEPTH: usize = 1_000;
 const TLA: &str = "filament.output.tla2/v1";
 const LEAN: &str = "filament.output.lean4/v1";
 
-// Per-case limits. Work and read-storage ceilings include headroom; the
-// read-storage controls require N to admit and N-1 to refuse.
-// The published defaults (16 MiB read storage, 16 Mi work units) are
-// unchanged; ADR-030 D-4: the deep cases set their own limits.
+// Per-case read-storage ceilings include headroom; the controls require N to
+// admit and N-1 to refuse. ADR-030 D-4: the deep cases set their own limits.
 //
 /// Fixed caller limit: the exact current-head need plus 10% headroom, rounded
 /// up to a whole budget unit.
@@ -26,47 +24,37 @@ const fn with_ten_percent_headroom(need: u64) -> u64 {
 
 pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(46_635_225),
-    work_units: with_ten_percent_headroom(18_316_932),
 };
 pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(24_207_713),
-    work_units: with_ten_percent_headroom(3_492_690),
 };
 pub(crate) const SUM: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(26_593_838),
-    work_units: with_ten_percent_headroom(3_485_799),
 };
 pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(46_723_224),
-    work_units: with_ten_percent_headroom(18_019_155),
 };
 pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(62_745_282),
-    work_units: with_ten_percent_headroom(24_559_809),
 };
 pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(25_495_306),
-    work_units: with_ten_percent_headroom(5_564_379),
 };
 pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(63_120_266),
-    work_units: with_ten_percent_headroom(26_183_662),
 };
 pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(107_301_903),
-    work_units: with_ten_percent_headroom(66_684_658),
 };
 pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
     read_storage_bytes: with_ten_percent_headroom(141_948_823),
-    work_units: with_ten_percent_headroom(49_313_447),
 };
 
-/// The finite `i2.read_storage_bytes` and `i2.work_units` bounds one deep case
-/// sets for itself (ADR-030 D-4).
+/// The finite `i2.read_storage_bytes` bound one deep case sets for itself
+/// (ADR-030 D-4).
 #[derive(Clone, Copy)]
 pub(crate) struct DeepLimits {
     pub(crate) read_storage_bytes: u64,
-    pub(crate) work_units: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,7 +70,6 @@ impl DeepLimits {
                 fsl_foundation::Setting::I2ReadStorageBytes,
                 self.read_storage_bytes,
             ),
-            (fsl_foundation::Setting::I2WorkUnits, self.work_units),
         ])
     }
 }
@@ -90,13 +77,12 @@ impl DeepLimits {
 thread_local! {
     /// The bounds of the deep exports the current small-stack thread runs.
     static LIMITS: std::cell::Cell<DeepLimits> = const {
-        std::cell::Cell::new(DeepLimits { read_storage_bytes: 0, work_units: 0 })
+        std::cell::Cell::new(DeepLimits { read_storage_bytes: 0 })
     };
 }
 
 /// Runs `check` on a 2 MiB thread with `limits` as the finite
-/// `i2.read_storage_bytes` and `i2.work_units` bounds of every deep export it
-/// runs. A walk that
+/// `i2.read_storage_bytes` bound of every deep export it runs. A walk that
 /// recurses with the input aborts the test process.
 ///
 /// ADR-030 D-4: the deep cases set their own limits; the published
@@ -517,13 +503,6 @@ fn measure_exact_read_bound_with(
     expected: ExpectedExportOutcome,
     run: impl Fn(DeepLimits) -> (u8, Value),
 ) -> u64 {
-    // Keep the work axis out of this measurement. Its own control pins the
-    // work requirement; a larger independent ceiling lets this search reach
-    // the complete read-storage total even if that separate bound changes.
-    let limits = DeepLimits {
-        work_units: limits.work_units.max(100_000_000),
-        ..limits
-    };
     let succeeds = |read_storage_bytes| {
         let candidate = DeepLimits {
             read_storage_bytes,

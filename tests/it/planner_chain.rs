@@ -276,7 +276,13 @@ impl Chain {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let declaration = PlannerDeclaration::from_package(&package, node)?;
         let mut writer = fsl_route::request::RequestWriter::new();
-        let items = writer.declaration_items(package.checker_record());
+        let items = writer
+            .declaration_items(
+                package.checker_record(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("planner declaration writing succeeds");
         let (keys, slots) = declared_keys(&package, node);
         Ok(Self {
             package,

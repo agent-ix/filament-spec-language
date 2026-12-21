@@ -729,7 +729,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
         .collect();
     assert_eq!(
         settings,
-        ["s1.input_bytes", "s1.tokens", "s1.nodes", "s1.work_units"]
+        ["s1.input_bytes", "s1.tokens", "s1.nodes"]
     );
     assert_eq!(report["usage"][0]["used"], FIXTURE.len().to_string());
 
@@ -809,7 +809,7 @@ fn a_compile_handoff_member_writes_the_directory() {
     let path = handoff_request(
         directory.path(),
         json!({"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+            "native_join": {"storage": 1_000_000}}),
     );
     let package = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
         .map(|outcome| outcome.package_bytes().to_vec())
@@ -849,7 +849,7 @@ fn a_compile_handoff_refuses_an_existing_destination_without_mutation() {
     let request = handoff_request(
         directory.path(),
         json!({"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+            "native_join": {"storage": 1_000_000}}),
     );
     let mut request_wire: Value =
         serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
@@ -873,7 +873,7 @@ fn handoff_execution_points_are_applied_during_compile() {
     let path = handoff_request(
         directory.path(),
         json!({"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+            "native_join": {"storage": 1_000_000}}),
     );
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["handoff"]["execution_points"] = json!({
@@ -902,7 +902,7 @@ fn malformed_handoff_execution_points_refuse_before_writing() {
     let path = handoff_request(
         directory.path(),
         json!({"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+            "native_join": {"storage": 1_000_000}}),
     );
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["handoff"]["execution_points"] = json!({
@@ -932,12 +932,12 @@ fn invalid_handoff_members_refuse_before_writing() {
         ),
         (
             json!({"directory": "handoff", "package_name": "spine", "corpus": "all",
-                "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+                "native_join": {"storage": 1_000_000}}),
             "corpus",
         ),
         (
             json!({"directory": "handoff", "package_name": "spine", "digest": "sha256",
-                "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+                "native_join": {"storage": 1_000_000}}),
             "digest",
         ),
     ];
@@ -1829,7 +1829,7 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
     let path = handoff_request(
         directory.path(),
         json!({"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}),
+            "native_join": {"storage": 1_000_000}}),
     );
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
         .map(|outcome| outcome.package_bytes().to_vec())

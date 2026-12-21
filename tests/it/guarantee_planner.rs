@@ -426,7 +426,13 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
         })
     );
     // route writes no item for the refused guarantee.
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("refused guarantee declaration writing succeeds");
     assert!(written.is_empty());
     // The other items of the package are the bound unit's.
     let bound = checked(&unit(&clauses, RELATION, ""));
@@ -645,7 +651,12 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
     assert_eq!(route_of(&with), route_of(&without));
     // route writes no declaration item for the relation alone.
     assert!(RequestWriter::new()
-        .declaration_items(with.checker_record())
+        .declaration_items(
+            with.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("relation declaration writing succeeds")
         .is_empty());
 }
 
@@ -764,7 +775,13 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     }
     // route wrote an item for every item-backed slot, with the FR-331
     // members the slot's role gives it.
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("guarantee declaration writing succeeds");
     let g = guarantee(&package, "G");
     let expected = g
         .slots(PACKAGE)
