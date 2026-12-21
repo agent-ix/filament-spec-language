@@ -710,8 +710,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     assert!(
         matches!(
             actual,
-            Err(fsl_replay::ProbabilityDocumentError::Stopped(ref record))
-                if record.cause == StopCause::Deadline
+            Err(fsl_replay::ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
         ),
         "{actual:?}"
     );
