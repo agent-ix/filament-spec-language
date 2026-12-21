@@ -225,7 +225,7 @@ fn settle(claim_name: &str) -> Settled {
             &mut crate::route::TestRoot::new().exec(),
         )
         .map(|checked| checked.into_observations())
-        .unwrap_or_else(|_| panic!("the check entry decides the certificate"))
+        .unwrap_or_else(|error| panic!("the check entry did not decide the certificate: {error:?}"))
     };
     // The forgery: every reachable node is claimed to reach phase 2.
     let every_node: Vec<usize> = (0..graph.nodes.len()).collect();

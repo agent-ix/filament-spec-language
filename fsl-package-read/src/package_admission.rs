@@ -595,7 +595,7 @@ impl PackageAdmissionRefusal {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 Some(exhausted(limit))
             }
-            StageFailure::Cancelled(_) | StageFailure::Fault(_) => None,
+            StageFailure::Cancelled(_) | StageFailure::Stopped(_) | StageFailure::Fault(_) => None,
         };
         found.map(|found| found.naming_identity_in(bytes))
     }

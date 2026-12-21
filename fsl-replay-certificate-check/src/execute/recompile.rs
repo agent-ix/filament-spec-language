@@ -256,7 +256,9 @@ mod unit {
                     refusal,
                     pointer: None,
                 },
-                Err(fault) => ReplayRefusal::Fault(fault),
+                Err(spine::FrontEndStop::Cancelled(cause)) => super::cancelled(exec, cause),
+                Err(spine::FrontEndStop::Kernel(stop)) => super::stopped(exec, stop),
+                Err(spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
             },
         }
     }
@@ -395,6 +397,70 @@ mod unit {
             spine::package_with_temporal_selections::<W>,
             exec,
         )
+    }
+
+    #[cfg(test)]
+    mod stop_mapping_tests {
+        use super::*;
+        use filament_exact::{Bounds, Cancel, CancelCause, Needed, PhysicalStop, StorageBudget, StorageClass, Stop, ValueLimits};
+        use fsl_foundation::diagnostic::StageFailure;
+        use fsl_foundation::exec::StorageOwner;
+        use fsl_foundation::stop_record::StopCause;
+
+        fn exec(bounds: &Bounds) -> Exec<'_> {
+            let storage = StorageBudget::new(StorageClass::Builder, 64);
+            Exec::route_root(
+                bounds,
+                StorageOwner::new(storage, "storage.builder_bytes"),
+            )
+        }
+
+        #[test]
+        fn physical_workspace_stop_remains_an_incomplete_stop() {
+            let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+            let exec = exec(&bounds);
+            let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Workspace,
+                bound: 0,
+                requested: Needed::Exact(1),
+            });
+            let refusal = super::refusal(&exec, StageFailure::Stopped(stop));
+            assert!(matches!(
+                refusal,
+                ReplayRefusal::Stopped(record)
+                    if record.cause == StopCause::StorageLimit
+                        && record.setting == Some("storage.builder_bytes")
+            ));
+        }
+
+        #[test]
+        fn cancelled_stage_remains_a_cancelled_stop() {
+            let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+            let exec = exec(&bounds);
+            let refusal = super::refusal(
+                &exec,
+                StageFailure::Cancelled(CancelCause::Requested),
+            );
+            assert!(matches!(
+                refusal,
+                ReplayRefusal::Stopped(record)
+                    if record.cause == StopCause::Cancelled
+            ));
+        }
+
+        #[test]
+        fn stage_fault_remains_a_fault() {
+            let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+            let exec = exec(&bounds);
+            let fault = InternalFault::new("front-end", "test-fault");
+            let refusal = super::refusal(&exec, StageFailure::Fault(fault.clone()));
+            assert!(matches!(
+                refusal,
+                ReplayRefusal::Fault(found)
+                    if found.stage() == fault.stage()
+                        && found.invariant() == fault.invariant()
+            ));
+        }
     }
 }
 pub(super) use unit::{compile_unit, UnitInputs};
@@ -1084,7 +1150,9 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
                 refusal,
                 pointer: None,
             },
-            Err(fault) => ReplayRefusal::Fault(fault),
+            Err(spine::FrontEndStop::Cancelled(cause)) => cancelled(exec, cause),
+            Err(spine::FrontEndStop::Kernel(stop)) => stopped(exec, stop),
+            Err(spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
         },
     };
     let requests = units

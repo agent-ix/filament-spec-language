@@ -405,6 +405,11 @@ fn assert_command_replay(wire: ReplayRequestWire) {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_package_base::internal::output_admission_limits(&emission_limits.emit()),
     );
+    let mut replay_ctx = fsl_replay_spine::route::route_ctx(
+        context.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let replay_storage = replay_ctx.builder().clone();
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(
             wire.fixture_copy(),
@@ -412,12 +417,15 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         ),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
-        context.bounds().cancel(),
+        &mut replay_ctx,
         &mut output_owner,
+        &replay_storage,
     ))
     .expect("in-process replay completes");
-    let wire_limits =
-        fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        replay_ctx.bounds(),
+        replay_ctx.builder(),
+    );
     let expected: Value = serde_json::from_str(
         &replay_result_function_json(&in_process, Some(&mut output_owner), &wire_limits)
             .expect("in-process result serializes"),

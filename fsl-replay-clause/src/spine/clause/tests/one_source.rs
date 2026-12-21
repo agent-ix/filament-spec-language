@@ -7,11 +7,12 @@
 //! `test/config-version` domain package.
 
 use super::*;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SettingLimits;
 use fsl_replay_engine::spine::check;
 use fsl_replay_spine::spine::{parse, select, ParseRequest};
+use fsl_replay_spine::spine::lifecycle as front_end;
 use fsl_semantics::check::{CheckCause, TemporalCause};
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -106,6 +107,31 @@ fn produce_under(
         ),
     );
     (text, checked)
+}
+
+/// FR-277-AC-4: front-end stage stops keep their exact cause when clause
+/// compilation routes them to the run refusal boundary.
+#[trace("FR-277-AC-4")]
+#[test]
+fn front_end_stop_conversion_preserves_kernel_stop_and_cancellation() {
+    let stop = Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: 41,
+    });
+    let Err(front_end::FrontEndStop::Kernel(actual)) =
+        front_end::refusal_or_fault(StageFailure::Stopped(stop))
+    else {
+        panic!("a raw kernel Stop stays a FrontEndStop::Kernel");
+    };
+    assert_eq!(actual, Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: 41,
+    }));
+
+    let Err(front_end::FrontEndStop::Cancelled(actual)) =
+        front_end::refusal_or_fault(StageFailure::Cancelled(CancelCause::Deadline))
+    else {
+        panic!("cancellation stays a FrontEndStop::Cancelled");
+    };
+    assert_eq!(actual, CancelCause::Deadline);
 }
 
 /// FR-255-AC-31: a hyper clause checked with `s3.nodes` 1 is a limit stop

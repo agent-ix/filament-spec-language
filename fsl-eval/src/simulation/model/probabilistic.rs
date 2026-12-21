@@ -511,10 +511,7 @@ impl<'a> Tables<'a> {
             .map(|(name, zero)| {
                 Identifier::construct(name, bounds, storage)
                     .map(|name| (name, zero))
-                    .map_err(|stop| match stop {
-                        Stop::Semantic(_) => super::fault("reward-name"),
-                        stop => AdmissionFailure::Stopped(stop),
-                    })
+                    .map_err(AdmissionFailure::Stopped)
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -1905,28 +1902,10 @@ impl ModelSystem<'_> {
 }
 
 /// The admission failure of a kernel stop that interrupted a reward
-/// evaluation: a cancellation or deadline keeps its own cause, and any other
-/// bound names the value or storage limit it reached.
+/// evaluation. Preserve the complete kernel Stop so callers can retain its
+/// exact setting, bound and physical or semantic cause.
 fn stop_admission_failure(stop: &filament_exact::Stop) -> AdmissionFailure {
-    use filament_exact::{CancelCause, PhysicalStop, Stop};
-    let record = match stop {
-        Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        } => super::record(Code::Cancelled, "deadline", &[]),
-        Stop::Cancelled { .. } => super::record(Code::Cancelled, "cancelled", &[]),
-        Stop::ValueLimit { limit, .. } => super::record(
-            Code::ResourceExhausted,
-            "insufficient-next-charge",
-            &[("limit", limit.as_str().to_owned())],
-        ),
-        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => super::record(
-            Code::ResourceExhausted,
-            "insufficient-next-charge",
-            &[("limit", "storage".to_owned())],
-        ),
-        Stop::Semantic(_) | Stop::Physical(_) => return super::fault("reward-evaluation"),
-    };
-    AdmissionFailure::Incomplete(Box::new(record))
+    AdmissionFailure::Stopped(stop.clone())
 }
 
 /// The catalog code and cause of a negative reward (FR-187): a model whose

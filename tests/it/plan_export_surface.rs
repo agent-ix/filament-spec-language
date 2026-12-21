@@ -983,7 +983,6 @@ fn the_reference_rollout_plans_with_its_published_request() {
         .as_object_mut()
         .expect("synthesis request");
     synthesis.remove("accounting");
-    synthesis.insert("limits".to_owned(), json!({"max_work": 100_000_000_u64}));
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     eprintln!("bounded rollout request: {request}");
     let (exit, value) = run_plan_path(&path);

@@ -31,7 +31,6 @@
 //! states through the permutations, as FR-161 lifts EN-1's.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
-use std::cell::{RefCell, RefMut};
 use std::rc::Rc;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
@@ -336,7 +335,7 @@ pub fn explore_timed_state_graph(
             continue;
         }
         if let Err(TimedStop::Undecided(reading)) =
-            subject.guarded_steps(&state.state, &mut run.ctx())
+            subject.guarded_steps(&state.state, &mut *run.ctx)
         {
             if reading.cause.is_some() {
                 undefined.push(TimedStateGraphUndefined {
@@ -384,11 +383,11 @@ pub fn explore_timed_state_graph(
         if undefined.iter().any(|found| found.node == node) {
             continue;
         }
-        let expansion = model_system.successors(&graph_node.state, &mut run.ctx())?;
+        let expansion = model_system.successors(&graph_node.state, &mut *run.ctx)?;
         let TerminalClass::Undefined { model, cause } = model_system.terminal_class(
             &graph_node.state,
             !expansion.successors.is_empty(),
-            &mut run.ctx(),
+            &mut *run.ctx,
         )?
         else {
             continue;
@@ -1252,7 +1251,7 @@ pub(super) struct Run<'r, 's, 'a, 'b> {
     pub(super) limits: ZoneCheckLimits,
     /// The route context every subject read runs under. Reads are one at a
     /// time, so a read borrows it for the call and drops it before the next.
-    ctx: RefCell<&'r mut EvalContext<'b>>,
+    ctx: &'r mut EvalContext<'b>,
     pub(super) bounds: &'b Bounds,
     pub(super) builder: StorageBudget,
     pub(super) cancel: &'b Cancel,
@@ -1343,7 +1342,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             cancel: ctx.bounds().cancel(),
             bounds: ctx.bounds(),
             builder: ctx.builder().clone(),
-            ctx: RefCell::new(ctx),
+            ctx,
             zone_storage: StorageBudget::new(StorageClass::Retained, limits.max_zone_bytes),
             zone_lease: None,
             scale,
@@ -1433,8 +1432,13 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     }
 
     /// The route context, borrowed for one read of the subject.
-    pub(super) fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
-        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    pub(super) fn ctx(&self) -> &EvalContext<'b> {
+        &*self.ctx
+    }
+
+    /// The route context for a subject operation that may update request state.
+    pub(super) fn ctx_mut(&mut self) -> &mut EvalContext<'b> {
+        &mut *self.ctx
     }
 
     /// Exact arithmetic under the run's bounds and builder storage.
@@ -1472,8 +1476,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
 
     /// Record the search position a stop reports: a state, step or
     /// candidate index.
-    pub(super) fn at(&self, kind: &'static str, index: usize) {
-        self.ctx().set_position(RoutePosition {
+    pub(super) fn at(&mut self, kind: &'static str, index: usize) {
+        self.ctx.set_position(RoutePosition {
             kind,
             index: widen(index),
         });
@@ -1694,8 +1698,12 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     }
 
     /// Whether time may elapse at `state`.
-    pub(super) fn elapses(&self, state: &ModelSimState) -> Result<bool, Halt> {
-        Ok(self.timed.tick_period().is_none() && !self.timed(self.timed.is_urgent(state, &mut self.ctx()))?)
+    pub(super) fn elapses(&mut self, state: &ModelSimState) -> Result<bool, Halt> {
+        if self.timed.tick_period().is_some() {
+            return Ok(false);
+        }
+        let read = self.timed.is_urgent(state, &mut *self.ctx);
+        Ok(!self.timed(read)?)
     }
 
     /// Let dense clocks and auxiliary run clocks elapse, keeping timed
@@ -1742,19 +1750,21 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
 
     /// `zone` intersected with `state`'s invariants, let time elapse unless
     /// `state` is urgent, and intersected with them again.
-    pub(super) fn settle(&self, state: &ModelSimState, zone: &mut Dbm) -> Result<(), Halt> {
-        self.settle_at(state, zone, &self.scale)
+    pub(super) fn settle(&mut self, state: &ModelSimState, zone: &mut Dbm) -> Result<(), Halt> {
+        let scale = self.scale.clone();
+        self.settle_at(state, zone, &scale)
     }
 
     /// [`Self::settle`] with bounds in units of `1 / factor`.
     #[implements("FR-230-AC-78")]
     pub(super) fn settle_at(
-        &self,
+        &mut self,
         state: &ModelSimState,
         zone: &mut Dbm,
         factor: &BigInt,
     ) -> Result<(), Halt> {
-        let invariants = self.timed(self.timed.invariants(state, &mut self.ctx()))?;
+        let read = self.timed.invariants(state, &mut *self.ctx);
+        let invariants = self.timed(read)?;
         constrain_at(&self.num(), zone, &invariants, factor)?;
         if !zone.is_empty() && self.elapses(state)? {
             self.up_zone(zone)?;
@@ -1765,14 +1775,17 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
 
     #[implements("FR-230-AC-78")]
     pub(super) fn free_inactive_banks(
-        &self,
+        &mut self,
         state: &ModelSimState,
         zone: &mut Dbm,
     ) -> Result<(), Halt> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
-            let mask = self.timed(fsl_eval::simulation::model::TimedSystem::live_mask(
-                self.timed, state, &self.ctx(),
-            ))?;
+            let mask = fsl_eval::simulation::model::TimedSystem::live_mask(
+                self.timed,
+                state,
+                self.ctx(),
+            );
+            let mask = self.timed(mask)?;
             for (i, live) in mask.into_iter().enumerate() {
                 if self.timed.bank_start(i).is_some() && !live {
                     zone.free(i + 1)?;
@@ -1827,7 +1840,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         let mut found = Vec::new();
         for (index, step) in self.steps_for(state)?.iter().enumerate() {
             self.at("step", index);
-            let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
+            let read = self.timed.invariants(step.post(), &mut *self.ctx);
+            let target = self.timed(read)?;
             let tick = self
                 .timed
                 .tick_of(step.operation())
@@ -2329,7 +2343,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         if let Some(steps) = self.steps.get(&key) {
             return Ok(steps.clone());
         }
-        let steps = self.timed(self.timed.guarded_expansion(state, &mut self.ctx()))?;
+        let read = self.timed.guarded_expansion(state, &mut *self.ctx);
+        let steps = self.timed(read)?;
         #[cfg(any(test, feature = "test-support"))]
         let steps = fsl_engine_kernel::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
@@ -2337,7 +2352,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             // The state-graph route retains the undefined guard and
             // explores no step past it.
             if let Some(finding) = steps.undefined.clone() {
-                let stop = self.timed.undefined_stop(finding, &self.ctx());
+                let stop = self.timed.undefined_stop(finding, self.ctx());
                 match stop {
                     TimedStop::Undecided(reading) if reading.cause.is_some() => {
                         self.undefined.push((key.clone(), *reading));
@@ -2459,7 +2474,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         let idles = match period {
             Some(_) => tail || terminal,
             None => {
-                self.timed(self.timed.is_quiescent(&state, &mut self.ctx()))?
+                let read = self.timed.is_quiescent(&state, &mut *self.ctx);
+                self.timed(read)?
                     && self.elapses(&state)?
             }
         };
@@ -2514,27 +2530,29 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         let Judged::Claim(claim) = &self.judged else {
             return Err(ZoneCheckRefusal::Fault("window-claim").into());
         };
-        let window = self
-            .window
-            .as_mut()
-            .ok_or(ZoneCheckRefusal::Fault("window"))?;
-        let mut guard = self.ctx.borrow_mut();
-        let ctx: &mut EvalContext<'_> = &mut guard;
-        let mut atoms = |instance: usize, atom| {
-            let instance = claim
-                .instances
-                .get(instance)
-                .ok_or(WindowAtomStop::Instance)?;
-            claim
-                .letters
-                .atom(atom, instance, state, ctx)
-                .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
+        let read = {
+            let window = self
+                .window
+                .as_mut()
+                .ok_or(ZoneCheckRefusal::Fault("window"))?;
+            let ctx: &mut EvalContext<'_> = &mut *self.ctx;
+            let mut atoms = |instance: usize, atom| {
+                let instance = claim
+                    .instances
+                    .get(instance)
+                    .ok_or(WindowAtomStop::Instance)?;
+                claim
+                    .letters
+                    .atom(atom, instance, state, ctx)
+                    .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
+            };
+            match from {
+                None => window.initial(&mut atoms, self.bounds, &self.builder),
+                Some(q) => {
+                    window.step(q, stamp, stutter, &mut atoms, self.bounds, &self.builder)
+                }
+            }
         };
-        let read = match from {
-            None => window.initial(&mut atoms, self.bounds, &self.builder),
-            Some(q) => window.step(q, stamp, stutter, &mut atoms, self.bounds, &self.builder),
-        };
-        drop(guard);
         self.read(read)
     }
 
@@ -2716,7 +2734,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         for instance in &claim.instances {
             let reading = claim
                 .letters
-                .atom(evaluator_atom, instance, state, &mut self.ctx())
+                .atom(evaluator_atom, instance, state, &mut *self.ctx)
                 .map_err(|stop| ZoneCheckRefusal::Atom(format!("{stop:?}")))?;
             match reading {
                 AtomReading::True => {}
@@ -2741,7 +2759,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     #[implements("FR-124-AC-10", "FR-124-AC-11", "FR-239-AC-17")]
     fn deadlock(&mut self, node: usize) -> Result<Option<Result<Badness, ()>>, Halt> {
         let state = self.nodes[node].state.clone();
-        if !self.timed(self.timed.is_quiescent(&state, &mut self.ctx()))? {
+        let read = self.timed.is_quiescent(&state, &mut *self.ctx);
+        if !self.timed(read)? {
             return Ok(None);
         }
         let dim = self.nodes[node].zone.dim();
@@ -2755,11 +2774,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         if uncovered.is_empty() {
             return Ok(None);
         }
-        let undefined = match self
-            .timed
-            .system()
-            .terminal_class(&state, false, &mut self.ctx())
-        {
+        let terminal = self.timed.system().terminal_class(&state, false, &mut *self.ctx);
+        let undefined = match terminal {
             Ok(TerminalClass::Deadlocked) => None,
             Ok(TerminalClass::Undefined { model, cause }) => Some((model, cause)),
             Ok(TerminalClass::Intended | TerminalClass::NotTerminal) => return Ok(None),
@@ -2825,20 +2841,31 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     /// not reset; none when a reset value breaks a target bound, a bound
     /// that is then constant over delays.
     pub(super) fn enabling_parts(
-        &self,
+        &mut self,
         step: &GuardedStep,
     ) -> Result<Vec<Vec<PlaceConstraint>>, Halt> {
-        self.enabling_parts_in(self.timed, step)
+        let read = self.timed.invariants(step.post(), &mut *self.ctx);
+        let target = self.timed(read)?;
+        self.enabling_parts_from_target(step, target)
     }
 
     /// [`Self::enabling_parts`] of a step of `timed`, in its own place
     /// numbering (the abstract side's, for a timed abstract subject).
     pub(super) fn enabling_parts_in(
-        &self,
+        &mut self,
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
     ) -> Result<Vec<Vec<PlaceConstraint>>, Halt> {
-        let target = self.timed(timed.invariants(step.post(), &mut self.ctx()))?;
+        let read = timed.invariants(step.post(), &mut *self.ctx);
+        let target = self.timed(read)?;
+        self.enabling_parts_from_target(step, target)
+    }
+
+    fn enabling_parts_from_target(
+        &self,
+        step: &GuardedStep,
+        target: Vec<PlaceConstraint>,
+    ) -> Result<Vec<Vec<PlaceConstraint>>, Halt> {
         let num = self.num();
         let mut pulled_back = Vec::with_capacity(target.len());
         for bound in target {
@@ -2890,7 +2917,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     fn entry_zone(&mut self, node: usize) -> Result<Dbm, Halt> {
         let dim = self.nodes[node].zone.dim();
         let state = self.nodes[node].state.clone();
-        let invariants = self.timed(self.timed.invariants(&state, &mut self.ctx()))?;
+        let read = self.timed.invariants(&state, &mut *self.ctx);
+        let invariants = self.timed(read)?;
         let mut zone = match self.parent[node].map(|edge| self.edges[edge].clone()) {
             None => Dbm::zero(dim),
             Some(SymbolicEdge {
@@ -2934,11 +2962,13 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                 .parts()
                 .get(*part)
                 .ok_or(ZoneCheckRefusal::Fault("path-part"))?;
-            let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
+            let read = self.timed.invariants(step.post(), &mut *self.ctx);
+            let target = self.timed(read)?;
             self.constrain(&mut region, &target)?;
             region = preimage_step_clocks(&self.num(), &region, step, &self.scale)?;
             self.constrain(&mut region, part)?;
-            let invariants = self.timed(self.timed.invariants(source, &mut self.ctx()))?;
+            let read = self.timed.invariants(source, &mut *self.ctx);
+            let invariants = self.timed(read)?;
             self.constrain(&mut region, &invariants)?;
             if self.elapses(source)? {
                 region.down();
@@ -3060,7 +3090,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             let post = step
                 .as_ref()
                 .map_or_else(|| concrete.clone(), |(step, _)| step.post().clone());
-            let target = self.timed(self.timed.invariants(&post, &mut self.ctx()))?;
+            let read = self.timed.invariants(&post, &mut *self.ctx);
+            let target = self.timed(read)?;
             stutters += usize::from(step.is_none());
             let position = match (&pieces, piece) {
                 (Some(pieces), Some(piece)) => {
@@ -3077,7 +3108,10 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                 _ => Vec::new(),
             };
             stages.push(super::concretise::Stage {
-                invariants: self.timed(self.timed.invariants(&concrete, &mut self.ctx()))?,
+                invariants: {
+                    let read = self.timed.invariants(&concrete, &mut *self.ctx);
+                    self.timed(read)?
+                },
                 elapses: self.elapses(&concrete)?,
                 target,
                 step,

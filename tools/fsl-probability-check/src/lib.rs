@@ -1160,6 +1160,28 @@ mod tests {
         }
     }
 
+    /// A compiler's raw kernel Stop remains a stopped source result and keeps
+    /// its physical cause in the diagnostic reason.
+    #[trace("FR-201-AC-86", "FR-277-AC-4")]
+    #[test]
+    fn a_raw_compile_stop_is_not_classified_as_refused_or_faulted() {
+        let stop = filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: 37,
+            },
+        );
+        let output = source_failure(ProbabilitySourceError::Compile(Box::new(
+            fsl_foundation::diagnostic::StageFailure::Stopped(stop),
+        )))
+        .expect("the raw stop diagnostic serializes");
+        assert_eq!(output["status"], "stopped", "{output}");
+        assert!(output["reason"]
+            .as_str()
+            .expect("the reason is text")
+            .contains("requested_bytes: 37"), "{output}");
+        assert!(output["limit"].is_null(), "{output}");
+    }
+
     fn locus(member: &str) -> ProbabilityDocumentWireLocus {
         ProbabilityDocumentWireLocus {
             path: vec![ProbabilityDocumentPathSegment::Member(member.into())],

@@ -71,13 +71,23 @@ pub fn replay_with_all_parse_calls(
     u64,
 ) {
     let mut counts = fsl_replay::ParseCounts::default();
+    let request = fsl_replay::decode_replay_request(request, limits);
+    let value_limits = request
+        .as_ref()
+        .map(|request| request.value_limits())
+        .unwrap_or(crate::world::AMPLE);
+    let bounds = crate::route::bounds(value_limits);
+    let mut context = crate::route::root(&bounds);
+    let storage = crate::route::builder();
     let result = fsl_replay::replay(fsl_replay::ReplayJob {
         parse_counts: Some(&mut counts),
         ..fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(request, limits),
+            request,
             packages,
             limits,
+            &mut context,
             output_owner,
+            &storage,
         )
     });
     (result, counts.source, counts.packages)
@@ -123,24 +133,40 @@ fn fail(detail: impl std::fmt::Debug) -> AxisError {
 /// [`AxisError`] when the system does not admit, an expansion stops or a key
 /// has no encoding.
 pub fn fingerprint(world: &World, atom_evaluations: u64) -> Result<Counters, AxisError> {
-    let system = ModelSystem::new(world.simulation()).map_err(fail)?;
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
+    let system = ModelSystem::new(world.simulation(), &mut context).map_err(fail)?;
     let mut counters = Counters {
         atom_evaluations,
         ..Counters::default()
     };
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::new();
-    for state in system.try_initial().map_err(fail)? {
-        visit(&system, state, &mut seen, &mut pending, &mut counters)?;
+    for state in system.try_initial(&mut context).map_err(fail)? {
+        visit(
+            &system,
+            state,
+            &mut context,
+            &mut seen,
+            &mut pending,
+            &mut counters,
+        )?;
     }
     while let Some(state) = pending.pop_front() {
-        let expansion = system.successors(&state).map_err(fail)?;
+        let expansion = system.successors(&state, &mut context).map_err(fail)?;
         counters.expansions += 1;
         let returned = u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX);
         counters.edges += returned;
         counters.generated_candidates += returned;
         for (_, next) in expansion.successors {
-            visit(&system, next, &mut seen, &mut pending, &mut counters)?;
+            visit(
+                &system,
+                next,
+                &mut context,
+                &mut seen,
+                &mut pending,
+                &mut counters,
+            )?;
         }
     }
     Ok(counters)
@@ -150,6 +176,7 @@ pub fn fingerprint(world: &World, atom_evaluations: u64) -> Result<Counters, Axi
 fn visit(
     system: &ModelSystem<'_>,
     state: ModelSimState,
+    context: &fsl_eval::context::EvalContext<'_>,
     seen: &mut BTreeSet<Vec<u8>>,
     pending: &mut VecDeque<ModelSimState>,
     counters: &mut Counters,
@@ -158,6 +185,7 @@ fn visit(
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            context,
         )
         .map_err(fail)?;
     counters.canonical_encodes += 1;

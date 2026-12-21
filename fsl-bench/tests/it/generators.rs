@@ -24,8 +24,16 @@ fn check(source: &str) -> Result<(), FrontEndFailure> {
         &qsl3309_parser_context,
     )?
     .into_value();
-    let models =
-        spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)?.into_value();
+    let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+    let storage = fsl_bench::route::builder();
+    let models = spine::select(
+        &parsed,
+        &ModelPackageInput::new(),
+        limits.model,
+        &bounds,
+        &storage,
+    )?
+    .into_value();
     spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -33,7 +41,8 @@ fn check(source: &str) -> Result<(), FrontEndFailure> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )?;
     Ok(())
@@ -231,7 +240,15 @@ fn package_generator_emits_checked_units() {
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
             .into_value();
-            let models = spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)
+            let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+            let storage = fsl_bench::route::builder();
+            let models = spine::select(
+                &parsed,
+                &ModelPackageInput::new(),
+                limits.model,
+                &bounds,
+                &storage,
+            )
                 .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
                 .into_value();
             let checked = spine::check(
@@ -241,7 +258,8 @@ fn package_generator_emits_checked_units() {
                     &models,
                     &DependencyInput::default(),
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 ),
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?

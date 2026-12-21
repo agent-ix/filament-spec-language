@@ -2,7 +2,6 @@
 //! Actual operation-contract row and invariant issuance for simulation controls.
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::settle::model_check::step_records::StepRecordResult;
 use fsl_replay::TerminalRecord;
@@ -13,9 +12,9 @@ pub(crate) fn issue(
     request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
     claim: OccurrenceKey,
     index: usize,
-    output: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> TerminalRecord {
-    issue_with_limit(request, claim, index, 1_000_000, output)
+    issue_with_limit(request, claim, index, 1_000_000, ctx)
 }
 
 pub(crate) fn issue_with_limit(
@@ -23,7 +22,7 @@ pub(crate) fn issue_with_limit(
     claim: OccurrenceKey,
     index: usize,
     max_cases: u64,
-    output: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> TerminalRecord {
     let native = fsl_replay_base::contract_check::vocabulary::ContractReplayRequest {
         subject: fsl_replay_certificate_check::certificate::subject::checked_subject(
@@ -34,25 +33,18 @@ pub(crate) fn issue_with_limit(
         claim,
         abstract_initial: request.abstract_.simulation.initial.clone(),
     };
-    let cancel = Cancel::new();
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        fixture.bounds(),
-        filament_eval::StorageLimits::default(),
-    );
     let report = fsl_engine_arms::contract_check::check_contract_record(
         &native,
         None,
         std::num::NonZeroU64::new(max_cases).unwrap(),
-        &mut ctx,
-        output,
+        ctx,
     )
     .expect("the original native operation-contract request is admitted");
     let (record, _, refusal) = fsl_replay::settle::settle_contract_report(
         RequestIndex::new(index),
         BackendId::new("contract-checker"),
         report,
-        output,
+        ctx.route(),
     )
     .expect("the original owner funds native terminal retention");
     assert!(
@@ -64,7 +56,7 @@ pub(crate) fn issue_with_limit(
 
 pub(crate) fn rows(
     request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
-    output: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> (Vec<StepRecordResult>, Vec<ItemLabel>) {
     let entries = request
         .package
@@ -76,7 +68,7 @@ pub(crate) fn rows(
     let mut rows = Vec::new();
     let mut labels = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
-        let record = issue(request, entry.occurrence().clone(), index, output);
+        let record = issue(request, entry.occurrence().clone(), index, ctx);
         labels.push(ItemLabel::of(record.value()));
         rows.push(StepRecordResult::from_terminal(record).expect("native simulation custody"));
     }
@@ -85,7 +77,7 @@ pub(crate) fn rows(
 
 pub(crate) fn hypotheses(
     request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
-    output: &mut OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Vec<TerminalRecord> {
     let entries = request
         .package
@@ -111,7 +103,7 @@ pub(crate) fn hypotheses(
                 request,
                 OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()),
                 entries.len() + index,
-                output,
+                ctx,
             )
         })
         .collect()
