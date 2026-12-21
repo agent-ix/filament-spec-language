@@ -122,16 +122,21 @@ fn execute_a_clause_returns_what_evaluate_clause_returns() {
     for (root, healthy) in [(1, true), (3, false)] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
         let expected = reference(&compiled, "ParentOrder", &input);
-        let fixture = FixtureContext::new();
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let mut supplied = SuppliedRun::new(
+            SuppliedLimits::default(),
+            fixture.bounds().clone(),
+            fixture.storage().clone(),
+        )
+        .expect("existing supplied limits initialize");
         let through = execute(
             &compiled.package,
             &clause_request("ParentOrder", input),
             &SuppliedBackends::default(),
             &limits(),
             &mut context,
-            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-                .expect("existing supplied limits initialize"),
+            &mut supplied,
             &cancel,
         )
         .map(|executed| executed.evaluation);
@@ -348,8 +353,14 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
     let jit = Refuses;
     let mut request = clause_request("ParentOrder", input);
     request.backend = ExecutionBackendChoice::Jit;
-    let fixture = FixtureContext::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let mut supplied = SuppliedRun::new(
+        SuppliedLimits::default(),
+        fixture.bounds().clone(),
+        fixture.storage().clone(),
+    )
+    .expect("existing supplied limits initialize");
     let failure = execute(
         &compiled.package,
         &request,
@@ -359,8 +370,7 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
         },
         &limits(),
         &mut context,
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-            .expect("existing supplied limits initialize"),
+        &mut supplied,
         &cancel,
     )
     .map(|executed| executed.evaluation)
