@@ -159,8 +159,8 @@ where
     'ctx: 'owner,
     'owner: 'call,
 {
-    let mut setup_item = admission.item_mut();
-    let mut builder = configured_with_owner(
+    let setup_item = admission.item_mut();
+    let builder = configured_with_owner(
         system,
         timed,
         claim,
@@ -173,14 +173,14 @@ where
         operations,
         std::marker::PhantomData::<(&'call (), &'owner ())>,
     )?;
-    let old_owner = std::mem::replace(&mut builder.owner, ItemOwner::Vacant);
+    let (old_owner, parts) = builder.into_parts();
     if !matches!(old_owner, ItemOwner::Plain(_)) {
         return Err(fault("temporary-item-owner-is-plain"));
     }
     drop(old_owner);
     drop(setup_item);
-    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(AdmissionOwner::Borrowed(
-        admission,
+    let builder = parts.with_owner(ItemOwner::Funded(Rc::new(RefCell::new(
+        AdmissionOwner::Borrowed(admission),
     ))));
     if builder.activation_frontier {
         return builder.run_activation_frontier();
@@ -238,8 +238,8 @@ where
         }
         Err(_) => return Ok(None),
     };
-    let mut setup_item = admission.item_mut();
-    let mut builder = match configured_with_owner(
+    let setup_item = admission.item_mut();
+    let builder = match configured_with_owner(
         system,
         timed,
         claim,
@@ -256,14 +256,14 @@ where
         Err(stop @ ProductRefusal::Stopped(_)) => return Err(stop),
         Err(_) => return Ok(None),
     };
-    let old_owner = std::mem::replace(&mut builder.owner, ItemOwner::Vacant);
+    let (old_owner, parts) = builder.into_parts();
     if !matches!(old_owner, ItemOwner::Plain(_)) {
         return Err(fault("temporary-item-owner-is-plain"));
     }
     drop(old_owner);
     drop(setup_item);
-    builder.owner = ItemOwner::Funded(Rc::new(RefCell::new(AdmissionOwner::Borrowed(
-        admission,
+    let mut builder = parts.with_owner(ItemOwner::Funded(Rc::new(RefCell::new(
+        AdmissionOwner::Borrowed(admission),
     ))));
     builder.symbolic_elapsed = false;
     builder.lattice_elapsed = false;
@@ -3644,6 +3644,240 @@ struct Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations
     largest_key_bytes: u64,
 }
 
+struct BuilderParts<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations> {
+    claim: fsl_semantics::source::ClaimRef<'c>,
+    system: &'r ModelSystem<'a>,
+    timed: TimedSystem<'r, 'a>,
+    workload: Option<&'r Workload>,
+    form: Form<'c>,
+    scale: u64,
+    base_scale: u64,
+    subdivisions: u64,
+    caps: Vec<u64>,
+    bindings: Vec<ProductBinding>,
+    plain_tail: bool,
+    maximise: bool,
+    window_formula: Option<residual::Formula>,
+    max_clocks: u64,
+    max_states: usize,
+    max_transitions: usize,
+    budget: Budget,
+    cancel: &'ctx Cancel,
+    locals: SourceMap<Vec<u8>, Rc<Local>>,
+    nodes: Vec<Node>,
+    index: SourceMap<ProbKey, usize>,
+    pending_keys: SourceSet<ProbKey>,
+    readings: BTreeMap<(usize, Vec<u8>), Rc<Vec<fsl_eval::simulation::model::TimedReading>>>,
+    edges: Vec<ProbEdge>,
+    zero_delay: Vec<bool>,
+    queue: VecDeque<usize>,
+    decisions: bool,
+    time_locked: Vec<usize>,
+    window_reward: Option<(JsonValue, JsonValue)>,
+    step_weights: Option<Vec<Q>>,
+    race_residual: Option<Residual<()>>,
+    partial: bool,
+    omitted: Vec<(usize, super::build::OmittedEdge)>,
+    observed_goals: Vec<usize>,
+    start_states: Option<Vec<TimedState>>,
+    activation_frontier: bool,
+    symbolic_elapsed: bool,
+    lattice_elapsed: bool,
+    lattice_probe: bool,
+    source_mode: bool,
+    source_graph: Option<Rc<elapsed_region::SourceGraph>>,
+    working_bytes: Option<Rc<Cell<u64>>>,
+    operations: N,
+    source_clock_identities: Vec<Vec<u8>>,
+    max_working_bytes: u64,
+    largest_key_bytes: u64,
+}
+
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
+where
+    'ctx: 'setup,
+    'ctx: 'call,
+    'ctx: 'owner,
+    'call: 'setup,
+    'owner: 'call,
+{
+    fn into_parts(
+        self,
+    ) -> (
+        ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
+        BuilderParts<'r, 'a, 'c, 'call, 'owner, 'ctx, N>,
+    ) {
+        let Self {
+            claim,
+            system,
+            timed,
+            workload,
+            form,
+            scale,
+            base_scale,
+            subdivisions,
+            caps,
+            bindings,
+            plain_tail,
+            maximise,
+            window_formula,
+            max_clocks,
+            max_states,
+            max_transitions,
+            budget,
+            owner,
+            cancel,
+            locals,
+            nodes,
+            index,
+            pending_keys,
+            readings,
+            edges,
+            zero_delay,
+            queue,
+            decisions,
+            time_locked,
+            window_reward,
+            step_weights,
+            race_residual,
+            partial,
+            omitted,
+            observed_goals,
+            start_states,
+            activation_frontier,
+            symbolic_elapsed,
+            lattice_elapsed,
+            lattice_probe,
+            source_mode,
+            source_graph,
+            working_bytes,
+            operations,
+            source_clock_identities,
+            max_working_bytes,
+            largest_key_bytes,
+        } = self;
+        (
+            owner,
+            BuilderParts {
+                claim,
+                system,
+                timed,
+                workload,
+                form,
+                scale,
+                base_scale,
+                subdivisions,
+                caps,
+                bindings,
+                plain_tail,
+                maximise,
+                window_formula,
+                max_clocks,
+                max_states,
+                max_transitions,
+                budget,
+                cancel,
+                locals,
+                nodes,
+                index,
+                pending_keys,
+                readings,
+                edges,
+                zero_delay,
+                queue,
+                decisions,
+                time_locked,
+                window_reward,
+                step_weights,
+                race_residual,
+                partial,
+                omitted,
+                observed_goals,
+                start_states,
+                activation_frontier,
+                symbolic_elapsed,
+                lattice_elapsed,
+                lattice_probe,
+                source_mode,
+                source_graph,
+                working_bytes,
+                operations,
+                source_clock_identities,
+                max_working_bytes,
+                largest_key_bytes,
+            },
+        )
+    }
+}
+
+impl<'r, 'a, 'c, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    BuilderParts<'r, 'a, 'c, 'call, 'owner, 'ctx, N>
+where
+    'ctx: 'call,
+    'ctx: 'owner,
+    'owner: 'call,
+{
+    fn with_owner<'setup>(
+        self,
+        owner: ItemOwner<'setup, 'call, 'owner, 'ctx, N>,
+    ) -> Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
+    where
+        'ctx: 'setup,
+        'call: 'setup,
+    {
+        Builder {
+            claim: self.claim,
+            system: self.system,
+            timed: self.timed,
+            workload: self.workload,
+            form: self.form,
+            scale: self.scale,
+            base_scale: self.base_scale,
+            subdivisions: self.subdivisions,
+            caps: self.caps,
+            bindings: self.bindings,
+            plain_tail: self.plain_tail,
+            maximise: self.maximise,
+            window_formula: self.window_formula,
+            max_clocks: self.max_clocks,
+            max_states: self.max_states,
+            max_transitions: self.max_transitions,
+            budget: self.budget,
+            owner,
+            cancel: self.cancel,
+            locals: self.locals,
+            nodes: self.nodes,
+            index: self.index,
+            pending_keys: self.pending_keys,
+            readings: self.readings,
+            edges: self.edges,
+            zero_delay: self.zero_delay,
+            queue: self.queue,
+            decisions: self.decisions,
+            time_locked: self.time_locked,
+            window_reward: self.window_reward,
+            step_weights: self.step_weights,
+            race_residual: self.race_residual,
+            partial: self.partial,
+            omitted: self.omitted,
+            observed_goals: self.observed_goals,
+            start_states: self.start_states,
+            activation_frontier: self.activation_frontier,
+            symbolic_elapsed: self.symbolic_elapsed,
+            lattice_elapsed: self.lattice_elapsed,
+            lattice_probe: self.lattice_probe,
+            source_mode: self.source_mode,
+            source_graph: self.source_graph,
+            working_bytes: self.working_bytes,
+            operations: self.operations,
+            source_clock_identities: self.source_clock_identities,
+            max_working_bytes: self.max_working_bytes,
+            largest_key_bytes: self.largest_key_bytes,
+        }
+    }
+}
+
 /// One `over` binding and, for an `on each` claim, its activation object.
 #[derive(Clone)]
 pub(super) struct ProductBinding {
@@ -3797,7 +4031,10 @@ where
             .iter()
             .filter(|node| node.state.window.is_some())
             .count();
-        let mut root_indices = self.source_buffer(root_count)?;
+        let mut root_indices = self.source_buffer(root_count).map_err(|halt| match halt {
+            Halt::Refusal(refusal) => refusal,
+            Halt::Undefined(_) => fault("activation-root-index-buffer-does-not-read-undefined"),
+        })?;
         root_indices.extend(
             self.nodes
                 .iter()
