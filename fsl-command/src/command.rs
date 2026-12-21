@@ -7787,8 +7787,6 @@ fn execute_prepared(
         )
     };
     let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
-    let route_ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
@@ -7802,7 +7800,6 @@ fn execute_prepared(
             outcome.backend,
             None,
             Some(package_run::output_owner(prepared.emit_output_bytes)),
-            &route_ctx,
         )?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -7847,7 +7844,6 @@ fn execute_prepared(
         backend,
         Some(settled?),
         Some(package_run::output_owner(prepared.emit_output_bytes)),
-        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(
         std::iter::once(source.source().clone())
