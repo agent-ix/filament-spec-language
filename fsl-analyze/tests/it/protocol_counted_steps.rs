@@ -293,8 +293,7 @@ fn protocol_request_with_provision<'a>(
 fn protocol_en1_spill_preserves_temporal_violation_replay() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
@@ -675,8 +674,7 @@ pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
 fn protocol_closure_rejects_the_producers_lying_letters() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let letters = CellV(|_| true);
@@ -746,8 +744,7 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
 fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let letters = CellV(|_| false);
@@ -1078,8 +1075,7 @@ fn counted_steps_decide_the_interval_over_the_compensation_paths() {
 fn the_model_checker_counts_steps_over_the_repaired_fill() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let proved = repaired_fill("eventually[0,2] holds(k.v >= 2)");
@@ -1236,8 +1232,7 @@ fn an_uncounted_cend_and_finish_end_the_window_after_the_refund() {
 fn a_past_window_is_measured_in_counted_steps() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = repaired_fill("always[0,5] (holds(k.v = 3) implies not once[1,1] holds(k.v = 3))");
@@ -1309,8 +1304,7 @@ fn lossy_claim(members: &str, clause: &str) -> Case {
 fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = lossy_channel("");
@@ -1337,8 +1331,7 @@ fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
 fn an_uncounted_cycle_that_keeps_an_interval_open_refutes_it_under_adversarial_scheduling() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = lossy_channel("scheduling adversarial;");
@@ -1862,8 +1855,7 @@ fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
 fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
@@ -2042,8 +2034,7 @@ fn counted_case(members: &str, run: &str) -> Case {
 fn assert_proved_and_accepted(case: &Case) {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let letters = CellV(|value| value == 1);
@@ -2089,8 +2080,7 @@ fn an_uncounted_cycle_after_the_debt_is_met_is_not_a_refutation() {
 fn a_cycle_that_takes_a_counted_step_is_not_a_zero_progress_refutation() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let looping = format!(
@@ -2192,8 +2182,7 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
 fn a_tp3_proof_over_a_protocol_subject_settles_certified() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = Case::new(
@@ -2569,8 +2558,7 @@ fn repaired_tp3(activation: &str, formula: &str) -> Case {
 fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = repaired_tp3(
@@ -2686,8 +2674,7 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
 fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = repaired_tp3(
@@ -2965,8 +2952,7 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
 fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let run = "sequence Main { sequence Body { \

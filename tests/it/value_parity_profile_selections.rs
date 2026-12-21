@@ -176,8 +176,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         let packages = crate::support::replay_model_packages(&wire);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-                output_bytes: u64::MAX,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
         let report = replay_value_parity(
