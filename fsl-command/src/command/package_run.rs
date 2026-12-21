@@ -2710,24 +2710,47 @@ mod reader_failure_tests {
     #[test]
     fn file_route_keeps_each_typed_reader_failure_class() {
         for (kind, refusal, expected_code, expected_cause) in reader_failures() {
-            let cause = package_refusal(refusal);
-            let RunCause::AnalyzePackage {
-                code,
-                cause: actual_cause,
-                pointer,
-                message,
-            } = cause
-            else {
-                panic!("{kind} must remain a typed package outcome");
-            };
-            assert_eq!(code, expected_code, "{kind}");
-            assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
-            assert_eq!(
-                pointer.is_some(),
-                expected_code != Code::RuntimeInvariant,
-                "{kind}"
-            );
-            assert!(!message.is_empty(), "{kind}");
+            match (kind, package_refusal(refusal)) {
+                (
+                    "value limit stopped",
+                    RunCause::NativeStop(Stop::ValueLimit {
+                        limit: LimitKind::IntegerBits,
+                        bound: 0,
+                        needed: Needed::Exact(1),
+                    }),
+                )
+                | (
+                    "cancelled",
+                    RunCause::NativeStop(Stop::Cancelled {
+                        cause: CancelCause::Deadline,
+                    }),
+                )
+                | (
+                    "host allocation failed",
+                    RunCause::NativeStop(Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: 32,
+                    })),
+                ) => {}
+                (
+                    kind,
+                    RunCause::AnalyzePackage {
+                        code,
+                        cause: actual_cause,
+                        pointer,
+                        message,
+                    },
+                ) => {
+                    assert_eq!(code, expected_code, "{kind}");
+                    assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
+                    assert_eq!(
+                        pointer.is_some(),
+                        expected_code != Code::RuntimeInvariant,
+                        "{kind}"
+                    );
+                    assert!(!message.is_empty(), "{kind}");
+                }
+                (kind, cause) => panic!("{kind} returned the wrong typed outcome: {cause:?}"),
+            }
         }
     }
 }
