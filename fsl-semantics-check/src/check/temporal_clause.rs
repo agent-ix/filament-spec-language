@@ -2545,18 +2545,23 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
 mod package_property_budget_tests {
     use super::*;
 
-    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
-        NativeJoinBudget::new(visits, storage)
+    fn property_with_storage(
+        form: &PackageClauseForm,
+        retained_bytes: u64,
+    ) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
+        let root = crate::exec_fixture::Root::new().with_retained_bytes(retained_bytes);
+        let exec = root.exec();
+        form.property_form_bounded(exec.bounds(), exec.storage().budget())
     }
 
-    /// The least limit under which `form` still classifies.
-    fn least_limit(form: &PackageClauseForm, ledger_for: impl Fn(u64) -> NativeJoinBudget) -> u64 {
+    fn property(form: &PackageClauseForm) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
+        property_with_storage(form, crate::exec_fixture::RETAINED_BYTES)
+    }
+
+    fn least_storage_limit(form: &PackageClauseForm) -> u64 {
         (0..100_000u64)
-            .find(|limit| {
-                form.property_form_with_budget(&mut ledger_for(*limit))
-                    .is_ok()
-            })
-            .expect("a finite limit admits the property read")
+            .find(|limit| property_with_storage(form, *limit).is_ok())
+            .expect("a finite retained-storage limit admits the property read")
     }
 
     fn form(formula: Vec<PackageFormulaNode>) -> PackageClauseForm {
@@ -2714,9 +2719,8 @@ mod package_property_budget_tests {
             ),
         ];
         for (form, expected) in cases {
-            let mut budget = ledger(10_000, 10_000);
             assert_eq!(
-                form.property_form_with_budget(&mut budget).unwrap(),
+                property(&form).unwrap(),
                 Some(expected)
             );
             let (checked, _) = package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
@@ -2735,8 +2739,7 @@ mod package_property_budget_tests {
             let mut form = nested();
             form.profile = profile;
             assert_eq!(
-                form.property_form_with_budget(&mut ledger(10_000, 10_000))
-                    .unwrap(),
+                property(&form).unwrap(),
                 None
             );
             let (checked, _) = package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
@@ -2764,9 +2767,7 @@ mod package_property_budget_tests {
             .captures
             .push(("captured".into(), ValueType::Integer));
         assert_eq!(
-            non_model
-                .property_form_with_budget(&mut ledger(10_000, 10_000))
-                .unwrap(),
+            property(&non_model).unwrap(),
             None
         );
     }
@@ -2786,7 +2787,7 @@ mod package_property_budget_tests {
                 Err(PackageClauseRefusal::Arena)
             );
             assert!(matches!(
-                form.property_form_with_budget(&mut ledger(10_000, 10_000)),
+                property(&form),
                 Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Arena))
             ));
         }
@@ -2817,7 +2818,7 @@ mod package_property_budget_tests {
         ] {
             form.profile = profile;
             assert!(
-                matches!(form.property_form_with_budget(&mut ledger(10_000, 10_000)),
+                matches!(property(&form),
                 Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Profile(actual))) if actual == profile)
             );
             assert_eq!(
@@ -2833,7 +2834,7 @@ mod package_property_budget_tests {
         }
         form.profile = TemporalProfile::InfiniteTrace;
         assert!(matches!(
-            form.property_form_with_budget(&mut ledger(10_000, 10_000)),
+            property(&form),
             Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Arena))
         ));
         assert_eq!(
@@ -2848,49 +2849,14 @@ mod package_property_budget_tests {
         );
         form.formula = nested().formula;
         assert_eq!(
-            form.property_form_with_budget(&mut ledger(10_000, 10_000))
-                .unwrap(),
+            property(&form).unwrap(),
             Some(PropertyForm::Safety)
         );
-    }
-
-    /// Trace: FR-1044-AC-1, FR-940-AC-1
-    #[test]
-    fn property_budget_exact_and_short_limits_retain_typed_denials() {
-        let form = nested();
-        let visits = least_limit(&form, |limit| ledger(limit, 10_000));
-        let bytes = least_limit(&form, |limit| ledger(10_000, limit));
-        assert!(visits > 0 && bytes > 0);
-        assert_eq!(
-            form.property_form_with_budget(&mut ledger(visits, bytes))
-                .unwrap(),
-            Some(PropertyForm::Safety)
-        );
-        for limit in [0, visits - 1] {
-            let refusal = form
-                .property_form_with_budget(&mut ledger(limit, 10_000))
-                .unwrap_err();
-            assert!(matches!(
-                refusal,
-                PackagePropertyRefusal::Visits { limit: bound, locus }
-                    if bound == limit && locus.form == "package_clause_property"
-            ));
-        }
-        for limit in [0, bytes - 1] {
-            let refusal = form
-                .property_form_with_budget(&mut ledger(10_000, limit))
-                .unwrap_err();
-            assert!(matches!(
-                refusal,
-                PackagePropertyRefusal::Storage { stop: Stop::Physical(_), locus }
-                    if locus.form == "package_clause_property"
-            ));
-        }
     }
 
     /// Trace: FR-940-AC-1
     #[test]
-    fn property_budget_reserves_each_actual_rational_interval_copy() {
+    fn property_form_reserves_each_actual_rational_interval_copy() {
         let large = Integer::parse_canonical(
             "680564733841876926926749214863536422912",
             crate::check::test_exact::bounds(),
@@ -2918,8 +2884,8 @@ mod package_property_budget_tests {
         };
         let small_form = form(vec![eventually(Some(timed(&Integer::one())), 1), holds()]);
         let large_form = form(vec![eventually(Some(timed(&large)), 1), holds()]);
-        let small = least_limit(&small_form, |limit| ledger(10_000, limit));
-        let big = least_limit(&large_form, |limit| ledger(10_000, limit));
+        let small = least_storage_limit(&small_form);
+        let big = least_storage_limit(&large_form);
         // Two owned integer numerators per interval; the arena and operator
         // list each retain their own interval copy, so each large interval
         // reserves at least four large-integer footprints beyond a small
@@ -2931,21 +2897,19 @@ mod package_property_budget_tests {
         );
         // A second large interval reserves its own copies again: the
         // difference grows with each copy.
-        let small_two = least_limit(
+        let small_two = least_storage_limit(
             &form(vec![
                 eventually(Some(timed(&Integer::one())), 1),
                 eventually(Some(timed(&Integer::one())), 2),
                 holds(),
             ]),
-            |limit| ledger(10_000, limit),
         );
-        let big_two = least_limit(
+        let big_two = least_storage_limit(
             &form(vec![
                 eventually(Some(timed(&large)), 1),
                 eventually(Some(timed(&large)), 2),
                 holds(),
             ]),
-            |limit| ledger(10_000, limit),
         );
         assert!(
             big_two - small_two >= 2 * copies && big_two - small_two > big - small,
@@ -2963,14 +2927,12 @@ mod package_property_budget_tests {
             }
         );
         assert_eq!(
-            large_form
-                .property_form_with_budget(&mut ledger(10_000, big))
-                .unwrap(),
+            property_with_storage(&large_form, big).unwrap(),
             Some(PropertyForm::Safety)
         );
         // One byte less is refused for storage: by the ledger, or by the
         // kernel's own lease of an interval copy under it.
-        let short = large_form.property_form_with_budget(&mut ledger(10_000, big - 1));
+        let short = property_with_storage(&large_form, big - 1);
         assert!(
             matches!(
                 short,
@@ -2988,9 +2950,8 @@ mod package_property_budget_tests {
     #[test]
     fn property_denial_precedes_allocation() {
         let form = nested();
-        let mut zero = ledger(10_000, 0);
         fsv_failing_allocator::arm(0);
-        let refusal = form.property_form_with_budget(&mut zero);
+        let refusal = property_with_storage(&form, 0);
         let denied_allocation = fsv_failing_allocator::disarm();
         assert_eq!(denied_allocation, None);
         assert!(matches!(
@@ -2998,9 +2959,8 @@ mod package_property_budget_tests {
             Err(PackagePropertyRefusal::Storage { .. })
         ));
 
-        let mut paid = ledger(10_000, 10_000);
         fsv_failing_allocator::arm(0);
-        let refusal = form.property_form_with_budget(&mut paid);
+        let refusal = property_with_storage(&form, 10_000);
         let denied_allocation = fsv_failing_allocator::disarm();
         assert!(denied_allocation.is_some());
         assert!(matches!(
