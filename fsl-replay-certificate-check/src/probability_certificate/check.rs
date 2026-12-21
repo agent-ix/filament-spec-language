@@ -517,7 +517,9 @@ mod tests {
         // A standalone check begins at zero under the same bounds.
         let standalone = ProbabilityCheck::start(&bounds);
         standalone.visit_edges(4).expect("a fresh count");
-        stopped(standalone.visit());
+        let record = stopped(standalone.visit());
+        assert_eq!(record.setting, Some(MAX_STATE_EDGE_VISITS));
+        assert_eq!(record.bound, Some(4));
     }
 
     #[trace("FR-203-AC-29")]

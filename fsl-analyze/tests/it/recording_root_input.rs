@@ -32,6 +32,8 @@ pub(crate) fn caller_root(
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
+    let output_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 16_777_216);
     let mut path = fsl_replay::runtime_value_path_json(
         &RuntimeValuePath {
             observation,
@@ -39,7 +41,7 @@ pub(crate) fn caller_root(
             steps: Vec::new(),
         },
         Some(&mut output_owner),
-        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage()),
+        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), &output_storage),
     )
     .expect("the admitted fixture path has a wire representation");
     path.as_object_mut()

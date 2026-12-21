@@ -110,17 +110,18 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     let selection = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
     let located = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
         fsl_replay::CallSiteInputs {
-            packages: &fsl_model_intake::package_input(
-                documents.iter().map(Vec::as_slice),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .expect("fixture model packages admit"),
+            packages: &packages,
             dependencies: &dependencies,
             clocks: &fsl_replay::RequestClocks::default(),
         },

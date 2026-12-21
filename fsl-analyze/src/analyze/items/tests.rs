@@ -457,10 +457,10 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
 #[test]
 fn statistical_refusals_follow_the_table() {
     let route_root = crate::test_context::TestRoot::new();
-    let exec = route_root.exec();
-    let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source(), &exec) {
+    let mut exec = route_root.exec();
+    let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source(), exec.exec_mut()) {
         EngineReport::Statistical(record, _) => {
-            let expected = settle_statistical_refusal(source(), &exec)
+            let expected = settle_statistical_refusal(source(), exec.exec_mut())
                 .expect("a terminal record");
             assert_eq!(record.diagnostic(), expected.diagnostic());
             match (record.value(), expected.value()) {
@@ -499,7 +499,8 @@ fn statistical_refusals_follow_the_table() {
     ));
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
-    let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal, &exec) {
+    drop(settled);
+    let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal, exec.exec_mut()) {
         EngineReport::Refused(refusal) => code(&refusal),
         _ => None,
     };
@@ -519,7 +520,7 @@ fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use std::sync::Arc;
     let route_root = crate::test_context::TestRoot::new();
-    let exec = route_root.exec();
+    let mut exec = route_root.exec();
 
     let owned_location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
     let owned_chain = owned_location.chain_address();
@@ -528,7 +529,7 @@ fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
             requested: 41,
             location: Some(owned_location),
         },
-    ), &exec);
+    ), exec.exec_mut());
     let EngineReport::Refused(Refusal::NativeStatistical(original)) = owned else {
         panic!("an owned allocation predicate must retain its original refusal");
     };
@@ -548,7 +549,7 @@ fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
         requested: 43,
         location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[7, 2])),
     });
-    let shared = statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)), &exec);
+    let shared = statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)), exec.exec_mut());
     let EngineReport::Refused(Refusal::NativeStatistical(original)) = shared else {
         panic!("a shared allocation predicate must retain its original refusal");
     };

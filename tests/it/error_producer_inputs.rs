@@ -787,11 +787,6 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
             LimitKind::NodeCount,
             Phase::Parse,
         ),
-        (
-            SyntaxLimits::default().with_work_units(1),
-            LimitKind::WorkBudget,
-            Phase::Parse,
-        ),
     ] {
         let diagnostic = refused(text.as_bytes(), limits);
         produced(

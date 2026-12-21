@@ -148,7 +148,12 @@ fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::Clause
             );
             match disposition {
                 ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-                    assert_eq!(incomplete.setting_name(), Some("integer_bits"), "{}", case.id());
+                    assert_eq!(
+                        incomplete.stop.setting,
+                        Some("value.integer_bits"),
+                        "{}",
+                        case.id()
+                    );
                 }
                 other => panic!(
                     "{}: expected Evaluate(Incomplete), got {other:?}",
@@ -295,30 +300,38 @@ fn parent_order_decision_path(
     .into_value();
     let graph = checked.package().checker_record();
     let semantic = graph.semantic_graph();
-    [&[][..], &[1_usize][..]].map(|path| {
+    let occurrence_fixture = FixtureContext::new();
+    let occurrence = |path: &[usize]| {
         graph
-            .occurrences(fixture.bounds(), fixture.storage())
-            .expect("the checked occurrence table is bounded")
-            .find(|(key, _, location)| {
-                matches!(
+            .occurrences(occurrence_fixture.bounds(), occurrence_fixture.storage())
+            .expect("the occurrence ordering stays within fixture bounds")
+            .find_map(|(key, origin, location)| {
+                let selected = matches!(
                     &location.origin,
                     filament_semantic_value::location::ExpressionOwner::StateClause {
                         clause, ..
                     } if clause == "ParentOrder"
-                ) && location.path() == path
-                    && matches!(
-                        semantic.node(key.clone()).map(|node| node.body()),
-                        Some(BodyTerm::Application(ApplicationTerm {
-                            operator: Operator::Binary,
-                            ..
-                        }))
-                    )
-            })
-            .map(|(key, origin, _)| {
-                filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin)
+                ) && location.path() == path;
+                if !selected {
+                    return None;
+                }
+                let semantic_key = key
+                    .checked_copy(occurrence_fixture.bounds(), occurrence_fixture.storage())
+                    .expect("the semantic-node lookup key copies within fixture bounds");
+                matches!(
+                    semantic.node(semantic_key).map(|node| node.body()),
+                    Some(BodyTerm::Application(ApplicationTerm {
+                        operator: Operator::Binary,
+                        ..
+                    }))
+                )
+                .then(|| {
+                    filament_semantic_value::provenance::OccurrenceKey::new(key, origin)
+                })
             })
             .unwrap_or_else(|| panic!("ParentOrder has an authored binary node at {path:?}"))
-    })
+    };
+    [occurrence(&[]), occurrence(&[1_usize])]
 }
 
 fn rename_identity(value: &mut Value, old: &str, new: &str) {

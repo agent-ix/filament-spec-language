@@ -75,6 +75,7 @@ fn compile_with_limits(
 fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
     let context = compiled.context();
     let table = context.unit_table();
+    let fixture = FixtureContext::new();
     let mut dimensions = BTreeMap::new();
     let mut units = BTreeMap::new();
     for dimension in context.dimensions() {
@@ -123,7 +124,7 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
                 dimension.clone(),
                 target.clone(),
                 scale.fixture_copy(),
-                FixtureCheckedCopy::fixture_copy(offset),
+                offset.fixture_copy(),
                 nominal.declaration.clone(),
             )
             .expect("the producer checked the unit"),
@@ -132,8 +133,8 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
     UnitGraph::from_checked_nodes(
         &dimensions,
         &units,
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the producer's complete topology")
 }
@@ -176,13 +177,14 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     assert_ne!(declared.unit(), compound.unit());
     assert!(declared.unit() < compound.unit());
     let mut scope = UnitScope::new(context.unit_table());
+    let fixture = FixtureContext::new();
     scope
         .form(
             formed,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .expect("form the power-one unit");
+        .expect("the formed unit stays within fixture bounds");
     let resolved = scope.resolve(&compound).expect("the compound arm resolves");
     assert!(matches!(resolved.unit(), QuantityUnit::Compound(_)));
     assert_eq!(compound.magnitude(), declared.magnitude());
@@ -190,6 +192,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
 
 fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) {
     let context = compiled.context();
+    let fixture = FixtureContext::new();
     let graph = graph(compiled);
     let mut roots: Vec<_> = context
         .units()
@@ -222,8 +225,8 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         graph
             .compound_unit(
                 &terms,
-                fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage(),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("the admitted roots form a target"),
     );
@@ -235,27 +238,22 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         graph
             .compound_unit(
                 &[],
-                fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage(),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("dimensionless source"),
     );
     let source_id = source_unit
         .id(
             filament_semantic_value::semantic_node::IDENTITY_LIMITS,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("bounded source unit identity")
         .expect("the empty compound identity fits");
     let mut table = context.unit_table().clone();
     table
-        .insert(
-            source_unit,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("bounded source insertion")
+        .insert(source_unit, fixture.bounds(), fixture.storage())
         .expect("dimensionless source retained");
     let source = Quantity::new(one(), source_id);
     let mut scope = UnitScope::new(&table);
@@ -274,8 +272,8 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     let result = converted
         .identified_quantity(
             filament_semantic_value::semantic_node::IDENTITY_LIMITS,
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("bounded quantity handoff");
     if oversized {
@@ -298,8 +296,8 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
             scope
                 .form(
                     identified,
-                    fsl_replay_base::test_support::fixture_bounds(),
-                    fsl_replay_base::test_support::fixture_storage(),
+                    fixture.bounds(),
+                    fixture.storage(),
                 )
                 .expect("retain the identified unit"),
             *quantity.unit()
@@ -340,13 +338,15 @@ fn small_admitted_root_family_completes_exact_handoff() {
         .map(|unit| unit.node().clone())
         .collect();
     let exponent = fixture_integer_value(1);
-    let Err(IdentityRefusal::InputBytes { bound, required }) = filament_semantic_value::unit::compound_unit_id(
-        roots.iter().map(|root| (root, &exponent)),
-        filament_canonical::Limits::new(64),
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
-    )
-    .expect("bounded compound identity")
+    let fixture = FixtureContext::new();
+    let Err(IdentityRefusal::InputBytes { bound, required }) =
+        filament_semantic_value::unit::compound_unit_id(
+            roots.iter().map(|root| (root, &exponent)),
+            filament_canonical::Limits::new(64),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("compound unit identity stays within fixture bounds")
     else {
         panic!("the native owner counter must refuse this source-backed term encoding")
     };

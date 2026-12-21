@@ -8,6 +8,7 @@
 
 use crate::support::config_version_spine::{spine, Case};
 use fsl_analyze::plan_search::PlanFault;
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -979,7 +980,7 @@ fn the_reference_rollout_plans_with_its_published_request() {
         include_bytes!("../../examples/planning/o1-rollout/request.json"),
     )
     .unwrap();
-    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let published: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
@@ -3124,11 +3125,15 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     limits.read = fsl_bench::package::read_limits();
     limits.subject.emit = limits.subject.emit.with_read(limits.read);
     let subject_limits = limits.subject;
+    let fixture = FixtureContext::new();
+    let wire_exec = fixture.exec();
+    let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
         refinement.identity().unwrap(),
         [&concrete_binding, &abstract_binding],
         subject_limits,
+        &mut exec,
     )
     .unwrap();
     let units = [checked.source().reference().clone()];
@@ -3140,6 +3145,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &concrete_binding,
         &limits,
+        &mut exec,
     );
     let resolved_claim = resolve_items(
         package,
@@ -3149,14 +3155,11 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &abstract_binding,
         &limits,
-    );
-    let wire_bounds = filament_exact::Bounds::new(
-        fsl_replay_base::limits::default_value_limits(),
-        fsl_replay::Cancel::new(),
+        &mut exec,
     );
     let wire_storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
-        limits.subject.emit.storage_bytes,
+        limits.subject.emit.use_location_storage,
     );
     let key = |item: &ResolvedItem, subject: &SubjectSelection| {
         let ResolvedItem::Claim(claim) = item else {
@@ -3165,7 +3168,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         read_premise_item(
             &claim
                 .item
-                .request_item_wire(subject, &wire_bounds, &wire_storage)
+                .request_item_wire(subject, fixture.bounds(), &wire_storage)
                 .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
         )
             .unwrap()
@@ -3202,7 +3205,6 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         emit,
     )
     .unwrap();
-    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
     let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
     let equality = supply
@@ -3265,7 +3267,6 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     };
     let genuine = settle(package, premises, Some(&read)).unwrap();
     assert_eq!(genuine.wire["certification"], "certified");
-    let fixture = fsl_replay::test_support::FixtureContext::new();
     for checks in [0, 1] {
         let (shared, _) = fsl_replay::TerminalRecord::proved(
             fsl_foundation::RequestIndex::new(0),
@@ -3322,12 +3323,13 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     // All four origin combinations use the same selected-subject admission.
     let supplied_refinement = fsl_replay::planner::read_supplied_transfer_premise(
         &transfer_premise(&refinement_key.to_wire().unwrap(), "proved"),
+        &wire_exec,
     )
     .unwrap();
-    let supplied_claim = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(
-        &claim_key.to_wire().unwrap(),
-        "proved",
-    ))
+    let supplied_claim = fsl_replay::planner::read_supplied_transfer_premise(
+        &transfer_premise(&claim_key.to_wire().unwrap(), "proved"),
+        &wire_exec,
+    )
     .unwrap();
     for native_refinement in [true, false] {
         for native_claim in [true, false] {
@@ -3389,6 +3391,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 key.temporal.as_mut().unwrap().subject = subject.to_string();
                 let supplied = fsl_replay::planner::read_supplied_transfer_premise(
                     &transfer_premise(&key.to_wire().unwrap(), "proved"),
+                    &wire_exec,
                 )
                 .unwrap();
                 let mutated = match (slot, native_refinement, native_claim) {
@@ -3406,6 +3409,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     refinement.identity().unwrap(),
                     [&wrong_concrete, &wrong_abstract],
                     subject_limits,
+                    &mut exec,
                 )
                 .and_then(|selection| {
                     settle_transfer(
@@ -3455,6 +3459,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 key.temporal.as_mut().unwrap().subject = subject.to_string();
                 let supplied = fsl_replay::planner::read_supplied_transfer_premise(
                     &transfer_premise(&key.to_wire().unwrap(), "proved"),
+                    &wire_exec,
                 )
                 .unwrap();
                 let mutated = match (slot, native_refinement, native_claim) {
@@ -3472,6 +3477,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     refinement.identity().unwrap(),
                     [&wrong_concrete, &wrong_abstract],
                     subject_limits,
+                    &mut exec,
                 )
                 .and_then(|selection| {
                     settle_transfer(
@@ -3508,6 +3514,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                         changed.temporal.as_mut().unwrap().subject = subject.to_string();
                         let supplied = fsl_replay::planner::read_supplied_transfer_premise(
                             &transfer_premise(&changed.to_wire().unwrap(), "proved"),
+                            &wire_exec,
                         )
                         .unwrap();
                         let mutated = match (slot, native_refinement, native_claim) {
@@ -3634,10 +3641,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         } else {
             &claim_key
         };
-        let supplied = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(
-            &key.to_wire().unwrap(),
-            "refuted",
-        ))
+        let supplied = fsl_replay::planner::read_supplied_transfer_premise(
+            &transfer_premise(&key.to_wire().unwrap(), "refuted"),
+            &wire_exec,
+        )
         .unwrap();
         let inputs = if slot == 0 {
             [
@@ -3773,6 +3780,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &concrete_binding,
         &limits,
+        &mut exec,
     );
     let unrelated_key = key(&unrelated_items[0], concrete);
     let mut unrelated_provision = SourceProvision::default();
@@ -3837,6 +3845,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &changed_binding,
         &limits,
+        &mut exec,
     );
     assert_eq!(
         key(&changed_items[0], abstract_subject),
@@ -3973,7 +3982,6 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         settle(edited.package(), premises, Some(&read)).is_err(),
         "same name and equal structural node identities cannot replace original graph custody"
     );
-    let fixture = fsl_replay::test_support::FixtureContext::new();
     let (refinement_record, _) = native
         .records
         .into_iter()
@@ -4548,6 +4556,8 @@ fn supplied_false_transfer_proof_is_uncertified_and_policy_withholds_it() {
 #[trace("FR-1030-AC-3", "FR-1030-AC-13", "FR-1031-AC-4")]
 fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
     use fsl_replay::planner::{read_result_entry, ProviderParty};
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let seed = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed_value) = transfer_run_over(&[("refinement_transfer", seed.clone())], true, true);
     let premises = &transfer(&seed_value, "PrevSafe")["transfer"]["premises"];
@@ -4583,7 +4593,9 @@ fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
             let pair = request.pointer_mut(slot).unwrap();
             pair["result"][member] = changed;
             assert!(
-                read_result_entry(&pair["result"], 0, ProviderParty::FirstParty).is_ok(),
+                read_result_entry(&pair["result"], 0, ProviderParty::FirstParty, &exec)
+                    .expect("the bounded entry read completes")
+                    .is_ok(),
                 "the individual entry is valid; {member} targets the request/result join"
             );
             let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
@@ -4658,6 +4670,8 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
         read_premise_item, read_result_entry, settle_transfer, Budget, ProviderParty,
         TransferClauseSelection,
     };
+    let fixture = FixtureContext::new();
+    let wire_exec = fixture.exec();
     let member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed) = transfer_run_over(&[("refinement_transfer", member)], true, true);
     let identities = &transfer(&seed, "PrevSafe")["transfer"]["premises"];
@@ -4669,8 +4683,9 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
         .each_ref()
         .map(|entry| read_premise_item(&entry["request"]).expect("a complete slot key"));
     let records = supplied.each_ref().map(|entry| {
-        read_result_entry(&entry["result"], 0, ProviderParty::FirstParty)
-            .expect("the uncapped reader admits the certified spelling")
+        read_result_entry(&entry["result"], 0, ProviderParty::FirstParty, &wire_exec)
+            .expect("the bounded entry read completes")
+            .expect("the result entry admits the certified spelling")
     });
     assert!(
         records
@@ -4765,11 +4780,13 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
+    let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         checked.package(),
         refinement,
         [&concrete_binding, &abstract_binding],
         limits.subject,
+        &mut exec,
     )
     .unwrap();
     let refused = settle_transfer(
@@ -6536,14 +6553,30 @@ fn unsupported_native_result_domains_refuse_before_plan_search() {
 #[trace("FR-056-AC-2", "FR-260-AC-6")]
 #[test]
 fn a_result_outside_the_producer_vocabulary_refuses_before_planning() {
+    use fsl_semantics::model::intake::ReadFailure;
+
     let directory = tempfile::tempdir().unwrap();
     crate::support::plan_model::write(directory.path());
+    let fixture = FixtureContext::new();
     let admitted = serde_json::to_vec(&numeric_result_model("Rational")).unwrap();
-    fsl_model_intake::parse_document(&admitted, fsl_foundation::IntakeLimits::default())
-        .expect("the producer vocabulary admits the authored Rational declaration");
+    fsl_model_intake::parse_document(
+        &admitted,
+        fsl_foundation::IntakeLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the producer vocabulary admits the authored Rational declaration");
     let bytes = serde_json::to_vec(&numeric_result_model("Complex")).unwrap();
-    let refused = fsl_model_intake::parse_document(&bytes, fsl_foundation::IntakeLimits::default())
-        .expect_err("Complex is outside the producer's closed scalar vocabulary");
+    let failure = fsl_model_intake::parse_document(
+        &bytes,
+        fsl_foundation::IntakeLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect_err("Complex is outside the producer's closed scalar vocabulary");
+    let ReadFailure::Refused(refused) = failure else {
+        panic!("expected the scalar vocabulary refusal: {failure:?}");
+    };
     assert_eq!(refused.code, fsl_foundation::Code::InvalidModelBinding);
     assert!(
         matches!(

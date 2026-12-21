@@ -137,8 +137,12 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
             .expect("timed interval copy fits fixture bounds")
         })
         .collect();
-    assert_eq!(keys.len(), 1, "one timed interval: {keys:?}");
-    keys.pop().expect("one timed interval")
+    if keys.len() != 1 {
+        panic!("one timed interval: {keys:?}");
+    }
+    keys.into_iter()
+        .next()
+        .expect("the one timed interval key is present")
 }
 
 #[test]

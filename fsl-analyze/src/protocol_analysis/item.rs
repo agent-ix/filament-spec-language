@@ -223,9 +223,11 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
         PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
             fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
         ))),
-        PendingClauseForm::BudgetUnavailable => EngineReport::Refused(Refusal::ReferenceOutput(
-            Box::new(fsl_replay::ReferenceOutputError::BudgetUnavailable),
-        )),
+        PendingClauseForm::ReferenceExecutionUnavailable => {
+            EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
+                fsl_replay::ReferenceOutputError::BudgetUnavailable,
+            )))
+        }
         PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node }) => {
             let mut detail = serde_json::Map::new();
             detail.insert("fact".to_owned(), serde_json::json!(fact));

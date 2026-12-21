@@ -5,25 +5,28 @@ use std::collections::BTreeMap;
 use super::{identity, source};
 use filament_semantic_value::call::InputRefusal;
 use fsl_replay::{
-    call_site, CallSiteInputs, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue,
-    InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
-    ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
+    call_site, CallSiteInputs, CanonicalAssignment, DependencyInput, EnvelopeSource,
+    EvaluatedValue, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
-use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 const PROGRAM: &str = "function positive using v(x: Int[0, 9]): Boolean pure { x > 0 }\nfunction compareInputs using v(left: Int[0, 9], right: Int[0, 9]): Boolean pure { left > right }\nfunction flag using v(x: Boolean): Boolean pure { not x }\nfunction foreign using v(y: Int[0, 9]): Boolean pure { y = 0 }";
 
 fn qualified(name: &str) -> QualifiedName {
-    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(name)]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+        name,
+    )])
+    .unwrap()
 }
 
-fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
-    let text = source(PROGRAM);
-    let selected = qualified(function);
-    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
-    let exec = fixture.exec();
-    let located = call_site(
+fn locate(name: &str, text: &str) -> fsl_replay::CallSite<fsl_replay::FunctionSite> {
+    let fixture = FixtureContext::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay::RequestClocks::default();
+    call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new(
@@ -32,14 +35,19 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             text.as_bytes(),
         ),
         CallSiteInputs {
-            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-            dependencies: &DependencyInput::default(),
-            clocks: &fsl_replay::RequestClocks::default(),
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
         },
-        &selected,
-        &exec,
+        &qualified(name),
+        &fixture.exec(),
     )
-    .unwrap();
+    .unwrap()
+}
+fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
+    let text = source(PROGRAM);
+    let selected = qualified(function);
+    let located = locate(function, &text);
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "test".to_owned(),
         identity: "ix://test/invocation".to_owned(),
@@ -199,25 +207,7 @@ fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
 #[trace("FR-098-AC-2")]
 fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let text = source(PROGRAM);
-    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
-    let exec = fixture.exec();
-    let foreign = call_site(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        fsl_replay::CallSiteUnit::new(
-            "replay-boundaries".to_owned(),
-            "bindings.native",
-            text.as_bytes(),
-        ),
-        CallSiteInputs {
-            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-            dependencies: &DependencyInput::default(),
-            clocks: &fsl_replay::RequestClocks::default(),
-        },
-        &qualified("foreign"),
-        &exec,
-    )
-    .unwrap();
+    let foreign = locate("foreign", &text);
     let foreign_parameter = foreign.site.parameters[0].1.clone();
     let mut wire = request("positive", &[("x", WitnessValue::Integer(0))]);
     wire.source = std::sync::Arc::new(EnvelopeSource::Input(vec![CanonicalAssignment {

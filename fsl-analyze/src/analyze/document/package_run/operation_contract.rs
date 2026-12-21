@@ -22,6 +22,15 @@ use fsl_semantics::model::observation::DocumentRef;
 
 use ix_trace_rs::implements;
 
+/// Failure while reading generated simulation extents through the test-support API.
+///
+/// The package-input details remain internal while callers can retain the
+/// original error as a source and display its diagnostic.
+#[cfg(feature = "test-support")]
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct SimulationExtentsError(#[from] PackageInputError);
+
 /// The generated relation code claim, selected from admitted owner facts.
 pub(super) enum PackageOperationContractInput<'a> {
     Relation {
@@ -372,7 +381,7 @@ pub fn simulation_extents(
     position_limit: u64,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<Vec<fsl_semantics::family::ClaimExtent>, PackageInputError> {
+) -> Result<Vec<fsl_semantics::family::ClaimExtent>, SimulationExtentsError> {
     crate::analyze::package_input::simulation_extents(
         view,
         input,
@@ -381,4 +390,5 @@ pub fn simulation_extents(
         bounds,
         storage,
     )
+    .map_err(SimulationExtentsError::from)
 }

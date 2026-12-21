@@ -150,12 +150,15 @@ fn admission_scopes_case_identity_to_its_bundle() {
         })
         .expect("external case is separately admitted");
     assert_eq!(checked.name(), external.name());
-    assert_eq!(checked.arguments().len(), external.arguments().len());
-    assert!(checked
-        .arguments()
+    let checked_arguments = checked.arguments();
+    let external_arguments = external.arguments();
+    assert_eq!(checked_arguments.len(), external_arguments.len());
+    assert!(checked_arguments
         .iter()
-        .zip(external.arguments())
-        .all(|(left, right)| fsl_replay_base::test_support::fixture_value_equal(left, right)));
+        .zip(external_arguments)
+        .all(|(checked, external)| {
+            fsl_replay_base::test_support::fixture_value_equal(checked, external)
+        }));
 }
 
 /// The same case id in two named bundles remains two distinct run entries,

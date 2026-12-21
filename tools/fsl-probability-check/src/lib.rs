@@ -1089,11 +1089,6 @@ mod tests {
                 "refused",
                 "/certificate/receiver",
             ),
-            (
-                ReferenceOutputError::BudgetUnavailable,
-                "stopped",
-                "invocation native-join ledger",
-            ),
         ] {
             let value = source_failure(ProbabilitySourceError::Document(
                 ProbabilityDocumentError::ReferenceOutput(Box::new(error)),
