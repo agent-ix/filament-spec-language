@@ -1668,12 +1668,15 @@ mod tests {
         use serde_json::json;
         // A structural codec fixture, not a claim about a checked declaration.
         // The executor still owns declaration-kind and value-type admission.
-        let key = filament_exact::NodeKey::new(
-            "fixture",
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let key = filament_exact::NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text("shape".into())],
             0,
+            fixture.bounds(),
+            fixture.storage(),
         )
-        .unwrap();
+        .expect("a bounded fixture node key");
         let id = fsl_package_base::wire_id::structural_id(&key);
         let graph = fsl_replay::WireGraph::new([&id]).unwrap();
         let declaration = graph.wire_value(&key).unwrap();

@@ -163,12 +163,15 @@ fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
 }
 
 fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
-    let key = filament_exact::NodeKey::new(
-        "fixture",
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let key = filament_exact::NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("shape".into())],
         0,
+        fixture.bounds(),
+        fixture.storage(),
     )
-    .unwrap();
+    .expect("a bounded fixture node key");
     let id = fsl_package_base::wire_id::structural_id(&key);
     let graph = fsl_replay::WireGraph::new([&id]).unwrap();
     let wire = graph.wire_value(&key).unwrap();
