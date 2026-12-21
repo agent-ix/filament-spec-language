@@ -242,7 +242,7 @@ pub fn replay_request(
         &storage,
     )
     .map_err(|error| format!("model package intake: {error:?}"))?;
-    let site = fsl_replay::call_site::<fsl_package::UseEmissionBudget, _>(
+    let site = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("bench", "package"),
         fsl_replay::CallSiteUnit::new("package", "package.native", unit.as_bytes()),
@@ -314,7 +314,7 @@ pub fn write_replay_probe_artifact(
         .occurrence_key
         .as_ref()
         .ok_or_else(|| "prepared replay request has no occurrence key".to_owned())?;
-    let assignment = match &request.source {
+    let assignment = match request.source.as_ref() {
         fsl_replay::ReplaySource::Input(assignments) => assignments
             .first()
             .ok_or_else(|| "prepared replay request has no input assignment".to_owned())?,
@@ -462,15 +462,17 @@ impl ReplayProbeArtifact {
         let function =
             fsl_replay::QualifiedName::unqualified(self.function.join("."), &bounds, &storage)
                 .map_err(|error| format!("rebuild replay probe qualified name: {error:?}"))?;
+        let role = filament_exact::Role::construct(self.occurrence.role, &bounds, &storage)
+            .map_err(|stop| format!("rebuild replay occurrence role: {stop:?}"))?;
+        let origin =
+            filament_exact::Origin::construct(role, self.occurrence.ordinal, &bounds, &storage)
+                .map_err(|stop| format!("rebuild replay occurrence origin: {stop:?}"))?;
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             self.occurrence
                 .node
                 .into_key(&bounds, &storage)
                 .map_err(|stop| format!("rebuild replay occurrence node: {stop:?}"))?,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(self.occurrence.role),
-                self.occurrence.ordinal,
-            ),
+            origin,
         );
         let model = self.obligation.model.map(fsl_package::ModelIdentity::new);
         let obligation = fsl_package::ObligationIdentity::new(

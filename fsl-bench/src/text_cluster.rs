@@ -161,8 +161,8 @@ fn equality_package(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         package_declarations.types = TypeEnvironment::bounded(
-            [],
             declarations,
+            [],
             filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
             bounds,
             storage,
