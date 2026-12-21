@@ -30,7 +30,7 @@ impl SourceGraph {
         admission
             .reserve_storage(
                 u64::try_from(
-                    std::mem::size_of::<Builder<'_, '_, '_, '_, N>>()
+                    std::mem::size_of::<Builder<'_, '_, '_, '_, '_, N>>()
                         + std::mem::size_of::<SourceGraph>()
                         + std::mem::size_of::<RefCell<N::Admission<'_, '_>>>()
                         + 2 * std::mem::size_of::<usize>(),
@@ -189,7 +189,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn build<N: ProbabilityOperations>(
-        builder: &Builder<'_, '_, '_, '_, N>,
+        builder: &Builder<'_, '_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
         let timed =
             TimedSystem::for_subject(builder.system, builder.claim.subject(), &builder.item.ctx())
@@ -231,7 +231,7 @@ impl SourceGraph {
         reason = "Initialize the one existing source builder for both admission paths."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub(super) fn source<'r, 'a, 'c, 'fund, N: ProbabilityOperations>(
+    pub(super) fn source<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
         claim: fsl_semantics::source::ClaimRef<'c>,
@@ -243,13 +243,13 @@ impl SourceGraph {
         max_states: usize,
         max_transitions: usize,
         budget: Budget,
-        item: &'fund ItemExec<'fund>,
+        item: &'borrow mut ItemExec<'ctx>,
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
-        admission: Option<N::Admission<'fund, 'fund>>,
+        admission: Option<N::Admission<'borrow, 'ctx>>,
         operations: N,
-    ) -> super::super::Step<Builder<'r, 'a, 'c, 'fund, N>> {
+    ) -> super::super::Step<Builder<'r, 'a, 'c, 'borrow, 'ctx, N>> {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
@@ -366,7 +366,7 @@ impl SourceGraph {
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
     pub(super) fn finish_source<N: ProbabilityOperations>(
-        mut source: Builder<'_, '_, '_, '_, N>,
+        mut source: Builder<'_, '_, '_, '_, '_, N>,
     ) -> super::super::Step<Self> {
         let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;

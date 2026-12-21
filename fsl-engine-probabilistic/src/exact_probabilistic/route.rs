@@ -40,13 +40,17 @@ use super::digital;
 /// view drops. The caller never substitutes a new visit count.
 pub trait ProbabilityOperations: Copy {
     /// A native view borrowing one original item scope.
-    type Admission<'borrow, 'ctx>: FundedProbability<'ctx>;
+    type Admission<'borrow, 'ctx>: FundedProbability<'ctx>
+    where
+        'ctx: 'borrow;
 
     /// Borrow the original item for one or more native operations.
     fn admission<'borrow, 'ctx>(
         &self,
         item: &'borrow mut super::item::ItemExec<'ctx>,
-    ) -> Self::Admission<'borrow, 'ctx>;
+    ) -> Self::Admission<'borrow, 'ctx>
+    where
+        'ctx: 'borrow;
 }
 
 /// A native funding operation was denied. The view retains the first cause;

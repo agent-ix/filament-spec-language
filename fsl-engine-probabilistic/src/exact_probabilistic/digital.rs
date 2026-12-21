@@ -3047,7 +3047,7 @@ struct Builder<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations> {
     budget: Budget,
     /// The item's bounds, storage, cancellation and visit count.
     item: &'borrow mut ItemExec<'ctx>,
-    cancel: &'i Cancel,
+    cancel: &'ctx Cancel,
     locals: SourceMap<Vec<u8>, Rc<Local>>,
     nodes: Vec<Node>,
     index: SourceMap<ProbKey, usize>,

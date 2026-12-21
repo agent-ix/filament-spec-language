@@ -731,7 +731,9 @@ pub(super) fn lower_completion(
     product: &ProbProduct,
     omitted: Vec<(usize, OmittedEdge)>,
     observed_goals: &[usize],
-    item: &ItemExec<'_>,
+    one: Q,
+    zero: Q,
+    rewards: Rewards,
 ) -> Result<ProbProduct, Fail> {
     let mut completed = product.clone();
     if omitted.is_empty() && observed_goals.is_empty() {
@@ -799,9 +801,9 @@ pub(super) fn lower_completion(
             action: None,
             draw: None,
             to: ProbStateId(sink),
-            probability: item.one()?,
-            elapsed: item.zero()?,
-            rewards: item.boxed(Vec::new())?,
+            probability: one,
+            elapsed: zero,
+            rewards,
         });
     }
     Ok(completed)
@@ -814,11 +816,25 @@ impl Builder<'_, '_, '_, '_> {
         match self.explore() {
             Ok(initial) => {
                 let partial = self.partial;
-                let item = self.item;
                 let omitted = std::mem::take(&mut self.omitted);
+                let lower_values = if partial {
+                    Some((
+                        self.item
+                            .one()
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                        self.item
+                            .zero()
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                        self.item
+                            .boxed(Vec::new())
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                    ))
+                } else {
+                    None
+                };
                 let (product, monitor) = self.finish(initial);
-                let build = if partial {
-                    let lower_product = lower_completion(&product, omitted, &[], item)
+                let build = if let Some((one, zero, rewards)) = lower_values {
+                    let lower_product = lower_completion(&product, omitted, &[], one, zero, rewards)
                         .map_err(|fail| BudgetedProductError::Product(fail.into()))?;
                     ProbBuild::Partial {
                         product,

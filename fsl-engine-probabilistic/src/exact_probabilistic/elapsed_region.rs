@@ -121,14 +121,14 @@ pub struct Analysis {
 
 /// Build the symbolic elapsed product and its complete source continuation.
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
-pub fn build<'s, 'a, 'i, N: ProbabilityOperations>(
+pub fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     region: bool,
     operations: N,
-    item: &'i ItemExec<'i>,
+    item: &mut ItemExec<'_>,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
     match configured(system, timed, claim, limits, item, Some(region), operations)?.run_symbolic() {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
@@ -685,7 +685,9 @@ fn traversal_sorted_find<'fund>(
     Ok(Err(lower))
 }
 
-impl<'r, 'a, 'c, 'fund, N: ProbabilityOperations> Builder<'r, 'a, 'c, 'fund, N> {
+impl<'r, 'a, 'c, 'borrow, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'borrow, 'ctx, N>
+{
     #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
