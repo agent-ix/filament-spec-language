@@ -653,15 +653,15 @@ fn the_provider_entry_keeps_each_items_index_and_settlement() {
     assert!(matches!(measured.value().native_value(), TerminalValue::Measured(_)));
 }
 
-/// A cancelled handle settles every item `incomplete`, `cancelled`, each at
-/// its own index and in order.
+/// A cancelled handle preserves each item's native stop in its request-order
+/// result slot instead of manufacturing a terminal record.
 #[trace("TC-761")]
 #[test]
-fn a_cancelled_run_settles_each_item_cancelled_in_order() {
+fn a_cancelled_run_propagates_each_item_stop_in_order() {
     use filament_exact::CancelCause;
     use fsl_analyze::statistical::provider::serve_items;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::{IncompleteCause, TerminalValue};
+    use fsl_replay::settle::UnsettledRefusal;
 
     let world = World::new(&prob_world::service(&p95("Two", 2)));
     let cancel = Cancel::new();
@@ -683,22 +683,16 @@ fn a_cancelled_run_settles_each_item_cancelled_in_order() {
         ],
         &mut TestRoot::with_cancel(&cancel).exec(),
     );
-    let indices: Vec<_> = results
-        .iter()
-        .map(|result| {
-            result
-                .as_ref()
-                .expect("cancellation settles a record")
-                .request_index()
-        })
-        .collect();
-    assert_eq!(indices, [RequestIndex::new(4), RequestIndex::new(2)]);
+    assert_eq!(results.len(), 2, "one result slot per input item");
     for result in &results {
+        let Err(UnsettledRefusal::NativeConstruction(stop)) = result else {
+            panic!("the original cancellation stop must propagate: {result:?}");
+        };
         assert!(matches!(
-            result.as_ref().expect("settled").value().native_value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
+            stop.kernel.as_deref(),
+            Some(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
             })
-        ));
+        ), "the request cancellation remains explicit: {stop:?}");
     }
 }

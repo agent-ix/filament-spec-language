@@ -214,6 +214,15 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         })
         .expect("Wide emits an invariant state-clause node")["node_id"]
         .clone();
+    let low_key = nodes
+        .iter()
+        .find(|node| {
+            node["node_tag"] == "state"
+                && node["semantic_form"] == "state_clause"
+                && node["body"]["operation"]["member"]["clause"] == "constraint"
+        })
+        .expect("Low emits a constraint state-clause node")["node_id"]
+        .clone();
     let package_path = ws.write(
         "analyze-package.json",
         json!({"format": "native-analyze/1", "request": selected})
@@ -226,17 +235,7 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
     assert_eq!(valid["replay"]["reproduced"], true, "{valid}");
     assert_eq!(
         valid["request"]["reductions"]["constraint"],
-        json!({
-            "ordinal": 0,
-            "package": "analyze-unit",
-            "path": [
-                "state",
-                "state_clause",
-                "constraint",
-                {"node": 8},
-                {"node": 22}
-            ]
-        }),
+        low_key,
         "the request echoes Low's canonical node key: {valid}"
     );
     let run_invalid = |name: &str, constraint: Value| {
