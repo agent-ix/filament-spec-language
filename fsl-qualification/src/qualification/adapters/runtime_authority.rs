@@ -96,16 +96,25 @@ fn admit<R>(
     let package = ingress!(LibraryName::new(&input.package)
         .map_err(|error| Failure::decode("/fixture/package", error.to_string())));
     let packages = match ingress!(Ok(fsl_model_intake::package_input(
-        model_bytes.iter().map(Vec::as_slice)
+        model_bytes.iter().map(Vec::as_slice),
+        bounds,
+        storage,
     ))) {
         Ok(packages) => packages,
-        Err(error) => return complete(Ok(Err(OwnerRefusal::Model(error))), storage),
+        Err(fsl_semantics::model::intake::ReadFailure::Refused(error)) => {
+            return complete(Ok(Err(OwnerRefusal::Model(error))), storage)
+        }
+        Err(fsl_semantics::model::intake::ReadFailure::Stopped(stop)) => {
+            return complete(Err(Failure::unclassified_kernel_stop(stop)), storage)
+        }
     };
     let root = match ingress!(Ok(input.emit(
         &program,
         &packages,
         &package,
         compilation,
+        bounds,
+        storage,
         cancel
     ))) {
         Ok(root) => root,

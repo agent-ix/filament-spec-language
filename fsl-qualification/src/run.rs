@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Bounds, Cancel, Integer, StorageBudget, StorageClass, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -317,6 +317,11 @@ impl Prepared {
     ) -> Result<Self, CaseError> {
         let uncancelled = Cancel::new();
         let defaults = SpineLimits::default();
+        let bounds = Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            uncancelled.clone(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         let identity = SourceIdentity::new(parameters.source_authority, parameters.source_identity);
         let parsed = parse(
             &ParseRequest {
@@ -329,10 +334,19 @@ impl Prepared {
         )
         .map_err(prerequisite(CaseStage::Read))?
         .into_value();
-        let packages =
-            fsl_model_intake::package_input(packages.iter().map(|package| package.bytes))
-                .map_err(prerequisite(CaseStage::Read))?;
-        let models = select(&parsed, &packages, defaults.model, &uncancelled)
+        let packages = fsl_model_intake::package_input(
+            packages.iter().map(|package| package.bytes),
+            &bounds,
+            &storage,
+        )
+        .map_err(prerequisite(CaseStage::Read))?;
+        let models = select(
+            &parsed,
+            &packages,
+            defaults.model,
+            &bounds,
+            &storage,
+        )
             .map_err(prerequisite(CaseStage::Check))?
             .into_value();
         Ok(Self {
@@ -348,6 +362,8 @@ impl Prepared {
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+        let bounds = Bounds::new(fsl_replay_base::limits::default_value_limits(), cancel.clone());
+        let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         check(
             &self.parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -355,7 +371,8 @@ impl Prepared {
                 &self.models,
                 &DependencyInput::default(),
                 limits,
-                cancel,
+                &bounds,
+                &storage,
             ),
         )
     }
@@ -473,8 +490,13 @@ fn run_execute(
     };
 
     let (checked, _) = Prepared::new(&input.unit, &[], parameters)?.checked()?;
-    let function =
-        QualifiedName::unqualified(input.function).map_err(prerequisite(CaseStage::Execute))?;
+    let bounds = fsl_replay_spine::route::route_bounds(parameters.accounting, cancel);
+    let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
+    let function = QualifiedName::unqualified(input.function, &bounds, &storage)
+        .map_err(|error| match error {
+            fsl_foundation::QualifiedNameError::Stopped(stop) => CaseError::stopped(stop),
+            _ => CaseError::at(CaseStage::Execute),
+        })?;
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
             name: function,
@@ -487,12 +509,12 @@ fn run_execute(
         prepare: PrepareLimits::default(),
         session: Default::default(),
     };
-    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let evaluated = filament_semantic_value::supplied_stop::SuppliedRun::new(
         Default::default(),
-        cancel.clone(),
+        bounds.clone(),
+        storage.clone(),
     )
     .map_err(CallFailure::Supplied)
     .and_then(|mut run| {
@@ -634,8 +656,10 @@ impl Subject {
 
     /// The item, negotiated by the case: an item for the engine that runs it,
     /// or (FR-281-AC-3) one whose disposition is `unsupported`.
-    fn work(&self, item: &EngineItem) -> Result<NegotiatedItem, CaseError> {
+    fn work(&self, item: &EngineItem, cancel: &Cancel) -> Result<NegotiatedItem, CaseError> {
         let graph = self.checked.package().checker_record();
+        let bounds = fsl_replay_spine::route::route_bounds(self.parameters.accounting, cancel);
+        let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         let claim = |name: &str| {
             graph
                 .checked()
@@ -762,14 +786,20 @@ impl Subject {
                 )
             }
             EngineItem::Schedulability { claim: name } => {
-                let claim = graph
+                let selected = graph
                     .checked()
                     .task_sets()
                     .claims()
                     .iter()
                     .find(|claim| claim.name() == *name)
-                    .and_then(fsl_semantics::check::schedule_claim_occurrence)
                     .ok_or(CaseError::at(CaseStage::Check))?;
+                let claim = fsl_semantics::check::schedule_claim_occurrence(
+                    selected,
+                    &bounds,
+                    &storage,
+                )
+                .map_err(CaseError::stopped)?
+                .ok_or(CaseError::at(CaseStage::Check))?;
                 let candidate = Candidate::new(BackendId::new("en-7"));
                 NegotiatedItem {
                     item: ClaimItem {
@@ -820,7 +850,7 @@ fn run_analyze(
             let subject = Subject::new(subject, parameters)?;
             let request = AnalyzeRequest {
                 binding: subject.binding(),
-                items: vec![subject.work(item)?],
+                items: vec![subject.work(item, cancel)?],
                 provision: subject.provision(),
                 certification: Default::default(),
                 invocation: None,
@@ -892,7 +922,7 @@ fn run_monitor(
         Ok(staged) => staged
             .value()
             .document()
-            .map_err(CaseError::stopped)?,
+            .map_err(|_| CaseError::at(CaseStage::Document))?,
         Err(failure) => stopped_document(Operation::Monitor, failure, |refusal| refusal.document()),
     };
     Ok(Report::Document(Box::new(document)))
@@ -915,7 +945,7 @@ fn run_prove(
                 subject.checked.package(),
                 &subject.binding(),
                 &subject.provision(),
-                &[subject.work(item)?],
+                &[subject.work(item, cancel)?],
                 engines,
                 &limits,
                 cancel,

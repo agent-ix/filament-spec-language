@@ -61,7 +61,11 @@ pub(super) fn execute(
     let native_limits = super::native_analyze::command_limits(overrides)?;
     let source = RawSourceRef::new("qualification", file.path.as_str())
         .map_err(|error| Failure::decode(&file.path, error))?;
-    let mut graph_budget = limits.spine.imports.native_join_budget();
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         work_units: super::OUTPUT_WORK_UNITS,
         output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
@@ -94,9 +98,9 @@ pub(super) fn execute(
                 &[original],
                 AttachmentBudget {
                     max_input_bytes: limits.replay.input_bytes,
-                    graph: &mut graph_budget,
+                    bounds: &bounds,
+                    storage: exec.builder(),
                     output: &mut output,
-                    cancel,
                 },
             );
             match checked {
@@ -104,7 +108,7 @@ pub(super) fn execute(
                     let (claims, bytes) = value.into_parts();
                     let actual = Comparison {
                         output: &mut output,
-                        cancel,
+                        exec: &exec,
                         path: &file.path,
                     }
                     .claims(claims)?;
@@ -121,6 +125,9 @@ pub(super) fn execute(
                     cause,
                     locus: Locus::Artifact { pointer, .. },
                 }) => Ok(refused(cause.catalog_code(), pointer.as_str())),
+                Err(EvidenceAttachmentError::GraphStop { stop, .. }) => {
+                    Err(super::kernel_stop_failure(&exec, stop))
+                }
                 Err(error) => Err(Failure::decode(&file.path, error)),
             }
         },
@@ -128,13 +135,13 @@ pub(super) fn execute(
     .map_err(|error| Failure::decode(&request.path, error))?
 }
 
-struct Comparison<'a> {
+struct Comparison<'a, 'b> {
     output: &'a mut OutputAdmission,
-    cancel: &'a fsl_replay::Cancel,
+    exec: &'a fsl_eval::context::EvalContext<'b>,
     path: &'a str,
 }
 
-impl Comparison<'_> {
+impl Comparison<'_, '_> {
     fn denied(&self, error: OutputAdmissionFailure) -> Failure {
         let pair = error.catalog_code();
         Failure {
@@ -146,12 +153,10 @@ impl Comparison<'_> {
     }
 
     fn admit(&mut self, work: usize, storage: usize) -> Result<(), Failure> {
-        if self.cancel.poll() {
-            return Err(Failure::decode(
-                self.path,
-                "attachment comparison cancelled",
-            ));
-        }
+        self.exec
+            .bounds()
+            .poll()
+            .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
         let work = u64::try_from(work).map_err(|error| Failure::decode(self.path, error))?;
         self.output
             .admit_work(work)
