@@ -124,7 +124,7 @@ fn request_integer_division(
 fn request_call_site(
     value: Option<&serde_json::Value>,
     program_sources: usize,
-    intake: &Intake<'_>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<fsl_replay::ImportedFunctionName>> {
     let Some(value) = value else {
         return Ok(None);
@@ -157,20 +157,11 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    if !filament_exact::is_identifier(function, intake.bounds(), intake.storage())
-        .map_err(|stop| intake.stop(stop))?
-    {
-        return Err(refuse("function must be an identifier"));
-    }
+    let function = crate::bounded::identifier(function.to_owned(), ctx.bounds(), ctx.builder())
+        .map_err(|stop| ctx_stop(ctx, stop))?;
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
     }
-    let function = filament_exact::Identifier::construct(
-        function.to_owned(),
-        intake.bounds(),
-        intake.storage(),
-    )
-    .map_err(|stop| intake.stop(stop))?;
     Ok(Some(fsl_replay::ImportedFunctionName { library, function }))
 }
 
@@ -1807,16 +1798,16 @@ impl From<ir::Diagnostic> for RunCause {
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
 /// id has no held form.
-pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentityError) -> RunCause {
-    match error {
+pub(crate) fn identity_cause(
+    error: fsl_analyze::analyze::document::HeldIdentityError,
+) -> std::result::Result<RunCause, filament_exact::Stop> {
+    Ok(match error {
         fsl_analyze::analyze::document::HeldIdentityError::NoGraph(cause) => {
             RunCause::AnalyzeEmission(cause)
         }
         fsl_analyze::analyze::document::HeldIdentityError::NotInGraph(_) => RunCause::AnalyzeFault,
-        fsl_analyze::analyze::document::HeldIdentityError::Stopped(stop) => {
-            RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Stopped(stop))
-        }
-    }
+        fsl_analyze::analyze::document::HeldIdentityError::Stopped(stop) => return Err(stop),
+    })
 }
 
 #[implements("FR-621-AC-36")]
@@ -2949,6 +2940,18 @@ pub(super) fn ctx_stop(
     stop: filament_exact::Stop,
 ) -> RunCause {
     stop_cause(stop, |stop| ctx.portable_stop(stop, None))
+}
+
+/// Record a stop produced by a reader whose API does not carry its route
+/// context alongside the refusal. The read has already stopped, so this
+/// creates a bounded route root solely to preserve the portable stop shape.
+pub(super) fn bare_stop(stop: filament_exact::Stop) -> RunCause {
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &filament_exact::Cancel::new(),
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    stop_cause(stop, |stop| exec.stop_record(stop))
 }
 
 fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
@@ -4977,10 +4980,8 @@ fn compile_outcome_inner(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let result = with_request_limits(operation, path, maximum, cancel, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
@@ -4988,6 +4989,23 @@ fn compile_outcome_inner(
         deadline.shorten(request.deadline_ms);
         // FR-767: a malformed or unknown law refuses before any file is read.
         let integer_division = request_integer_division(request.integer_division.clone())?;
+        if !request.program.sources.is_empty()
+            && request_call_site(
+                request.call_site.as_ref(),
+                request.program.sources.len(),
+                &route_ctx,
+            )?
+                .is_some()
+            && fsl_semantics::library::LibraryName::new(
+                request.program.sources[0].identity.identity.as_str(),
+            )
+            .is_err()
+        {
+            return Err(RunCause::ClauseRequest {
+                member: "call_site".to_owned(),
+                reason: "program identity must be a library identity".to_owned(),
+            });
+        }
         validate_extension_entries(&request.extensions)?;
         if let Some(handoff) = &request.handoff {
             validate_handoff_request(handoff, request.program.sources.len())?;
@@ -5138,6 +5156,7 @@ fn compile_outcome_inner(
             &request,
             &request_operand,
             &mut intake,
+            &route_ctx,
             &sources,
             overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
@@ -5663,6 +5682,7 @@ fn complete(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5674,6 +5694,7 @@ fn complete(
             request,
             request_operand,
             intake,
+            route_ctx,
             &sources[0],
             limits,
             integer_division,
@@ -5685,6 +5706,7 @@ fn complete(
         request,
         request_operand,
         intake,
+        route_ctx,
         sources,
         limits,
         integer_division,
@@ -5697,6 +5719,7 @@ fn complete_single(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5706,6 +5729,7 @@ fn complete_single(
         request,
         request_operand,
         intake,
+        route_ctx,
         Units::One(source),
         limits,
         integer_division,
@@ -5719,6 +5743,7 @@ fn complete_units(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5728,6 +5753,7 @@ fn complete_units(
         request,
         request_operand,
         intake,
+        route_ctx,
         Units::List(sources),
         limits,
         integer_division,
@@ -5749,6 +5775,7 @@ fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
     units: Units<'_>,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -5809,7 +5836,7 @@ fn complete_sources(
             let document = fsl_replay::OutcomeDocument::from_package(&result);
             let emitted = result.map_err(failure)?.into_value();
             if let Some(selection) =
-                request_call_site(request.call_site.as_ref(), sources.len(), intake)?
+                request_call_site(request.call_site.as_ref(), sources.len(), route_ctx)?
             {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(
@@ -7551,7 +7578,7 @@ fn execute_lowering(
             let mut output_owner = package_run::output_owner(emit_output_bytes);
             return output::clause_report(
                 report,
-                &request.selection,
+                &selection,
                 &mut output_owner,
                 accounting,
                 cancel,

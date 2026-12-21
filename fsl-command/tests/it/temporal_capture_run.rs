@@ -124,7 +124,7 @@ fn run_kernel_package(directory: &Path, name: &str, trace: Value) -> Output {
             "clocks": clocks(),
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:temporal-capture",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -486,10 +486,11 @@ fn package_run(
     use fsl_replay::spine;
     let limits = spine::SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
+    let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(unit, limits.source, &cancel)
         .unwrap()
         .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
+    let models = spine::select(&parsed, packages, limits.model, context.bounds(), context.storage())
         .unwrap()
         .into_value();
     let checked = spine::check(
@@ -499,7 +500,8 @@ fn package_run(
             &models,
             &Default::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .unwrap()
@@ -511,7 +513,7 @@ fn package_run(
         model_limits: limits.model,
         snapshots,
         observation_limits: Default::default(),
-        accounting: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+        accounting: *context.bounds().limits(),
         name,
         trace,
         over,

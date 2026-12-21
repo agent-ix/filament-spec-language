@@ -179,6 +179,7 @@ fn objective_failure(
                 reason: "the checked objective's quantity unit has no source name".to_owned(),
             }
         }
+        fsl_analyze::plan_adapter::PlanObjectiveError::Stopped(stop) => super::bare_stop(stop),
     }
 }
 
@@ -419,7 +420,7 @@ pub(super) fn run(
             }
             fsl_analyze::plan_adapter::PlanExecutionError::Search(error) => match error {
                 fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
-                    source_failure(error, initial, package, intake)
+                    source_failure(error, initial, package, intake, &ctx)
                 }
                 fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
                     RunCause::SynthesisRequest {
@@ -466,6 +467,7 @@ fn stopped_result(
         certified: false,
         explored: Default::default(),
         cause: Some(cause),
+        stopped_at: None,
         negative_step: None,
         stopped_at: None,
     }
@@ -619,7 +621,7 @@ pub(super) fn run_package(
         Ok,
     )?;
     let package = bare.package().name();
-    let pending = |original| super::analyze::package_input_refusal(original, package);
+    let pending = |original| super::analyze::package_input_refusal(original, package, ctx);
     // The package plan search is its own route root: the request's value
     // limits over the run's cancellation handle.
     let (mut result, rendered, objective) = {
@@ -932,7 +934,15 @@ fn source_failure(
     initial: &str,
     package: &CheckedPackage,
     intake: &Intake<'_>,
+    ctx: &EvalContext<'_>,
 ) -> RunCause {
+    let error = match error {
+        PlanReaderError::Policy(policy) => {
+            return plan_rule_failure(Box::new(RuleStop::NativePolicy(policy)));
+        }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
+        error => error,
+    };
     let location = match &error {
         PlanReaderError::Native(stop) => {
             return match stop.allocation_requested {
@@ -943,6 +953,7 @@ fn source_failure(
                 None => method_failure("ordinary native reservation unexpectedly denied"),
             };
         }
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop),
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
         PlanReaderError::NotAPlan(_)

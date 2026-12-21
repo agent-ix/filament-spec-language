@@ -92,11 +92,16 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
         .ok_or_else(|| refuse("clause", "missing-member"))?;
     let clause = match clause_value {
         Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
-        Value::Object(_) => serde_json::from_value::<wire::model_based_test_result::WireNodeId>(
-            clause_value.clone(),
-        )
-        .map(|node| ClauseSelector::Identity(node.0))
-        .map_err(|_| refuse("clause", "invalid-value"))?,
+        Value::Object(_) => {
+            let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+            let node = fsl_foundation::node_wire::node_key_from_json(
+                clause_value,
+                bounds,
+                storage,
+            )
+            .map_err(super::bare_stop)?;
+            ClauseSelector::Identity(node)
+        }
         _ => return Err(refuse("clause", "invalid-value")),
     };
     let seed = scalar(members, "seed", Value::as_u64)?;
@@ -351,11 +356,13 @@ pub(super) fn model_input_error(
 #[implements("FSpec-FR-190-AC-38", "FSpec-FR-190-AC-41")]
 fn partition_record(
     partition: &fsl_eval::simulation::model::ModelBoundaryPartition,
-) -> wire::model_based_test_result::Partition {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<wire::model_based_test_result::Partition> {
     use fsl_eval::simulation::model::{ModelPartitionStatus, ModelPartitionUncoveredReason};
     use wire::model_based_test_result::{Partition, Root, TypedValue, UncoveredReason, WireNodeId};
     let root = Root {
-        node: WireNodeId(partition.node.clone()),
+        node: WireNodeId(copy_node_key(&partition.node, bounds, storage)?),
         path: partition.path.clone(),
     };
     let kind = partition.kind;
@@ -364,10 +371,14 @@ fn partition_record(
             value: text.clone(),
         },
         None => TypedValue::Integer {
-            value: partition.value.to_string(),
+            value: partition
+                .value
+                .to_decimal_text(bounds, storage)
+                .map_err(super::bare_stop)?
+                .to_string(),
         },
     };
-    match partition.status.as_ref() {
+    Ok(match partition.status.as_ref() {
         Some(ModelPartitionStatus::Covered { first_case }) => Partition::Covered {
             root,
             kind,
@@ -413,7 +424,18 @@ fn partition_record(
             bounds: Vec::new(),
             stopped_by: None,
         },
-    }
+    })
+}
+
+fn copy_node_key(
+    node: &filament_exact::NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey> {
+    let wire = fsl_foundation::node_wire::node_key_to_json(node, bounds, storage)
+        .map_err(super::bare_stop)?;
+    fsl_foundation::node_wire::node_key_from_json(&wire, bounds, storage)
+        .map_err(super::bare_stop)
 }
 
 /// The `{node, occurrence}` locus of the occurrence of `node` at `origin`.
@@ -422,15 +444,17 @@ fn partition_record(
 fn document_locus(
     node: &filament_exact::NodeKey,
     origin: &filament_exact::Origin,
-) -> fsl_replay::contract_check::DocumentLocus {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<fsl_replay::contract_check::DocumentLocus> {
     use fsl_replay::contract_check::{DocumentLocus, DocumentOccurrence};
-    DocumentLocus {
-        node: wire::model_based_test_result::WireNodeId(node.clone()),
+    Ok(DocumentLocus {
+        node: wire::model_based_test_result::WireNodeId(copy_node_key(node, bounds, storage)?),
         occurrence: DocumentOccurrence {
             role: origin.role().to_string(),
             ordinal: origin.ordinal(),
         },
-    }
+    })
 }
 
 /// FSpec FR-485 "Counterexample": the `contract-counterexample` of a refuted
@@ -439,6 +463,8 @@ fn document_locus(
 fn contract_counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     contract: &fsl_eval::simulation::model::ModelBasedContractEvidence,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<wire::model_based_test_result::Counterexample> {
     use fsl_replay::contract_check::{
         ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecutionDocument,
@@ -460,10 +486,10 @@ fn contract_counterexample_record(
     Ok(Counterexample::Contract(ContractCounterexampleDocument {
         kind: ContractCounterexampleTag::ContractCounterexample,
         obligation: ContractObligation::Definedness,
-        violated: document_locus(clause, claim),
+        violated: document_locus(clause, claim, bounds, storage)?,
         bound: false,
         executions: vec![ContractExecutionDocument {
-            operation: Some(WireNodeId(anchor.clone())),
+            operation: Some(WireNodeId(copy_node_key(anchor, bounds, storage)?)),
             context_object: contract.context_object.clone(),
             pre_state: contract.pre_state.clone(),
             arguments: contract
@@ -485,6 +511,8 @@ fn contract_counterexample_record(
 #[implements("FSpec-FR-190-AC-30", "FSpec-FR-190-AC-42")]
 fn counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<wire::model_based_test_result::Counterexample>> {
     use fsl_eval::simulation::model::ModelBasedCounterexample;
     use wire::model_based_test_result::{
@@ -503,18 +531,20 @@ fn counterexample_record(
                 )
             })?;
             if let Some(contract) = &evidence.contract {
-                return contract_counterexample_record(result, contract).map(Some);
+                return contract_counterexample_record(result, contract, bounds, storage).map(Some);
             }
             let steps: Vec<fsl_replay::ModelStep> = trace
                 .trace
                 .steps
                 .iter()
-                .map(|step| fsl_replay::ModelStep {
-                    transition: step.transition.clone(),
-                    post_state: step.key.clone(),
-                    delay: None,
+                .map(|step| {
+                    Ok(fsl_replay::ModelStep {
+                        transition: step.transition.clone(),
+                        post_state: step.key.clone(),
+                        delay: None,
+                    })
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             let last = trace
                 .trace
                 .steps
@@ -539,11 +569,17 @@ fn counterexample_record(
                 kind: AssignmentsTag::Assignments,
                 values: assignment
                     .iter()
-                    .map(|assigned| AssignedValue {
-                        parameter: WireNodeId(assigned.parameter.clone()),
-                        value: assigned.value.clone(),
+                    .map(|assigned| {
+                        Ok(AssignedValue {
+                            parameter: WireNodeId(copy_node_key(
+                                &assigned.parameter,
+                                bounds,
+                                storage,
+                            )?),
+                            value: assigned.value.clone(),
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>>>()?,
             })
         }
     }))
@@ -570,13 +606,15 @@ fn retained_record(
 /// The `undefined-evaluation` cause of a value clause's retained case.
 fn undefined_cause_record(
     undefined: &fsl_eval::simulation::model::ModelBasedUndefined,
-) -> wire::model_based_test_result::Cause {
-    wire::model_based_test_result::Cause::UndefinedEvaluation {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<wire::model_based_test_result::Cause> {
+    Ok(wire::model_based_test_result::Cause::UndefinedEvaluation {
         at: wire::model_based_test_result::UndefinedWhere {
-            locus: document_locus(undefined.locus.node(), undefined.locus.origin()),
+            locus: document_locus(undefined.locus.node(), undefined.locus.origin(), bounds, storage)?,
         },
         cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
-    }
+    })
 }
 
 /// The FR-331 cause of a record, `None` for a cause FR-190 states as a
@@ -638,17 +676,20 @@ fn cause_record(
 pub(super) fn result_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     package: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
         Cases, Checks, Count, ModelBasedTestDiagnostic, ModelBasedTestRequestLimits, Profile,
         Provenance, SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
     };
-    let clause = result.clause_node.clone().ok_or_else(|| {
+    let clause = result.clause_node.as_ref().ok_or_else(|| {
         invalid(
             "model_based_test",
             "the run selected no clause node to write",
         )
     })?;
+    let clause = copy_node_key(clause, bounds, storage)?;
     let skipped = |reason| result.checks.skipped.get(&reason).copied().unwrap_or(0);
     let state_model = result.state_model;
     let diagnostic = match result.cause {
@@ -671,10 +712,11 @@ pub(super) fn result_record(
         cause: result
             .undefined
             .as_ref()
-            .map(undefined_cause_record)
+            .map(|undefined| undefined_cause_record(undefined, bounds, storage))
+            .transpose()?
             .or_else(|| result.cause.as_ref().and_then(cause_record)),
         diagnostic,
-        counterexample: counterexample_record(result)?,
+        counterexample: counterexample_record(result, bounds, storage)?,
         retained: retained_record(result),
         cases: Cases {
             generated: result.counts.generated,
@@ -707,9 +749,9 @@ pub(super) fn result_record(
                 .provenance
                 .size_bounded
                 .iter()
-                .map(|root| SizeBounded {
+                .map(|root| Ok(SizeBounded {
                     root: wire::model_based_test_result::Root {
-                        node: WireNodeId(root.node.clone()),
+                        node: WireNodeId(copy_node_key(&root.node, bounds, storage)?),
                         path: root.path.clone(),
                     },
                     measures: root
@@ -718,8 +760,8 @@ pub(super) fn result_record(
                         .map(|name| (*name).to_owned())
                         .collect(),
                     values: root.values.clone(),
-                })
-                .collect(),
+                }))
+                .collect::<Result<Vec<_>>>()?,
             value_bound_cuts: if state_model {
                 Some(ValueBoundCuts {
                     count: result.provenance.value_bound_cuts.count,
@@ -729,7 +771,11 @@ pub(super) fn result_record(
                 None
             },
         },
-        partitions: result.partitions.iter().map(partition_record).collect(),
+        partitions: result
+            .partitions
+            .iter()
+            .map(|partition| partition_record(partition, bounds, storage))
+            .collect::<Result<Vec<_>>>()?,
         partition_coverage: result.partition_coverage.clone(),
         operations: state_model.then(|| result.operations.clone()),
         coverage: state_model.then(|| result.coverage.clone()),
@@ -891,10 +937,9 @@ pub(super) fn prepare(
     )
     .map_err(failure)?
     .into_value();
-    let admitted =
-        fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
-            .map_err(failure)?
-            .into_value();
+    let admitted = fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
+        .map_err(failure)?
+        .into_value();
     let checked = match &integer_division {
         Some(law) => fsl_replay::spine::check(
             &parsed,
@@ -1047,7 +1092,7 @@ pub(super) fn prepare(
         fsl_replay_spine::route::route_ctx(&run_bounds, filament_eval::StorageLimits::default());
     let record = fsl_eval::simulation::model::run_model_based_test(
         fsl_eval::simulation::model::ModelBasedTestInput::Source(
-            fsl_eval::simulation::model::ModelCheckInput::source(package),
+            Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
         ),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
@@ -1055,7 +1100,12 @@ pub(super) fn prepare(
     )
     .map_err(model_input_error)?;
     let exit_code = record.exit_code();
-    let record = result_record(&record, &package_name(source.source().identity()))?;
+    let record = result_record(
+        &record,
+        &package_name(source.source().identity()),
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(PreparedRun::ModelBasedTest(Box::new(
         PreparedModelBasedTestRun {
@@ -1132,7 +1182,7 @@ mod tests {
         let max_trace_length = subject.is_some().then_some(8);
         run_model_based_test(
             fsl_eval::simulation::model::ModelBasedTestInput::Source(
-                fsl_eval::simulation::model::ModelCheckInput::source(package),
+            Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
             ),
             &ModelBasedTestRequest {
                 clause: Some(clause),
@@ -1150,7 +1200,7 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                accounting: filament_exact::ValueLimits::default(),
+                accounting: fsl_replay_base::limits::default_value_limits(),
                 normalization: Default::default(),
                 observation: Default::default(),
                 emit: fsl_package_base::EmitLimits::fixture(),
@@ -1165,7 +1215,8 @@ mod tests {
 
     /// The record written for `result`, after the strict reader accepts it.
     fn written(result: &ModelBasedTestResult) -> serde_json::Value {
-        let record = result_record(result, "app").expect("a record");
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let record = result_record(result, "app", bounds, storage).expect("a record");
         let record = serde_json::to_value(record).expect("a record is JSON");
         let document = json!({"format": "native-model-based-test-result/1",
             "model_based_test": record});
@@ -1387,10 +1438,21 @@ mod tests {
     fn a_division_by_zero_is_written_as_the_undefined_evaluation_cause() {
         let node =
             NodeKey::new("test", vec![PathSegment::Text("Recip".to_owned())], 0).expect("a node");
-        let written = serde_json::to_value(undefined_cause_record(&ModelBasedUndefined {
-            locus: OccurrenceKey::new(node.clone(), Origin::new(Role::new("expression"), 2)),
-            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
-        }))
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let written = serde_json::to_value(
+            undefined_cause_record(
+                &ModelBasedUndefined {
+                    locus: OccurrenceKey::new(
+                        node.clone(),
+                        Origin::new(Role::new("expression"), 2),
+                    ),
+                    cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+                },
+                bounds,
+                storage,
+            )
+            .expect("a bounded cause is written"),
+        )
         .expect("a cause is JSON");
         let node =
             serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node)).expect("a NodeId");

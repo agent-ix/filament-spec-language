@@ -685,7 +685,10 @@ pub(super) fn plan_refusal(
         ),
         PlanRefusal::OutputAdmission(failure) => RunCause::PlanOutputAdmission(failure),
         PlanRefusal::Stopped(original) => stop(original),
-        PlanRefusal::ModelBasedTest(error) => method_failure(&error.to_string()),
+        PlanRefusal::ModelBasedTest(error) => super::model_based_test::model_input_error(*error),
+        PlanRefusal::Initial(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(original),
+        ) => stop(original),
         refusal @ PlanRefusal::Initial(_) => {
             // FSpec FR-824: the snapshot admission's own refusal, at `/initial`.
             let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&refusal);

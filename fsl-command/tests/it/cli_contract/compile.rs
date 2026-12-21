@@ -416,7 +416,7 @@ fn compile_document_names_the_package_and_where_it_was_written() {
 
     let mut with_handoff = request("parcel.fsl");
     with_handoff["request"]["handoff"] = json!({"directory": "handoff", "package_name": "parcel",
-        "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}});
+        "native_join": {"storage": 1_u64 << 24}});
     let handed = plain(&case.json("reqs/handoff.json", &with_handoff));
     let handoff = case.path("reqs/handoff");
     assert_eq!(
@@ -489,7 +489,7 @@ fn compile_text_says_what_was_produced_and_where() {
     );
     let mut with_handoff = request("parcel.fsl");
     with_handoff["request"]["handoff"] = json!({"directory": "handoff", "package_name": "parcel",
-        "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}});
+        "native_join": {"storage": 1_u64 << 24}});
     let handoff = case.path("reqs/handoff");
     assert_eq!(
         text_of(
@@ -605,7 +605,7 @@ pub(crate) fn imported(library: &str, function: &str) -> Value {
 pub(crate) fn writes_both() -> Value {
     json!({"output": {"package": "out.json"},
         "handoff": {"directory": "handoff", "package_name": "parcel",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}})
+            "native_join": {"storage": 1_u64 << 24}}})
 }
 
 pub(crate) fn libraries_of_ac_15() -> [(&'static str, String); 2] {

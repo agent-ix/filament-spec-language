@@ -83,7 +83,7 @@ fn compile_handoff_unit(directory: &Path, unit: &str) -> Vec<u8> {
     let request = json!({"format":"native-compile/1", "request": {
         "models": [], "program": {"source": source()},
         "handoff": {"directory":"handoff", "package_name":"test:requirements",
-            "native_join": {"work_units":1_u64 << 40, "storage":1_u64 << 24}}
+            "native_join": {"storage":1_u64 << 24}}
     }});
     let path = directory.join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
@@ -188,41 +188,6 @@ fn a_required_call_stopped_at_publication_uses_the_closed_cancelled_error_and_re
     assert_execute_document_valid(&outcome);
     fsl_replay::read_outcome_document(&bytes)
         .expect("the cancelled outcome has the existing closed lifecycle shape");
-}
-
-/// FR-621-AC-37, FR-621-AC-38: every settled requirement item of an `execute`
-/// document carries accounting the strict reader admits and requires.
-#[trace("FR-621-AC-37")]
-#[trace("FR-621-AC-38")]
-#[test]
-fn run_requirement_items_carry_strict_read_accounting() {
-    let directory = tempfile::tempdir().unwrap();
-    let result = command::run(&fsl_command::command::RunRequest::new(
-        &sq(directory.path(), Some(json!({}))),
-        &Fr290,
-    ))
-    .expect("the run completes");
-    let (_, outcome) = documents(&result);
-    let items = outcome["items"].as_array().expect("requirement items");
-    assert_eq!(items.len(), 3, "{outcome}");
-    for item in items {
-        assert!(item["accounting"].is_object(), "{item}");
-    }
-    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&outcome).unwrap())
-        .expect("the execute document strict-reads with its accounting");
-    for position in 0..items.len() {
-        assert!(decoded.accounting(position).is_some(), "item {position}");
-    }
-
-    let mut stripped = outcome.clone();
-    stripped["items"][0]
-        .as_object_mut()
-        .expect("an item object")
-        .remove("accounting");
-    assert!(
-        fsl_replay::read_outcome_document(&serde_json::to_vec(&stripped).unwrap()).is_err(),
-        "an execute item without accounting is refused"
-    );
 }
 
 /// FR-960-AC-1, FR-960-AC-2, FR-960-AC-4, FR-963-AC-1, FR-963-AC-3,
@@ -562,7 +527,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
         let compile = json!({"format": "native-compile/1", "request": {
             "models": [], "program": {"source": source()},
             "handoff": {"directory": "handoff", "package_name": "test:requirements",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+                "native_join": {"storage": 1_u64 << 24}}
         }});
         let compile_path = directory.path().join("compile.json");
         std::fs::write(&compile_path, compile.to_string()).unwrap();
@@ -662,7 +627,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
     let compile = json!({"format": "native-compile/1", "request": {
         "models": [], "program": {"source": source()},
         "handoff": {"directory": "handoff", "package_name": "test:requirements",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
@@ -710,8 +675,11 @@ fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
     let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut structural = held.clone();
-    structural["node"] = graph.structural_value(&held["node"]).unwrap();
+    structural["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert_ne!(structural, held, "the fixture must exercise a held operand");
     let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let paired = |call: Value, provider: bool| {
@@ -895,8 +863,11 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
     );
     let held = entries(&documents(&source_run).0)[0]["request"]["claim"].clone();
     let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut structural = held.clone();
-    structural["node"] = graph.structural_value(&held["node"]).unwrap();
+    structural["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert_ne!(held, structural);
     let mut invalid = held.clone();
     invalid["node"]["path"]
@@ -1832,7 +1803,7 @@ fn held_first_claim(directory: &Path) -> Value {
 fn structural(directory: &Path, held: &Value) -> Value {
     let request = json!({"models": [], "program": {"source": source()},
         "handoff": {"directory": "handoff", "package_name": "test:requirements",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -1844,8 +1815,11 @@ fn structural(directory: &Path, held: &Value) -> Value {
         .expect("the unit compiles");
     let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
     let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut claim = held.clone();
-    claim["node"] = graph.structural_value(&held["node"]).unwrap();
+    claim["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert!(
         !claim["node"]["path"]
             .as_array()

@@ -73,6 +73,7 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
     let identity = SourceIdentity::new("offered issuer", "offered:unit");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -84,9 +85,15 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
     )
     .unwrap()
     .into_value();
-    let selected = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let selected = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -94,7 +101,8 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .unwrap()

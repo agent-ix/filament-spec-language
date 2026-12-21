@@ -553,10 +553,13 @@ impl CheckedHandoffSelection {
                     .ok_or_else(|| Error::Unnameable {
                         what: format!("Await node of {}::{}", protocol.name(), awaited.name()),
                     })?;
-                let mut occurrences = graph.occurrences().filter_map(|(node, origin, _)| {
-                    (node == *key && origin.role().as_str() == "declaration")
-                        .then_some(origin.ordinal())
-                });
+                let mut occurrences = graph
+                    .occurrences(exec.bounds(), exec.storage().budget())
+                    .map_err(Error::Stopped)?
+                    .filter_map(|(node, origin, _)| {
+                        (node == *key && origin.role().as_str() == "declaration")
+                            .then_some(origin.ordinal())
+                    });
                 let occurrence = occurrences.next().ok_or_else(|| Error::Unnameable {
                     what: format!(
                         "Await declaration occurrence of {}::{}",

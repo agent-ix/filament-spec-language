@@ -4,8 +4,8 @@
 
 use super::tlc;
 use super::Assembled;
-use filament_exact::{IeeeWidth, ValueType};
 use filament_exact::{Identifier, SemanticStop, Stop};
+use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -222,17 +222,14 @@ pub(crate) fn reproduces(
     else {
         return Ok(Err(ReplayMismatch::NoObligationIdentity));
     };
-    let identifier = match Identifier::construct(
-        node.clause().name().to_owned(),
-        ctx.bounds(),
-        ctx.builder(),
-    ) {
-        Ok(identifier) => identifier,
-        Err(Stop::Semantic(SemanticStop::InvalidIdentifier)) => {
-            return Ok(Err(ReplayMismatch::NotAnIdentifier));
-        }
-        Err(stop) => return Err(stop.into()),
-    };
+    let identifier =
+        match Identifier::construct(node.clause().name().to_owned(), ctx.bounds(), ctx.builder()) {
+            Ok(identifier) => identifier,
+            Err(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::InvalidIdentifier,
+            )) => return Ok(Err(ReplayMismatch::NotAnIdentifier)),
+            Err(stop) => return Err(stop.into()),
+        };
     let Ok(name) = fsl_replay::QualifiedName::new(vec![identifier]) else {
         return Ok(Err(ReplayMismatch::InvalidQualifiedName));
     };
@@ -499,24 +496,28 @@ fn snapshot_value(
     name_map: &[Value],
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Value>, ExpansionStop> {
+    macro_rules! some {
+        ($value:expr) => {
+            match $value {
+                Some(value) => value,
+                None => return Ok(None),
+            }
+        };
+    }
     match value_type {
-        ValueType::Boolean => Ok(raw.as_bool().map(|value| json!({"boolean": value}))),
+        ValueType::Boolean => Ok(Some(json!({"boolean": some!(raw.as_bool())}))),
         ValueType::Integer | ValueType::Int(_) => {
-            Ok(raw
-                .as_number()
-                .map(|value| json!({"integer": value.to_string()})))
+            Ok(Some(json!({"integer": some!(raw.as_number()).to_string()})))
         }
         ValueType::Reference(target) => {
-            let Some(key) = raw.as_str() else { return Ok(None) };
+            let key = some!(raw.as_str());
             if key == "NoParent" && optional {
                 return Ok(Some(json!({"absent": {}})));
             }
             if key == "NoParent" {
                 return Ok(None);
             }
-            let Some(type_key) = system.reference_model().type_key(target.clone()) else {
-                return Ok(None);
-            };
+            let type_key = some!(system.reference_model().type_key(target.clone()));
             let populations = system
                 .populations()
                 .iter()
@@ -535,36 +536,35 @@ fn snapshot_value(
             })))
         }
         ValueType::Enum(shape) => {
-            let Some(text) = raw.as_str() else { return Ok(None) };
-            let mut selected = None;
+            let text = some!(raw.as_str());
+            let mut matched = None;
             for variant in shape.variants() {
                 let token = crate::lower::enum_member_name(variant.case());
                 if text != token {
                     continue;
                 }
-                let owner = match fsl_foundation::node_wire::node_key_to_text(
+                let owner = fsl_foundation::node_wire::node_key_to_text(
                     variant.owner(),
                     ctx.bounds(),
                     ctx.builder(),
-                ) {
-                    Ok(owner) => owner,
-                    Err(stop) => return Err(stop.into()),
-                };
-                let matches = name_map
+                )
+                .map_err(ExpansionStop::from)?;
+                let count = name_map
                     .iter()
                     .filter(|entry| {
                         entry["name"].as_str() == Some(token.as_str())
                             && entry["binding"].as_str() == Some(owner.as_str())
                     })
                     .count();
-                if matches == 1 {
-                    if selected.is_some() {
+                if count == 1 {
+                    if matched.replace(variant).is_some() {
                         return Ok(None);
                     }
-                    selected = Some(variant);
                 }
             }
-            let Some(variant) = selected else { return Ok(None) };
+            let Some(variant) = matched else {
+                return Ok(None);
+            };
             let mut owner_path = variant.owner().view().path();
             let (
                 Some(filament_exact::PathSegmentView::Text("model")),
@@ -580,7 +580,9 @@ fn snapshot_value(
             else {
                 return Ok(None);
             };
-            Ok(Some(json!({"variant":{"type":enum_type,"case":variant.case()}})))
+            Ok(Some(
+                json!({"variant":{"type":enum_type,"case":variant.case()}}),
+            ))
         }
         ValueType::Float(float_type) if float_type.width() == IeeeWidth::Binary64 => {
             Ok(float_snapshot(raw))

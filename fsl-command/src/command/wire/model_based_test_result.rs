@@ -454,6 +454,7 @@ pub enum Cause {
 #[serde(deny_unknown_fields)]
 pub struct UndefinedWhere {
     /// The innermost undefined expression.
+    #[serde(deserialize_with = "document_locus")]
     pub locus: DocumentLocus,
 }
 
@@ -575,6 +576,7 @@ pub struct ModelBasedTestRequestLimits {
 #[serde(deny_unknown_fields)]
 pub struct Root {
     /// The declaration node the root is under.
+    #[serde(deserialize_with = "wire_node_id")]
     pub node: WireNodeId,
     /// The root's path.
     pub path: Vec<u32>,
@@ -810,6 +812,7 @@ pub enum AssignmentsTag {
 #[serde(deny_unknown_fields)]
 pub struct AssignedValue {
     /// The parameter's node.
+    #[serde(deserialize_with = "wire_node_id")]
     pub parameter: WireNodeId,
     /// The value in FR-181 typed form.
     pub value: serde_json::Value,
@@ -827,7 +830,7 @@ pub struct AssignmentsCounterexample {
 }
 
 /// The retained counterexample.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Counterexample {
     /// FR-331 assignments of a value clause.
@@ -836,6 +839,117 @@ pub enum Counterexample {
     Trace(TraceCounterexample),
     /// An FR-485 contract counterexample of an operation contract clause.
     Contract(ContractCounterexampleDocument),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractExecutionWire {
+    #[serde(deserialize_with = "nullable")]
+    operation: Option<serde_json::Value>,
+    #[serde(deserialize_with = "nullable")]
+    context_object: Option<serde_json::Value>,
+    pre_state: serde_json::Value,
+    arguments: Vec<fsl_replay::contract_check::DocumentArgument>,
+    #[serde(deserialize_with = "nullable")]
+    result: Option<serde_json::Value>,
+    #[serde(deserialize_with = "nullable")]
+    post_state: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    concrete: Option<Box<fsl_replay::contract_check::ConcreteContractExecutionDocument>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    abstract_arguments: Option<Vec<fsl_replay::contract_check::DocumentArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractCounterexampleWire {
+    #[serde(rename = "type")]
+    kind: fsl_replay::contract_check::ContractCounterexampleTag,
+    obligation: fsl_replay::contract_check::ContractObligation,
+    #[serde(deserialize_with = "document_locus")]
+    violated: DocumentLocus,
+    bound: bool,
+    executions: Vec<ContractExecutionWire>,
+}
+
+impl<'de> Deserialize<'de> for Counterexample {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error as _, IntoDeserializer as _};
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.get("type").and_then(serde_json::Value::as_str)
+            == Some("contract-counterexample")
+        {
+            let wire: ContractCounterexampleWire =
+                serde_json::from_value(value).map_err(D::Error::custom)?;
+            let executions = wire
+                .executions
+                .into_iter()
+                .map(|execution| {
+                    let operation = execution
+                        .operation
+                        .as_ref()
+                        .map(|value| read_wire_node(value).map_err(D::Error::custom))
+                        .transpose()?;
+                    Ok(fsl_replay::contract_check::ContractExecutionDocument {
+                        operation,
+                        context_object: execution.context_object,
+                        pre_state: execution.pre_state,
+                        arguments: execution.arguments,
+                        result: execution.result,
+                        post_state: execution.post_state,
+                        concrete: execution.concrete,
+                        abstract_arguments: execution.abstract_arguments,
+                    })
+                })
+                .collect::<Result<Vec<_>, D::Error>>()?;
+            return Ok(Self::Contract(ContractCounterexampleDocument {
+                kind: wire.kind,
+                obligation: wire.obligation,
+                violated: wire.violated,
+                bound: wire.bound,
+                executions,
+            }));
+        }
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum NonContract {
+            Assignments(AssignmentsCounterexample),
+            Trace(TraceCounterexample),
+        }
+        match NonContract::deserialize(value.into_deserializer()).map_err(D::Error::custom)? {
+            NonContract::Assignments(value) => Ok(Self::Assignments(value)),
+            NonContract::Trace(value) => Ok(Self::Trace(value)),
+        }
+    }
+}
+
+fn read_wire_node(value: &serde_json::Value) -> Result<WireNodeId, String> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::node_wire::node_key_from_json(value, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| format!("{stop:?}"))
+}
+
+fn wire_node_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<WireNodeId, D::Error> {
+    use serde::de::Error as _;
+    let value = serde_json::Value::deserialize(deserializer)?;
+    read_wire_node(&value).map_err(D::Error::custom)
+}
+
+fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<DocumentLocus, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Wire {
+        node: serde_json::Value,
+        occurrence: fsl_replay::contract_check::DocumentOccurrence,
+    }
+    use serde::de::Error as _;
+    let wire = Wire::deserialize(deserializer)?;
+    Ok(DocumentLocus {
+        node: read_wire_node(&wire.node).map_err(D::Error::custom)?,
+        occurrence: wire.occurrence,
+    })
 }
 
 /// A member that is `null` when the exploration did not run and omitted for a
@@ -859,6 +973,7 @@ pub struct ModelBasedTestResultRecord {
     /// The package the run is over.
     pub package: String,
     /// The selected clause.
+    #[serde(deserialize_with = "wire_node_id")]
     pub clause: WireNodeId,
     /// The generator profile.
     pub profile: Profile,

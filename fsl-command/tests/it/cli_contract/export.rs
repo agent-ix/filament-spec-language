@@ -610,7 +610,7 @@ fn a_compile_only_member_beside_an_export_refuses_naming_it() {
         (
             "handoff",
             json!({"directory": "handoff", "package_name": "parcel",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}),
+                "native_join": {"storage": 1_u64 << 24}}),
         ),
     ];
     for (name, value) in members {

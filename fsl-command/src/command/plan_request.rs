@@ -205,10 +205,9 @@ impl PlanRequest {
                     let path = format!("/accounting/{}", escape(name));
                     // Only the value dimensions are bounded; `work_units`,
                     // `result_units` and `projection_bytes` bound nothing.
-                    let setting_name = format!("value.{name}");
-                    let Some(setting) = Setting::from_name(&setting_name).filter(|setting| {
-                        fsl_foundation::setting::VALUE_SETTINGS.contains(setting)
-                    }) else {
+                    let Some(setting) = Setting::from_name(&format!("value.{name}"))
+                        .filter(|setting| fsl_foundation::VALUE_SETTINGS.contains(setting))
+                    else {
                         return Err(refuse(&path, PlanRequestCause::UnknownMember).into());
                     };
                     accounting.insert(
@@ -337,13 +336,8 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
         let Some(Value::String(text)) = object.get(name) else {
             return Ok(None);
         };
-        match Integer::parse_canonical(text, ctx.bounds(), ctx.builder()) {
-            Ok(value) => Ok(Some(value)),
-            Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling)) => {
-                Ok(None)
-            }
-            Err(stop) => Err(ExactPositiveError::Stopped(stop)),
-        }
+        crate::bounded::integer(text, ctx.bounds(), ctx.builder())
+            .map_err(ExactPositiveError::Stopped)
     };
     let closed = |names: &[&str]| object.keys().all(|key| names.contains(&key.as_str()));
     let rational = match object.get("type").and_then(Value::as_str) {
@@ -355,7 +349,7 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
             if denominator.is_zero() || denominator.is_negative() {
                 return Err(invalid(PlanRequestCause::InvalidValue));
             }
-            Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
+            crate::bounded::rational(&numerator, &denominator, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?
         }
         Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
@@ -367,7 +361,7 @@ fn exact_positive(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational, Exac
                 .ok_or_else(|| invalid(PlanRequestCause::InvalidValue))?;
             let denominator = Integer::power_of_ten(scale, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?;
-            Rational::from_parts(&coefficient, &denominator, ctx.bounds(), ctx.builder())
+            crate::bounded::rational(&coefficient, &denominator, ctx.bounds(), ctx.builder())
                 .map_err(ExactPositiveError::Stopped)?
         }
         _ => return Err(invalid(PlanRequestCause::WrongValueKind)),
@@ -382,18 +376,11 @@ pub(super) fn rational(
     value: &Rational,
     ctx: &EvalContext<'_>,
 ) -> Result<Value, filament_exact::Stop> {
-    let text = |integer: &Integer| {
-        fsl_foundation::scalar_wire::integer_text(
-            integer,
-            ctx.bounds().limits().text_input_bytes,
-            ctx.bounds(),
-            ctx.builder(),
-        )
-    };
-    Ok(
-        json!({"type": "rational", "numerator": text(value.numerator())?,
-        "denominator": text(value.denominator())?}),
-    )
+    let numerator = crate::bounded::integer_text(value.numerator(), ctx.bounds(), ctx.builder())?;
+    let denominator =
+        crate::bounded::integer_text(value.denominator(), ctx.bounds(), ctx.builder())?;
+    Ok(json!({"type": "rational", "numerator": numerator.as_str(),
+        "denominator": denominator.as_str()}))
 }
 
 /// One plan step as the outcome writes it.
@@ -678,7 +665,7 @@ fn cause_member(
             family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner)?
+            family_incomplete_member(cause.cause(), output_owner, ctx)?
         }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })

@@ -782,7 +782,7 @@ mod tests {
     #[trace("FR-287-AC-15", "FR-276-AC-7")]
     fn fake_clock_preflight_inherits_configured_default_and_original_intake() {
         use crate::command::{self, CommandLimits, RequestOverrides, RunRequest};
-        use fsl_foundation::{Setting, SettingName};
+        use fsl_foundation::Setting;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("run.json");
         std::fs::write(&path, serde_json::json!({"format":"native-run/1","request":{
@@ -793,7 +793,7 @@ mod tests {
         let mut caller = CommandLimits::analyze();
         caller
             .set(
-                SettingName::Stage(Setting::EvaluationDeadlineMs),
+                Setting::EvaluationDeadlineMs,
                 configured,
             )
             .unwrap();
@@ -986,12 +986,12 @@ mod tests {
         use crate::command::{
             self, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
         };
-        use fsl_foundation::{Setting, SettingName};
+        use fsl_foundation::Setting;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("unread.json");
         let expire = |mut caller: CommandLimits| {
             caller
-                .set(SettingName::Stage(Setting::EvaluationDeadlineMs), 1)
+                .set(Setting::EvaluationDeadlineMs, 1)
                 .unwrap();
             caller
         };

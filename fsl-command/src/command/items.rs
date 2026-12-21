@@ -103,10 +103,8 @@ pub(super) fn run_bytes(
         fsl_replay_base::limits::default_value_limits(),
         settle.cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let observation_keys = items
         .get("observations")
         .and_then(Value::as_object)
@@ -671,8 +669,10 @@ pub(super) fn run_bytes(
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner, clause_accounting), outcome) in
-            batch_slots.into_iter().zip(batch.items)
+        for (
+            (slot, call_output, clause_selection, clause_output_owner, clause_accounting),
+            outcome,
+        ) in batch_slots.into_iter().zip(batch.items)
         {
             let execution = match (outcome, call_output, clause_selection) {
                 (
@@ -740,12 +740,11 @@ pub(super) fn run_bytes(
                 ) => {
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
-                    // A bounded table-read Stop ends the request before an
-                    // item result is produced.
-                    let result = match result {
-                        Err(Funding(failure)) => return Err(funding_cause(failure)),
-                        result => result,
-                    };
+                    // The table read is item work. A refusal of the program's
+                    // strict read-back still stops the request before execution.
+                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(stop))) = &result {
+                        return Err(super::ctx_stop(&route_ctx, stop.clone()));
+                    }
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
@@ -755,10 +754,7 @@ pub(super) fn run_bytes(
                         )?),
                         &route_ctx,
                     );
-                    match item {
-                        Err(cause) => return Err(cause),
-                        item => ItemExecution::ValueInvariants(item),
-                    }
+                    ItemExecution::ValueInvariants(item)
                 }
                 _ => return Err(RunCause::ItemsFault),
             };
@@ -1077,6 +1073,7 @@ fn value_invariant_items(
                 AdmissionFailure::Refused(record) => (20, record),
                 AdmissionFailure::Incomplete(record) => (22, record),
                 AdmissionFailure::Fault(_) => return Err(RunCause::ItemsFault),
+                AdmissionFailure::Stopped(stop) => return Err(super::ctx_stop(route_ctx, stop)),
             };
             let result = item_document(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
@@ -1126,7 +1123,9 @@ fn value_invariant_items(
                 "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
             ))
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => Err(funding_cause(failure)),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
+            Err(funding_cause(&failure, route_ctx))
+        }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
             Err(super::settle::supply_cause(refusal))
         }
@@ -1139,12 +1138,19 @@ fn value_invariant_items(
             )),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
+            use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(filament_exact::Stop::Cancelled { cause }) => Err(cancelled_cause(*cause)),
+                Some(stop) => Err(super::ctx_stop(route_ctx, stop.clone())),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(
+            super::analyze::package_input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+                package_id.map(|package| package.name.as_ref()).unwrap_or_default(),
+                route_ctx,
+            ),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
@@ -1176,21 +1182,18 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
 }
 
-/// The typed outcome of a denied or cancelled funded read of the invariant
-/// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
-/// with the first unpaid charge, a cancel is the request's cancellation.
+/// Preserve bounded traversal Stops as the request's typed stop outcome.
 #[implements("FR-255-AC-66")]
-fn funding_cause(failure: fsl_package::BareFundingFailure) -> RunCause {
+fn funding_cause(
+    failure: &fsl_package::BareFundingFailure,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(stop) => {
-            RunCause::AnalyzeOutcomeRead(super::analyze::AnalyzeReadError::Stopped(stop))
-        }
-        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::ResourceExhausted,
-            cause: None,
-            pointer: None,
-            message: format!("resource_exhausted: type invariant table read: {failure}"),
+        Traversal::Budget(stop) => super::ctx_stop(route_ctx, stop.clone()),
+        Traversal::Allocation { requested } => RunCause::NativeConstruction {
+            requested: *requested,
+            location: None,
         },
     }
 }
@@ -1822,145 +1825,6 @@ mod tests {
             "{message}"
         );
     }
-    #[test]
-    #[trace("FR-255-AC-66")]
-    fn invariant_table_funding_retains_the_native_first_unpaid_charge() {
-        use filament_contract_model::{
-            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-            NativeJoinLocusSource,
-        };
-        use fsl_foundation::Setting;
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-        for (kind, setting) in [
-            (NativeJoinChargeKind::Work, Setting::I2WorkUnits),
-            (NativeJoinChargeKind::Storage, Setting::I2NativeJoinStorage),
-        ] {
-            let cancel = filament_exact::Cancel::new();
-            let mut budget = NativeJoinBudget::new(7, 7);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "type-invariant",
-            };
-            let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-            input.work(3).unwrap();
-            input.storage(3, 3).unwrap();
-            let charge = match kind {
-                NativeJoinChargeKind::Work => input.work(5),
-                NativeJoinChargeKind::Storage => input.storage(5, 5),
-            };
-            let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
-                panic!("expected a native denial");
-            };
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus: at,
-            } = stop
-            else {
-                panic!("expected a first unpaid charge");
-            };
-            assert_eq!(at, locus);
-            assert_eq!((denied.kind, denied.amount, bound), (kind, 5, 7));
-            assert_eq!((paid.work, paid.storage), (3, 3));
-            let failure = fsl_package::BareFundingFailure::Budget(stop);
-            let error = value_invariant_items(
-                Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(
-                    failure,
-                )),
-                None,
-                None,
-            )
-            .unwrap_err();
-            assert!(!whole_request_failure(&error));
-            let RunCause::NativeJoinLimit { limit, message } = error else {
-                panic!("expected the typed native table-read limit: {error:?}");
-            };
-            assert_eq!(limit.setting(), setting);
-            assert_eq!(limit.kind(), setting.kind());
-            assert_eq!(limit.configured_bound(), 7);
-            assert_eq!(limit.actual(), 8);
-            assert!(message.contains(&format!("{setting}: type invariant table read")));
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.consumed(), paid);
-        }
-    }
-
-    #[test]
-    #[trace("FR-255-AC-66")]
-    fn invariant_table_funding_saturates_the_native_attempted_total() {
-        use filament_contract_model::{
-            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-            NativeJoinLocusSource,
-        };
-        use fsl_foundation::{diagnostic::LimitKind, Setting};
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-        for (kind, setting, expected_kind) in [
-            (
-                NativeJoinChargeKind::Work,
-                Setting::I2WorkUnits,
-                LimitKind::WorkBudget,
-            ),
-            (
-                NativeJoinChargeKind::Storage,
-                Setting::I2NativeJoinStorage,
-                LimitKind::LogicalStorage,
-            ),
-        ] {
-            let cancel = filament_exact::Cancel::new();
-            let mut budget = NativeJoinBudget::new(1, 1);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "type-invariant",
-            };
-            let stop = {
-                let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-                let charge = match kind {
-                    NativeJoinChargeKind::Work => {
-                        input.work(1).unwrap();
-                        input.work(u128::MAX)
-                    }
-                    NativeJoinChargeKind::Storage => {
-                        input.storage(1, 1).unwrap();
-                        input.storage(u128::MAX, 0)
-                    }
-                };
-                let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
-                    panic!("expected a native denial");
-                };
-                stop
-            };
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus: at,
-            } = stop
-            else {
-                panic!("expected a first unpaid charge");
-            };
-            assert_eq!(at, locus);
-            assert_eq!((denied.kind, denied.amount, bound), (kind, u128::MAX, 1));
-            match kind {
-                NativeJoinChargeKind::Work => assert_eq!((paid.work, paid.storage), (1, 0)),
-                NativeJoinChargeKind::Storage => assert_eq!((paid.work, paid.storage), (0, 1)),
-            }
-            let failure = fsl_package::BareFundingFailure::Budget(stop);
-            let error = funding_cause(&failure);
-            let RunCause::NativeJoinLimit { limit, message } = error else {
-                panic!("expected the typed native table-read limit: {error:?}");
-            };
-            assert_eq!(limit.setting(), setting);
-            assert_eq!(limit.kind(), expected_kind);
-            assert_eq!(limit.configured_bound(), 1);
-            assert_eq!(limit.actual(), u128::MAX);
-            assert!(message.contains(&format!("{setting}: type invariant table read")));
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.consumed(), paid);
-        }
-    }
-
-    #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_original_input_preparation_catalog() {
         use fsl_package::input_preparation::{

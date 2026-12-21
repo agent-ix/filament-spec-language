@@ -548,14 +548,13 @@ fn stage_compiled(
             .read(&bytes, limits, &evidence, exec.bounds(), exec.storage().budget())
             .map_err(Error::Stopped)?,
     )?;
-    let selection =
-        CheckedHandoffSelection::derive(
-            &compiled,
-            &request.emit,
-            &bytes,
-            command_source_file,
-            &exec,
-        )?;
+    let selection = CheckedHandoffSelection::derive(
+        &compiled,
+        &request.emit,
+        &bytes,
+        command_source_file,
+        &exec,
+    )?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {
@@ -851,9 +850,7 @@ fn read_catalog_bound(
         Read::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        Read::HostAllocationFailed(error) => Err(Error::ReadBackDiffers {
-            detail: error.to_string(),
-        }),
+        Read::Stopped(stop) => Err(Error::Stopped(stop)),
     }
 }
 
@@ -892,6 +889,8 @@ fn emission_identity_file(
     limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
+    let bounds = budget.bounds().clone();
+    let storage = budget.storage().clone();
     fsl_package::identity_rows(emission, package, budget)
         .map_err(|refused| match refused {
             fsl_package::IdentityFileRefusal::Rows(rows) => match limits.refusal(rows, budget) {
@@ -908,8 +907,15 @@ fn emission_identity_file(
             }
             other => unnameable(format!("identity file: {other}")),
         })?
-        .to_bytes(package)
-        .map_err(|refused| unnameable(format!("identity file: {refused}")))
+        .to_bytes(package, &bounds, &storage)
+        .map_err(|refused| match refused {
+            fsl_package::IdentityFileRefusal::Rows(rows) => rows
+                .stop()
+                .cloned()
+                .map(Error::Stopped)
+                .unwrap_or_else(|| unnameable(format!("identity file: {rows}"))),
+            other => unnameable(format!("identity file: {other}")),
+        })
 }
 
 /// `equality.json` (FR-531 "The equality file"): the producer's equality
@@ -932,13 +938,18 @@ fn emission_equality_file(
     limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
+    let bounds = budget.bounds().clone();
+    let storage = budget.storage().clone();
     fsl_package::equality_witness(emission, package, budget)
         .map_err(|error| match limits.refusal(error, budget) {
             Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
             None => unnameable("equality adapter refused without a resource denial".to_owned()),
         })?
-        .to_bytes(package)
-        .map_err(|refused| unnameable(format!("equality file: {refused}")))
+        .to_bytes(package, &bounds, &storage)
+        .map_err(|refused| match refused {
+            fsl_package::EqualityFileRefusal::Stopped(stop) => Error::Stopped(stop),
+            other => unnameable(format!("equality file: {other}")),
+        })
 }
 
 /// The exact input bytes under `sources/` and `models/`.

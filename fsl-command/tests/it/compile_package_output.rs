@@ -244,7 +244,7 @@ fn output_and_handoff_are_independent_writes() {
         );
         let mut document: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         document["request"]["handoff"] = json!({"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}});
+            "native_join": {"storage": 1_000_000}});
         std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
         path
     };
