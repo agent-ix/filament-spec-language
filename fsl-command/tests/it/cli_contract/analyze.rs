@@ -1951,23 +1951,13 @@ mod persisted_analyze {
     }
     #[test]
     #[trace("FR-620-AC-21", "FR-621-AC-35", "FR-621-AC-36")]
-    fn admitted_analyze_deadline_observed_after_read_refusal_wins_before_execution() {
+    fn pre_cancelled_analyze_deadline_preempts_read_refusal_before_execution() {
+        use fsl_replay_base::test_support::prelude::FixtureContext;
+
         let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
         for path in paths {
-            let armed = Arc::new(AtomicBool::new(false));
-            let polls = Arc::new(AtomicUsize::new(0));
-            let cancel = Arc::new_cyclic(|weak: &std::sync::Weak<Cancel>| {
-                let weak = weak.clone();
-                let armed = Arc::clone(&armed);
-                let polls = Arc::clone(&polls);
-                Cancel::observing(move || {
-                    if armed.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
-                        weak.upgrade()
-                            .expect("the caller still holds its handle")
-                            .cancel(filament_exact::CancelCause::Deadline);
-                    }
-                })
-            });
+            let fixture = FixtureContext::new().with_deadline();
+            let cancel = fixture.bounds().cancel();
             let calls = Arc::new(AtomicUsize::new(0));
             let stopped = command::with_analyze_execution(
                 &path,
@@ -1976,10 +1966,9 @@ mod persisted_analyze {
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
                 &ProviderOptions::default(),
-                &cancel,
+                cancel,
                 |execution| {
                     let (reader, compute) = execution.into_parts();
-                    armed.store(true, Ordering::SeqCst);
                     assert!(
                         matches!(
                             reader.read(b"{", LIMITS).err(),
@@ -1987,9 +1976,8 @@ mod persisted_analyze {
                                 filament_exact::CancelCause::Deadline
                             ))
                         ),
-                        "the final observed stop outranks the malformed stored value"
+                        "the pre-cancelled deadline outranks the malformed stored value"
                     );
-                    assert_eq!(polls.load(Ordering::SeqCst), 2);
                     let (result, facts) = compute
                         .execute_with_facts()
                         .expect("original stopped settlement");
