@@ -197,10 +197,6 @@ pub(crate) use super::fixtures::*;
 /// A distinct fixture population.
 fn population(seed: u8) -> filament_exact::PopulationId {
     let bounds = crate::route::test_bounds();
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        crate::route::DEFAULT_BUILDER_BYTES,
-    );
     let exec = crate::route::route_exec(&bounds);
     filament_exact::PopulationId::construct(
         crate::spine::fixture_ids::node(seed),
@@ -619,7 +615,6 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    let exec = crate::route::route_exec(&bounds);
     let result = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-model.native", &crate::spine::spine_model::unit()),
         &fsl_model_intake::package_input(
