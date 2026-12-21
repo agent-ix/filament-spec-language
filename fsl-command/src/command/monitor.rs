@@ -767,10 +767,11 @@ fn read_inputs(
             target.unit.as_str(),
             "step" | "event" | "sample" | "position"
         ) {
-            match package
-                .checker_record()
-                .time_unit_scale(&target.unit, exec.bounds(), exec.storage().budget())
-            {
+            match package.checker_record().time_unit_scale(
+                &target.unit,
+                exec.bounds(),
+                exec.storage().budget(),
+            ) {
                 Ok(_) => {}
                 Err(fsl_semantics::check::TimeUnitCause::Stopped(stop)) => {
                     return Err(super::stop_cause(stop, |stop| exec.stop_record(stop)));
@@ -1085,11 +1086,15 @@ fn drive(
                 intake.bounds(),
                 filament_eval::StorageLimits::default(),
             );
-            let start = |under: &Cancel,
-                         context: &mut fsl_eval::context::EvalContext<'_>| match &inputs.state {
-                Some(state) => MonitorSession::resume(package, state, open(), &limits, under, context),
-                None => MonitorSession::open(package, open(), &limits, under, context),
-            };
+            let start =
+                |under: &Cancel, context: &mut fsl_eval::context::EvalContext<'_>| match &inputs
+                    .state
+                {
+                    Some(state) => {
+                        MonitorSession::resume(package, state, open(), &limits, under, context)
+                    }
+                    None => MonitorSession::open(package, open(), &limits, under, context),
+                };
             // Open or resume uses the route's original cancellation handle.
             let session = start(cancel, &mut context).map_err(cause_of)?;
             deadline.poll();

@@ -83,7 +83,9 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
         )
         .unwrap();
     let owner =
-        PackageModelInput::of(&bare, &world.documents.packages, Default::default(), &mut budget)
+        PackageModelInput::of_bounded(
+            &bare, &world.documents.packages, Default::default(), budget.bounds(), budget.storage(),
+        )
             .unwrap();
     run(&owner);
 }

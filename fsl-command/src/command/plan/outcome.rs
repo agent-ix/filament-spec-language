@@ -376,10 +376,10 @@ fn result_value(
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
-        PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package, exec)?,
-        )
-        .map_err(json_error)?,
+        PlanResult::ModelBasedTest(record) => {
+            let record = super::super::model_based_test::result_record(record, package, exec)?;
+            serde_json::to_value(record).map_err(json_error)?
+        }
         PlanResult::NotRun {
             code,
             cause,

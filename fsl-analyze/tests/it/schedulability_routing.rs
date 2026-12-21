@@ -646,12 +646,14 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the checked claims emit");
-    let admitted = match filament_contract_model::CheckedPackageV2::read(
+    let admitted = match filament_contract_model::read_checked_package_bounded(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
+        fixture.bounds(),
+        fixture.storage(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         result => panic!("the compiled package is admitted: {result:?}"),
     };
     let roots = fsl_package::schedulability_roots(&admitted, fixture.bounds(), fixture.storage())

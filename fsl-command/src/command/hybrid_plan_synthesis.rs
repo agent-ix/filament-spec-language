@@ -202,10 +202,7 @@ enum PlanDisposition {
 
 enum IncompleteCause {
     Limit { limit: &'static str, value: u64 },
-    Deadline,
-    Cancelled(CancelCause),
     GridExhausted(Rational),
-    Stopped(filament_exact::Stop),
 }
 
 use adapter::FinalModeCandidateValidation as FinalModeCandidate;
@@ -317,12 +314,16 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
                 Outcome::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),
             };
         }
+        let numerator =
+            crate::bounded::integer_text(elapsed.numerator(), ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(ctx, stop))?;
+        let denominator =
+            crate::bounded::integer_text(elapsed.denominator(), ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::ctx_stop(ctx, stop))?;
         Some(json!({
             "type": "rational",
-            "numerator": crate::bounded::integer_text(elapsed.numerator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
-            "denominator": crate::bounded::integer_text(elapsed.denominator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
+            "numerator": numerator.as_str(),
+            "denominator": denominator.as_str(),
         }))
     } else {
         None
@@ -332,16 +333,26 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
             .iter()
             .enumerate()
             .map(|(index, step)| {
+                let numerator = crate::bounded::integer_text(
+                    step.dwell().numerator(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                let denominator = crate::bounded::integer_text(
+                    step.dwell().denominator(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(|stop| super::ctx_stop(ctx, stop))?;
                 Ok(json!({
                     "index": index,
                     "operation": step.operation(),
                     "arguments": [],
                     "delay": {
                         "type": "rational",
-                        "numerator": crate::bounded::integer_text(step.dwell().numerator(), ctx.bounds(), ctx.builder())
-                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
-                        "denominator": crate::bounded::integer_text(step.dwell().denominator(), ctx.bounds(), ctx.builder())
-                            .map_err(|stop| super::ctx_stop(ctx, stop))?,
+                        "numerator": numerator.as_str(),
+                        "denominator": denominator.as_str(),
                     }
                 }))
             })
@@ -476,28 +487,22 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::R
             "value": value,
             "setting": format!("plan_search.{limit}"),
         }),
-        IncompleteCause::Deadline => json!({"type": "cancelled", "source": "deadline"}),
-        IncompleteCause::Cancelled(source) => json!({
-            "type": "cancelled",
-            "source": match source {
-                CancelCause::Requested => "requested",
-                CancelCause::Deadline => "deadline",
-            },
-        }),
-        IncompleteCause::GridExhausted(dwell_grid) => json!({
-            "type": "grid-exhausted",
-            "dwell_grid": {
-                "type": "rational",
-                "numerator": crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
-                "denominator": crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::ctx_stop(ctx, stop))?,
-            },
-        }),
-        IncompleteCause::Stopped(stop) => json!({
-            "type": "stopped",
-            "stop": format!("{stop:?}"),
-        }),
+        IncompleteCause::GridExhausted(dwell_grid) => {
+            let numerator =
+                crate::bounded::integer_text(dwell_grid.numerator(), ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::ctx_stop(ctx, stop))?;
+            let denominator =
+                crate::bounded::integer_text(dwell_grid.denominator(), ctx.bounds(), ctx.builder())
+                    .map_err(|stop| super::ctx_stop(ctx, stop))?;
+            json!({
+                "type": "grid-exhausted",
+                "dwell_grid": {
+                    "type": "rational",
+                    "numerator": numerator.as_str(),
+                    "denominator": denominator.as_str(),
+                },
+            })
+        }
     };
     let document = json!({
         "format": "filament.plan-outcome/v1",
@@ -535,10 +540,22 @@ fn stopped_result(
 ) -> super::Result<super::RunResult> {
     let cause = match stop {
         SearchStop::Limit { limit, value } => IncompleteCause::Limit { limit, value },
-        SearchStop::Deadline => IncompleteCause::Deadline,
-        SearchStop::Cancelled(cause) => IncompleteCause::Cancelled(cause),
+        SearchStop::Deadline => {
+            return Err(super::ctx_stop(
+                ctx,
+                filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Deadline,
+                },
+            ))
+        }
+        SearchStop::Cancelled(cause) => {
+            return Err(super::ctx_stop(
+                ctx,
+                filament_exact::Stop::Cancelled { cause },
+            ))
+        }
         SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
-        SearchStop::Stopped(stop) => IncompleteCause::Stopped(stop),
+        SearchStop::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),
     };
     incomplete_result(IncompleteResultInput {
         package,
@@ -734,19 +751,12 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             });
         }
         HybridCandidateSearch::Feasible {
-            value: Err(cause),
-            counts,
-            ..
+            value: Err(cause), ..
         } => {
-            return incomplete_result(IncompleteResultInput {
-                package,
-                declaration: synthesis.name(),
-                request: &request,
-                sources: make_sources(),
-                counts,
-                cause: IncompleteCause::Cancelled(cause),
-                ctx: &ctx,
-            });
+            return Err(super::ctx_stop(
+                &ctx,
+                filament_exact::Stop::Cancelled { cause },
+            ));
         }
         HybridCandidateSearch::Stopped { counts, cause } => {
             return stopped_result(

@@ -80,11 +80,12 @@ pub(super) fn check(pre: &[&str], post: &[&str], expected: Expected) {
     let subject = counter::subject(&source, &documents, vec![start], &["c"]);
     let receiver = counter::reference(&source, &documents, "c");
     with_package(&source, &documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &documents.packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("package admits the imported contract model");
         let mut request = subject.simulation.clone();

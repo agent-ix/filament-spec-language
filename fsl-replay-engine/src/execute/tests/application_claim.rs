@@ -483,7 +483,7 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
         // No charge is possible before a call: even no budget refuses alike.
         limited.value_limits = ValueLimits {
             integer_bits: 0,
-            ..UNLIMITED
+            ..fsl_replay_base::limits::default_value_limits()
         };
         let refused = replay_function_control(limited, ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::ClaimOccurrence {

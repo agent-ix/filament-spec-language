@@ -196,10 +196,12 @@ impl Fixture {
                 .remove("protocol_correlation_occurrences");
         }
         let bytes = serde_json::to_vec(&wire).expect("package bytes");
-        let admitted = match filament_contract_model::read_checked_package(
+        let admitted = match filament_contract_model::read_checked_package_bounded(
             &bytes,
             CheckedPackageReadLimits::bounded(),
             &evidence,
+            fixture_bounds(),
+            fixture_storage(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("strict package read: {other:?}"),
@@ -226,11 +228,12 @@ impl Fixture {
                 &mut budget,
             )
             .expect("supply");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("native input");
         let source = self.subject();
@@ -1064,10 +1067,12 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     malformed["protocol_correlation_occurrences"][0]["canonical_index"] = json!(999);
     assert!(
         !matches!(
-            filament_contract_model::read_checked_package(
+            filament_contract_model::read_checked_package_bounded(
                 &serde_json::to_vec(&malformed).expect("bytes"),
                 CheckedPackageReadLimits::bounded(),
                 &evidence,
+                fixture_bounds(),
+                fixture_storage(),
             ),
             CheckedPackageDispatchResult::AdmittedV2(_)
         ),

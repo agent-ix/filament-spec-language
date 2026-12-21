@@ -24,9 +24,9 @@ pub(in crate::command) fn package_run_cause(
             locus: None,
             item: None,
         },
-        PackageRunError::Input(refusal) => {
-            package_input_refusal(refusal, package, |stop| super::super::ctx_stop(route_ctx, stop))
-        }
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package, |stop| {
+            super::super::ctx_stop(route_ctx, stop)
+        }),
         PackageRunError::HybridOccurrenceCount(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: Some("invalid-value".to_owned()),
@@ -57,7 +57,7 @@ pub(in crate::command) fn package_run_cause(
         }
         PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
-            package_composition_cause(&node, &refusal)
+            package_composition_cause(&node, *refusal)
         }
     }
 }
@@ -108,12 +108,10 @@ pub(in crate::command) fn package_input_refusal(
             };
             match original {
                 Plan::Input(original) => preparation_cause(original),
-                Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
-                    package_input_refusal(
-                        PendingPackageForm::Model(original),
-                        package,
-                        &stop_cause,
-                    )
+                Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(
+                    original,
+                )) => {
+                    package_input_refusal(PendingPackageForm::Model(original), package, &stop_cause)
                 }
                 Plan::Shape(_) => RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidModelBinding,
@@ -124,19 +122,13 @@ pub(in crate::command) fn package_input_refusal(
                 Plan::Projection(Projection::Identity(original)) => preparation_cause(
                     fsl_package::input_preparation::InputPreparationFailure::Codec(original),
                 ),
-                Plan::Projection(Projection::Selection(original)) => {
-                    package_input_refusal(
-                        PendingPackageForm::World(Box::new(original)),
-                        package,
-                        &stop_cause,
-                    )
-                }
+                Plan::Projection(Projection::Selection(original)) => package_input_refusal(
+                    PendingPackageForm::World(Box::new(original)),
+                    package,
+                    &stop_cause,
+                ),
                 Plan::Projection(Projection::ForeignWorld) => {
-                    package_input_refusal(
-                        PendingPackageForm::InvalidBinding,
-                        package,
-                        &stop_cause,
-                    )
+                    package_input_refusal(PendingPackageForm::InvalidBinding, package, &stop_cause)
                 }
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
@@ -147,12 +139,12 @@ pub(in crate::command) fn package_input_refusal(
                     }
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Cancelled(cause),
-                    ) => RunCause::SpineRun(Box::new(
-                        fsl_replay::spine::RunRefusal::Cancelled(cause),
-                    )),
+                    ) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(
+                        cause,
+                    ))),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Kernel(stop),
-                    ) => crate::command::ctx_stop(route_ctx, stop),
+                    ) => input_stop_cause(stop, message),
                     fsl_foundation::budget::DiagnosticStop::Budget(
                         fsl_foundation::budget::BudgetStop::Limit(limit),
                     ) => RunCause::AnalyzePackage {
@@ -187,9 +179,9 @@ pub(in crate::command) fn package_input_refusal(
             fsl_package::TaskInputRefusal::Graph(failure) => preparation_cause(failure.into()),
             fsl_package::TaskInputRefusal::Codec(failure) => preparation_cause(failure.into()),
             fsl_package::TaskInputRefusal::Native(failure) => native_join_cause(failure),
-            fsl_package::TaskInputRefusal::Cancelled(cause) => RunCause::SpineRun(Box::new(
-                fsl_replay::spine::RunRefusal::Cancelled(cause),
-            )),
+            fsl_package::TaskInputRefusal::Cancelled(cause) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+            }
             failure => RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::InvalidRuntimeInput,
                 cause: Some("invalid-value".to_owned()),
@@ -197,9 +189,9 @@ pub(in crate::command) fn package_input_refusal(
                 message: failure.to_string(),
             },
         },
-        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
-            stop,
-        )) => crate::command::ctx_stop(route_ctx, stop),
+        PendingPackageForm::Model(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => input_stop_cause(stop, message),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -229,7 +221,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return crate::command::ctx_stop(route_ctx, stop);
+                    return stop_cause(stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)
@@ -289,7 +281,9 @@ pub(in crate::command) fn package_input_refusal(
 
 fn pending_has_stop(refusal: &fsl_eval::simulation::model::PendingPackageForm) -> bool {
     use fsl_eval::simulation::model::PendingPackageForm;
-    use fsl_package::{BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan};
+    use fsl_package::{
+        BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan,
+    };
     match refusal {
         PendingPackageForm::PlanProjection(Plan::Input(original)) => original.stop().is_some(),
         PendingPackageForm::PlanProjection(Plan::Shape(
@@ -333,9 +327,7 @@ fn pending_has_stop(refusal: &fsl_eval::simulation::model::PendingPackageForm) -
         ),
         PendingPackageForm::World(original) | PendingPackageForm::Reward(original) => matches!(
             original.as_ref(),
-            fsl_package::BareSelectionFailure::Slot(
-                fsl_package::SlotSelectionFailure::Stopped(_)
-            )
+            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(_))
         ),
         _ => false,
     }
@@ -384,7 +376,10 @@ pub(in crate::command) fn preparation_cause(
         };
     }
     if let Some(stop) = failure.stop() {
-        return input_stop_cause(stop, "bounded package input preparation stopped".to_owned());
+        return input_stop_cause(
+            stop.clone(),
+            "bounded package input preparation stopped".to_owned(),
+        );
     }
     let message = failure.to_string();
     RunCause::AnalyzePackage {
@@ -398,33 +393,21 @@ pub(in crate::command) fn preparation_cause(
 /// Preserve a kernel stop as a typed command cause at an input boundary that
 /// has no evaluator context from which to build a portable stop record.
 pub(in crate::command) fn input_stop_cause(
-    stop: &filament_exact::Stop,
+    stop: filament_exact::Stop,
     _message: String,
 ) -> RunCause {
     use filament_exact::{PhysicalStop, Stop};
     match stop {
-        Stop::Cancelled { cause } => RunCause::SpineRun(Box::new(
-            fsl_replay::spine::RunRefusal::Cancelled(*cause),
-        )),
+        Stop::Cancelled { cause } => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+        }
         Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
             RunCause::NativeConstruction {
-                requested: *requested_bytes,
+                requested: requested_bytes,
                 location: None,
             }
         }
-        Stop::ValueLimit { limit, bound, needed } => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::StageLimitExceeded,
-            cause: Some(
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
-                    .1
-                    .to_owned(),
-            ),
-            pointer: None,
-            message: format!(
-                "stage_limit_exceeded: {} bound {bound} requires {needed:?}",
-                fsl_foundation::stop_record::limit_setting(*limit),
-            ),
-        },
+        value_limit @ Stop::ValueLimit { .. } => crate::command::bare_stop(value_limit),
         Stop::Physical(PhysicalStop::WorkspaceLimit {
             class,
             bound,
@@ -435,7 +418,7 @@ pub(in crate::command) fn input_stop_cause(
             pointer: None,
             message: format!(
                 "stage_limit_exceeded: {} bound {bound} requires {requested:?}",
-                fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
+                fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name(),
             ),
         },
         Stop::Physical(PhysicalStop::Capacity { requested }) => RunCause::AnalyzePackage {
@@ -454,9 +437,15 @@ mod tests {
     use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_package::input_preparation::InputPreparation;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
+        let fixture = FixtureContext::new();
+        let route_ctx = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
         use fsl_package::input_preparation::InputPreparationFailure;
         use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
         let cancel = filament_exact::Cancel::new();
@@ -464,10 +453,8 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
 
         let allocation = Vec::<u8>::new().try_reserve(usize::MAX).unwrap_err();
         for codec in [Codec::Allocation(allocation), Codec::SizeOverflow] {
@@ -509,10 +496,8 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::Package,

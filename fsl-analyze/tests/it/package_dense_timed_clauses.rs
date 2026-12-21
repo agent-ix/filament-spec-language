@@ -404,11 +404,12 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 &mut budget,
             )
             .expect("authentic supply");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .expect("input")
         .with_reference_budget(
@@ -425,11 +426,12 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         let (package, package_facts) = input
             .temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage())
             .expect("model clause");
-        let unfunded = PackageModelInput::of(
+        let unfunded = PackageModelInput::of_bounded(
             &bare,
             request.packages,
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the same genuine admitted payload");
         assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage()),

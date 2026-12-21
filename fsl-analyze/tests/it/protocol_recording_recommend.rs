@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::protocol_recording_fixture_handoffs::{
     advance, raw_step, with_fixture_routes_for, FixtureModel,
 };
+use crate::recording_fixture::native_fixture_bounds;
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::Cancel;
 use fsl_analyze::protocol_analysis::recording::{
@@ -74,14 +75,17 @@ struct Native {
 }
 
 fn native(system: &ProtocolSystem<'_, Sc>, advice: bool) -> Native {
+    let bounds = native_fixture_bounds(system);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let (selector, state) = system
-        .initial_iter()
+        .try_initial(&mut ctx)
+        .expect("authentic initial states")
+        .into_iter()
         .enumerate()
         .next()
-        .map(|(selector, state)| (selector, state.expect("authentic initial state")))
         .expect("one initial selector");
     let initial_key = system
-        .encoded_state_key(&state, system.identity_limits())
+        .encoded_state_key(&state, system.identity_limits(), &ctx)
         .expect("initial state key");
     let initial = json!(fsl_replay::shared_wire::StateLocus::from(&initial_key));
     let (advise, state) = if advice {
@@ -170,7 +174,7 @@ fn assess_in(
             workflow_bindings: bindings,
         },
         budget,
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
         NativeJoinLocus {
             source: NativeJoinLocusSource::PreparationOutput(0),
             form: "recording-recommend-fixture",
@@ -860,10 +864,12 @@ fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
 #[trace("FSpec-FR-520-AC-23", "FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
 fn an_absent_observation_key_does_not_hide_contradictory_workflow_bindings() {
     with_review(&channel_review(), |route, system, budget, cancel| {
+        let root = crate::route::TestRoot::with_cancel(cancel);
         let initial = system
-            .initial_iter()
+            .try_initial(&mut root.exec())
+            .expect("initial states")
+            .into_iter()
             .next()
-            .unwrap()
             .expect("initial state");
         let (mut prefix, state, _) =
             path_to(system, initial, |step| step.kind() == StepKind::Activate);
@@ -1094,7 +1100,8 @@ fn path_to(
     select: impl Fn(&ProtocolTransition) -> bool,
 ) -> (Vec<Value>, ProtocolState<Sc>, ProtocolTransition) {
     let mut queue = std::collections::VecDeque::from([(state, Vec::<Value>::new())]);
-    let mut exec = crate::route::TestRoot::new().exec();
+    let bounds = native_fixture_bounds(system);
+    let mut exec = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let mut visited = 0usize;
     while let Some((state, path)) = queue.pop_front() {
         visited += 1;
@@ -1125,11 +1132,13 @@ fn live_member_recommendation_matches_with_an_explicit_or_an_inherited_origin_in
         "observe role Buyer each M::Cell from cells max 1 lifetime workflow;",
     );
     with_review(&source, |route, system, budget, cancel| {
+        let root = crate::route::TestRoot::with_cancel(cancel);
         let (selector, initial) = system
-            .initial_iter()
+            .try_initial(&mut root.exec())
+            .expect("authentic initial states")
+            .into_iter()
             .enumerate()
             .next()
-            .map(|(selector, state)| (selector, state.expect("authentic initial state")))
             .expect("one initial selector");
         let (mut prefix, state, spawn) =
             path_to(system, initial, |step| step.kind() == StepKind::Spawn);

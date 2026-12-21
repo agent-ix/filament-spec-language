@@ -5,7 +5,7 @@ use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -224,19 +224,20 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
 
 fn empty(world: &World) -> ProbabilisticCounterexample {
     let root = TestRoot::new();
-    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), ExactProbLimits::default().max_state_edge_visits);
-    let system = ModelSystem::new(world.subject().simulation, &mut exec.ctx_mut()).unwrap();
-    let binding = claim_binding(&system, world.claim("Claim"), &exec)
-        .unwrap_or_else(|_| panic!("the claim binding admits"));
+    let mut exec = root.exec();
+    let system = ModelSystem::new(world.subject().simulation, &mut exec).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Claim"));
     let reference = binding.map(|binding| binding.reference);
     let initial = system
-        .try_initial(&mut exec.ctx_mut())
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let bytes = system
         .state_key(
             &initial,
-            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &exec,
+        )
         .unwrap()
         .0;
     ProbabilisticCounterexample {

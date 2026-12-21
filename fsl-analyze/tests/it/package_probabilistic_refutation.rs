@@ -821,7 +821,9 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
             &mut budget,
         )
         .expect("the real supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization, &mut budget)
+    let owner = PackageModelInput::of_bounded(
+        &bare, simulation.packages, simulation.limits.normalization, budget.bounds(), budget.storage(),
+    )
         .expect("the real owner reads all eventuality facts");
     let subject = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,

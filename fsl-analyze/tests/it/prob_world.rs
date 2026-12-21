@@ -63,14 +63,34 @@ pub(crate) fn fixture_claim_binding(
     let [instance] = instances.as_slice() else {
         panic!("the fixture binds exactly one object");
     };
-    let reference = system
-        .written_reference(object.clone(), instance, context.bounds(), context.storage())
-        .expect("the fixture reference fits the bounds")
-        .expect("the fixture refers to an admitted instance");
+    let reference = fixture_written_reference(system, object, instance, &context);
     Some(fsl_replay::ClaimBinding {
         instance: instance.clone(),
         reference,
     })
+}
+
+/// The original checked type and binding, copied under this fixture's bounds.
+pub(crate) fn fixture_written_reference(
+    system: &ModelSystem<'_>,
+    object: &filament_exact::EffectiveId,
+    instance: &fsl_eval::model_subject::ModelInstance,
+    context: &FixtureContext,
+) -> filament_exact::ObjectReference {
+    let owner = object
+        .checked_owner_effective_type(context.bounds(), context.storage())
+        .expect("the fixture's type owner fits the bounds");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.owner_chain().last().expect("the effective declaration").clone(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the original declared type fits fixture limits");
+    system
+        .written_reference(declared, instance, context.bounds(), context.storage())
+        .expect("the fixture reference fits the bounds")
+        .expect("the fixture refers to an admitted instance")
 }
 
 /// Cancel a request at its first dense elimination poll, after row conversion.
@@ -919,11 +939,12 @@ impl World {
                 &mut budget,
             )
             .expect("the supply joins");
-        let owner = fsl_eval::simulation::model::PackageModelInput::of(
+        let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &self.documents.packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            budget.bounds(),
+            budget.storage(),
         )
         .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
         let package = fsl_replay::ProbabilityCheckSubject::from_package(

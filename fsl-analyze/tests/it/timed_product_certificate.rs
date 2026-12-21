@@ -1415,7 +1415,7 @@ fn a_timed_witness_with_another_binding_is_refused() {
     let source = world.checker();
     let root = crate::route::TestRoot::new();
     let from_source = |witness: &fsl_replay::ProbabilisticCounterexample| {
-        source.replay_witness(&witness.item, witness, &limits, &mut root.exec())
+        source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel())
     };
     let record = settle_witness_tampered(&world, "Max", |witness| {
         let replayed = from_source(witness);
@@ -1433,14 +1433,32 @@ fn a_timed_witness_with_another_binding_is_refused() {
         let bound = witness.binding.take().expect("the claim binds `c`");
         assert_eq!(bound.object().as_str(), "c");
         refused("unbound", witness);
-        witness.binding = Some(fixture_object_reference(
-            bound.universe().clone(),
-            bound.object_type().clone(),
-            "other",
-        ));
+        let fixture = FixtureContext::new();
+        let declared = bound.object_type();
+        let owner = declared
+            .checked_owner_effective_type(fixture.bounds(), fixture.storage())
+            .expect("the original bound type's owner fits");
+        let declared = filament_exact::EffectiveId::construct(
+            owner.as_ref(),
+            declared.original().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original bound type fits");
+        let universe = filament_exact::UniverseId::construct(
+            bound.universe().root_type().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original bound universe fits");
+        witness.binding = Some(fixture_object_reference(universe, declared, "other"));
         refused("other object", witness);
+        witness.instance = Some(
+            bound
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the original bound object fits"),
+        );
         witness.binding = Some(bound);
-        witness.instance = witness.binding.clone();
         refused("named instance", witness);
         witness.instance = None;
     });
@@ -1580,16 +1598,25 @@ fn transplant_witness(world: &World, donor_claim: &str, target_claim: &str) -> A
     let source = world.checker();
     let limits = ExactProbLimits::default();
     let root = crate::route::TestRoot::new();
+    let system = world.system();
+    let exec = root.exec();
     let _ = settle_witness_tampered(world, donor_claim, |witness| {
         assert!(matches!(
-            source.replay_witness(&witness.item, witness, &limits, &mut root.exec()),
+            source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel()),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         let donor = ProbabilisticCounterexample {
             item: witness.item.clone(),
             binding: witness.binding.take(),
             instance: witness.instance.take(),
-            initial: witness.initial.clone(),
+            initial: system
+                .clone_state_within(
+                    &witness.initial,
+                    limits.model.identity,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the donor's original initial state fits"),
             initial_key: witness.initial_key.clone(),
             scheduler: std::mem::take(&mut witness.scheduler),
             paths: std::mem::take(&mut witness.paths),

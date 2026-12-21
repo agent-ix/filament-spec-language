@@ -61,14 +61,12 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let mut budget = fsl_package::V2ReadLimits::fixture()
-        .native_join_budget()
-        .with_execution(context.bounds(), context.builder());
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         binding.packages,
         ModelNormalizationLimits::default(),
-        &mut budget,
+        context.bounds(),
+        context.builder(),
     )
     .expect("the package route reads every form");
     let package_item = || {

@@ -18,7 +18,7 @@ use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use fsl_replay_base::test_support::{fixture_origin, prelude::*};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -385,7 +385,7 @@ fn package_clause_fairness(
         fixture_origin("claim", row.occurrence.ordinal),
     );
     let form = bare
-        .temporal_clause_form(&occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .temporal_clause_form(&occurrence, fixture_bounds(), fixture_storage())
         .expect("package clause form retains protocol targets");
     let metered = bare
         .temporal_clause_form_for_use(&occurrence, &mut budget)
@@ -1165,7 +1165,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             fixture_origin("claim", row.occurrence.ordinal),
         );
         let package_form = bare
-            .temporal_clause_form(&occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder())
+            .temporal_clause_form(&occurrence, fixture_bounds(), fixture_storage())
             .expect("package form retains compensation fairness");
         let source_clause = checked.checked().temporal_clauses()[0].clause();
         let expected: Vec<_> = source_clause.protocol_fairness().to_vec();
@@ -1540,11 +1540,12 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
             &mut join_budget,
         )
         .expect("the admitted package supply joins");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &chatter.documents.packages,
         ModelNormalizationLimits::default(),
-        &mut join_budget,
+        join_budget.bounds(),
+        join_budget.storage(),
     )
     .expect("the package model input is complete");
     let package_subject = || {

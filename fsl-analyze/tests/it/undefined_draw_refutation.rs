@@ -49,13 +49,16 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            output_limits.value,
         )],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -105,7 +108,8 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
         "the post-state taken by the scheduler deletes the referenced coin"
     );
 
-    let mut forged_witness = undefined.clone();
+    let mut forged_witness =
+        crate::exact_probabilistic_item::copy_undefined_with_system(&system, undefined);
     let [forged_path] = forged_witness.path.paths.as_mut_slice() else {
         panic!("forged undefined evidence retains one path")
     };

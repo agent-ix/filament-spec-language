@@ -1168,7 +1168,8 @@ type StateSteps = (Vec<Json>, Vec<(Vec<Location>, bool)>);
 /// states met again under a known key.
 fn assert_keys_determine_successors(system: &ProtocolSystem<'_, Sc>) -> usize {
     use fsl_eval::simulation::TransitionSystem;
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut known: std::collections::BTreeMap<Vec<u8>, Successors> =
         std::collections::BTreeMap::new();
     let mut pending = system
@@ -1444,7 +1445,8 @@ fn bounded_cends(
     use fsl_eval::simulation::TransitionSystem;
 
     const MAX_STATES: usize = 256;
-    let mut exec = crate::route::TestRoot::new().exec();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut queue: VecDeque<_> = system
         .try_initial(&mut exec)
         .expect("initial states settle")

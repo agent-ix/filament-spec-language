@@ -7,16 +7,11 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 
 fn record(case: Case, output: &mut OutputAdmission) -> fsl_replay::ModelCheckRecord {
-    let original = subject(
-        &case.checked,
-        &case.documents,
-        case.initial.clone(),
-        &["c"],
-        UNLIMITED,
-    );
+    let original = subject(&case.checked, &case.documents, case.initial.clone(), &["c"]);
     let certificate = fsl_replay::CertificateRequest {
         temporal_clock_selections: &[],
-        subject: fsl_analyze::analyze::checked_model_subject(&original)
+        subject: fsl_analyze::analyze::checked_model_subject(&original, &TestRoot::new().exec())
+            .expect("the fixture proof bounds fit")
             .expect("the subject names its package"),
         item: fsl_replay::CheckItem::DeadlockFreedom,
         package_provision: fsl_package::provide_package(
@@ -34,12 +29,12 @@ fn record(case: Case, output: &mut OutputAdmission) -> fsl_replay::ModelCheckRec
         fsl_replay::ModelSettlementRequest {
             certificate: &certificate,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(replay),
         },
         output,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -83,6 +78,7 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
                     &system
                         .try_initial(&mut TestRoot::new().exec())
                         .expect("the fixture native initial domain constructs")[0],
+                    &mut TestRoot::new().exec(),
                 )
                 .expect("the enabled state expands");
             let [(transition, state)] = expansion.successors.as_slice() else {
@@ -129,7 +125,7 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
 fn a_returned_counterexample_rejects_an_out_of_range_initial_state() {
     let case = case(CONTRACT, &[2]);
     let returned = counterexample(&case);
-    let mut wrong_initial = returned.clone();
+    let mut wrong_initial = returned.fixture_copy();
     wrong_initial.initial_state = 1;
     let error = replay(&case, wrong_initial, &filament_exact::Cancel::new())
         .expect_err("the initial index is outside the subject");
@@ -231,18 +227,19 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     let mut item = plain.model_item();
     item.request.limits.limits.max_states = 1;
     let limits = item.request.limits;
-    let outcome = check_model(item.request, &Cancel::new()).expect("the request admits");
+    let outcome =
+        check_model(item.request, &mut TestRoot::new().exec()).expect("the request admits");
     let settled = settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
             certificate: &plain.request(),
             limits: &limits,
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(plain.replay_data()),
         },
         &mut output,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -276,6 +273,7 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
             &system
                 .try_initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut TestRoot::new().exec(),
         )
         .expect("the enabled state expands");
     assert_eq!(
@@ -284,8 +282,12 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
         "one identity, two successors"
     );
     assert_eq!(expansion.successors[0].0, expansion.successors[1].0);
-    let taken = replay(&case, returned.clone(), &filament_exact::Cancel::new())
-        .expect("the recorded successor replays");
+    let taken = replay(
+        &case,
+        returned.fixture_copy(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the recorded successor replays");
 
     let other = expansion
         .successors

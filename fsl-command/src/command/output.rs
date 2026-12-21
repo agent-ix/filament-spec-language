@@ -45,8 +45,8 @@ impl PreparedAnalyzeDocument {
         exec: &fsl_eval::context::EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
-        let bytes = std::mem::size_of::<OriginalAnalyzeDocument>()
-            + 2 * std::mem::size_of::<usize>();
+        let bytes =
+            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>();
         selection.admit_recording_read_work(exec, locus)?;
         let lease = selection.reserve_recording_read(exec, bytes, locus)?;
         // No result, terminal or proof is present during preparation.
@@ -393,15 +393,18 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::PlanTransitionIdentity(_)
         | RunCause::PlanStorageCapacity { .. } => {
             let wire = wire_limits();
-            let details = plan::details(&error.cause, wire.bounds, wire.storage).map_err(|error| {
-                match error {
+            let details = plan::details(&error.cause, wire.bounds, wire.storage).map_err(
+                |error| match error {
                     plan::PlanDetailsError::Serialization(error) => error,
                     plan::PlanDetailsError::Stopped(stop) => serde_json::Error::io(
                         std::io::Error::other(NativeRunResultError::Stopped(stop)),
                     ),
-                }
-            })?;
-            (types::Stage::Native(fsl_foundation::Phase::Evaluate), details)
+                },
+            )?;
+            (
+                types::Stage::Native(fsl_foundation::Phase::Evaluate),
+                details,
+            )
         }
         RunCause::NativeConstruction {
             requested,
@@ -1493,6 +1496,7 @@ pub(super) fn spine_run_result(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     spine_run_result_for_source(
         exec,
@@ -1502,6 +1506,7 @@ pub(super) fn spine_run_result(
         backend,
         settled,
         output_admission,
+        route_ctx,
     )
 }
 
@@ -1560,6 +1565,7 @@ pub(super) fn spine_run_result_for_source(
     backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     let mut result = run_report::spine_run_document(
         exec,
@@ -1572,6 +1578,7 @@ pub(super) fn spine_run_result_for_source(
         backend,
         settled,
         output_admission.as_mut(),
+        route_ctx,
     )?;
     result.sources = crate::Sources::from_sources([source.clone()]);
     Ok(result)
@@ -1587,6 +1594,7 @@ pub(super) fn spine_run_result_for_package(
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
         exec,
@@ -1596,6 +1604,7 @@ pub(super) fn spine_run_result_for_package(
         None,
         None,
         output_admission.as_mut(),
+        route_ctx,
     )
 }
 
@@ -1607,6 +1616,7 @@ pub(super) fn spine_run_result_for_package_with_items(
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> super::Result<RunResult> {
     run_report::spine_run_document(
         exec,
@@ -1616,6 +1626,7 @@ pub(super) fn spine_run_result_for_package_with_items(
         Some(filament_eval::ExecutionBackendChoice::Interpreter),
         settled,
         output_admission.as_mut(),
+        route_ctx,
     )
 }
 
@@ -1722,9 +1733,7 @@ mod tests {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
         };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 5,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { output_bytes: 5 });
         owner.admit_output_bytes(4).unwrap();
         let failure = owner.admit_output_bytes(2).unwrap_err();
         let cause = super::super::analyze::analyze_document_cause(
@@ -2181,9 +2190,8 @@ mod tests {
     #[test]
     #[trace("FR-090-AC-27")]
     fn family_incomplete_source_call_renders_owned_snapshot() {
-        let observation_limits = fsl_foundation::budget::OutputAdmissionLimits {
-            output_bytes: 4096,
-        };
+        let observation_limits =
+            fsl_foundation::budget::OutputAdmissionLimits { output_bytes: 4096 };
         let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
         #[derive(Debug)]
         struct DynamicFields;
@@ -2835,9 +2843,20 @@ mod tests {
 
 #[cfg(test)]
 mod recording_origin_tests {
-    use super::NativeResult;
+    use super::{NativeResult, OriginalAnalyzeDocument};
     use ix_trace_rs::trace;
     use std::rc::Rc;
+
+    fn original_document(value: serde_json::Value) -> Rc<OriginalAnalyzeDocument> {
+        let (_, storage) = fsl_replay_base::shared_wire::serde_context();
+        let lease = storage
+            .reserve(0)
+            .expect("the test's protected document has a storage lease");
+        Rc::new(OriginalAnalyzeDocument {
+            value,
+            _lease: lease,
+        })
+    }
 
     #[test]
     #[trace("FR-621-AC-42")]
@@ -2846,7 +2865,7 @@ mod recording_origin_tests {
         let foreign = Rc::new(());
         let value = serde_json::json!({"format":"filament-outcome/1","items":[]});
         let result = NativeResult::analyze_document_bound(
-            Rc::new(super::OriginalAnalyzeDocument(value.clone())),
+            original_document(value.clone()),
             original.clone(),
         );
         assert!(result.is_original_analyze_result(&original));
@@ -2860,9 +2879,7 @@ mod recording_origin_tests {
     #[trace("FR-621-AC-42")]
     fn protected_result_and_original_session_share_one_immutable_document() {
         let original = Rc::new(());
-        let document = Rc::new(super::OriginalAnalyzeDocument(
-            serde_json::json!({"items":[]}),
-        ));
+        let document = original_document(serde_json::json!({"items":[]}));
         let result = NativeResult::analyze_document_bound(document.clone(), original.clone());
         assert!(std::ptr::eq(result.as_value(), document.value()));
         drop(result);

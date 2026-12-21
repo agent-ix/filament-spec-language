@@ -29,12 +29,15 @@ finish Done as (d: Boolean) { d };
 "#;
 
 pub(super) fn checkpoint(system: &ProtocolSystem<'_, Sc>, unobserved_copy: bool) -> Value {
+    let bounds = native_fixture_bounds(system);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let (selector, mut state) = system
-        .initial_iter()
+        .try_initial(&mut ctx)
+        .expect("actual initial states")
+        .into_iter()
         .enumerate()
         .next()
-        .map(|(selector, state)| (selector, state.unwrap()))
-        .unwrap();
+        .expect("actual initial selector");
     let mut prefix = Vec::new();
     let mut bindings = Vec::new();
     let (sent, next) = advance(system, &state, |step| step.kind() == StepKind::Send);
@@ -142,7 +145,7 @@ fn assess(
             workflow_bindings: None,
         },
         budget,
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
         NativeJoinLocus {
             source: NativeJoinLocusSource::PreparationOutput(0),
             form: "recording-transport-fixture",

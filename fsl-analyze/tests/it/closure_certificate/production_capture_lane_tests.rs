@@ -62,11 +62,12 @@ fn routes(
     let mut budget = limits.native_join_budget();
     let supply = fsl_package::source_supply(&read, &mut budget).expect("original source witnesses");
     let bare = supply.bare(&read, &mut budget).expect("witnesses join");
-    let owner = PackageModelInput::of(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         source.simulation.limits.normalization,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input")
     .with_reference_budget(

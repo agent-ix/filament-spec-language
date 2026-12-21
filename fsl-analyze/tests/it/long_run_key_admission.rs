@@ -5,21 +5,22 @@ use crate::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use crate::route::TestRoot;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, PhysicalStop, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
-    admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity,
     claim_identity,
 };
 use fsl_analyze::exact_probabilistic::{
-    build_product_with_key_budget, BudgetedProductError, ProbBuild,
+    build_product_with_key_budget, BudgetedProductError, ItemBounds, ProbBuild,
 };
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_replay::{
     IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
-    ProbabilityKeyAdmission, TerminalRecord,
+    TerminalRecord,
 };
 use ix_trace_rs::trace;
 
@@ -100,7 +101,6 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let bytes = produce(&world, "Lower");
     let subject = world.checker();
     let item = claim_identity(world.claim("Lower")).unwrap();
-    let root = TestRoot::new();
     let error = subject
         .check_long_run_with_identity(
             world.package.checked().probabilistic_model().claims(),
@@ -108,7 +108,7 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
             &bytes,
             limits(),
             IdentityLimits { input_bytes: 0 },
-            &mut root.exec(),
+            &Cancel::new(),
         )
         .unwrap_err();
     let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
@@ -166,42 +166,39 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             .0
             .len() as u64;
         let cancel = Cancel::new();
-        let root = TestRoot::with_cancel(&cancel);
-        let mut exec = root.exec();
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut exec, &mut storage, limits().storage_bytes);
+        let mut request = world.request("Growth", fsl_replay::ModelCheckLimits::default());
+        request.limits.document.storage_bytes = limits().storage_bytes;
+        let bounds = ItemBounds::new(&request.limits, &cancel);
+        let exec = bounds.exec();
         let result = build_product_with_key_budget(
-            world.request("Growth", fsl_replay::ModelCheckLimits::default()),
+            request,
             IdentityLimits {
                 input_bytes: initial_bytes,
             },
-            &mut admission,
+            &exec,
             &cancel,
-            &mut exec,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
         let Err(BudgetedProductError::Key(error)) = result else {
             panic!("growing candidate must stop at the owner ceiling: {result:?}")
         };
-        let ProbabilityDocumentError::KeyEncoding(
+        let ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
-        ) = admission.refusal(error)
+        ) = error
         else {
             panic!("expected typed identity byte exhaustion")
         };
         assert_eq!(exceeded.setting(), Setting::IdentityInputBytes);
         assert_eq!(exceeded.configured_bound(), initial_bytes);
         assert!(exceeded.actual() > u128::from(initial_bytes));
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut exec, &mut storage, limits().storage_bytes);
+        let mut request = world.request("Growth", fsl_replay::ModelCheckLimits::default());
+        request.limits.document.storage_bytes = limits().storage_bytes;
+        let control_exec = bounds.exec();
         let control = build_product_with_key_budget(
-            world.request("Growth", fsl_replay::ModelCheckLimits::default()),
+            request,
             IdentityLimits::default(),
-            &mut admission,
+            &control_exec,
             &cancel,
-            &mut exec,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap();
@@ -214,7 +211,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
 
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
-fn caller_storage_remains_cumulative_across_raw_keys() {
+fn caller_storage_remains_live_across_raw_key_operations() {
     let world = availability();
     let system = ModelSystem::new(
         world.subject().simulation,
@@ -226,83 +223,75 @@ fn caller_storage_remains_cumulative_across_raw_keys() {
         .expect("the fixture native initial domain constructs")
         .pop()
         .unwrap();
-    let cancel = Cancel::new();
-    let root = TestRoot::with_cancel(&cancel);
-    let mut exec = root.exec();
-    let mut first_storage = 0;
-    {
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut exec, &mut first_storage, limits().storage_bytes);
-        system
-            .state_key_bytes_with_budget(
-                &initial,
-                IdentityLimits::default(),
-                &mut admission,
-                &cancel,
-            )
-            .unwrap();
-    }
-    assert!(first_storage > 0);
-    let mut storage = 0;
-    let bound = first_storage * 2 - 1;
-    {
-        let mut admission = ProbabilityKeyAdmission::new(&mut exec, &mut storage, bound);
-        system
-            .state_key_bytes_with_budget(
-                &initial,
-                IdentityLimits::default(),
-                &mut admission,
-                &cancel,
-            )
-            .unwrap();
-    }
-    let mut admission = ProbabilityKeyAdmission::new(&mut exec, &mut storage, bound);
+    let bound = limits().storage_bytes;
+    let mut offered = fsl_replay::ExactProbLimits::default();
+    offered.document.storage_bytes = bound;
+    let bounds = ItemBounds::new(&offered, &Cancel::new());
+    let item = bounds.exec();
+    let exec = item.ctx();
+    let raw = system
+        .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
+        .expect("the first raw key fits");
+    assert_eq!(item.storage().live(), 0, "the encoding released its buffers");
+    let held = item.storage().reserve(bound).expect("the original owner is fully occupied");
     let error = system
-        .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &mut admission, &cancel)
+        .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
         .unwrap_err();
-    let error = admission.refusal(error);
     assert!(
-        matches!(error,ProbabilityDocumentError::Limit{limit:fsl_replay::ProbabilityDocumentLimit::StorageBytes,bound:actual_bound,..}if actual_bound==bound)
+        matches!(error, ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound: actual, ..
+        })) if actual == bound)
+    );
+    assert_eq!(item.storage().live(), bound, "a denied allocation is not retained");
+    drop(held);
+    assert_eq!(
+        system.state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec).unwrap(),
+        raw,
+        "releasing the occupied bytes permits the same raw key"
     );
 }
 
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
 fn model_representation_bits_are_distinct_from_probability_value_bits() {
+    use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+
     let world = growth();
     let bytes = produce(&world, "Growth");
     let subject = world.checker();
     let item = claim_identity(world.claim("Growth")).unwrap();
     let mut ceiling = limits();
     ceiling.scalar_bits = 2;
-    let root = TestRoot::new();
+    let cancel = Cancel::new();
+    let broad_bounds = ProbabilityBounds::new(&limits(), &cancel);
+    let broad_check = ProbabilityCheck::start(&broad_bounds);
     let control = subject
-        .check_document(
+        .check_document_as_with_work_scope(
             world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
+            fsl_replay::CertificateRole::Claim,
             ceiling,
-            &mut root.exec(),
+            &cancel,
+            &broad_check,
         )
         .unwrap();
     assert!(matches!(control,fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)),"model integer 99 needs seven representation bits while all probabilities and the threshold fit two");
-    let narrow = TestRoot::with_limits(
-        filament_exact::ValueLimits {
-            integer_bits: 6,
-            ..crate::route::value_limits()
-        },
-        &Cancel::new(),
-    );
-    let result = subject.check_document(
+    let mut narrow = limits();
+    narrow.scalar_bits = 6;
+    let narrow_bounds = ProbabilityBounds::new(&narrow, &cancel);
+    let narrow_check = ProbabilityCheck::start(&narrow_bounds);
+    let result = subject.check_document_as_with_work_scope(
         world.package.checked().probabilistic_model().claims(),
         &item,
         &bytes,
+        fsl_replay::CertificateRole::Claim,
         ceiling,
-        &mut narrow.exec(),
+        &cancel,
+        &narrow_check,
     );
-    assert!(
-        matches!(result,Err(ProbabilityDocumentError::Stopped(ref record)) if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits"))
-    );
+    assert!(matches!(result, Err(ProbabilityDocumentError::Stopped(ref record))
+        if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits")));
 }
 
 #[trace("TC-1401", "FR-201-AC-30")]
@@ -319,54 +308,36 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
         .expect("the fixture native initial domain constructs")
         .pop()
         .unwrap();
-    let binding = claim_binding(&system, world.claim("Lower")).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Lower"));
     let reference = binding.as_ref().map(|b| &b.reference);
-    let cancel = Cancel::new();
-    let root = TestRoot::with_cancel(&cancel);
-    let mut exec = root.exec();
-    let encode = |bound: u64,
-                  storage: &mut u64|
-     -> Result<fsl_replay::ProbabilityProductKey, ProbabilityDocumentError> {
-        let mut admission = ProbabilityKeyAdmission::new(&mut exec, storage, bound);
-        let raw = system
-            .state_key_bytes_with_budget(
-                &initial,
-                IdentityLimits::default(),
-                &mut admission,
-                &cancel,
-            )
-            .map_err(|error| admission.refusal(error))?;
-        fsl_replay::model_product_key_with_budget(
-            reference,
-            &raw,
-            IdentityLimits::default(),
-            &mut admission,
-            &mut exec,
-        )
-        .map_err(|error| admission.refusal(error))
-    };
-    let mut measured = 0;
-    let key = encode(limits().storage_bytes, &mut measured).unwrap();
-    assert!(measured > 0);
+    let bound = limits().storage_bytes;
+    let mut offered = fsl_replay::ExactProbLimits::default();
+    offered.document.storage_bytes = bound;
+    let bounds = ItemBounds::new(&offered, &Cancel::new());
+    let item = bounds.exec();
+    let exec = item.ctx();
     let raw = system
-        .state_key(
-            &initial,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &crate::route::TestRoot::new().exec(),
-        )
-        .unwrap()
-        .0;
+        .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
+        .expect("the raw state key admits");
+    let retained = u64::try_from(raw.len()).unwrap();
+    let raw_lease = item.storage().reserve(retained).expect("retain the original raw key");
+    let encode = || fsl_replay::model_product_key_with_budget(
+        reference, &raw, IdentityLimits::default(), &exec,
+    );
+    let key = encode().expect("the full key fits beside its retained input");
     let expected = fsl_replay::model_state_product_key(reference, &raw).unwrap();
     assert_eq!(key, expected);
-    let mut exact = 0;
-    assert_eq!(encode(measured, &mut exact).unwrap(), expected);
-    assert_eq!(exact, measured);
-    let mut short = 0;
+    assert_eq!(item.storage().live(), retained);
+    let held = item.storage().reserve(bound - retained).expect("occupy the remaining storage");
     assert!(
-        matches!(encode(measured-1,&mut short),Err(ProbabilityDocumentError::Limit{limit:fsl_replay::ProbabilityDocumentLimit::StorageBytes,bound,..})if bound==measured-1)
+        matches!(encode(), Err(ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound: actual, ..
+        }))) if actual == bound)
     );
-    assert!(
-        short < measured,
-        "the denied reservation must not be performed"
-    );
+    assert_eq!(item.storage().live(), bound, "the denied staging allocation is not retained");
+    drop(held);
+    assert_eq!(encode().unwrap(), expected);
+    assert_eq!(item.storage().live(), retained);
+    drop(raw_lease);
+    assert_eq!(item.storage().live(), 0);
 }

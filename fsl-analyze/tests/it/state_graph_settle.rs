@@ -659,11 +659,14 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     native.simulation.limits.observation.document_bytes = 8_000_011;
     native.simulation.limits.observation.objects_per_document = 100_019;
     native.simulation.limits.observation.values_per_document = 1_000_099;
-    let input = PackageModelInput::of_with_native_budget(
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let input_ctx = root.exec();
+    let input = PackageModelInput::of_bounded(
         &bare,
         world.packages(),
         native.simulation.limits.normalization,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        input_ctx.bounds(),
+        input_ctx.builder(),
     )
     .unwrap();
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
@@ -2669,8 +2672,12 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
         let retained = engines.item_budget(&Cancel::new());
         let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
         request.retained = Some(&retained);
-        check_state_graph(request, output_owner, &mut crate::route::TestRoot::new().exec())
-            .expect("the subject is checked")
+        check_state_graph(
+            request,
+            output_owner,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject is checked")
     };
     let stopped = run_with(Some(1), &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
@@ -3458,11 +3465,12 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         let world = config_world(REACHES_TWO, &[starts]);
         let handoff = handoff_package(&world.package, world.packages());
         let bare = handoff.bare();
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.packages(),
             ModelNormalizationLimits::default(),
-            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package read");
         let occurrence = world

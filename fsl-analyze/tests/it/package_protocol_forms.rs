@@ -8,6 +8,7 @@ use std::path::Path;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc, StepKind};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -132,10 +133,12 @@ pub(crate) fn with_routes<'c>(
             )
             .expect("domain evidence");
     }
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::read_checked_package_bounded(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
+        fixture_bounds(),
+        fixture_storage(),
     ) {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
@@ -162,11 +165,12 @@ pub(crate) fn with_routes<'c>(
             &mut budget,
         )
         .expect("admitted supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         source.model.simulation.packages,
         source.model.simulation.limits.normalization,
-        &mut budget,
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package model input");
     let mut package = subject();

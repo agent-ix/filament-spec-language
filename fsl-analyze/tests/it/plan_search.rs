@@ -2152,7 +2152,7 @@ fn source_plan_policy_selection_stops_before_copying_request() {
                 exec,
                 None,
             ),
-            |_, _, _| -> Result<(), Infallible> {
+            |_, _, _, _| -> Result<(), Infallible> {
                 panic!("policy selection stopped before rendering")
             },
         )

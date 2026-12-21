@@ -159,8 +159,8 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    let function = crate::bounded::identifier(function.to_owned(), bounds, storage)
-        .map_err(stop_cause)?;
+    let function =
+        crate::bounded::identifier(function.to_owned(), bounds, storage).map_err(stop_cause)?;
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
     }
@@ -2100,9 +2100,7 @@ fn recording_native_prefix_details(
         }
         Prefix::Stopped { stop, .. }
         | Prefix::Key(Key::Stopped(stop))
-        | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => {
-            kernel_stop_details(stop)
-        }
+        | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => kernel_stop_details(stop),
         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
         | Prefix::Expansion(Expansion::Key(Key::Encoding(EncodingRefusal::Allocation {
             requested,
@@ -2299,7 +2297,7 @@ impl RunError {
                     "original".to_owned(),
                     serde_json::Value::String(format!("{error:?}")),
                 );
-                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),
                         code.code(),
@@ -2316,18 +2314,16 @@ impl RunError {
                     None,
                     filament_semantic_value::catalog::Category::Incomplete,
                 )
-                .with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        format!("bounded command operation stopped: {stop:?}"),
-                    )
-                    .with_details(Some(serde_json::Map::from_iter([(
-                        "stop".to_owned(),
-                        serde_json::Value::String(format!("{stop:?}")),
-                    )]))),
-                ])
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some(cause),
+                    code.as_str(),
+                    None,
+                    format!("bounded command operation stopped: {stop:?}"),
+                )
+                .with_details(Some(serde_json::Map::from_iter([(
+                    "stop".to_owned(),
+                    serde_json::Value::String(format!("{stop:?}")),
+                )])))])
             }
             RunCause::InputCancelled { cause, operand } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
@@ -2709,11 +2705,11 @@ impl RunError {
                         request,
                     ) => {
                         let details = match request.as_ref() {
-                            fsl_replay::planner::RequestRefusal::Cancelled(cause) => Some(
-                                kernel_stop_details(&filament_exact::Stop::Cancelled {
+                            fsl_replay::planner::RequestRefusal::Cancelled(cause) => {
+                                Some(kernel_stop_details(&filament_exact::Stop::Cancelled {
                                     cause: *cause,
-                                }),
-                            ),
+                                }))
+                            }
                             fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
                                 Some(kernel_stop_details(stop))
                             }
@@ -4673,6 +4669,7 @@ fn read_clause_run_request_bytes(
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
     let observation_override = overrides.observation_limits();
+    let value_limits = overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     overrides::admit(overrides::RunRoute::Clause, overrides)?;
     let request: wire::Request = request_with_overrides(bytes, overrides)?;
     // FR-1047: of the checks below, only a package's member refusals and the
@@ -4757,6 +4754,7 @@ fn read_clause_run_request_bytes(
             source,
             extracted,
             overrides.spine_limits(),
+            value_limits,
             observation_override,
         );
     } else {
@@ -4770,6 +4768,7 @@ fn read_clause_run_request_bytes(
         clause,
         source,
         overrides.spine_limits(),
+        value_limits,
         observation_override,
     )
 }
@@ -5075,7 +5074,7 @@ fn compile_outcome_inner(
                 route_ctx.builder(),
                 |stop| ctx_stop(&route_ctx, stop),
             )?
-                .is_some()
+            .is_some()
             && fsl_semantics::library::LibraryName::new(
                 request.program.sources[0].identity.identity.as_str(),
             )
@@ -5917,15 +5916,13 @@ fn complete_sources(
             );
             let document = fsl_replay::OutcomeDocument::from_package(&result);
             let emitted = result.map_err(failure)?.into_value();
-            if let Some(selection) =
-                request_call_site(
-                    request.call_site.as_ref(),
-                    sources.len(),
-                    route_ctx.bounds(),
-                    route_ctx.builder(),
-                    |stop| ctx_stop(route_ctx, stop),
-                )?
-            {
+            if let Some(selection) = request_call_site(
+                request.call_site.as_ref(),
+                sources.len(),
+                route_ctx.bounds(),
+                route_ctx.builder(),
+                |stop| ctx_stop(route_ctx, stop),
+            )? {
                 let program_identity = package_name(sources[0].source().identity());
                 fsl_replay::locate_in_checked(
                     &checked,
@@ -6622,11 +6619,11 @@ pub struct RequestOverrides<'a> {
     /// names it (FR-810). Only a compile reads it; a request that also carries
     /// `output` is refused `invalid-request` at stage `request`.
     pub output: Option<&'a Path>,
-    /// The stage and observation settings the caller names (FR-312, FR-869,
-    /// FR-961), each with its value. A named setting replaces the published
-    /// default and the request's value, also when it equals the default; a
-    /// setting not named keeps the request's. A run that compiles refuses an
-    /// observation setting given beside `clause.observation_limits`.
+    /// The stage, value and observation settings the caller names (FR-312,
+    /// FR-869, FR-961), each with its value. A named setting replaces the
+    /// published default and the request's value, also when it equals the
+    /// default; a setting not named keeps the request's. A run that compiles
+    /// refuses an observation setting given beside `clause.observation_limits`.
     pub limits: Option<&'a std::collections::BTreeMap<fsl_foundation::Setting, u64>>,
 }
 
@@ -6644,6 +6641,21 @@ impl RequestOverrides<'_> {
             fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }
         limits
+    }
+
+    /// `value` with each caller-named value setting replaced.
+    pub(super) fn value_limits_over(
+        &self,
+        mut value: filament_exact::ValueLimits,
+    ) -> filament_exact::ValueLimits {
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            if fsl_foundation::VALUE_SETTINGS.contains(setting) {
+                if let Some(field) = fsl_foundation::value_limit_field(&mut value, *setting) {
+                    *field = *bound;
+                }
+            }
+        }
+        value
     }
 
     /// Only a target-tool run takes these settings, after route admission.
@@ -6677,7 +6689,6 @@ impl RequestOverrides<'_> {
         }
         limits
     }
-
 }
 
 #[implements("FR-640-AC-14")]
@@ -6946,15 +6957,14 @@ fn prepare_run_bytes_with_sources(
         tl::decode(member)?;
     }
     if let Some(member) = &request.model_based_test {
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_replay_base::limits::default_value_limits(),
-            cancel,
-        );
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
-        model_based_test::decode(member, exec.bounds(), exec.storage().budget()).map_err(
+        let bounds =
+            fsl_replay_spine::route::route_bounds(overrides::item_limits(overrides).value, cancel);
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        model_based_test::decode(member, ctx.bounds(), ctx.builder()).map_err(
             |error| match error {
                 model_based_test::DecodeError::Request(cause) => cause,
-                model_based_test::DecodeError::Stop(stop) => RunCause::NativeStop(stop),
+                model_based_test::DecodeError::Stop(stop) => ctx_stop(&ctx, stop),
             },
         )?;
         overrides::refuse_request_clocks(overrides::RunRoute::ModelBasedTest, &request.clocks)?;
@@ -7223,12 +7233,14 @@ fn prepare_lowering(
     let lowering = tl::decode(member)?;
     let mut clause: wire::ClauseRun = serde_json::from_value(tl::selection(&lowering))?;
     let text = source.source().text().to_owned();
+    let value_limits = overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     let run = clause::read(
         intake,
         request,
         &clause,
         source,
         stage_limits,
+        value_limits,
         observation_override,
     )?;
     let behaviours = match &lowering.cross {
@@ -7367,6 +7379,7 @@ fn prepare_complete_run(
             clause,
             source,
             stage_limits,
+            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
             observation_override,
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -7607,10 +7620,14 @@ fn execute_lowering(
     let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (report, selection) = match &behaviours {
-        Some((initial, max_steps)) => fsl_replay::spine::run_temporal_behaviours_with_cancel_and_selection(
-            request, initial, *max_steps, cancel,
-        ),
-        None => fsl_replay::spine::run_temporal_valuation_with_cancel_and_selection(request, cancel),
+        Some((initial, max_steps)) => {
+            fsl_replay::spine::run_temporal_behaviours_with_cancel_and_selection(
+                request, initial, *max_steps, cancel,
+            )
+        }
+        None => {
+            fsl_replay::spine::run_temporal_valuation_with_cancel_and_selection(request, cancel)
+        }
     }
     .map_err(|error| RunCause::ClauseRequest {
         member: "tl_lowering".to_owned(),
@@ -7782,6 +7799,8 @@ fn execute_prepared(
         )
     };
     let bounds = fsl_replay_spine::route::route_bounds(prepared.call.accounting, settle.cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
@@ -7795,6 +7814,7 @@ fn execute_prepared(
             outcome.backend,
             None,
             Some(package_run::output_owner(prepared.emit_output_bytes)),
+            &route_ctx,
         )?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -7839,6 +7859,7 @@ fn execute_prepared(
         backend,
         Some(settled?),
         Some(package_run::output_owner(prepared.emit_output_bytes)),
+        &route_ctx,
     )?;
     result.sources = crate::Sources::from_sources(
         std::iter::once(source.source().clone())

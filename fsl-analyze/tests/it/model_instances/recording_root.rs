@@ -9,7 +9,9 @@ use filament_exact::{Cancel, CancelCause, ObjectReference, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, PackageModelInput};
 use fsl_package::{BarePackage, BareSupply, EmitLimits};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureContext};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_object_reference, fixture_storage, prelude::FixtureContext,
+};
 
 const VISITS: u64 = 1_000_000_000;
 const STORAGE: u64 = 1_000_000_000;
@@ -94,11 +96,14 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &Cancel)) {
             &mut native,
         )
         .unwrap();
-    let input = PackageModelInput::of_with_native_budget(
+    let root = TestRoot::with_cancel(&package_cancel);
+    let input_ctx = root.exec();
+    let input = PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         ModelNormalizationLimits::default(),
-        &mut native,
+        input_ctx.bounds(),
+        input_ctx.builder(),
     )
     .expect("actual admitted package model owner");
     let mut packaged = world.subject(compiled.checked(), selected).simulation;
@@ -189,22 +194,36 @@ fn recording_root_membership_disambiguates_actual_split_types_and_rejects_foreig
             .object_reference(&key("Thing"), "shared", fixture_bounds(), fixture_storage())
             .unwrap();
         let foreign = foreign_root();
-        let wrong_universe = ObjectReference::construct(
-            foreign.universe().clone(),
-            lamp.object_type().clone(),
-            lamp.object().clone(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("the fixture wrong universe fits");
-        let wrong_type = ObjectReference::construct(
-            lamp.universe().clone(),
-            foreign.object_type().clone(),
-            lamp.object().clone(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("the fixture wrong type fits");
+        let copy_universe = |universe: &filament_exact::UniverseId| {
+            filament_exact::UniverseId::construct(
+                universe.root_type().clone(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture universe fits")
+        };
+        let copy_type = |object_type: &filament_exact::EffectiveId| {
+            let owner = object_type
+                .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+                .expect("the fixture type owner fits");
+            filament_exact::EffectiveId::construct(
+                owner.as_ref(),
+                object_type.original().clone(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture declared type fits")
+        };
+        let wrong_universe = fixture_object_reference(
+            copy_universe(foreign.universe()),
+            copy_type(lamp.object_type()),
+            lamp.object().as_str(),
+        );
+        let wrong_type = fixture_object_reference(
+            copy_universe(lamp.universe()),
+            copy_type(foreign.object_type()),
+            lamp.object().as_str(),
+        );
         let wrong_key = actual
             .object_reference(&key("Lamp"), "absent", fixture_bounds(), fixture_storage())
             .unwrap();
