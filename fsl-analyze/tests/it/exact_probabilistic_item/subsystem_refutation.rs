@@ -516,7 +516,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     ));
     let (down, up) = keys(&world, "Fails");
     let record = refuted(&world, "Fails");
-    let found = evidence(&at_target, &record);
+    let found = evidence(&world, &record);
     assert!(found.scheduler.is_empty());
     assert!(found.paths.is_empty());
     assert_eq!(found.initial_key, down);
@@ -700,7 +700,7 @@ fn an_every_scheduler_expected_total_carries_its_scheduler_and_a_proper_upper_ce
         ),
     ));
     let record = refuted(&at_target, "Zero");
-    let found = evidence(&world, &record);
+    let found = evidence(&at_target, &record);
     let up = found.initial_key.clone();
     // The initial state already satisfies the target: no choice is made.
     assert!(found.scheduler.is_empty());

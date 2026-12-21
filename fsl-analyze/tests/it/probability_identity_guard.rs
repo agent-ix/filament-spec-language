@@ -73,8 +73,7 @@ fn an_identity_naming_an_owning_model_is_refused_in_process() {
 fn an_identity_with_a_different_node_is_refused() {
     let item = actual();
     let node = item.node();
-    let other =
-        fsl_replay_base::test_support::fixture_key(node.package(), node.path(), node.ordinal() + 1);
+    let other = fsl_replay_base::test_support::fixture_key("other-package", Vec::new(), 0);
     assert_ne!(&other, node);
     let wrong = ObligationIdentity::new(other, None, item.ordinal());
     assert!(matches!(
