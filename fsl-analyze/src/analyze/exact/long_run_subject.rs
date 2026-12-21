@@ -11,6 +11,7 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
+use crate::exact_probabilistic::ItemExec;
 use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityRewardObjective,
 };
@@ -51,6 +52,7 @@ fn long_run_subject<'a>(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     exec: &ItemExec<'_>,
+    storage: &mut u64,
 ) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let ProbForm::LongRunFraction { weight, .. } = &claim.form() else {
@@ -83,7 +85,7 @@ fn long_run_subject<'a>(
         Some(Weighting::Reward(name)) => {
             super::model_graph::poll(cancel)?;
             Some(super::reward_admission::reward_objective(
-                system, claim, name, limits, cancel, storage,
+                system, claim, name, limits, cancel, exec, storage,
             )?)
         }
         None => None,

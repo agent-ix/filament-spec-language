@@ -15,13 +15,13 @@ pub(super) fn original(
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
     objective: UnboundedObjective,
     accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {
     if !source.dead.is_empty() {
-        candidate.reserve(&mut exec.ctx_mut(), source.product.states.len())?;
+        candidate.reserve( source.product.states.len())?;
         let mut needed = vec![false; source.product.states.len()];
         for state in &source.dead {
             needed[state.index()] = true;
@@ -62,7 +62,7 @@ pub(super) fn original(
         &mut exec.ctx_mut(),
         exec.cancel(),
     )?;
-    candidate.reserve(&mut exec.ctx_mut(), source.product.states.len())?;
+    candidate.reserve( source.product.states.len())?;
     let mut target = vec![false; source.product.states.len()];
     for component in &accepting {
         for state in component {
@@ -104,7 +104,6 @@ pub(super) fn original(
         }
     }
     candidate.reserve(
-        &mut exec.ctx_mut(),
         source
             .product
             .states

@@ -107,12 +107,11 @@ pub(super) fn value_row(
     product: &ProbProduct,
     state: ProbStateId,
     value: &Rational,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
 ) -> Result<ExactProbabilityValue, ProbabilityDocumentError> {
     let key = key(product, state)?;
     candidate.reserve(
-        &exec.ctx(),
         std::mem::size_of::<ExactProbabilityValue>()
             .saturating_add(key.as_bytes().len())
             .saturating_add(rational_bytes(value)),
@@ -130,13 +129,13 @@ pub(super) fn document(
     subject: Subject<'_>,
     parts: &[(&ProbProduct, &LongRunResult)],
     fairness: Vec<FairnessRecord>,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
     exec: &ItemExec<'_>,
     mut action: impl FnMut(
         usize,
         ProbStateId,
         &crate::exact_probabilistic::ProductAction,
-        &mut CandidateBudget<'_>,
+        &mut CandidateBudget<'_, '_>,
         &fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
@@ -162,7 +161,6 @@ pub(super) fn document(
             return Err(ProbabilityDocumentError::Malformed);
         }
         candidate.reserve(
-            &exec.ctx(),
             product.states.len().saturating_mul(
                 std::mem::size_of::<ExactProbabilityValue>()
                     + std::mem::size_of::<ProbabilityProductKey>()
@@ -181,7 +179,7 @@ pub(super) fn document(
                 .and_then(|labels| labels.first())
                 == Some(&true)
             {
-                candidate.reserve(&exec.ctx(), row.state.as_bytes().len())?;
+                candidate.reserve( row.state.as_bytes().len())?;
                 predicate_states.push(row.state.clone());
             }
             values.push(row);
@@ -222,7 +220,6 @@ pub(super) fn document(
             )?;
             for row in &mut bias {
                 candidate.reserve(
-                    &exec.ctx(),
                     rational_bytes(&row.value).saturating_add(rational_bytes(&anchor)),
                 )?;
                 row.value = bounded_subtract(&row.value, &anchor, exec)?;
@@ -235,7 +232,6 @@ pub(super) fn document(
                 let choice = selected_action(product, *state, selected, exec)?;
                 let state_key = key(product, *state)?;
                 candidate.reserve(
-                    &exec.ctx(),
                     std::mem::size_of::<LongRunPolicyRow>() + state_key.as_bytes().len(),
                 )?;
                 core.push(LongRunPolicyRow {
@@ -251,7 +247,6 @@ pub(super) fn document(
             }
             sort(&mut core, |row| &row.state, candidate.cancel)?;
             candidate.reserve(
-                &exec.ctx(),
                 std::mem::size_of::<LongRunProbabilityComponent>()
                     .saturating_add(rational_bytes(&component.rho))
                     .saturating_add(rational_bytes(&pair.gain))
@@ -281,7 +276,6 @@ pub(super) fn document(
             let choice = selected_action(product, state, selected, exec)?;
             let state_key = key(product, state)?;
             candidate.reserve(
-                &exec.ctx(),
                 std::mem::size_of::<LongRunPolicyRow>()
                     + std::mem::size_of::<(ProbabilityProductKey, u64)>()
                     + 2 * state_key.as_bytes().len(),
