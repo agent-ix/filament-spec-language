@@ -60,11 +60,14 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
     let mut original = case.request();
     original.subject.limits.normalization.declaration_records = 1_000_000_007;
     original.subject.limits.observation.document_bytes = 8_000_011;
-    let input = fsl_eval::simulation::model::PackageModelInput::of_with_native_budget(
+    let root = TestRoot::with_cancel(&cancel);
+    let input_ctx = root.exec();
+    let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         original.subject.limits.normalization,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        input_ctx.bounds(),
+        input_ctx.builder(),
     )
     .unwrap();
     for packaged in [false, true] {

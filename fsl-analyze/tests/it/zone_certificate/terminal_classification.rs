@@ -196,10 +196,12 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
             &mut budget,
         )
         .expect("the original witnesses join");
-    let input = fsl_eval::simulation::model::PackageModelInput::of(
+    let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         Default::default(),
+        budget.bounds(),
+        budget.storage(),
     )
     .expect("package-native model input");
     let mut simulation = world.request();

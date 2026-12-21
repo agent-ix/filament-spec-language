@@ -671,7 +671,13 @@ fn whole_package_simulation_still_refuses_a_hybrid_model() {
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
     let bare = BarePackage::new(compiled.admitted());
     assert!(matches!(
-        PackageModelInput::of(&bare, compiled.packages(), Default::default()),
+        PackageModelInput::of_bounded(
+            &bare,
+            compiled.packages(),
+            Default::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        ),
         Err(PendingPackageForm::Form {
             form: UnreadModelForm::Hybrid,
             ..

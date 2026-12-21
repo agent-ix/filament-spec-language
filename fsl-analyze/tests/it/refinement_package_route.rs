@@ -80,15 +80,15 @@ fn over_package<T>(
     body: impl FnOnce(&RingWorld, &PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
 ) -> T {
     with_admitted_package(world.package(), world.packages(), |bare| {
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let input = PackageModelInput::of(
+        let fixture = FixtureContext::new();
+        let input = PackageModelInput::of_bounded(
             bare,
             world.packages(),
             ModelNormalizationLimits::default(),
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the admitted package model input");
-        let fixture = FixtureContext::new();
         let exec = fixture.exec();
         let refinement = bare
             .package()

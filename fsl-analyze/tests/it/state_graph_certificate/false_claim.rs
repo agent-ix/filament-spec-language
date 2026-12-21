@@ -70,7 +70,7 @@ fn r32_a_rank_certificate_forged_for_a_state_that_cannot_win_is_rejected_rank_br
             &game,
             &["g"],
             "CanStillWin",
-            false_claim.over.clone(),
+            copy_bound_reference(&false_claim.over),
             &forged,
             &ModelCheckLimits::default(),
         )),

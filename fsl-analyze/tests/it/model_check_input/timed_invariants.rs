@@ -29,14 +29,12 @@ fn admitted_quantified_time_invariant_bounds_live_slots_and_is_vacuous_when_empt
         let bare = bare(&handoff);
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let mut budget = fsl_package::V2ReadLimits::fixture()
-            .native_join_budget()
-            .with_execution(exec.bounds(), exec.builder());
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
-            &mut budget,
+            exec.bounds(),
+            exec.builder(),
         )
         .expect("admitted universal invariant input");
         let mut request = world.request();
