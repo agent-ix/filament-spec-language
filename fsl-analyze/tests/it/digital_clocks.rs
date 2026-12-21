@@ -840,10 +840,14 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     let node = |fill: u8| crate::fixture_ids::node_key([fill]);
     let record = |name: &str, fill: u8| {
         let claim = crate::claims::claim_ref(claims, name);
+        let context = FixtureContext::new();
         RequirementRecord::model_claim(
             fsl_semantics::check::probabilistic_claim_requirements(claim.claim(), node(fill)),
             node(99),
+            context.bounds(),
+            context.storage(),
         )
+        .expect("fixture requirement record fits")
     };
     let exact = record("Deadline", 1);
     let sampled = record("Sampled", 2);

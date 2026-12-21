@@ -80,6 +80,8 @@ pub fn fuzz(data: &[u8]) {
 }
 
 fn closure(mutation: u8, index: usize) {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut exec = crate::route::root(&bounds);
     let parser = fsl_cst::ParserContext::new();
     let world = crate::mc::ring_safety(1, 4, &parser).expect("finite ring seed checks");
     let system = ModelSystem::new(simulation(&world)).expect("ring subject admits");
@@ -113,7 +115,7 @@ fn closure(mutation: u8, index: usize) {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("ring producer runs");
     let ModelCheckOutcome::Holds {
@@ -132,8 +134,8 @@ fn closure(mutation: u8, index: usize) {
         package_provision: Ok(Some(package_provision(&world))),
         smt_encoding: Default::default(),
     };
-    let check = |certificate: &_| {
-        fsl_replay::check_closure(&request, certificate, &model_limits(), &Cancel::new())
+    let mut check = |certificate: &_| {
+        fsl_replay::check_closure(&request, certificate, &model_limits(), &mut exec)
     };
     assert!(matches!(
         check(&certificate),
@@ -184,6 +186,8 @@ fn base_model(package: &str, body: &str) -> Model {
 }
 
 fn zone(mutation: u8, index: usize) {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut exec = crate::route::root(&bounds);
     let mut model = base_model("bench/certificate-zone", "dimension Time;\n\
         unit ms : Time = rational(1, 1);\n\
         time M dense unit ms;\n\
@@ -237,14 +241,14 @@ fn zone(mutation: u8, index: usize) {
             },
             reductions: &Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("zone producer runs");
     let ZoneCheckOutcome::Holds { certificate, .. } = outcome else {
         panic!("safe timed seed has a divergent quiescent state");
     };
     let mut certificate = *certificate;
-    let check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
+    let mut check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
         let certificate = &fsl_replay::read_stored_certificate(certificate).expect("a matrix");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
@@ -266,7 +270,7 @@ fn zone(mutation: u8, index: usize) {
                 max_automaton_states: 16,
                 ..Default::default()
             },
-            &Cancel::new(),
+            &mut exec,
         )
     };
     assert!(matches!(

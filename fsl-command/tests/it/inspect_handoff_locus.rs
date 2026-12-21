@@ -43,7 +43,7 @@ fn write_handoff_of(directory: &Path, unit: &[u8]) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1_000_000, 1_000_000),
+            native_join: fsl_package::V2ReadLimits::bounded(1_000_000).native_join_limits(),
         },
         directory,
     )

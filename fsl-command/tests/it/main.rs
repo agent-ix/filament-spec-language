@@ -80,7 +80,7 @@ pub(crate) fn fixture_package_input_from_sources<'a>(
     sources: impl IntoIterator<Item = (&'a str, &'a fsl_foundation::Source)>,
 ) -> Result<
     fsl_model_intake::ModelPackageInput,
-    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::intake::ModelRefusal>,
+    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>,
 > {
     let context = fsl_replay_base::test_support::FixtureContext::new();
     fsl_model_intake::package_input_from_sources(sources, context.bounds(), context.storage())

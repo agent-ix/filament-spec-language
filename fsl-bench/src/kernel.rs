@@ -3,7 +3,7 @@
 
 use filament_eval::Evaluation;
 use filament_exact::{
-    from_admitted, CardinalityBound, CollectionKind, CollectionType, Integer, Outcome, Value,
+    form_collection, CardinalityBound, CollectionKind, CollectionType, Integer, Outcome, Value,
     ValueType,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -205,7 +205,11 @@ impl KernelCase {
                         ))
                     })
                     .collect();
-                let collection = from_admitted(collection_type, values);
+                let bounds = crate::route::bounds(crate::world::AMPLE);
+                let storage = crate::route::builder();
+                let collection = form_collection(&collection_type, values, &bounds, &storage)
+                    .completed()
+                    .expect("the fixed kernel collection is admitted");
                 (
                     vec![("items".to_owned(), source_type)],
                     None,

@@ -3,6 +3,7 @@
 
 use super::{package_read_limit_details, recording_read_code, RunCause, RunError};
 use fsl_foundation::Code;
+use fsl_replay::OutcomeLocus;
 use ix_trace_rs::implements;
 
 #[implements("FR-1012-AC-19")]
