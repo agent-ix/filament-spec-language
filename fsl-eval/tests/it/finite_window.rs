@@ -799,8 +799,7 @@ fn an_open_window_is_pending_until_progress_or_a_decisive_event() {
 fn missing_and_conflicting_valuations_are_never_false() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -988,8 +987,7 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
 fn equal_stamps_need_comparable_order_keys() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -1128,8 +1126,7 @@ fn handshake(ack: u64, through: u64, uncertainty: Option<u64>) -> Request {
 fn a_counter_cover_straddling_the_bound_is_indeterminate() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -1246,8 +1243,7 @@ fn a_false_activation_outranks_a_pending_one() {
 fn a_stopped_visit_returns_incomplete() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -1431,8 +1427,7 @@ fn the_report_gives_basis_and_decision_support() {
 fn the_four_dimensions_stay_independent() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -1590,8 +1585,7 @@ fn listed(listing: &[u64]) -> Request {
 fn the_listing_order_changes_neither_outcome_support_nor_identity() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -1640,8 +1634,7 @@ fn positions_are_canonical_indices() {
 fn a_reversed_listing_gives_one_outcome() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -2041,8 +2034,7 @@ fn a_window_settles_at_exactly_the_deadline() {
 fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -2102,8 +2094,7 @@ fn assert_members(
 fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosure) -> usize {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
@@ -2450,8 +2441,7 @@ fn one_sided_bounds_decide_eligibility_on_the_scaled_endpoints() {
 fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
     // One finite observation request owns comparison across this fixture's results.
     let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_048_576,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 

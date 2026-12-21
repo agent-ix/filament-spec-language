@@ -1984,8 +1984,7 @@ fn copy_path(path: &RuntimeValuePath) -> RuntimeValuePath {
 
 fn path_equal(left: &RuntimeValuePath, right: &RuntimeValuePath) -> bool {
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
     runtime_value_path_equal(
         left,
@@ -2085,8 +2084,7 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
     assert_paths_equal(&reads_of(&flags_placed), &[Some(copy_path(&parameter))]);
     assert!(!path_equal(&parameter, &placed));
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     });
     assert_eq!(
         runtime_value_path_cmp(
