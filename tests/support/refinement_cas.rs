@@ -27,7 +27,7 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_foundation::SourceIdentity;
-use fsl_package::{link_prepared, CheckedPackage, EmitLimits, LinkRefusal, UseEmissionBudget};
+use fsl_package::{link_prepared, CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
 use fsl_replay_base::test_support::prelude::fixture_integer_value;
 use fsl_semantics::check::{ContextSourcePreparedCheckRefusal, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -49,7 +49,7 @@ pub enum RefinementCheckError {
     /// The source check refused or stopped under its caller context.
     Source(ContextSourcePreparedCheckRefusal<fsl_package::EmitRefusal>),
     /// The prepared graph could not be linked with its original owner.
-    Link(LinkRefusal),
+    Link(EmitRefusal),
 }
 
 const INTEGER: &str = "ix://filament/native/Integer";
