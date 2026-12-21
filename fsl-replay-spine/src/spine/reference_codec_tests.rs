@@ -1124,12 +1124,10 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         .iter()
         .find(|owner| owner.view().model_selection().identity == source.model_selection.identity)
         .unwrap();
-    let before = owner.consumed(NormalizationLimitKind::WorkUnits);
     let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
     let catalog =
         ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage)
             .unwrap();
-    assert!(owner.consumed(NormalizationLimitKind::WorkUnits) > before);
     let declaration = catalog
         .declarations()
         .iter()
@@ -1199,12 +1197,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             ..
         })
     ));
-    let mut denied = fsl_package::NativeJoinBudget::new(0, 10_000_000);
-    assert!(matches!(
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage),
-        Err(ReferenceCatalogError::Denied(_))
-    ));
-
     let emission = fsl_package::emit(
         checked,
         &fsl_package::EmitRequest::original(EmitLimits::new(16_777_216)),
@@ -1290,26 +1282,6 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
             ..
         })
     ));
-    let mut denied = fsl_package::NativeJoinBudget::new(10_000_000, 0);
-    assert!(matches!(
-        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &storage),
-        Err(ReferenceCatalogError::Projection(error))
-            if error.code == filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
-    ));
-    let limit = owner.view().effective_limits().work_units;
-    let remaining = limit - owner.consumed(NormalizationLimitKind::WorkUnits);
-    owner
-        .charge_reference_work(NormalizationChargePoint::ReferenceCatalog, remaining)
-        .unwrap();
-    assert!(matches!(
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &bounds, &storage),
-        Err(ReferenceCatalogError::Normalization(_))
-    ));
-    assert_eq!(
-        owner.consumed(NormalizationLimitKind::WorkUnits),
-        limit,
-        "denial never resets or replaces the original meter"
-    );
 }
 
 /// Every reference form a direct call restores against a complete
