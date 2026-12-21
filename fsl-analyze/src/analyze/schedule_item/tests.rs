@@ -173,7 +173,7 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
     with_storage(65_536, |exec| {
         let (terminal, native) = TerminalValue::Incomplete(cause)
             .try_split_for_retention(exec.bounds(), exec.builder())
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let (
             TerminalValue::IncompleteShared(terminal_cause),
             TerminalValue::IncompleteShared(native_cause),
@@ -185,7 +185,7 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
         assert!(std::ptr::eq(lower(native_cause), identity));
         let second = native
             .try_split_for_retention(exec.bounds(), exec.builder())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .0;
         assert!(std::ptr::eq(
             second.incomplete_cause().unwrap(),
@@ -205,7 +205,7 @@ fn retaining_fixed_stops_stay_inline_without_storage() {
     with_storage(0, |exec| {
         let (terminal, retained) = TerminalValue::Incomplete(IncompleteCause::TimedOut)
             .try_split_for_retention(exec.bounds(), exec.builder())
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert!(matches!(terminal, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
         assert!(matches!(retained, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
     });
@@ -224,7 +224,7 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
     let exec = root.exec();
     let (terminal, native, _) = schedule
         .settle(original, &exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_parts();
     assert!(matches!(
         terminal,
@@ -252,7 +252,7 @@ fn tampered_schedulable_settles_inconclusive_replay_parity() {
     };
     let (terminal, _, _) = schedule
         .settle(evidence(1), &exec)
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_parts();
     assert!(matches!(
         terminal.native_value(),

@@ -207,7 +207,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = format!(
             "{}\nprobabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
              {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}",
@@ -230,7 +230,7 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let models = select(
             &parsed,
@@ -239,7 +239,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         check(
             &parsed,
@@ -252,7 +252,7 @@ mod tests {
                 context.builder(),
             ),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value()
     }
 
@@ -264,7 +264,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
@@ -272,7 +272,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     #[test]

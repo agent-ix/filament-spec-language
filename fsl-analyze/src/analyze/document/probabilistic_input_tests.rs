@@ -19,13 +19,13 @@ pub(super) fn checked_package() -> CheckedPackage {
         crate::shared_world::OperationClauses::Unparsed,
         Vec::new(),
     )
-    .unwrap_or_else(std::panic::panic_any)
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )
-    .unwrap_or_else(std::panic::panic_any);
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     CheckedPackage::link(graph)
 }
 
@@ -45,7 +45,7 @@ fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
         0,
         &exec,
     )
-    .unwrap_or_else(std::panic::panic_any);
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let refused = match resolve_probabilistic_selection(
         RequestIndex::new(0),
         "P",

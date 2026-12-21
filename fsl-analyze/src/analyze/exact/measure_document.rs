@@ -605,7 +605,7 @@ mod tests {
                 ),
             },
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             written,
             format!(
@@ -622,7 +622,7 @@ mod tests {
                 amount: Amount::Censored,
             },
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert!(
             censored.ends_with(r#"["measure","0","censored"],["steps",true,["censored"]],null]"#),
             "{censored}"

@@ -1933,7 +1933,13 @@ fn requires_bound(attempts: &str) -> Vec<(Vec<u32>, DomainKind)> {
                 other => panic!("a node domain, got {other:?}"),
             })
             .collect(),
-        _ => Vec::new(),
+        Ok(ModelCheckOutcome::Holds { .. }
+            | ModelCheckOutcome::HoldsReduced { .. }
+            | ModelCheckOutcome::Violated { .. }) => Vec::new(),
+        Ok(stopped @ ModelCheckOutcome::Stopped { .. }) => {
+            panic!("the bound check stopped instead of completing: {stopped:?}")
+        }
+        Err(other) => panic!("expected a requires-bound refusal or completed check: {other:?}"),
     }
 }
 
