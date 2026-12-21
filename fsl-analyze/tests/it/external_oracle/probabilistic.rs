@@ -4,12 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use filament_exact::{Integer, Value};
+use filament_exact::Value;
 use fsl_definitional_reference::{
     export_prism, ReferenceFiniteState, ReferenceObject, ReferenceOperation, ReferencePrismExport,
     ReferenceRefusal,
 };
 use fsl_replay::TerminalValue;
+use fsl_replay_base::test_support::fixture_integer_value;
 use ix_trace_rs::{implements, trace};
 
 use super::super::probability_forgery_support::{proof, settled};
@@ -80,7 +81,7 @@ fn export(
     let objects = [ReferenceObject {
         id: model.key.to_owned(),
         type_name: model.object.to_owned(),
-        reference: reference.clone(),
+        reference: Value::Reference(world.reference(&model, model.key)),
     }];
     let operations: Vec<_> = case
         .operations
@@ -94,7 +95,7 @@ fn export(
         (
             model.key.to_owned(),
             field.to_owned(),
-            Value::Integer(Integer::from(value)),
+            Value::Integer(fixture_integer_value(i128::from(value))),
         )
     }))
     .expect("the hand-written start is a finite valuation");

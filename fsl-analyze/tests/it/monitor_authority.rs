@@ -8,7 +8,7 @@ mod agreement;
 pub(crate) mod observation;
 
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Origin, Role, StorageBudget, StorageClass};
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 use filament_observation::authority::{self, progress, SubjectSelection};
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityRefusal, PlanAuthorityRefusalCode, PlanAuthoritySelection,
@@ -16,8 +16,16 @@ use fsl_analyze::monitor_root::{
 };
 
 use ix_trace_rs::trace;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_origin, fixture_storage, FixtureNumberExt,
+};
 
 use crate::monitor_root::{authored, root_of, target, LIMITS};
+
+/// A route with the fixture's finite reader and live storage bounds.
+fn native_budget() -> filament_contract_model::NativeJoinBudget {
+    fsl_package_base::V2ReadLimits::fixture().native_join_budget()
+}
 
 fn bounded_model_step_order(
     root: &PlanRoot,
@@ -31,41 +39,30 @@ fn bounded_model_step_order(
     root.model_step_order(limits, route.bounds(), &mut storage)
 }
 
-/// The shared native budget for one handoff of `root`. Its read-storage limit
-/// is the measured read storage of the strict read of `root`'s own emission,
-/// so the fixture tracks the package the writer emits rather than a fixed
-/// allowance that a larger package outgrows. No requirement these tests
-/// trace sets a read-storage figure (FR-251-AC-46 and AC-48 bound the owner
-/// admission and the canonical order); the exact and one-short read-storage
-/// bounds are `complete_handoffs_measure_work_logical_storage_and_read_storage_on_one_budget`.
-fn native_budget(root: &PlanRoot) -> filament_contract_model::NativeJoinBudget {
-    filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000)
-        .with_read_storage_limit(strict_read_storage(root))
-}
-
-/// The read storage the strict read of `root`'s emission requests under an
-/// unlimited read-storage allowance.
-fn strict_read_storage(root: &PlanRoot) -> u64 {
-    let mut budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
-        .with_read_storage_limit(u64::MAX);
-    match filament_contract_model::read_checked_package_with_budget(
-        root.emission().package().bytes(),
-        LIMITS,
-        root.emission().evidence(),
-        &mut budget,
-    ) {
-        filament_contract_model::CheckedPackageBudgetedDispatchResult::AdmittedV2(_) => {
-            budget.read_storage_consumed()
-        }
-        other => panic!("the fixture's own emission reads strictly: {other:?}"),
-    }
-}
-
 fn native_locus() -> filament_contract_model::NativeJoinLocus {
     filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::ReachedRow(37),
         form: "fsl_authority_selection",
     }
+}
+
+fn assert_original_obligation_plan(root: &PlanRoot) {
+    let plan = root.plan().id();
+    let [
+        fsl_replay::TimingObligation::MonitorAgreement { plan: agreement, .. },
+        fsl_replay::TimingObligation::TickArithmetic { plan: arithmetic, buffers, rate, .. },
+    ] = root.obligations()
+    else {
+        panic!("both timing obligations are required");
+    };
+    assert!(agreement
+        .same(&plan, fixture_bounds(), fixture_storage())
+        .expect("the agreement plan comparison is bounded"));
+    assert!(arithmetic
+        .same(&plan, fixture_bounds(), fixture_storage())
+        .expect("the arithmetic plan comparison is bounded"));
+    assert_eq!(buffers, root.plan().buffers());
+    assert_eq!(rate, root.plan().rate_limit());
 }
 
 fn tick_root() -> PlanRoot {
@@ -104,8 +101,8 @@ pub(crate) fn row(root: &PlanRoot) -> progress::AssociationRow {
             TimeSourceKind::Tick { operation, period } => progress::TimeSource::Tick {
                 operation: operation.clone(),
                 operation_node: node(source.tick_operation_anchor.as_ref().unwrap().clone()),
-                period_numerator: period.numerator().to_string(),
-                period_denominator: period.denominator().to_string(),
+                period_numerator: period.numerator().fixture_to_string(),
+                period_denominator: period.denominator().fixture_to_string(),
             },
         },
         unit: source.unit.clone(),
@@ -125,7 +122,7 @@ fn admit(
 ) -> Result<AdmittedPlanAuthority, PlanAuthorityRefusal> {
     let source = root.checked_unit().source().identity().clone();
     let claim = root.plan().subject().clone();
-    let mut budget = native_budget(&root);
+    let mut budget = native_budget();
     root.admit_authority(
         PlanAuthoritySelection {
             source: &source,
@@ -157,8 +154,9 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
     let expected_progress = progress.association_canonical_bytes().unwrap().to_vec();
     let expected_order = bounded_model_step_order(&root, limits().order).unwrap();
     let original_package_bytes = root.emission().package().bytes().to_vec();
-    let original_plan = root.plan().clone();
-    let original_obligations = root.obligations().clone();
+    let original_plan = format!("{:?}", root.plan().id());
+    let original_atoms = root.plan().program().atoms().as_ptr();
+    let original_obligations = format!("{:?}", root.obligations());
     let original_source = root.checked_unit().source().identity().clone();
     let complete_association = serde_json::to_value(progress.association().unwrap()).unwrap();
     let context = admit(root, Some(progress), &subject, limits()).unwrap();
@@ -190,8 +188,10 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
         context.progress().association().unwrap().rows(),
         &[original_row]
     );
-    assert_eq!(context.root().plan(), &original_plan);
-    assert_eq!(context.root().obligations(), &original_obligations);
+    assert_eq!(format!("{:?}", context.root().plan().id()), original_plan);
+    assert_eq!(context.root().plan().program().atoms().as_ptr(), original_atoms);
+    assert_eq!(format!("{:?}", context.root().obligations()), original_obligations);
+    assert_original_obligation_plan(context.root());
     assert_eq!(
         context.root().checked_unit().source().identity(),
         &original_source
@@ -247,9 +247,10 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     let (view, subject) = observation::admitted(Some(vec![row(&root)]));
     let source = root.checked_unit().source().identity().clone();
     let claim = root.plan().subject().clone();
-    let expected_plan = root.plan().clone();
-    let expected_obligations = root.obligations().clone();
-    let mut budget = native_budget(&root);
+    let expected_plan = format!("{:?}", root.plan().id());
+    let expected_atoms = root.plan().program().atoms().as_ptr();
+    let expected_obligations = format!("{:?}", root.obligations());
+    let mut budget = native_budget();
     let context = root
         .admit_authority(
             PlanAuthoritySelection {
@@ -265,13 +266,15 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
             native_locus(),
         )
         .expect("the same-emission plan, order, and owner association admit");
-    assert_eq!(context.root().plan(), &expected_plan);
-    assert_eq!(context.root().obligations(), &expected_obligations);
-    let before_borrows = budget.consumed();
+    assert_eq!(format!("{:?}", context.root().plan().id()), expected_plan);
+    assert_eq!(context.root().plan().program().atoms().as_ptr(), expected_atoms);
+    assert_eq!(format!("{:?}", context.root().obligations()), expected_obligations);
+    assert_original_obligation_plan(context.root());
+    let before_borrows = budget.storage().live();
     assert!(!context.admitted_order().is_empty());
     assert!(!context.progress_context().is_empty());
     assert_eq!(
-        budget.consumed(),
+        budget.storage().live(),
         before_borrows,
         "borrowing admitted context does not charge native storage"
     );
@@ -364,7 +367,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         plan.clause().clone(),
         filament_contract_model::CheckedOccurrence {
             role: filament_contract_model::CheckedOccurrenceRole::Claim,
-            ordinal: expected_plan.subject().occurrence().origin().ordinal(),
+            ordinal: claim.occurrence().origin().ordinal(),
         },
         time_source,
         context.admitted_order(),
@@ -429,7 +432,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     )
     .expect("a second genuine emission with the same authored clause name");
     let (foreign_progress, foreign_subject) = observation::admitted(Some(vec![row(&foreign)]));
-    let mut foreign_budget = native_budget(&foreign);
+    let mut foreign_budget = native_budget();
     let refusal = foreign
         .admit_authority(
             PlanAuthoritySelection {
@@ -456,7 +459,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         .identity()
         .clone();
     let missing_claim = missing_progress_root.plan().subject().clone();
-    let mut missing_budget = native_budget(&missing_progress_root);
+    let mut missing_budget = native_budget();
     assert!(matches!(
         missing_progress_root.admit_authority(
             PlanAuthoritySelection {
@@ -485,7 +488,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     let order_claim = missing_order_root.plan().subject().clone();
     let mut no_order = limits();
     no_order.order = filament_canonical::Limits::new(0);
-    let mut order_budget = native_budget(&missing_order_root);
+    let mut order_budget = native_budget();
     assert!(matches!(
         missing_order_root.admit_authority(
             PlanAuthoritySelection {
@@ -506,8 +509,8 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
 
 #[trace("TC-1081", "FR-251-AC-49")]
 #[test]
-fn complete_handoffs_measure_work_logical_storage_and_read_storage_on_one_budget() {
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind, PackageReadResource};
+fn complete_handoffs_share_one_live_storage_owner() {
+    use filament_contract_model::NativeJoinBudget;
     for tick in [false, true] {
         let handoff = |budget: &mut NativeJoinBudget| {
             let root = if tick {
@@ -537,127 +540,24 @@ fn complete_handoffs_measure_work_logical_storage_and_read_storage_on_one_budget
                 native_locus(),
             )
         };
-        // Measured under an unlimited read-storage allowance; the exact and
-        // one-short read-storage bounds below come from this measurement.
-        let mut measured = filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000)
-            .with_read_storage_limit(u64::MAX);
-        let original = handoff(&mut measured).unwrap();
-        let need = measured.consumed();
-        let read_need = measured.read_storage_consumed();
-        assert!(need.work > 0 && need.storage > 0 && read_need > 0);
-        let mut exact =
-            NativeJoinBudget::new(need.work, need.storage).with_read_storage_limit(read_need);
-        let admitted = handoff(&mut exact).unwrap();
+        let mut budget = native_budget();
+        let original = handoff(&mut budget).expect("the fixture fits the route storage");
+        let storage = budget.storage().clone();
+        let available = storage.bound() - storage.live();
+        let occupied = storage.reserve(available).expect("hold the remaining live storage");
+        let error = handoff(&mut budget).expect_err("the next handoff cannot reserve its storage");
+        assert!(matches!(
+            error,
+            PlanAuthorityRefusal::Stopped {
+                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }),
+                locus,
+            } if bound == storage.bound() && locus == native_locus()
+        ), "{error:?}");
+        assert_eq!(storage.live(), storage.bound());
+        drop(occupied);
+        let admitted = handoff(&mut budget).expect("released storage permits the next handoff");
         assert_eq!(admitted.admitted_order(), original.admitted_order());
         assert_eq!(admitted.progress_context(), original.progress_context());
-        assert_eq!(exact.consumed(), need);
-        assert_eq!(exact.read_storage_consumed(), read_need);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let mut short = NativeJoinBudget::new(
-                need.work - u64::from(kind == NativeJoinChargeKind::Work),
-                need.storage - u64::from(kind == NativeJoinChargeKind::Storage),
-            )
-            .with_read_storage_limit(read_need);
-            let error = handoff(&mut short).unwrap_err();
-            let PlanAuthorityRefusal::Budget {
-                denied,
-                locus,
-                configured_bound,
-                consumed,
-            } = error
-            else {
-                panic!("the final materialization retains its native denial: {error:?}");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(short.first_unpaid(), Some(denied));
-            assert_eq!(locus, short.first_unpaid_locus());
-            assert_eq!(consumed, short.consumed());
-            assert_eq!(
-                configured_bound,
-                match kind {
-                    NativeJoinChargeKind::Work => need.work - 1,
-                    NativeJoinChargeKind::Storage => need.storage - 1,
-                }
-            );
-        }
-        let read_denial = |error: PlanAuthorityRefusal, budget: &NativeJoinBudget, bound| {
-            let (denied, configured) = match error {
-                PlanAuthorityRefusal::ReadExhausted(error) => {
-                    assert_eq!(Some(error.locus), budget.first_unpaid_locus());
-                    (error.denied, error.configured_bound)
-                }
-                PlanAuthorityRefusal::ReadBudgetIncomplete(error) => (error.denied, error.limit),
-                other => panic!("the strict reader preserves its original resource: {other:?}"),
-            };
-            assert_eq!(denied.resource, PackageReadResource::ReadStorage);
-            assert_eq!(Some(denied.amount), budget.first_unpaid_read_storage());
-            assert_eq!(configured, bound);
-            assert!(matches!(
-                budget.first_unpaid_locus().unwrap().source,
-                filament_contract_model::NativeJoinLocusSource::PackageRead(_, _)
-            ));
-            assert!(budget.read_storage_consumed() <= bound);
-        };
-        for read_bound in [0, read_need - 1] {
-            let mut short =
-                NativeJoinBudget::new(need.work, need.storage).with_read_storage_limit(read_bound);
-            read_denial(handoff(&mut short).unwrap_err(), &short, read_bound);
-            assert!(short.consumed().work > 0);
-            assert!(short.consumed().storage > 0);
-        }
-        let read_bound = read_need * 2 - 1;
-        let mut reused = NativeJoinBudget::new(need.work * 2, need.storage * 2)
-            .with_read_storage_limit(read_bound);
-        handoff(&mut reused).unwrap();
-        assert_eq!(reused.consumed(), need);
-        assert_eq!(reused.read_storage_consumed(), read_need);
-        read_denial(handoff(&mut reused).unwrap_err(), &reused, read_bound);
-        assert!(reused.consumed().work > need.work);
-        assert!(reused.consumed().storage > need.storage);
-        assert!(reused.read_storage_consumed() >= read_need);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let work_bound = need.work * 2 - u64::from(kind == NativeJoinChargeKind::Work);
-            let storage_bound = need.storage * 2 - u64::from(kind == NativeJoinChargeKind::Storage);
-            let mut reused = NativeJoinBudget::new(work_bound, storage_bound)
-                .with_read_storage_limit(read_need * 2);
-            handoff(&mut reused).unwrap();
-            assert_eq!(reused.consumed(), need);
-            let error = handoff(&mut reused).unwrap_err();
-            let PlanAuthorityRefusal::Budget {
-                denied,
-                locus,
-                configured_bound,
-                consumed,
-            } = error
-            else {
-                panic!("the second complete handoff retains its original native denial: {error:?}");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(Some(denied), reused.first_unpaid());
-            assert_eq!(locus, reused.first_unpaid_locus());
-            assert_eq!(consumed, reused.consumed());
-            assert!(consumed.work >= need.work && consumed.storage >= need.storage);
-            assert_eq!(
-                configured_bound,
-                if kind == NativeJoinChargeKind::Work {
-                    work_bound
-                } else {
-                    storage_bound
-                }
-            );
-        }
-        let mut prefixed = NativeJoinBudget::new(need.work + 3, need.storage + 5)
-            .with_read_storage_limit(read_need);
-        prefixed
-            .accounted_charge(NativeJoinChargeKind::Work, 3, native_locus())
-            .unwrap();
-        prefixed
-            .accounted_charge(NativeJoinChargeKind::Storage, 5, native_locus())
-            .unwrap();
-        handoff(&mut prefixed).unwrap();
-        assert_eq!(prefixed.consumed().work, need.work + 3);
-        assert_eq!(prefixed.consumed().storage, need.storage + 5);
-        assert_eq!(prefixed.read_storage_consumed(), read_need);
     }
 }
 
@@ -717,15 +617,15 @@ fn independently_admitted_wrong_claims_and_time_facts_refuse_without_context() {
             6 => {
                 selected.claim = progress::ClaimOccurrence::new(
                     selected.claim.clause_node().clone(),
-                    &Origin::new(Role::new("other"), selected.claim.ordinal()),
+                    &fixture_origin("other", selected.claim.ordinal()),
                 );
                 ProgressSelectionRefusalCode::Claim
             }
             7 => {
                 selected.claim = progress::ClaimOccurrence::new(
                     selected.claim.clause_node().clone(),
-                    &Origin::new(
-                        Role::new(selected.claim.role()),
+                    &fixture_origin(
+                        selected.claim.role(),
                         selected.claim.ordinal() + 1,
                     ),
                 );
@@ -818,7 +718,7 @@ fn independent_source_subject_clock_and_foreign_emission_selections_refuse() {
                 PlanAuthorityRefusalCode::Selection
             }
         };
-        let mut budget = native_budget(&root);
+        let mut budget = native_budget();
         let result = root.admit_authority(
             PlanAuthoritySelection {
                 source: &source,
@@ -851,7 +751,7 @@ fn independent_source_subject_clock_and_foreign_emission_selections_refuse() {
     .unwrap();
     let source = original.checked_unit().source().identity().clone();
     let claim = original.plan().subject().clone();
-    let mut budget = native_budget(&foreign);
+    let mut budget = native_budget();
     let error = foreign
         .admit_authority(
             PlanAuthoritySelection {
@@ -979,11 +879,11 @@ fn changing_only_the_independent_checked_claim_node_role_or_ordinal_refuses_clai
             original.clause_node().clone()
         };
         let original_occurrence = original.occurrence().origin();
-        let occurrence = Origin::new(
+        let occurrence = fixture_origin(
             if control == 1 {
-                Role::new("other")
+                "other"
             } else {
-                original_occurrence.role().clone()
+                original_occurrence.role().as_str()
             },
             original_occurrence.ordinal() + u64::from(control == 2),
         );
@@ -993,7 +893,7 @@ fn changing_only_the_independent_checked_claim_node_role_or_ordinal_refuses_clai
             filament_semantic_value::provenance::OccurrenceKey::new(selected_node, occurrence),
             original.clause_name(),
         );
-        let mut budget = native_budget(&root);
+        let mut budget = native_budget();
         let error = root
             .admit_authority(
                 PlanAuthoritySelection {
@@ -1016,81 +916,54 @@ fn changing_only_the_independent_checked_claim_node_role_or_ordinal_refuses_clai
     }
 }
 
-/// Selection-prefix evidence only; complete materialization accounting also
-/// requires the owner canonical preflight and retained association interfaces.
+/// A mismatched source is detected before any selection stack needs storage.
 #[trace("TC-1081", "FR-251-AC-49")]
 #[test]
-fn selection_prefix_pays_source_comparison_before_inspection_and_keeps_prior_charges() {
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
-    for one_short in [false, true] {
-        let root = tick_root();
-        let (view, subject) = observation::admitted(Some(vec![row(&root)]));
-        let mut source = root.checked_unit().source().identity().clone();
-        source.authority = "other".to_owned();
-        let claim = root.plan().subject().clone();
-        // Eleven units belong to an earlier preparation phase; three cover
-        // this call's entry check and the first unequal byte pair.
-        let mut budget = NativeJoinBudget::new(if one_short { 13 } else { 14 }, 100);
-        let locus = native_locus();
-        budget
-            .accounted_charge(NativeJoinChargeKind::Work, 11, locus)
-            .unwrap();
-        let error = root
-            .admit_authority(
-                PlanAuthoritySelection {
-                    source: &source,
-                    claim: &claim,
-                    observation_subject: &subject,
-                    observation_clock: &observation::clock(),
-                    observation_source: &observation::source(),
-                },
-                Some(view),
-                limits(),
-                &mut budget,
-                locus,
-            )
-            .unwrap_err();
-        if one_short {
-            match error {
-                PlanAuthorityRefusal::Budget {
-                    denied,
-                    locus: first,
-                    configured_bound,
-                    consumed,
-                } => {
-                    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-                    assert_eq!(denied.amount, 2);
-                    assert_eq!(configured_bound, 13);
-                    assert_eq!(first, Some(locus));
-                    assert_eq!(consumed.work, 12);
-                    assert_eq!(budget.consumed(), consumed);
-                    assert_eq!(budget.first_unpaid(), Some(denied));
-                }
-                other => panic!("wrong shared-budget refusal: {other:?}"),
-            }
-        } else {
-            assert!(matches!(error, PlanAuthorityRefusal::Source));
-            assert_eq!(budget.consumed().work, 14);
-            assert_eq!(budget.first_unpaid(), None);
-        }
-        assert_eq!(budget.consumed().storage, 0);
-    }
+fn selection_prefix_refuses_the_wrong_source_before_reserving_storage() {
+    let root = tick_root();
+    let (view, subject) = observation::admitted(Some(vec![row(&root)]));
+    let mut source = root.checked_unit().source().identity().clone();
+    source.authority = "other".to_owned();
+    let claim = root.plan().subject().clone();
+    let mut budget = native_budget();
+    let storage = budget.storage().clone();
+    let occupied = storage.reserve(storage.bound()).expect("all storage is already live");
+    let error = root
+        .admit_authority(
+            PlanAuthoritySelection {
+                source: &source,
+                claim: &claim,
+                observation_subject: &subject,
+                observation_clock: &observation::clock(),
+                observation_source: &observation::source(),
+            },
+            Some(view),
+            limits(),
+            &mut budget,
+            native_locus(),
+        )
+        .expect_err("a foreign source is refused");
+    assert!(matches!(error, PlanAuthorityRefusal::Source));
+    assert_eq!(storage.live(), storage.bound());
+    drop(occupied);
+    assert_eq!(storage.live(), 0);
 }
 
 #[trace("TC-1081", "FR-251-AC-49")]
 #[test]
 fn selection_prefix_denies_zero_remaining_storage_before_owning_a_walk_stack() {
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
     for prior_storage in [0, 3] {
         let root = tick_root();
         let (view, subject) = observation::admitted(Some(vec![row(&root)]));
         let source = root.checked_unit().source().identity().clone();
         let claim = root.plan().subject().clone();
-        let mut budget = NativeJoinBudget::new(10_000, prior_storage);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace, prior_storage,
+        );
+        let mut budget = native_budget().with_execution(fixture.bounds(), &storage);
+        let held = storage.reserve(prior_storage).expect("the prior live bytes fit");
         let locus = native_locus();
-        budget
-            .accounted_charge(NativeJoinChargeKind::Storage, prior_storage.into(), locus)
-            .unwrap();
         let error = root
             .admit_authority(
                 PlanAuthoritySelection {
@@ -1105,74 +978,19 @@ fn selection_prefix_denies_zero_remaining_storage_before_owning_a_walk_stack() {
                 &mut budget,
                 locus,
             )
-            .unwrap_err();
-        match error {
-            PlanAuthorityRefusal::Budget {
-                denied,
+            .expect_err("the selection must reserve its walk storage");
+        assert!(matches!(
+            error,
+            PlanAuthorityRefusal::Stopped {
+                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
                 locus: first,
-                configured_bound,
-                consumed,
-            } => {
-                assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
-                assert_eq!(denied.amount, 1);
-                assert_eq!(first, Some(locus));
-                assert_eq!(configured_bound, prior_storage);
-                assert_eq!(consumed.storage, prior_storage);
-                assert_eq!(budget.consumed(), consumed);
-                assert_eq!(budget.first_unpaid(), Some(denied));
-            }
-            other => panic!("walk storage was not precharged: {other:?}"),
-        }
-    }
-}
-
-#[trace("TC-1081", "FR-251-AC-49")]
-#[test]
-fn selection_prefix_composes_two_attempts_without_restoring_spent_work() {
-    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
-    let locus = native_locus();
-    let mut budget = NativeJoinBudget::new(5, 100);
-    for attempt in 0..2 {
-        let root = tick_root();
-        let (view, subject) = observation::admitted(Some(vec![row(&root)]));
-        let mut source = root.checked_unit().source().identity().clone();
-        source.authority = "other".to_owned();
-        let claim = root.plan().subject().clone();
-        let error = root
-            .admit_authority(
-                PlanAuthoritySelection {
-                    source: &source,
-                    claim: &claim,
-                    observation_subject: &subject,
-                    observation_clock: &observation::clock(),
-                    observation_source: &observation::source(),
-                },
-                Some(view),
-                limits(),
-                &mut budget,
-                locus,
-            )
-            .unwrap_err();
-        if attempt == 0 {
-            assert!(matches!(error, PlanAuthorityRefusal::Source));
-            assert_eq!(budget.consumed().work, 3);
-        } else {
-            match error {
-                PlanAuthorityRefusal::Budget {
-                    denied,
-                    configured_bound,
-                    consumed,
-                    locus: first,
-                } => {
-                    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-                    assert_eq!(denied.amount, 2);
-                    assert_eq!(configured_bound, 5);
-                    assert_eq!(consumed.work, 4);
-                    assert_eq!(first, Some(locus));
-                }
-                other => panic!("second attempt restored an allowance: {other:?}"),
-            }
-        }
+            } if bound == prior_storage
+                && first == locus
+                && matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound)
+        ), "{error:?}");
+        assert_eq!(storage.live(), prior_storage);
+        drop(held);
+        assert_eq!(storage.live(), 0);
     }
 }
 

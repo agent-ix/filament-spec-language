@@ -224,7 +224,7 @@ fn semantic_mutations_cannot_obtain_a_reproduced_token() {
         Err(ProbabilityWitnessError::Refused)
     ));
     let mut changed = witness.clone();
-    changed.paths[0].steps[0].draw = Some(vec![Value::Integer(Integer::from(7_i64))]);
+    changed.paths[0].steps[0].draw = Some(vec![Value::Integer(fixture_integer_value(7))]);
     assert!(matches!(
         replay(&world, &changed, &limits, &Cancel::new()),
         Err(ProbabilityWitnessError::Refused)
@@ -1224,29 +1224,24 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
             .iter()
             .map(|alternative| {
                 let probability = &alternative["probability"];
-                Rational::new(
-                    Integer::from(
-                        probability["numerator"]
-                            .as_str()
-                            .expect("exact numerator")
-                            .parse::<i64>()
-                            .expect("small numerator"),
-                    ),
-                    Integer::from(
-                        probability["denominator"]
-                            .as_str()
-                            .expect("exact denominator")
-                            .parse::<i64>()
-                            .expect("small denominator"),
-                    ),
+                fixture_rational(
+                    probability["numerator"]
+                        .as_str()
+                        .expect("exact numerator")
+                        .parse::<i64>()
+                        .expect("small numerator"),
+                    probability["denominator"]
+                        .as_str()
+                        .expect("exact denominator")
+                        .parse::<i64>()
+                        .expect("small denominator"),
                 )
-                .expect("an exact rational probability")
             })
             .collect::<Vec<_>>();
         assert_eq!(probabilities, [ratio(1, 2), ratio(1, 2)]);
         let total = probabilities
             .iter()
-            .fold(ratio(0, 1), |sum, probability| sum.add(probability));
+            .fold(ratio(0, 1), |sum, probability| fixture_add(&sum, probability));
         assert_eq!(total, ratio(1, 1));
     }
 

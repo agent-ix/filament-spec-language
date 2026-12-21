@@ -11,11 +11,12 @@
 
 use std::collections::BTreeSet;
 
-use filament_exact::{Integer, Value};
+use filament_exact::Value;
 use fsl_definitional_reference::{
     export_tchecker, ReferenceFiniteState, ReferenceObject, ReferenceOperation, ReferenceRefusal,
     ReferenceTcheckerExport, ReferenceTimedClaim,
 };
+use fsl_replay_base::test_support::fixture_integer_value;
 use ix_trace_rs::{implements, trace};
 use serde_json::json;
 
@@ -234,7 +235,7 @@ impl Case {
         let object = ReferenceObject {
             id: "c".to_owned(),
             type_name: "Call".to_owned(),
-            reference: reference.clone(),
+            reference: Value::Reference(world.reference("c")),
         };
         let operations: Vec<_> = self
             .operations()
@@ -248,7 +249,7 @@ impl Case {
             (
                 "c".to_owned(),
                 field.to_owned(),
-                Value::Integer(Integer::from(0_i64)),
+                Value::Integer(fixture_integer_value(0)),
             )
         };
         let flag = |field: &str| ("c".to_owned(), field.to_owned(), Value::Boolean(false));
