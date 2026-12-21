@@ -242,5 +242,8 @@ fn read_with_source(
     .map_err(|error| match error {
         ClauseReadError::Invalid(error) => invalid(error.at, error.reason),
         ClauseReadError::Stopped(record) => super::stopped(record),
+        ClauseReadError::KernelStop(stop) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+        }
     })
 }

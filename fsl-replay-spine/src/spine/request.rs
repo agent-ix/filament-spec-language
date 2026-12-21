@@ -1318,16 +1318,24 @@ pub enum ClauseReadError {
     /// decided the document.
     #[error("the read stopped: {0:?}")]
     Stopped(Box<StopRecord>),
+    /// A physical kernel stop has no portable stop record and must remain
+    /// visible to the caller.
+    #[error("the read stopped in the kernel: {0:?}")]
+    KernelStop(Stop),
 }
 
 /// A kernel stop met while reading `member`: a bound, the deadline, a
 /// cancellation or a storage limit stops the read and is never a refusal of
 /// the document; only a semantic refusal is the document's own.
 fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
-    match exec.stop_record(stop) {
+    match stop {
+        Stop::Semantic(_) => invalid(member, "is not a value of its kind").into(),
+        stop => match exec.stop_record(stop) {
         Ok(record) => ClauseReadError::Stopped(record),
-        // Only a semantic refusal is not a stop: the document's own defect.
-        Err(_) => invalid(member, "is not a value of its kind").into(),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                ClauseReadError::KernelStop(stop)
+            }
+        },
     }
 }
 

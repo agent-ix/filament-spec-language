@@ -685,6 +685,9 @@ fn prepare_clause(
                 invalid(&error.at, error.reason)
             }
             fsl_replay_spine::spine::ClauseReadError::Stopped(record) => super::stopped(record),
+            fsl_replay_spine::spine::ClauseReadError::KernelStop(stop) => {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+            }
         },
     )?;
     if let Some((name, arguments, key)) = function {
@@ -1091,6 +1094,9 @@ fn clause_read_failure(error: fsl_replay_spine::spine::ClauseReadError) -> RunCa
         }
         fsl_replay_spine::spine::ClauseReadError::Stopped(record) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+        }
+        fsl_replay_spine::spine::ClauseReadError::KernelStop(stop) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
         }
     }
 }
