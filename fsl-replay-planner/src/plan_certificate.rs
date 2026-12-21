@@ -6,7 +6,7 @@ mod reader;
 mod types;
 
 pub use fsl_replay_base::limits::plan_search::{PlanLimit, PlanSearchLimits};
-pub use reader::{CheckedPlanReader, PlanReaderError};
+pub use reader::{CheckedPlanReader, CheckedPlanStepKey, PlanReaderError};
 pub use types::{
     Direction, Lent, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanOutcome,
     PlanRules, PlanScenario, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
