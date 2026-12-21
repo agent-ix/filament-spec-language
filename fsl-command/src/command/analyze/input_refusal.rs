@@ -16,7 +16,7 @@ pub(in crate::command) fn package_run_cause(
 ) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => {
-            crate::command::model_based_test::model_input_error(*error)
+            crate::command::model_based_test::model_input_error(*error, route_ctx)
         }
         PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
@@ -199,7 +199,7 @@ pub(in crate::command) fn package_input_refusal(
                     (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
                 }
                 Err(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
-                    return crate::command::bare_stop(stop);
+                    return crate::command::ctx_stop(route_ctx, stop);
                 }
                 Err(
                     fsl_package::SlotSelectionFailure::MissingNode(_)

@@ -262,6 +262,7 @@ pub(super) fn model_test_error(
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn model_input_error(
     original: fsl_eval::simulation::model::ModelBasedTestError,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> RunCause {
     use fsl_analyze::analyze::document::{
         AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily,
@@ -298,9 +299,10 @@ pub(super) fn model_input_error(
                 original => super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 ),
             },
-            original => super::analyze::package_input_refusal(original, node.package()),
+            original => super::analyze::package_input_refusal(original, node.package(), route_ctx),
         },
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => {
@@ -310,6 +312,7 @@ pub(super) fn model_input_error(
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 )
             }
         },
@@ -326,11 +329,13 @@ pub(super) fn model_input_error(
                     refusal: Box::new(refusal),
                 },
                 node.package(),
+                route_ctx,
             ),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => {
                 super::analyze::package_input_refusal(
                     PendingPackageForm::World(Box::new(original)),
                     node.package(),
+                    route_ctx,
                 )
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
@@ -347,6 +352,7 @@ pub(super) fn model_input_error(
                     note: None,
                 })),
                 node.package(),
+                route_ctx,
             ),
         },
         _ => RunCause::AnalyzeFault,
@@ -1098,7 +1104,7 @@ pub(super) fn prepare(
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(model_input_error)?;
+    .map_err(|failure| model_input_error(failure, &ctx))?;
     let exit_code = record.exit_code();
     let record = result_record(
         &record,
@@ -1135,6 +1141,14 @@ mod tests {
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
 
+    fn fixture_packages<'a>(
+        documents: impl IntoIterator<Item = &'a [u8]>,
+    ) -> ModelPackageInput {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        fsl_model_intake::package_input(documents, context.bounds(), context.storage())
+            .expect("the fixture model packages admit")
+    }
+
     /// The checked unit, its package named `app`, of `unit` over `packages`.
     fn checked(
         unit: &str,
@@ -1144,6 +1158,8 @@ mod tests {
         let cancel = Cancel::new();
         let identity = SourceIdentity::new("agent-ix", "app");
         let limits = SpineLimits::default();
+        let context = fsl_replay_base::test_support::FixtureContext::new()
+            .with_cancel(cancel.clone());
         let parsed = fsl_replay::spine::parse(
             &fsl_replay::spine::ParseRequest {
                 source: &identity,
@@ -1155,9 +1171,15 @@ mod tests {
         )
         .expect("the unit parses")
         .into_value();
-        let admitted = fsl_replay::spine::select(&parsed, packages, limits.model, &cancel)
-            .expect("the models admit")
-            .into_value();
+        let admitted = fsl_replay::spine::select(
+            &parsed,
+            packages,
+            limits.model,
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the models admit")
+        .into_value();
         fsl_replay::spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -1165,7 +1187,8 @@ mod tests {
                 &admitted,
                 dependencies,
                 limits,
-                &cancel,
+                context.bounds(),
+                context.storage(),
             ),
         )
         .expect("the unit checks")
@@ -1180,9 +1203,16 @@ mod tests {
         admission: &dyn RootAdmission,
     ) -> ModelBasedTestResult {
         let max_trace_length = subject.is_some().then_some(8);
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let mut context =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         run_model_based_test(
             fsl_eval::simulation::model::ModelBasedTestInput::Source(
-            Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
+                Box::new(fsl_eval::simulation::model::ModelCheckInput::source(package)),
             ),
             &ModelBasedTestRequest {
                 clause: Some(clause),
@@ -1200,7 +1230,6 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                accounting: fsl_replay_base::limits::default_value_limits(),
                 normalization: Default::default(),
                 observation: Default::default(),
                 emit: fsl_package_base::EmitLimits::fixture(),
@@ -1208,7 +1237,7 @@ mod tests {
                 position_limit: 10_000,
             },
             admission,
-            &Cancel::new(),
+            &mut context,
         )
         .expect("the run settles in a result record")
     }
@@ -1247,7 +1276,7 @@ mod tests {
                 "{HEADER}{profile}import \"lib\" as l;\n\
                  predicate Uses using v (q: Int[0, 3]): Boolean {{ l::Nonneg(q) }}\n"
             ),
-            &fsl_model_intake::package_input([]).expect("no models"),
+            &fixture_packages(std::iter::empty::<&[u8]>()),
             &dependencies,
         );
         let package = unit.package();
@@ -1270,12 +1299,24 @@ mod tests {
     struct AcceptAll;
 
     impl RootAdmission for AcceptAll {
-        fn parameter(&self, _: &ValueType, _: &Value) -> bool {
-            true
+        fn parameter(
+            &self,
+            _: &ValueType,
+            _: &Value,
+            _: &filament_exact::Bounds,
+            _: &filament_exact::StorageBudget,
+        ) -> Result<bool, filament_exact::Stop> {
+            Ok(true)
         }
 
-        fn value(&self, _: &ValueType, _: &Value) -> bool {
-            true
+        fn value(
+            &self,
+            _: &ValueType,
+            _: &Value,
+            _: &filament_exact::Bounds,
+            _: &filament_exact::StorageBudget,
+        ) -> Result<bool, filament_exact::Stop> {
+            Ok(true)
         }
     }
 
@@ -1288,7 +1329,7 @@ mod tests {
     ) -> serde_json::Value {
         let model: &[u8] =
             include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-        let packages = fsl_model_intake::package_input([model]).expect("the spine model");
+        let packages = fixture_packages([model]);
         let unit = checked(
             &format!(
                 "{HEADER}profile v = \"filament.model.complete/v1\";\n\
@@ -1346,7 +1387,7 @@ mod tests {
                 "{HEADER}profile v = \"filament.value.complete/v1\";\n\
                  predicate Nonneg using v (q: Int[0, 3]): Boolean {{ q >= 0 }}\n"
             ),
-            &fsl_model_intake::package_input([]).expect("no models"),
+            &fixture_packages(std::iter::empty::<&[u8]>()),
             &DependencyInput::new([]).expect("dependency input"),
         );
         let package = unit.package();
@@ -1436,16 +1477,21 @@ mod tests {
     #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-31")]
     #[test]
     fn a_division_by_zero_is_written_as_the_undefined_evaluation_cause() {
-        let node =
-            NodeKey::new("test", vec![PathSegment::Text("Recip".to_owned())], 0).expect("a node");
         let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let node = NodeKey::construct(
+            "test".to_owned(),
+            vec![PathSegment::Text("Recip".to_owned())],
+            0,
+            bounds,
+            storage,
+        )
+        .expect("a bounded node");
+        let node_wire = fsl_foundation::node_wire::node_key_to_json(&node, bounds, storage)
+            .expect("a bounded node id");
         let written = serde_json::to_value(
             undefined_cause_record(
                 &ModelBasedUndefined {
-                    locus: OccurrenceKey::new(
-                        node.clone(),
-                        Origin::new(Role::new("expression"), 2),
-                    ),
+                    locus: OccurrenceKey::new(node, Origin::new(Role::new("expression"), 2)),
                     cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
                 },
                 bounds,
@@ -1454,12 +1500,10 @@ mod tests {
             .expect("a bounded cause is written"),
         )
         .expect("a cause is JSON");
-        let node =
-            serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node)).expect("a NodeId");
         assert_eq!(
             written,
             json!({"type": "undefined-evaluation", "cause": "division-by-zero",
-                "where": {"locus": {"node": node,
+                "where": {"locus": {"node": node_wire,
                     "occurrence": {"role": "expression", "ordinal": 2}}}})
         );
     }

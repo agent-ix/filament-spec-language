@@ -7588,14 +7588,19 @@ fn execute_lowering(
             let mut output_owner = package_run::output_owner(emit_output_bytes);
             return output::clause_report(
                 report,
-                &selection,
+                &request.selection,
                 &mut output_owner,
                 accounting,
                 cancel,
             );
         }
     };
-    let record = tl::lower(valuation, &source, &lowering)?;
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let record = tl::lower(valuation, &source, &lowering, &route_ctx)?;
     poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,
