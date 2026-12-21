@@ -137,32 +137,38 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 ] {
                     request.kind = kind;
                     request.item_kind = item_kind;
-                    assert!(replay_counterexample(
-                        ConformanceReplaySelection::Protocol(&request),
-                        &evidence,
-                        &mut TestRoot::with_cancel(&cancel).exec(),
-                    )
-                    .is_err());
+                    assert!(matches!(
+                        replay_counterexample(
+                            ConformanceReplaySelection::Protocol(&request),
+                            &evidence,
+                            &mut TestRoot::with_cancel(&cancel).exec(),
+                        ),
+                        Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                    ));
                     for holding in holding_candidates(proof.clone(), stats) {
-                        assert!(fsl_replay::settle_global_conformance(
-                            holding,
-                            &request,
-                            &mut output,
-                            &mut TestRoot::new().exec()
-                        )
-                        .is_err());
+                        assert!(matches!(
+                            fsl_replay::settle_global_conformance(
+                                holding,
+                                &request,
+                                &mut output,
+                                &mut TestRoot::new().exec()
+                            ),
+                            Err(fsl_replay::ModelCheckSettlementError::ReplayMaterialization(_))
+                        ));
                     }
                 }
                 request.kind = selected.kind;
                 request.item_kind = ItemKind::Formula;
                 let (_, other_claim) = protocol_anchor(&foreign.checked, "Other");
                 request.claim = &other_claim;
-                assert!(replay_counterexample(
-                    ConformanceReplaySelection::Protocol(&request),
-                    &evidence,
-                    &mut TestRoot::with_cancel(&cancel).exec(),
-                )
-                .is_err());
+                assert!(matches!(
+                    replay_counterexample(
+                        ConformanceReplaySelection::Protocol(&request),
+                        &evidence,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
+                    ),
+                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                ));
                 request.claim = &selected.claim;
 
                 let foreign_certificate = fsl_analyze::model_check::protocol_certificate_request(
@@ -178,12 +184,14 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 .expect("certificate request stays within route bounds")
                 .expect("a real foreign checked owner");
                 request.subject = &foreign_certificate.subject;
-                assert!(replay_counterexample(
-                    ConformanceReplaySelection::Protocol(&request),
-                    &evidence,
-                    &mut TestRoot::with_cancel(&cancel).exec(),
-                )
-                .is_err());
+                assert!(matches!(
+                    replay_counterexample(
+                        ConformanceReplaySelection::Protocol(&request),
+                        &evidence,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
+                    ),
+                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                ));
                 let mut other_native = crate::package_protocol_forms::copied_subject(route);
                 other_native.over.key = route
                     .model
@@ -207,12 +215,14 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 .expect("certificate request stays within route bounds")
                 .expect("the other instance is admitted");
                 request.subject = &other_instance.subject;
-                assert!(replay_counterexample(
-                    ConformanceReplaySelection::Protocol(&request),
-                    &evidence,
-                    &mut TestRoot::with_cancel(&cancel).exec(),
-                )
-                .is_err());
+                assert!(matches!(
+                    replay_counterexample(
+                        ConformanceReplaySelection::Protocol(&request),
+                        &evidence,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
+                    ),
+                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                ));
                 request.subject = &certificate.subject;
 
                 let recording = ConformanceCounterexample::Recording {
@@ -220,24 +230,28 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                     trace_position: None,
                     deciding_node: selected.claim.node().clone(),
                 };
-                assert!(replay_counterexample(
-                    ConformanceReplaySelection::Protocol(&request),
-                    &recording,
-                    &mut TestRoot::with_cancel(&cancel).exec(),
-                )
-                .is_err());
-                assert!(replay_counterexample(
-                    ConformanceReplaySelection::Recording {
-                        subject: route,
-                        limits: ReplayLimits::default(),
-                        exec: &mut TestRoot::with_cancel(&cancel).exec(),
-                        selected_execution_instance: None,
-                        selected_workflow_bindings: None,
-                    },
-                    &evidence,
-                    &mut TestRoot::with_cancel(&cancel).exec(),
-                )
-                .is_err());
+                assert!(matches!(
+                    replay_counterexample(
+                        ConformanceReplaySelection::Protocol(&request),
+                        &recording,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
+                    ),
+                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                ));
+                assert!(matches!(
+                    replay_counterexample(
+                        ConformanceReplaySelection::Recording {
+                            subject: route,
+                            limits: ReplayLimits::default(),
+                            exec: &mut TestRoot::with_cancel(&cancel).exec(),
+                            selected_execution_instance: None,
+                            selected_workflow_bindings: None,
+                        },
+                        &evidence,
+                        &mut TestRoot::with_cancel(&cancel).exec(),
+                    ),
+                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                ));
 
                 let mut blocked = payload;
                 blocked.blocked = fill_blocked();
