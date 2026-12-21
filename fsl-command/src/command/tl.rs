@@ -287,12 +287,16 @@ pub(super) fn lower(
     valuation: &TemporalValuation,
     _source: &str,
     lowering: &TlLowering,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<TlRecord> {
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
         lowering.correspondence,
         &AtomMapping::default(),
         trace_form(lowering),
+        bounds,
+        storage,
     )
     .map_err(tl_cause)
 }
@@ -305,7 +309,7 @@ pub(super) fn lower(
 pub(super) fn lower_over_package(
     bare: &fsl_package::BarePackage<'_>,
     lowering: &TlLowering,
-    run: &package_observed::PackageRun<'_>,
+    run: &mut package_observed::PackageRun<'_>,
 ) -> Result<PackageLowered> {
     use fsl_package::checked_views::temporal_subject;
 
@@ -322,7 +326,13 @@ pub(super) fn lower_over_package(
         .ok_or_else(|| RunCause::TlClause {
             name: lowering.clause.clone(),
         })?;
-    let view = temporal_subject(package, &row.declaration)
+    let view = temporal_subject(
+        package,
+        &row.declaration,
+        run.context.bounds(),
+        run.context.builder(),
+    )
+        .map_err(|stop| crate::command::ctx_stop(run.context, stop))?
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
@@ -331,17 +341,28 @@ pub(super) fn lower_over_package(
         .find(|profile| profile.identity() == view.profile().definition.identity.as_ref())
         .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
     let key = view
-        .declaration_key()
+        .declaration_key(run.context.bounds(), run.context.builder())
+        .map_err(|stop| crate::command::ctx_stop(run.context, stop))?
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
     // FR-931 "Cross-evaluation": the native valuation is read before the
     // lowering, as the source route reads it, and only a request that asks
     // for it builds the package's model world.
-    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        key.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-    );
+    let role = filament_exact::Role::construct(
+        "claim".to_owned(),
+        run.context.bounds(),
+        run.context.builder(),
+    )
+    .map_err(|stop| crate::command::ctx_stop(run.context, stop))?;
+    let origin = filament_exact::Origin::construct(
+        role,
+        row.occurrence,
+        run.context.bounds(),
+        run.context.builder(),
+    )
+    .map_err(|stop| crate::command::ctx_stop(run.context, stop))?;
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(key, origin);
     let observed =
-        match package_observed::observe(bare, &claim, &key, lowering, run, initial.as_ref())? {
+        match package_observed::observe(bare, &claim, claim.node(), lowering, run, initial.as_ref())? {
             package_observed::Observation::Valued(observed) => observed,
             package_observed::Observation::Reported(reported) => {
                 return Ok(PackageLowered::Reported(reported));
@@ -357,6 +378,8 @@ pub(super) fn lower_over_package(
             named: lowering.correspondence,
             mapping: &AtomMapping::default(),
             form: trace_form(lowering),
+            bounds: run.context.bounds(),
+            storage: run.context.builder(),
         },
     )
     .map_err(tl_cause)

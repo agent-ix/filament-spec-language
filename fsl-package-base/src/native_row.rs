@@ -154,6 +154,15 @@ impl NativeRowError {
         self.stop.as_ref()
     }
 
+    /// Take the caller's original stop, retaining non-stop refusals.
+    pub fn into_stop(self) -> Result<Stop, Self> {
+        let Self { code, stop, locus } = self;
+        match stop {
+            Some(stop) => Ok(stop),
+            None => Err(Self { code, stop, locus }),
+        }
+    }
+
     /// The owner's original non-owning denial locus.
     #[must_use]
     pub fn locus(&self) -> Option<NativeJoinLocus> {

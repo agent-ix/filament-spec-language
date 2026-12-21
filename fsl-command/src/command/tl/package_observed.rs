@@ -33,6 +33,9 @@ use crate::command::{wire, Result, RunCause};
 /// model selections bind to and the snapshot of an `initial` request.
 pub(in crate::command) struct PackageRun<'a> {
     pub(in crate::command) cancel: &'a filament_exact::Cancel,
+    /// The route's original mutable evaluator context, used by every
+    /// cross-evaluation and to carry stops unchanged.
+    pub(in crate::command) context: &'a mut fsl_eval::context::EvalContext<'a>,
     /// Explicit caller sources for any refused condition's source rendering.
     pub(in crate::command) sources: &'a [fsl_foundation::Source],
     /// The domain package documents the request supplied.
@@ -42,7 +45,7 @@ pub(in crate::command) struct PackageRun<'a> {
     /// The bytes of the `initial` snapshot file.
     pub(in crate::command) snapshot: Option<&'a [u8]>,
     /// The value limits each valuation runs under.
-    pub(in crate::command) accounting: filament_exact::ValueLimits,
+    pub(in crate::command) value_limits: filament_exact::ValueLimits,
     /// The limits the `initial` snapshot is admitted under.
     pub(in crate::command) observation_limits: fsl_semantics::model::observation::ObservationLimits,
 }
@@ -127,6 +130,7 @@ pub(in crate::command) fn initial(
 fn clause_selection(
     lowering: &TlLowering,
     initial: Option<&Initial>,
+    run: &PackageRun<'_>,
 ) -> Result<ClauseRunSelection> {
     let selection: wire::ClauseRun = serde_json::from_value(super::selection(lowering))?;
     let parts = selection
@@ -138,8 +142,15 @@ fn clause_selection(
             BTreeMap::from([(super::INITIAL_KEY.to_owned(), initial.observation.clone())])
         })
         .unwrap_or_default();
-    read_clause_selection(parts, &observations, None)
-        .map_err(|error| invalid(&error.at, error.reason))
+    let exec = fsl_replay_spine::route::route_exec(run.context.bounds());
+    read_clause_selection(parts, &observations, None, &exec).map_err(|error| match error {
+        fsl_replay_spine::spine::ClauseReadError::Invalid(reason) => {
+            invalid(&reason.at, reason.reason)
+        }
+        fsl_replay_spine::spine::ClauseReadError::Stopped(record) => RunCause::SpineRun(
+            Box::new(fsl_replay::spine::RunRefusal::Stopped(record)),
+        ),
+    })
 }
 
 /// The native valuation `lowering`'s `cross_evaluate` asks of the clause
@@ -149,21 +160,35 @@ pub(super) fn observe(
     claim: &OccurrenceKey,
     key: &filament_exact::NodeKey,
     lowering: &TlLowering,
-    run: &PackageRun<'_>,
+    run: &mut PackageRun<'_>,
     initial: Option<&Initial>,
 ) -> Result<Observation> {
     let Some(cross) = &lowering.cross else {
         return Ok(Observation::Valued(Observed::default()));
     };
-    let model = PackageModelInput::of(bare, run.packages, run.model_limits)
-        .map_err(|refusal| not_read(&refusal))?;
+    let model = PackageModelInput::of_bounded(
+        bare,
+        run.packages,
+        run.model_limits,
+        run.context.bounds(),
+        run.context.builder(),
+    )
+    .map_err(|refusal| match refusal.into_stop() {
+        Ok(stop) => crate::command::ctx_stop(run.context, stop),
+        Err(refusal) => not_read(&refusal),
+    })?;
     let (source_clause, _evaluator_clause) = model
         .temporal_run_clause_with_source(
             claim,
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
+            run.context.bounds(),
+            run.context.builder(),
         )
-        .map_err(|refusal| clause_not_read(&refusal))?;
-    let selection = clause_selection(lowering, initial)?;
+        .map_err(|refusal| match refusal.into_stop() {
+            Ok(stop) => crate::command::ctx_stop(run.context, stop),
+            Err(refusal) => clause_not_read(&refusal),
+        })?;
+    let selection = clause_selection(lowering, initial, run)?;
     match cross {
         CrossEvaluate::Trace { .. } => trace(bare, &model, (&source_clause, key), run, selection),
         CrossEvaluate::Initial { .. } => {
@@ -193,7 +218,7 @@ fn trace(
         &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
-    run: &PackageRun<'_>,
+    run: &mut PackageRun<'_>,
     selection: ClauseRunSelection,
 ) -> Result<Observation> {
     let ClauseRunSelection::SampledTemporal { name, trace, .. } = &selection else {
@@ -251,10 +276,7 @@ fn trace(
     };
     // The valuation's route root: the request's value limits over the
     // caller's cancellation handle.
-    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    match fsl_replay::spine::run_package_valuation(&request, &mut ctx) {
+    match fsl_replay::spine::run_package_valuation(&request, run.context) {
         Ok(positions) => Ok(Observation::Valued(Observed {
             positions: Some(positions),
             behaviours: None,
@@ -275,7 +297,7 @@ fn behaviours(
         &filament_checked::model::temporal::CheckedTemporalClause,
         &filament_exact::NodeKey,
     ),
-    run: &PackageRun<'_>,
+    run: &mut PackageRun<'_>,
     initial: &Initial,
     selection: ClauseRunSelection,
 ) -> Result<Observation> {
@@ -288,7 +310,7 @@ fn behaviours(
         snapshots: &initial.snapshots,
         initial: &initial.observation.reference,
         observation_limits: run.observation_limits,
-        accounting: run.accounting,
+        accounting: run.value_limits,
         cancel: run.cancel,
         max_steps: initial.max_steps,
         emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
