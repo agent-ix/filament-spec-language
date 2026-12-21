@@ -821,7 +821,7 @@ mod tests {
         let cause = super::plan_refusal(
             fsl_foundation::diagnostic::StageFailure::Refused(
                 fsl_analyze::plan::PlanRefusal::OutputAdmission(
-                    fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
                         limit: 5,
                         consumed: 4,
                         requested: 2,
@@ -838,14 +838,14 @@ mod tests {
         );
         assert_eq!(error.category().exit_code(), 22);
         let envelope = error.value().unwrap();
-        assert_eq!(envelope["cause"], "output-bytes-exceeded");
-        assert_eq!(envelope["details"]["setting"], "emit.output_bytes");
+        assert_eq!(envelope["cause"], "node-count-exceeded");
+        assert_eq!(envelope["details"]["setting"], "output.projected_nodes");
         assert_eq!(envelope["details"]["bound"], "5");
         assert_eq!(envelope["details"]["actual"], "6");
         assert!(matches!(
             error.cause,
             RunCause::PlanOutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
                     limit: 5,
                     consumed: 4,
                     requested: 2,

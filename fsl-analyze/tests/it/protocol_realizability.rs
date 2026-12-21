@@ -45,8 +45,7 @@ fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: request.subject.model.simulation.limits.emit.projected_nodes,
-        output_bytes: request.subject.model.simulation.limits.emit.output_bytes,
+        projected_nodes: request.subject.model.simulation.limits.emit.projected_nodes,
     })
 }
 
@@ -274,21 +273,18 @@ impl Fixture {
         request: RealizabilityRequest<'_>,
         projected_nodes: u64,
     ) -> RealizabilityOutcome {
-        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        self.decide_needing_output(request, projected_nodes, published.subject.emit.output_bytes)
+        self.decide_needing_output(request, projected_nodes)
     }
 
-    /// [`Self::decide`] with explicit projected-node and canonical byte allowances.
+    /// [`Self::decide`] with an explicit projected-node allowance.
     fn decide_needing_output(
         &self,
         request: RealizabilityRequest<'_>,
         projected_nodes: u64,
-        output_bytes: u64,
     ) -> RealizabilityOutcome {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: projected_nodes,
-                output_bytes,
+                projected_nodes,
             },
         );
         realize(
@@ -453,7 +449,6 @@ fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
         &fixture.admitted,
         fixture.request(64),
         &found,
-        &mut output_admission,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("admitted");
@@ -469,7 +464,6 @@ fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
         &fixture.admitted,
         fixture.request(64),
         &edited,
-        &mut output_admission,
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("admitted");
@@ -1603,11 +1597,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     // request/publication data; this positive fixture does not assert a minimum.
     let mut engine_output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: AnalyzeLimits::published(DeadlineSupply::Unbounded)
-                .subject
-                .emit
-                .output_bytes,
+            projected_nodes: 10_000_000,
         },
     );
     let root = TestRoot::new();
@@ -1853,9 +1843,9 @@ fn realizability_settles_over_activation_on_each() {
     );
     let mut request = fixture.request(64);
     request.strategy_profile = Some("bounded".to_owned());
-    // A generous finite output allowance keeps this activation fixture focused
+    // A generous finite projected-node allowance keeps this activation fixture focused
     // on the arena result.
-    let outcome = fixture.decide_needing_output(request, 59_000_000, 92_000_000);
+    let outcome = fixture.decide_needing_output(request, 59_000_000);
     assert!(
         !matches!(outcome.1, AnalysisOutcome::Unsupported(_)),
         "{:?}",
