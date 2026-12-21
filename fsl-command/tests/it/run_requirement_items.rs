@@ -710,8 +710,11 @@ fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
     let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut structural = held.clone();
-    structural["node"] = graph.structural_value(&held["node"]).unwrap();
+    structural["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert_ne!(structural, held, "the fixture must exercise a held operand");
     let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let paired = |call: Value, provider: bool| {
@@ -895,8 +898,11 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
     );
     let held = entries(&documents(&source_run).0)[0]["request"]["claim"].clone();
     let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut structural = held.clone();
-    structural["node"] = graph.structural_value(&held["node"]).unwrap();
+    structural["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert_ne!(held, structural);
     let mut invalid = held.clone();
     invalid["node"]["path"]
@@ -1844,8 +1850,11 @@ fn structural(directory: &Path, held: &Value) -> Value {
         .expect("the unit compiles");
     let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
     let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut claim = held.clone();
-    claim["node"] = graph.structural_value(&held["node"]).unwrap();
+    claim["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert!(
         !claim["node"]["path"]
             .as_array()

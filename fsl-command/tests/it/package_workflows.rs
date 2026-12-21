@@ -10,41 +10,86 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 mod controls;
-mod preparation;
+mod literal_bodies;
 mod native_budget;
 mod parameter_inputs;
-mod literal_bodies;
+mod preparation;
 
 fn assert_json_equal(actual: &Value, expected: &Value) {
     fn mismatch(actual: &Value, expected: &Value, path: &str) -> Option<String> {
         match (actual, expected) {
             (Value::Object(actual), Value::Object(expected)) => {
-                if actual.keys().ne(expected.keys()) { return Some(format!("{path}: object members differ")); }
-                actual.iter().find_map(|(key, value)| mismatch(value, &expected[key], &format!("{path}/{key}")))
+                if actual.keys().ne(expected.keys()) {
+                    return Some(format!("{path}: object members differ"));
+                }
+                actual.iter().find_map(|(key, value)| {
+                    mismatch(value, &expected[key], &format!("{path}/{key}"))
+                })
             }
             (Value::Array(actual), Value::Array(expected)) => {
-                if actual.len() != expected.len() { return Some(format!("{path}: array lengths {} != {}", actual.len(), expected.len())); }
-                actual.iter().zip(expected).enumerate().find_map(|(index, (a, b))| mismatch(a, b, &format!("{path}/{index}")))
+                if actual.len() != expected.len() {
+                    return Some(format!(
+                        "{path}: array lengths {} != {}",
+                        actual.len(),
+                        expected.len()
+                    ));
+                }
+                actual
+                    .iter()
+                    .zip(expected)
+                    .enumerate()
+                    .find_map(|(index, (a, b))| mismatch(a, b, &format!("{path}/{index}")))
             }
             _ if actual == expected => None,
-            _ => Some(format!("{path}: {} != {}", actual.to_string().chars().take(160).collect::<String>(), expected.to_string().chars().take(160).collect::<String>())),
+            _ => Some(format!(
+                "{path}: {} != {}",
+                actual.to_string().chars().take(160).collect::<String>(),
+                expected.to_string().chars().take(160).collect::<String>()
+            )),
         }
     }
     let difference = mismatch(actual, expected, "");
-    let settlements = actual.get("dispositions").or_else(|| actual.get("verification_plan").and_then(|plan| plan.get("dispositions")))
-        .and_then(Value::as_object).map(|steps| steps.iter().map(|(name, step)|
-        format!("{name}: {}", json!({"status":step["status"], "code":step["result"]["code"],
+    let settlements = actual
+        .get("dispositions")
+        .or_else(|| {
+            actual
+                .get("verification_plan")
+                .and_then(|plan| plan.get("dispositions"))
+        })
+        .and_then(Value::as_object)
+        .map(|steps| {
+            steps
+                .iter()
+                .map(|(name, step)| {
+                    format!(
+                        "{name}: {}",
+                        json!({"status":step["status"], "code":step["result"]["code"],
             "cause":step["result"]["cause"], "diagnostic":step["result"]["diagnostic"],
             "outcome":step["result"]["outcome"], "result":step["result"]["result"],
             "refusal":step["result"]["refusal"], "native_diagnostic":step["result"]["diagnostics"],
-            "item_cause":step["result"]["items"][0]["cause"]}).to_string().chars().take(1200).collect::<String>()))
-        .collect::<Vec<_>>());
-    assert!(difference.is_none(), "{}; actual settlements: {settlements:?}", difference.unwrap_or_default());
+            "item_cause":step["result"]["items"][0]["cause"]})
+                        .to_string()
+                        .chars()
+                        .take(1200)
+                        .collect::<String>()
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+    assert!(
+        difference.is_none(),
+        "{}; actual settlements: {settlements:?}",
+        difference.unwrap_or_default()
+    );
 }
 
 fn assert_run_equal(actual: &(u8, Value), expected: &(u8, Value)) {
     assert_json_equal(&actual.1, &expected.1);
-    assert_eq!(actual.0, expected.0, "unexpected exit; actual code {}, cause {}", actual.1["code"], actual.1["cause"]);
+    assert_eq!(
+        actual.0, expected.0,
+        "unexpected exit; actual code {}, cause {}",
+        actual.1["code"], actual.1["cause"]
+    );
 }
 
 const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -111,7 +156,7 @@ fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempD
             "models":models(),"program":{"source":source("program.native")},
             "output":{"package":"package.json"},
             "handoff":{"directory":"handoff","package_name":"test:workflows:program.native",
-                "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}
+            }
         }}))
         .unwrap(),
     )
@@ -124,8 +169,13 @@ fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64
     run_with_negotiation(root, package, member, limits, &crate::negotiation::Fr290)
 }
 
-fn run_with_negotiation(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>,
-    negotiation: &dyn fsl_analyze::analyze::document::Negotiate) -> (u8, Value) {
+fn run_with_negotiation(
+    root: &Path,
+    package: bool,
+    member: Value,
+    limits: &BTreeMap<Setting, u64>,
+    negotiation: &dyn fsl_analyze::analyze::document::Negotiate,
+) -> (u8, Value) {
     let mut body = member;
     body["models"] = models();
     if package {
@@ -196,10 +246,20 @@ fn a_model_check_plan_rejects_a_universe_before_reading_its_missing_file() {
     assert_eq!(expected.0, 20, "{expected:?}");
     assert_eq!(expected.1["code"], "invalid_runtime_input");
     assert_eq!(expected.1["cause"], "unknown-member");
-    assert!(expected.1.to_string().contains("/request/verification_plan/universe_snapshot"));
-    std::fs::copy(root.join("handoff/verification-plans/0.json"), root.join("plan.json")).unwrap();
+    assert!(expected
+        .1
+        .to_string()
+        .contains("/request/verification_plan/universe_snapshot"));
+    std::fs::copy(
+        root.join("handoff/verification-plans/0.json"),
+        root.join("plan.json"),
+    )
+    .unwrap();
     std::fs::remove_file(root.join("program.native")).unwrap();
-    assert_eq!(run(root, true, package_plan(request), &BTreeMap::new()), expected);
+    assert_eq!(
+        run(root, true, package_plan(request), &BTreeMap::new()),
+        expected
+    );
 }
 
 #[trace("FR-1038-AC-2", "FSpec-FR-824-AC-9", "FR-752-AC-12", "FR-1039-AC-20")]
@@ -208,15 +268,24 @@ fn state_tester_plans_share_complete_universes_and_exact_unbounded_roots_without
     let declarations = PROGRAM.split("verify Release").next().unwrap();
     let program = format!("{declarations}\nverify Universe using v {{ check tested claim Ready method model_based_test domain M::Counter bound 20; }}\n");
     for incomplete in [false, true] {
-        let model = if incomplete { format!("{MODEL}\nobject UnboundedCell {{ n: Int[0, 1]; }}\npopulation unbounded_cells: UnboundedCell;\n") } else { MODEL.to_owned() };
+        let model = if incomplete {
+            format!("{MODEL}\nobject UnboundedCell {{ n: Int[0, 1]; }}\npopulation unbounded_cells: UnboundedCell;\n")
+        } else {
+            MODEL.to_owned()
+        };
         let directory = fixture_with_model_and_program(&model, &program);
         let root = directory.path();
         if incomplete {
-            let mut snapshot: Value = serde_json::from_slice(&std::fs::read(root.join("initial.json")).unwrap()).unwrap();
+            let mut snapshot: Value =
+                serde_json::from_slice(&std::fs::read(root.join("initial.json")).unwrap()).unwrap();
             snapshot["populations"].as_array_mut().unwrap().push(json!({
                 "population":"ix://test/workflows/unbounded_cells", "complete":false, "objects":[],
             }));
-            std::fs::write(root.join("initial.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            std::fs::write(
+                root.join("initial.json"),
+                serde_json::to_vec(&snapshot).unwrap(),
+            )
+            .unwrap();
         }
         let request = json!({"verification_plan":{"plan":"Universe","universe_snapshot":"initial.json","seed":7,"max_trace_length":8}});
         let expected = run(root, false, request.clone(), &BTreeMap::new());
@@ -225,21 +294,31 @@ fn state_tester_plans_share_complete_universes_and_exact_unbounded_roots_without
             assert_eq!(expected.0, 20, "{expected:?}");
             assert_eq!(tested["status"], "declined");
             assert_eq!(tested["result"]["refusal"]["code"], "requires_bound");
-            assert_eq!(tested["result"]["refusal"]["details"]["domains"], json!([{
-                "key":{"kind":"population","member_type":{"package":"test/workflows","path":["model","object_type","ix://test/workflows/UnboundedCell"],"ordinal":0},"ordinal":1},
-                "kind":"population",
-            }]));
+            assert_eq!(
+                tested["result"]["refusal"]["details"]["domains"],
+                json!([{
+                    "key":{"kind":"population","member_type":{"package":"test/workflows","path":["model","object_type","ix://test/workflows/UnboundedCell"],"ordinal":0},"ordinal":1},
+                    "kind":"population",
+                }])
+            );
             assert!(tested["result"].get("cases").is_none());
         } else {
             assert_eq!(expected.0, 0, "{expected:?}");
             assert_eq!(tested["status"], "tested");
             assert_eq!(tested["result"]["cases"]["generated"], 20);
         }
-        std::fs::copy(root.join("handoff/verification-plans/0.json"), root.join("plan.json")).unwrap();
+        std::fs::copy(
+            root.join("handoff/verification-plans/0.json"),
+            root.join("plan.json"),
+        )
+        .unwrap();
         std::fs::remove_file(root.join("program.native")).unwrap();
         let actual = run(root, true, package_plan(request.clone()), &BTreeMap::new());
         assert_run_equal(&actual, &expected);
-        assert_eq!(run(root, true, package_plan(request), &BTreeMap::new()), actual);
+        assert_eq!(
+            run(root, true, package_plan(request), &BTreeMap::new()),
+            actual
+        );
     }
 }
 
@@ -247,10 +326,14 @@ fn state_tester_plans_share_complete_universes_and_exact_unbounded_roots_without
 #[test]
 fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
-    use fsl_route::{CandidateOutcome, routing::RouteDisposition};
+    use fsl_route::{routing::RouteDisposition, CandidateOutcome};
     struct Count(std::cell::Cell<u64>);
     impl fsl_analyze::analyze::document::Negotiate for Count {
-        fn negotiate(&self, _: &ClaimItem, _: &CandidateOutcome) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+        fn negotiate(
+            &self,
+            _: &ClaimItem,
+            _: &CandidateOutcome,
+        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)
         }
@@ -263,8 +346,16 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
         (2, "/claim/node/package", json!("foreign-package")),
         (2, "/claim/node/path", json!(["absent-node"])),
         (2, "/claim/occurrence/role", json!("anchor")),
-        (1, "/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64)),
-        (2, "/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64)),
+        (
+            1,
+            "/claim/occurrence/ordinal",
+            json!(9_007_199_254_740_991_u64),
+        ),
+        (
+            2,
+            "/claim/occurrence/ordinal",
+            json!(9_007_199_254_740_991_u64),
+        ),
         (2, "/domain/package", json!("foreign-package")),
         (2, "/domain/node", json!("ix://absent/Counter")),
         (2, "/method/kind", json!("value-validity")),
@@ -278,14 +369,32 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
         } else {
             *document.pointer_mut(&at).unwrap() = replacement;
         }
-        std::fs::write(root.join("plan.json"), serde_json::to_vec(&document).unwrap()).unwrap();
+        std::fs::write(
+            root.join("plan.json"),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
         let count = Count(std::cell::Cell::new(0));
-        let actual = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
+        let actual = run_with_negotiation(
+            root,
+            true,
+            package_plan(plan_request()),
+            &BTreeMap::new(),
+            &count,
+        );
         assert_eq!(actual.0, 20, "{actual:?}");
         assert_eq!(actual.1["code"], "invalid_runtime_input");
         assert_eq!(actual.1["cause"], "invalid-value");
-        let pointed = if suffix == "/claim/node/path" { "/claim/node" } else { suffix };
-        assert_eq!(actual.1["details"]["path"], format!("/request/verification_plan/document/nodes/{index}{pointed}"), "{actual:?}");
+        let pointed = if suffix == "/claim/node/path" {
+            "/claim/node"
+        } else {
+            suffix
+        };
+        assert_eq!(
+            actual.1["details"]["path"],
+            format!("/request/verification_plan/document/nodes/{index}{pointed}"),
+            "{actual:?}"
+        );
         assert_eq!(count.0.get(), 0);
     }
 }
@@ -301,24 +410,40 @@ fn handoff_emits_zero_or_two_sidecars_and_document_alone_selects_the_second() {
     let root = directory.path();
     let bytes = std::fs::read(root.join("handoff/checked-package.json")).unwrap();
     assert_eq!(bytes, std::fs::read(root.join("package.json")).unwrap());
-    let first: Value = serde_json::from_slice(&std::fs::read(root.join("handoff/verification-plans/0.json")).unwrap()).unwrap();
-    let selected: Value = serde_json::from_slice(&std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap()).unwrap();
+    let first: Value = serde_json::from_slice(
+        &std::fs::read(root.join("handoff/verification-plans/0.json")).unwrap(),
+    )
+    .unwrap();
+    let selected: Value = serde_json::from_slice(
+        &std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(first["plan"]["name"], "Release");
     assert_eq!(selected["plan"]["name"], "Second");
     let mut source_request = plan_request();
     source_request["verification_plan"]["plan"] = json!("Second");
     let expected = run(root, false, source_request.clone(), &BTreeMap::new());
     assert_eq!(expected.0, 0, "{expected:?}");
-    source_request["verification_plan"].as_object_mut().unwrap().remove("plan");
-    source_request["verification_plan"]["document"] = json!({"file":"handoff/verification-plans/1.json"});
+    source_request["verification_plan"]
+        .as_object_mut()
+        .unwrap()
+        .remove("plan");
+    source_request["verification_plan"]["document"] =
+        json!({"file":"handoff/verification-plans/1.json"});
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, source_request, &BTreeMap::new());
     assert_run_equal(&actual, &expected);
-    assert_eq!(bytes, std::fs::read(root.join("handoff/checked-package.json")).unwrap());
+    assert_eq!(
+        bytes,
+        std::fs::read(root.join("handoff/checked-package.json")).unwrap()
+    );
     let before = std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap();
     std::fs::write(root.join("program.native"), second).unwrap();
     assert!(command::compile(&CompileRequest::new(&root.join("compile.json"))).is_err());
-    assert_eq!(before, std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap());
+    assert_eq!(
+        before,
+        std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap()
+    );
 }
 
 #[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10")]
@@ -337,7 +462,10 @@ fn matching_model_test_retains_the_source_record_without_source() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
-    assert_json_equal(&actual.1["model_based_test"], &expected.1["model_based_test"]);
+    assert_json_equal(
+        &actual.1["model_based_test"],
+        &expected.1["model_based_test"],
+    );
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
 }
@@ -345,25 +473,52 @@ fn matching_model_test_retains_the_source_record_without_source() {
 #[trace("FR-1039-AC-20", "FR-940-AC-71", "FSpec-FR-190-AC-10")]
 #[test]
 fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
-    let program = format!("{PROGRAM}\npredicate Bounded using v (x: Int[0, 5]): Boolean {{ x <= 3 }}\n");
+    let program =
+        format!("{PROGRAM}\npredicate Bounded using v (x: Int[0, 5]): Boolean {{ x <= 3 }}\n");
     let directory = fixture_with_program(&program);
     let root = directory.path();
     let request = json!({"model_based_test":{"clause":"Bounded","seed":7,"max_cases":20}});
     let expected = run(root, false, request.clone(), &BTreeMap::new());
     assert_eq!(expected.0, 10, "{expected:?}");
     assert_eq!(expected.1["model_based_test"]["result"], "refuted");
-    assert!(expected.1["model_based_test"]["counterexample"].is_object(), "{expected:?}");
-    assert_eq!(expected.1["model_based_test"]["counterexample"]["values"][0]["value"], json!({"type":"integer","value":"4"}));
+    assert!(
+        expected.1["model_based_test"]["counterexample"].is_object(),
+        "{expected:?}"
+    );
+    assert_eq!(
+        expected.1["model_based_test"]["counterexample"]["values"][0]["value"],
+        json!({"type":"integer","value":"4"})
+    );
     use fsl_package::AnalysisView;
     let admitted = fsl_command::checked_handoff::verify(&root.join("handoff")).unwrap();
     let view = fsl_package::BarePackage::new(&admitted);
-    let function = view.value_function("Bounded").unwrap_or_else(|| panic!("Bounded must be a value function; named declarations: {:?}", view.declared_names().iter().map(|(name, _)| name).collect::<Vec<_>>()));
-    assert!(view.node_key(&function.node).is_some(), "the admitted callable has a structural key");
+    let function = view.value_function("Bounded").unwrap_or_else(|| {
+        panic!(
+            "Bounded must be a value function; named declarations: {:?}",
+            view.declared_names()
+                .iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        )
+    });
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    assert!(
+        view.node_key(&function.node, fixture.bounds(), fixture.storage())
+            .expect("the bounded structural key read succeeds")
+            .is_some(),
+        "the admitted callable has a structural key"
+    );
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
-    assert_json_equal(&actual.1["model_based_test"], &expected.1["model_based_test"]);
-    assert_eq!(run(root, true, request, &BTreeMap::new()).1["model_based_test"], actual.1["model_based_test"]);
+    assert_json_equal(
+        &actual.1["model_based_test"],
+        &expected.1["model_based_test"],
+    );
+    assert_eq!(
+        run(root, true, request, &BTreeMap::new()).1["model_based_test"],
+        actual.1["model_based_test"]
+    );
 }
 
 #[trace(

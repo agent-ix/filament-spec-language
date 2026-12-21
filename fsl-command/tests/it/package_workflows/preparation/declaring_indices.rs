@@ -6,8 +6,11 @@ use super::*;
 #[trace("FR-753-AC-8")]
 #[test]
 fn imported_compact_node_keys_use_the_librarys_different_same_index_row() {
+    use fsl_replay_base::test_support::prelude::FixtureContext;
+
     let directory = super::super::controls::library_fixture();
     with_input(directory.path(), |owner, _| {
+        let fixture = FixtureContext::new();
         let app = owner.package();
         let library = app
             .dependency_views()
@@ -26,14 +29,27 @@ fn imported_compact_node_keys_use_the_librarys_different_same_index_row() {
                 }
             })
         }).expect("the genuine app and library fixtures retain different operand rows at a shared compact index");
-        let expected = library.node_key(&selected.node_id).unwrap();
+        let expected = library
+            .node_key(&selected.node_id, fixture.bounds(), fixture.storage())
+            .unwrap()
+            .expect("the selected dependency declaration has a node key");
+        let app_key = app
+            .node_key(&selected.node_id, fixture.bounds(), fixture.storage())
+            .unwrap();
         assert_ne!(
-            app.node_key(&selected.node_id).as_ref(),
+            app_key.as_ref(),
             Some(&expected),
             "root-only row resolution cannot supply this library identity"
         );
         assert_eq!(
-            owner.prepare_node_key(library, &selected.node_id).unwrap(),
+            owner
+                .prepare_node_key(
+                    library,
+                    &selected.node_id,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap(),
             expected
         );
     });
