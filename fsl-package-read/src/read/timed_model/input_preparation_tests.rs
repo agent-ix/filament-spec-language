@@ -5,10 +5,16 @@ use super::*;
 use crate::bare_timed::probability::TimedReadContext;
 use crate::input_preparation::{InputPreparation, InputPreparationStop};
 use crate::{BarePackage, ProbabilityReadFailure};
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{CancelCause, Integer, Rational, Stop};
 use ix_trace_rs::trace;
 use std::sync::Arc;
+
+type Resources = (filament_exact::Bounds, filament_exact::StorageBudget);
+
+fn resources() -> Resources {
+    fsl_package_base::V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new())
+}
 
 fn deadline() -> Stop {
     Stop::Cancelled {
@@ -19,8 +25,8 @@ fn deadline() -> Stop {
 // Reuse the already emitted, strictly read source/imported-model fixture.
 // No producer model or identity is reconstructed by the selector tests.
 fn membership_fixture<R>(
-    original: &mut NativeJoinBudget,
-    check: impl FnOnce(&BarePackage<'_>, &mut NativeJoinBudget) -> R,
+    original: &Resources,
+    check: impl FnOnce(&BarePackage<'_>, &Resources) -> R,
 ) -> R {
     let packages = fsl_model_intake::package_input(
         [include_bytes!(concat!(
@@ -28,8 +34,8 @@ fn membership_fixture<R>(
             "/../examples/config-version/model.semantic-ir.json"
         ))
         .as_slice()],
-        original.bounds(),
-        original.storage(),
+        &original.0,
+        &original.1,
     )
     .unwrap();
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24);
@@ -42,15 +48,15 @@ fn membership_fixture<R>(
     let identities = crate::ReadIdentityRows::read(
         include_bytes!("../../source_model_availability/timed/fixtures/identities.json"),
         &admitted,
-        original.bounds(),
-        original.storage(),
+        &original.0,
+        &original.1,
     )
     .unwrap();
     let equality = crate::ReadEqualityRows::read(
         include_bytes!("../../source_model_availability/timed/fixtures/equality.json"),
         &admitted,
-        original.bounds(),
-        original.storage(),
+        &original.0,
+        &original.1,
     )
     .unwrap();
     let bare = BarePackage::new(&admitted)
@@ -59,8 +65,8 @@ fn membership_fixture<R>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            original.bounds(),
-            original.storage(),
+            &original.0,
+            &original.1,
         )
         .unwrap();
     check(&bare, original)
@@ -79,10 +85,10 @@ fn package_subject(bare: &BarePackage<'_>) -> CheckedNodeId {
 
 fn select_repeated(
     bare: &BarePackage<'_>,
-    original: &NativeJoinBudget,
+    original: &Resources,
 ) -> Result<usize, ProbabilityReadFailure> {
     let subject = package_subject(bare);
-    let mut preparation = InputPreparation::of(original, locus());
+    let mut preparation = InputPreparation::new(&original.0, &original.1, locus());
     let keys = keys(bare.package(), &mut preparation);
     let models = projection(bare.package(), &mut preparation).unwrap();
     let expected = models
@@ -93,9 +99,9 @@ fn select_repeated(
                     filament_contract_model::ModelForm::ObjectType,
                 ))
                 && bare.package().resolved_graph().nodes.iter().any(|node| {
-                    keys.key(&node.node_id, original.bounds(), original.storage()).unwrap()
+                    keys.key(&node.node_id, &original.0, &original.1).unwrap()
                         == keys
-                            .key(&root.model, original.bounds(), original.storage())
+                            .key(&root.model, &original.0, &original.1)
                             .unwrap()
                         && matches!(&node.owner, Some(CheckedNodeOwner::Model { .. }))
                 })
@@ -113,10 +119,10 @@ fn select_repeated(
         assert_eq!(actual, expected);
         assert_ne!(
             keys
-                .key(&actual.model, original.bounds(), original.storage())
+                .key(&actual.model, &original.0, &original.1)
                 .unwrap(),
             keys
-                .key(&subject, original.bounds(), original.storage())
+                .key(&subject, &original.0, &original.1)
                 .unwrap()
         );
     }
@@ -126,8 +132,8 @@ fn select_repeated(
 #[trace("FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-38")]
 #[test]
 fn probability_time_owner_selection_repeats_the_selected_owner() {
-    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    membership_fixture(&mut original, |bare, original| {
+    let original = resources();
+    membership_fixture(&original, |bare, original| {
         assert_eq!(select_repeated(bare, original).unwrap(), 3);
     });
 }
@@ -135,12 +141,12 @@ fn probability_time_owner_selection_repeats_the_selected_owner() {
 #[trace("FR-940-AC-39", "FR-940-AC-67")]
 #[test]
 fn package_time_owner_membership_observes_the_original_cancellation() {
-    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    membership_fixture(&mut original, |bare, original| {
-        let mut preparation = InputPreparation::of(original, locus());
+    let original = resources();
+    membership_fixture(&original, |bare, original| {
+        let mut preparation = InputPreparation::new(&original.0, &original.1, locus());
         let keys = self::keys(bare.package(), &mut preparation);
         let models = projection(bare.package(), &mut preparation).unwrap();
-        original.bounds().cancel().cancel(CancelCause::Deadline);
+        original.0.cancel().cancel(CancelCause::Deadline);
         let context = TimedReadContext {
             roots: &models,
             keys: &keys,
@@ -160,8 +166,8 @@ fn package_time_owner_membership_observes_the_original_cancellation() {
 #[trace("FR-940-AC-6", "FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-38")]
 #[test]
 fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses() {
-    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    membership_fixture(&mut original, |bare, original| {
+    let original = resources();
+    membership_fixture(&original, |bare, original| {
         let keys;
         let models;
         let subject;
@@ -171,7 +177,7 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
         let foreign: Vec<_>;
         let duplicate;
         {
-            let mut preparation = InputPreparation::of(original, locus());
+            let mut preparation = InputPreparation::new(&original.0, &original.1, locus());
             keys = self::keys(bare.package(), &mut preparation);
             models = projection(bare.package(), &mut preparation).unwrap();
             subject = package_subject(bare);
@@ -298,11 +304,11 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
                     identities: &invalid_rows,
                     equality: None,
                 },
-                original.bounds(),
-                original.storage(),
+                &original.0,
+                &original.1,
             )
             .unwrap();
-        let mut preparation = InputPreparation::of(original, locus());
+        let mut preparation = InputPreparation::new(&original.0, &original.1, locus());
         let context = TimedReadContext {
             roots: &models,
             keys: &keys,
@@ -330,8 +336,8 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
 fn probability_constraints_preserve_over_slots_and_collection_boundaries() {
     let package = package();
     let bare = BarePackage::new(&package);
-    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::of(&original, locus());
+    let original = resources();
+    let mut preparation = InputPreparation::new(&original.0, &original.1, locus());
     let keys = keys(&package, &mut preparation);
     let models = projection(&package, &mut preparation).unwrap();
     assert!(read_constraints(&bare, &models, &keys, &mut preparation).unwrap() >= 3);
@@ -470,8 +476,8 @@ fn guard_families_projection_preserves_the_families_and_cancellation() {
     let package = crate::read::test_support::admitted_guard_family_witness().unwrap();
     let parts =
         aggregate(binding(&package.resolved_graph().nodes[94].body, "parts").unwrap()).unwrap();
-    let project = |budget: &NativeJoinBudget| {
-        let mut preparation = InputPreparation::of(budget, locus());
+    let project = |budget: &Resources| {
+        let mut preparation = InputPreparation::new(&budget.0, &budget.1, locus());
         let funding = funding::Funding::new(&mut preparation);
         let result = project_guard_parts(parts, &funding);
         match funding.take_failure() {
@@ -479,12 +485,12 @@ fn guard_families_projection_preserves_the_families_and_cancellation() {
             None => result.map_err(TimedModelReadFailure::Shape),
         }
     };
-    let full = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let full = resources();
     let expected = project(&full).unwrap();
     assert!(!expected[0].families.is_empty());
-    assert_eq!(full.storage().live(), 0, "the projection released its bytes");
-    let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    cancelled.bounds().cancel().cancel(CancelCause::Deadline);
+    assert_eq!(full.1.live(), 0, "the projection released its bytes");
+    let cancelled = resources();
+    cancelled.0.cancel().cancel(CancelCause::Deadline);
     assert!(matches!(
         project(&cancelled),
         Err(TimedModelReadFailure::Stopped(stop)) if stop == deadline()
@@ -528,7 +534,7 @@ fn read_constraints(
     keys: &fsl_package_base::wire_id::WireGraph,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<usize, ProbabilityReadFailure> {
-    let plain = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let plain = resources();
     let context = TimedReadContext {
         roots: models,
         keys,
@@ -582,11 +588,11 @@ fn read_constraints(
                     Rational::from_parts(
                         &integer(numerator),
                         &integer(denominator),
-                        plain.bounds(),
-                        plain.storage(),
+                        &plain.0,
+                        &plain.1,
                     )
                     .unwrap(),
-                    bare.node_key(&constraint.metadata.node_id, plain.bounds(), plain.storage())
+                    bare.node_key(&constraint.metadata.node_id, &plain.0, &plain.1)
                         .unwrap()
                         .unwrap(),
                     None,
@@ -607,9 +613,9 @@ fn read_constraints(
 fn repeated_probability_constraints_share_one_projection() {
     let package = package();
     let bare = BarePackage::new(&package);
-    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let keys = keys(&package, &mut InputPreparation::of(&original, locus()));
-    let models = projection(&package, &mut InputPreparation::of(&original, locus())).unwrap();
+    let original = resources();
+    let keys = keys(&package, &mut InputPreparation::new(&original.0, &original.1, locus()));
+    let models = projection(&package, &mut InputPreparation::new(&original.0, &original.1, locus())).unwrap();
     for root in &models {
         let wire = package
             .resolved_graph()
@@ -650,12 +656,12 @@ fn repeated_probability_constraints_share_one_projection() {
         &bare,
         &models,
         &keys,
-        &mut InputPreparation::of(&original, locus()),
+        &mut InputPreparation::new(&original.0, &original.1, locus()),
     )
     .unwrap();
     assert!(count >= 3, "repeat real admitted constraints");
     let declared =
-        TimedModelNodes::from_admitted(&package, original.bounds(), original.storage()).unwrap();
+        TimedModelNodes::from_admitted(&package, &original.0, &original.1).unwrap();
     assert_eq!(
         models, declared,
         "funding preserves every admitted table and its declared order"
@@ -667,13 +673,13 @@ fn repeated_probability_constraints_share_one_projection() {
 fn timed_projection_and_repeated_constraint_reads_observe_cancellation() {
     let package = package();
     let bare = BarePackage::new(&package);
-    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let keys = keys(&package, &mut InputPreparation::of(&original, locus()));
-    let models = projection(&package, &mut InputPreparation::of(&original, locus())).unwrap();
+    let original = resources();
+    let keys = keys(&package, &mut InputPreparation::new(&original.0, &original.1, locus()));
+    let models = projection(&package, &mut InputPreparation::new(&original.0, &original.1, locus())).unwrap();
     for in_projection in [true, false] {
-        let cancelled = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        cancelled.bounds().cancel().cancel(CancelCause::Deadline);
-        let mut preparation = InputPreparation::of(&cancelled, locus());
+        let cancelled = resources();
+        cancelled.0.cancel().cancel(CancelCause::Deadline);
+        let mut preparation = InputPreparation::new(&cancelled.0, &cancelled.1, locus());
         if in_projection {
             assert!(matches!(
                 projection(&package, &mut preparation),

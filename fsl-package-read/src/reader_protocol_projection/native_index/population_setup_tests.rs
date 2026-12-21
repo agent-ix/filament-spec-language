@@ -2,7 +2,7 @@
 //! Population preparation stops before allocating a projection request.
 use super::*;
 use crate::input_preparation::InputPreparationStop;
-use filament_contract_model::{NativeJoinBudget, SelectedExactIdentities};
+use filament_contract_model::{SelectedExactIdentities};
 use filament_exact::{CancelCause, Stop};
 use ix_trace_rs::trace;
 use std::sync::Arc;
@@ -48,10 +48,14 @@ fn prepare(
     let identities = SelectedExactIdentities::default();
     let equality = EqualityDecisions::default();
     let projections = ExactProjections::default();
-    let original = NativeJoinBudget::new(u64::MAX, storage);
+    let bounds = filament_exact::Bounds::new(
+        fsl_package_base::V2ReadLimits::fixture().value_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, storage);
     let mut entered = 0;
     let failure = 'prepared: {
-        let mut preparation = InputPreparation::of(&original, locus());
+        let mut preparation = InputPreparation::new(&bounds, &storage, locus());
         if let Err(failure) = preparation.work(7) {
             break 'prepared Some(InputPreparationFailure::Stop(failure));
         }
@@ -79,7 +83,7 @@ fn prepare(
             .iter()
             .position(|row| {
                 row.body
-                    .literal_read(original.bounds(), original.storage())
+                    .literal_read(&bounds, &storage)
                     .unwrap()
                     .is_some_and(|literal| {
                         matches!(
@@ -104,7 +108,7 @@ fn prepare(
         .unwrap();
         let outcome = if setup {
             if cancel_setup {
-                original.bounds().cancel().cancel(CancelCause::Deadline);
+                bounds.cancel().cancel(CancelCause::Deadline);
             }
             walker
                 .with_populations_prepared(&bare)

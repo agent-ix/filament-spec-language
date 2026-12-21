@@ -7,8 +7,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "test-support"))]
-use filament_contract_model::read_checked_package;
 use filament_contract_model::{
     CheckedArtifactRef, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
@@ -70,25 +68,6 @@ pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized
     )
 }
 
-/// Admit fixture package documents against evidence and a shared read budget.
-/// Test-only.
-#[cfg(any(test, feature = "test-support"))]
-pub fn admit_checked_package_with_budget<D: PackageDocumentSource + ?Sized>(
-    bytes: &[u8],
-    documents: &D,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
-    limits: V2ReadLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    admit_checked_package_with_budget_from_map(
-        bytes,
-        &documents.package_documents(),
-        dependencies,
-        limits,
-        budget,
-    )
-}
-
 /// A package the strict reader refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageAdmissionRefusal {
@@ -135,33 +114,8 @@ pub(crate) fn admit_checked_package_with_dependencies_from_map(
     limits: V2ReadLimits,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
-    let native = filament_contract_model::NativeJoinBudget::new(limits.work, limits.storage);
-    match read_checked_package(bytes, limits.for_ir(), &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => {
-            match crate::internal::plan_candidate_refusal_bounded(
-                &package, native.bounds(), native.storage(),
-            ) {
-                Ok(Some(refusal)) => Err(of_reader_refusal(&refusal)),
-                Ok(None) => Ok(*package),
-                Err(stop) => Err(stopped_refusal(stop)),
-            }
-        }
-        CheckedPackageDispatchResult::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal_bounded(
-                bytes, refusal, native.bounds(), native.storage(),
-            ) {
-                Ok(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
-                Err(stop) => Err(stopped_refusal(stop)),
-            }
-        }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            Err(reader_ceiling_refusal(incomplete))
-        }
-        CheckedPackageDispatchResult::CatalogUnavailable(error) => {
-            Err(unavailable_catalog_refusal(error))
-        }
-        CheckedPackageDispatchResult::Stopped(stop) => Err(stopped_refusal(stop)),
-    }
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    admit_checked_package_with_evidence_bounded(bytes, &evidence, limits, &bounds, &storage)
 }
 
 /// The stage limit a reader ceiling is: the `i2.*` setting that raises it,
@@ -230,64 +184,6 @@ pub fn stopped_refusal(stop: filament_exact::Stop) -> PackageAdmissionRefusal {
         pointer: None,
         identity: None,
         reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Stopped(stop))),
-    }
-}
-
-/// Strict admission consuming the invocation's shared work allowance.
-///
-/// # Errors
-/// Preserves strict-reader refusals and cumulative typed budget denials.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package_with_budget_from_map(
-    bytes: &[u8],
-    documents: &BTreeMap<String, Vec<u8>>,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
-    limits: V2ReadLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
-    admit_checked_package_with_evidence(bytes, &evidence, limits, budget)
-}
-
-/// Exercise shared native read accounting in test fixtures.
-///
-/// # Errors
-/// Preserves strict-reader refusals and cumulative typed budget denials.
-#[implements("FR-255-AC-16")]
-#[cfg(any(test, feature = "test-support"))]
-pub fn admit_checked_package_with_evidence(
-    bytes: &[u8],
-    evidence: &CheckedPackageEvidence,
-    limits: V2ReadLimits,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    match filament_contract_model::read_checked_package_with_budget(
-        bytes,
-        limits.for_ir(),
-        evidence,
-        budget,
-    ) {
-        Read::AdmittedV2(package) => {
-            match crate::internal::plan_candidate_refusal_bounded(
-                &package, budget.bounds(), budget.storage(),
-            ) {
-                Ok(Some(refusal)) => Err(of_reader_refusal(&refusal)),
-                Ok(None) => Ok(*package),
-                Err(stop) => Err(stopped_refusal(stop)),
-            }
-        }
-        Read::Refused(refusal) => {
-            match crate::internal::locate_plan_candidate_refusal_bounded(
-                bytes, refusal, budget.bounds(), budget.storage(),
-            ) {
-                Ok(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
-                Err(stop) => Err(stopped_refusal(stop)),
-            }
-        }
-        Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
-        Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
-        Read::Stopped(stop) => Err(stopped_refusal(stop)),
     }
 }
 

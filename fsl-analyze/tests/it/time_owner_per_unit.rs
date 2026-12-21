@@ -338,11 +338,11 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         let bytes = emission.package().bytes();
         let admitted = fsl_package::admit_checked_package(bytes, &packages, limits.read)
             .expect("strict reader admits both timed roots");
-        let bounds = fixture_bounds();
-        let storage = fixture_storage();
-        let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage)
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = limits.read.execution_resources(witness_bounds.cancel());
+        let identities = fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
             .expect("original identity witnesses");
-        let equality = fsl_package::equality_witness(&emission, &admitted, &bounds, &storage)
+        let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
             .expect("original equality witnesses");
         let bare = BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
@@ -351,8 +351,8 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &bounds,
-                &storage,
+                witness_bounds,
+                &witness_storage,
             )
             .expect("original admitted witnesses join");
         assert_eq!(bare.canonical_bytes(), Some(bytes));

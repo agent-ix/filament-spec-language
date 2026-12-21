@@ -2,7 +2,9 @@
 //! Recording requirements over the original checked finite sample subject.
 
 use super::{RecordingCause, RecordingRefusal, RecordingVerdict, RequirementVerdict};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_spine::spine::temporal_verdict::{TemporalUndefinedCause, TemporalVerdict};
+use fsl_replay_spine::spine::{CallOutcome, RunRefusal};
 use ix_trace_rs::implements;
 
 mod dispatch;
@@ -20,6 +22,42 @@ pub(super) fn stopped(stop: filament_exact::Stop) -> RecordingRefusal {
         stop,
         locus: None,
     })
+}
+
+fn recorded_stop(record: Box<StopRecord>) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::RecordedStop(record))
+}
+
+fn carry_call_stop(refusal: RunRefusal) -> Result<RunRefusal, RecordingRefusal> {
+    match refusal {
+        RunRefusal::KernelStop(stop) => Err(stopped(stop)),
+        RunRefusal::Stopped(record) => Err(recorded_stop(record)),
+        RunRefusal::Cancelled(cause) => Err(cancelled(cause)),
+        other => Ok(other),
+    }
+}
+
+fn refused_evaluation(name: &str, outcome: CallOutcome) -> RecordingRefusal {
+    match outcome {
+        CallOutcome::Incomplete(incomplete) => recorded_stop(Box::new(incomplete.stop)),
+        other => non_temporal(name, format!("Evaluate({other:?})")),
+    }
+}
+
+fn has_stop(result: &Result<TemporalVerdict, RecordingRefusal>) -> bool {
+    use super::NativeProtocolPrefixRefusal;
+
+    match result {
+        Ok(TemporalVerdict::Incomplete(_) | TemporalVerdict::Cancelled(_)) => true,
+        Err(refusal) => matches!(
+            refusal.native_prefix(),
+            Some(
+                NativeProtocolPrefixRefusal::Stopped { .. }
+                    | NativeProtocolPrefixRefusal::RecordedStop(_)
+            )
+        ),
+        _ => false,
+    }
 }
 
 fn source_failure(name: &str) -> RecordingRefusal {
@@ -60,7 +98,7 @@ fn source_requirement(
     use crate::source_finite_subject::{
         run_source_subject, SourceSubjectRefusal, SubjectInput, SubjectSamples,
     };
-    use fsl_replay_spine::spine::call::{convert_outcome, RunRefusal};
+    use fsl_replay_spine::spine::call::convert_outcome;
 
     if let Some(cause) = ctx.bounds().cancel().cause() {
         return Err(cancelled(cause));
@@ -102,13 +140,16 @@ fn source_requirement(
                     Err(fsl_eval::temporal::TemporalRefusal::ConditionRefused { .. }),
                 ) => {
                     match convert_outcome(evaluation, package.checker_record(), &[], ctx.route()) {
-                        Ok(outcome) => Err(non_temporal(name, format!("Evaluate({outcome:?})"))),
-                        Err(refusal) => match *refusal {
-                            RunRefusal::Fault(_) | RunRefusal::SourceNotSupplied { .. } => {
+                        Ok(outcome) => Err(refused_evaluation(name, outcome)),
+                        Err(refusal) => match carry_call_stop(*refusal) {
+                            Err(stop) => Err(stop),
+                            Ok(RunRefusal::Fault(_) | RunRefusal::SourceNotSupplied { .. }) => {
                                 Err(source_failure(name))
                             }
-                            other => Err(non_temporal(name, format!("ArgumentRefusal({other:?})"))),
-                        },
+                            Ok(other) => {
+                                Err(non_temporal(name, format!("ArgumentRefusal({other:?})")))
+                            }
+                        }
                     }
                 }
                 (_, Ok(_)) if inactive => Ok(TemporalVerdict::Inactive),
@@ -122,7 +163,9 @@ fn source_requirement(
     };
     // The source monitor observes cancellation after evaluation and before record diagnostics.
     if let Some(cause) = ctx.bounds().cancel().cause() {
-        return Err(cancelled(cause));
+        if !has_stop(&candidate) {
+            return Err(cancelled(cause));
+        }
     }
     let verdict = candidate?;
     if let TemporalVerdict::Undefined {
@@ -134,7 +177,7 @@ fn source_requirement(
         crate::source_atom::render_clause_atom(package, &[], name, *atom)
             .map_err(|_| source_failure(name))?;
     }
-    temporal_verdict(name, &verdict, closed, ctx.bounds().cancel())
+    temporal_verdict(name, verdict, closed, ctx.bounds().cancel())
 }
 
 /// Interpret the native verdict after the route's original report diagnostics.
@@ -147,13 +190,16 @@ fn source_requirement(
 )]
 fn temporal_verdict(
     name: &str,
-    verdict: &TemporalVerdict,
+    verdict: TemporalVerdict,
     closed: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     use TemporalVerdict as V;
     if let Some(cause) = cancel.cause() {
-        if !matches!(verdict, V::Holds | V::Violated { .. } | V::Inactive) {
+        if !matches!(
+            verdict,
+            V::Holds | V::Violated { .. } | V::Inactive | V::Cancelled(_) | V::Incomplete(_)
+        ) {
             return Err(cancelled(cause));
         }
     }
@@ -174,9 +220,9 @@ fn temporal_verdict(
         | V::PendingNextEvent { .. }
         | V::Indeterminate { .. }
         | V::MissingFairnessPremise { .. } => Ok(None),
-        V::Cancelled(cause) => Err(cancelled(*cause)),
-        V::Incomplete(_)
-        | V::ActivationIncomplete { .. }
+        V::Cancelled(cause) => Err(cancelled(cause)),
+        V::Incomplete(record) => Err(recorded_stop(record)),
+        V::ActivationIncomplete { .. }
         | V::WindowLimitReached { .. }
         | V::ProgressLimitReached(_)
         | V::ExpansionLimitReached(_) => Err(RecordingRefusal::limit(

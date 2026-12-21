@@ -85,17 +85,19 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("omitting optional operation_effects preserves strict admission");
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        fixture_bounds(),
-        fixture_storage(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
         .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, fixture_bounds(), fixture_storage())
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
                 .expect("equality rows admit")
         });
     let bare = BarePackage::new(&admitted)
@@ -104,8 +106,8 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            fixture_bounds(),
-            fixture_storage(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the unchanged handoff rows join");
     let fault = bare

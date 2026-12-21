@@ -11,7 +11,7 @@ use ix_trace_rs::implements;
 
 use super::super::evaluate::reader_source::ReaderNode;
 use super::super::evaluate::Machine;
-use super::{diagnostic_context, run_prepared_package_protocol_frame};
+use super::{diagnostic_context, run_prepared_package_protocol_frame, stopped_evaluation};
 use crate::context::EvalContext;
 
 /// Execute an admitted join function through the package expression machine.
@@ -23,13 +23,19 @@ pub(crate) fn evaluate_join_predicate(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = || InternalFault::new("protocol-join", "admitted-function-is-readable");
-    let projection = package
-        .project_clause_function(function, ctx.bounds(), ctx.builder())
-        .map_err(selection_fault)?;
+    let stopped = |failure: fsl_package_read::BareSelectionFailure| {
+        let stop = failure.into_stop().map_err(selection_fault)?;
+        Ok(stopped_evaluation(stop, ctx))
+    };
+    let projection = match package.project_clause_function(function, ctx.bounds(), ctx.builder()) {
+        Ok(projection) => projection,
+        Err(failure) => return stopped(failure),
+    };
     let slots = projection.selected_function().ok_or_else(fault)?.slots;
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(selection_fault)?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => return stopped(failure),
+    };
     let objects = ObjectEnvironment::default();
     Machine::from_bare_package(&world, &objects, ctx).run(
         ReaderNode::root(&projection),

@@ -9,7 +9,8 @@ mod backend_agreement {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use filament_checked::model::capability::Capability;
-    use filament_exact::{Cancel, Integer, Value as RuntimeValue};
+    use filament_exact::{Bounds, Cancel, Integer, Value as RuntimeValue};
+    use fsl_eval::context::{EvalContext, StorageSettings};
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::BackendId;
     use fsl_replay::value_check::{ValueCheckVerdict, ValueTarget};
@@ -103,6 +104,20 @@ mod backend_agreement {
         replay: Option<Recheck>,
     }
 
+    fn fixture_context<'a>(bounds: &'a Bounds, limits: &fsl_replay::CallerLimits) -> EvalContext<'a> {
+        EvalContext::route_root(
+            bounds,
+            filament_eval::StorageLimits {
+                builder_bytes: limits.engines.storage[3],
+                ..filament_eval::StorageLimits::default()
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
+
     impl FixtureProvider {
         fn new(second: Plan, count: usize) -> Self {
             let mut registry = Registry::new();
@@ -162,14 +177,18 @@ mod backend_agreement {
                 });
             }
             self.calls.fetch_add(1, Ordering::SeqCst);
+            let bounds = Bounds::new(item.limits.value, Cancel::new());
+            let mut context = fixture_context(&bounds, item.limits);
             let target = ValueTarget::select(
                 item.checked.package(),
                 &item.claim.claim_name,
                 &item.claim.item.claim,
+                context.bounds(),
+                context.builder(),
             )
             .unwrap();
             let assignment = vec![RuntimeValue::Integer(Integer::from(4_i64))];
-            let reference = target.evaluate(&assignment, &Cancel::new()).unwrap();
+            let reference = target.evaluate(&assignment, &mut context).unwrap();
             // Both fixture functions have the exact finite input domain 0..=10.
             // A reference proof requires every assignment, not one sampled run.
             let holds_everywhere = (0_i64..=10).all(|value| {
@@ -177,7 +196,7 @@ mod backend_agreement {
                     target
                         .evaluate(
                             &[RuntimeValue::Integer(Integer::from(value))],
-                            &Cancel::new(),
+                            &mut context,
                         )
                         .unwrap(),
                     ValueCheckVerdict::Holds
@@ -200,9 +219,12 @@ mod backend_agreement {
                 Plan::Inconclusive => "inconclusive",
                 Plan::RequiresBound => unreachable!(),
             };
-            let parameter =
-                fsl_foundation::node_wire::node_key_to_json(&target.parameters()[0].wire())
-                    .unwrap();
+            let parameter = fsl_foundation::node_wire::node_key_to_json(
+                &target.parameters()[0].wire(),
+                context.bounds(),
+                context.builder(),
+            )
+            .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
             let record = json!({
                 "request_index":item.claim.item.request_index.get(),
                 "category":if result == "proved" {"success"} else if result == "refuted" {"violation"} else {"inconclusive"},
@@ -224,33 +246,27 @@ mod backend_agreement {
             if let Some(replay) = &self.replay {
                 return replay.clone();
             }
+            let bounds = Bounds::new(item.limits.value, Cancel::new());
+            let mut context = fixture_context(&bounds, item.limits);
             let target = ValueTarget::select(
                 item.checked.package(),
                 &item.claim.claim_name,
                 &item.claim.item.claim,
+                context.bounds(),
+                context.builder(),
             )
-            .unwrap()
-            .with_limits(item.limits.value);
-            match target.evaluate(
-                &[RuntimeValue::Integer(Integer::from(4_i64))],
-                &Cancel::new(),
-            ) {
+            .unwrap();
+            let assignment = [RuntimeValue::Integer(Integer::from(4_i64))];
+            match target.evaluate(&assignment, &mut context) {
                 Ok(ValueCheckVerdict::Violated(expected)) => {
                     assert!(target
-                        .replay(
-                            &[RuntimeValue::Integer(Integer::from(4_i64))],
-                            &expected,
-                            &Cancel::new()
-                        )
+                        .replay(&assignment, &expected, &mut context)
                         .unwrap()
+                        .expect("the fixture replay runs within its bounds")
                         .is_some());
                     Recheck::ReproducedWithEvaluatedWitness
                 }
                 Ok(ValueCheckVerdict::Holds) => Recheck::Inconclusive,
-                Ok(ValueCheckVerdict::Stopped(_)) => Recheck::Refused {
-                    code: "resource_exhausted".into(),
-                    cause: "replay-accounting-limit".into(),
-                },
                 other => panic!("reference evaluation must decide the fixture: {other:?}"),
             }
         }

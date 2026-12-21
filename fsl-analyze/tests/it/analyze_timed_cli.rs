@@ -1235,12 +1235,7 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     .expect("the same compiled package is admitted");
     let fixture = FixtureContext::new();
     let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identities = fsl_package::ReadIdentityRows::read(
-        &identities,
-        &admitted,
-        fixture.bounds(),
-        fixture.storage(),
-    )
+    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, fixture.bounds(), fixture.storage())
         .expect("the original identity rows join");
     let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
     let equality = fsl_package::ReadEqualityRows::read(

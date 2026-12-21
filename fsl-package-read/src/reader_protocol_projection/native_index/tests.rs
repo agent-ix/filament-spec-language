@@ -2,7 +2,6 @@
 //! Raw membership and original-budget controls for the retained native index.
 use super::*;
 use crate::input_preparation::InputPreparationStop;
-use filament_contract_model::NativeJoinBudget;
 use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 use std::sync::Arc;
@@ -50,8 +49,9 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     let mut miss = target.clone();
     miss.ordinal = u64::MAX;
     assert!(rows.iter().all(|row| row.node_id != miss));
-    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::of(&original, locus());
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let mut preparation = InputPreparation::new(&bounds, &storage, locus());
     preparation.work(7).unwrap();
     let keys = WireGraph::try_with_operand_rows_native(
         rows.iter().map(|row| &row.node_id),
@@ -72,7 +72,7 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     );
     let legacy = rows
         .iter()
-        .map(|row| keys.key(&row.node_id, original.bounds(), original.storage()))
+        .map(|row| keys.key(&row.node_id, &bounds, &storage))
         .collect::<Result<Vec<_>, _>>();
     match (legacy, lookup.entries(&package, &keys)) {
         (Ok(legacy), Ok(native)) => {
@@ -108,11 +108,12 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
 fn miss_case(package: &CheckedPackageV2, cancel: bool) -> Option<InputPreparationFailure> {
     let mut miss = package.resolved_graph().nodes[0].node_id.clone();
     miss.ordinal = u64::MAX;
-    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::of(&original, locus());
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let mut preparation = InputPreparation::new(&bounds, &storage, locus());
     preparation.work(7).unwrap();
     if cancel {
-        original.bounds().cancel().cancel(CancelCause::Deadline);
+        bounds.cancel().cancel(CancelCause::Deadline);
     }
     let context = RefCell::new(&mut preparation);
     let lookup = LookupPreparation::new(&context);

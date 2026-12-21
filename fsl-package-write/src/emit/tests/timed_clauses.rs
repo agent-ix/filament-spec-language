@@ -1495,11 +1495,11 @@ fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node()
             .map(|node| {
                 (
                     graph
-                        .structural_value_accounted(
+                        .structural_value_with_identity_bounds(
                             node,
-                            &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &filament_exact::Cancel::new(),
+                            &bounds,
+                            &storage,
                         )
                         .unwrap(),
                     node.clone(),
@@ -2739,11 +2739,12 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     )
     .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
     assert!(read.emission().omitted().is_empty());
-    let wire_graph = crate::wire_id::WireGraph::read_package_bytes_accounted(
+    let (bounds, storage) = crate::emit::tests::execution();
+    let wire_graph = crate::wire_id::WireGraph::read_package_bytes_with_identity_bounds(
         read.emission().package().bytes(),
-        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .expect("the actual emitted identity graph");
     let named = read
@@ -2765,7 +2766,6 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
         .expect("the named declaration is actually emitted");
     assert_eq!(claim_node.node_tag.as_ref(), "state");
     assert_eq!(claim_node.semantic_form.as_ref(), "state_clause");
-    let (bounds, storage) = crate::emit::tests::execution();
     let records = read
         .admitted()
         .requirement_items()

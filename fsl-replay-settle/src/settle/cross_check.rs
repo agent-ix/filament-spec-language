@@ -3,20 +3,18 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
-use crate::CrossCheckRefused;
 use crate::settling::cross_check_disagreement;
+use crate::settling::{refuted_record, set_cross_check, settled_record, SettledEvidence};
+use crate::CrossCheckRefused;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict,
 };
-use crate::settling::{
-    refuted_record, set_cross_check, settled_record, SettledEvidence,
-};
-use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
+use crate::model_check::settle::SmtProofSettlement;
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, TerminalValue};
-use crate::model_check::settle::SmtProofSettlement;
 
 /// FR-290's table applied to a terminal record: the SMT backend's settlement
 /// of one item, settled beside its independent cross-check.
@@ -71,7 +69,8 @@ impl TerminalRecordCrossCheck for TerminalRecord {
         backend: BackendId,
         settlement: SmtProofSettlement,
     ) -> Option<Self> {
-        if settlement.checker() != Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
+        if settlement.checker()
+            != Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
             || !matches!(
                 settlement.value(),
                 TerminalValue::Proved {
@@ -222,24 +221,21 @@ fn settle_beside(
 #[cfg(test)]
 mod shared_value_tests {
     use super::*;
-    use fsl_replay_base::proof_result::settling::storage_value;
-    use fsl_replay_base::proof_result::SharedCertificateLocus;
+    use filament_exact::{StorageBudget, StorageClass};
+    use filament_semantic_value::catalog::Category;
     use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
     use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
+    use fsl_replay_base::proof_result::settling::storage_value;
+    use fsl_replay_base::proof_result::SharedCertificateLocus;
     use fsl_replay_base::result::ReplayResultVerdict;
-    use filament_semantic_value::catalog::Category;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
     #[trace("FR-290-AC-16", "FSpec-FR-331-AC-87")]
     #[test]
     fn shared_replay_parity_keeps_its_native_source_beside_every_verdict() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 65_536,
-        });
-        owner.admit_work(3).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = StorageBudget::new(StorageClass::Retained, 65_536);
         for verdict in [
             CrossCheckVerdict::Proved,
             CrossCheckVerdict::Refuted,
@@ -251,11 +247,10 @@ mod shared_value_tests {
                     replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
                 },
             ));
-            let (original, value) = native.try_split_for_retention(&mut owner).unwrap();
+            let (original, value) = native.try_split_for_retention(bounds, &storage).unwrap();
             let TerminalValue::Shared(original) = original else {
                 panic!("the fixture must exercise admitted shared native storage");
             };
-            let prefix = (owner.work_units(), owner.output_bytes());
             let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
@@ -279,24 +274,21 @@ mod shared_value_tests {
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());
-            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
         }
     }
 
     #[trace("FR-290-AC-16", "FR-289-AC-12", "FSpec-FR-331-AC-87")]
     #[test]
     fn retained_refinement_parity_keeps_its_source_at_both_consumers() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 65_536,
-        });
-        owner.admit_work(3).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = StorageBudget::new(StorageClass::Retained, 65_536);
         let retained = crate::model_check::refinement_settle::RetainedRefinementTraceSettlement::try_retain(
             fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Inconclusive(fsl_replay_base::result::DisagreementCause::NoValue {
                 proved: ReplayResultVerdict::from_category(Category::Violation),
                 replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
             }),
-            &mut owner,
+            bounds,
+            &storage,
         )
         .unwrap();
         let fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Inconclusive(original) =
@@ -304,7 +296,6 @@ mod shared_value_tests {
         else {
             panic!("the fixture retains a native parity disagreement");
         };
-        let prefix = (owner.work_units(), owner.output_bytes());
         let refused = TerminalRecord::from_plugin_inconclusive(
             RequestIndex::new(7),
             BackendId::new("plugin"),
@@ -315,7 +306,9 @@ mod shared_value_tests {
         .unwrap_err();
         assert_eq!(
             refused.refusal,
-            fsl_replay_base::proof_result::PluginResultRefusal::FslOnlyCause(fsl_replay_base::proof_result::FslOnlyCause::ReplayParity)
+            fsl_replay_base::proof_result::PluginResultRefusal::FslOnlyCause(
+                fsl_replay_base::proof_result::FslOnlyCause::ReplayParity
+            )
         );
         let InconclusiveCause::RetainedRefinementReplayParity(returned) = refused.original else {
             panic!("plugin refusal must return its original retained parity cause");
@@ -349,18 +342,14 @@ mod shared_value_tests {
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());
-            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
         }
     }
 
     #[trace("FR-290-AC-16", "FSpec-FR-331-AC-87")]
     #[test]
     fn shared_certificate_rejection_keeps_its_native_table_row() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 64,
-            output_bytes: 65_536,
-        });
-        owner.admit_work(3).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = StorageBudget::new(StorageClass::Retained, 65_536);
         for verdict in [
             CrossCheckVerdict::Proved,
             CrossCheckVerdict::Refuted,
@@ -370,22 +359,20 @@ mod shared_value_tests {
                 CertificateLocus::Query {
                     part: QueryPart::Unrolling,
                 },
-                &mut owner,
+                bounds,
+                &storage,
             )
             .unwrap();
             let native = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::ShapeMismatch,
                 at,
             });
-            // The splitting policy keeps a certificate rejection inline,
-            // since its locus is already a shared handle. Wrap it in admitted
-            // public storage to settle through that storage.
-            owner
-                .admit_output_materialization(TerminalValue::retention_bytes())
-                .unwrap();
-            let original = Arc::new(native);
-            let value = TerminalValue::Shared(Arc::clone(&original));
-            let prefix = (owner.work_units(), owner.output_bytes());
+            // Retain the native row under the same storage budget as its
+            // certificate locus before settling through it.
+            let (native, value) = native.try_split_for_retention(bounds, &storage).unwrap();
+            let TerminalValue::Shared(original) = native else {
+                panic!("the native certificate row is retained");
+            };
             let record = settled_record(
                 RequestIndex::new(9),
                 BackendId::new("cvc5"),
@@ -408,7 +395,6 @@ mod shared_value_tests {
                 record.cross_check().map(|check| check.verdict),
                 (verdict != CrossCheckVerdict::Proved).then_some(verdict)
             );
-            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
         }
     }
 }
@@ -416,18 +402,15 @@ mod shared_value_tests {
 #[cfg(test)]
 mod proof_view_tests {
     use super::*;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
     #[test]
     #[trace("FR-290-AC-16", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn byte_read_proof_cross_check_uses_effective_certification() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: 65536,
-        });
-        owner.admit_work(3).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = StorageBudget::new(StorageClass::Retained, 65_536);
         for verdict in [
             CrossCheckVerdict::Proved,
             CrossCheckVerdict::Refuted,
@@ -437,19 +420,18 @@ mod proof_view_tests {
                 basis: ProofBasis::BoundedComplete { depth: 5 },
                 certification: Certification::Certified,
             };
-            owner
-                .admit_output_materialization(TerminalValue::retention_bytes())
-                .unwrap();
-            let original = Arc::new(value);
+            let (native, value) = value.try_split_for_retention(bounds, &storage).unwrap();
+            let TerminalValue::Shared(original) = native else {
+                panic!("the proof source is admitted before capping");
+            };
             let original_basis = std::ptr::from_ref(original.proof_basis().unwrap());
-            let value = TerminalValue::Shared(Arc::clone(&original)).cap_certification_from_bytes();
+            let value = value.cap_certification_from_bytes();
             assert_eq!(value.certification(), Some(Certification::Uncertified));
             assert_eq!(original.certification(), Some(Certification::Certified));
             assert!(matches!(
                 original.proof_basis(),
                 Some(ProofBasis::BoundedComplete { depth: 5 })
             ));
-            let prefix = (owner.work_units(), owner.output_bytes());
             let record = settled_record(
                 RequestIndex::new(7),
                 BackendId::new("cvc5"),
@@ -480,7 +462,6 @@ mod proof_view_tests {
                 }) if *cross_check == verdict && tool == "z3")
                 );
             }
-            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
         }
     }
 }
