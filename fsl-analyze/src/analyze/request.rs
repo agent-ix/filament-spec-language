@@ -2691,7 +2691,7 @@ mod tests {
                 timed_sampling: None,
             };
             let work = super::probability_work(&analysis, &binding, occurrence, &form, &limits)
-                .unwrap_or_else(|error| std::panic::panic_any(error));
+                .expect("the adapter constructs a probability request");
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
                     assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
@@ -3223,7 +3223,7 @@ mod dependency_walk_tests {
             .spawn(move || walked(&top, EmitLimits::new(LINK)))
             .expect("the thread starts")
             .join()
-            .unwrap_or_else(std::panic::resume_unwind)
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
             .expect("the chain emits");
         assert_eq!(closure.len(), CHAIN - 1);
         assert_eq!(closure[0].0, "test/chain0");

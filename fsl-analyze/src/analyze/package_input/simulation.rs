@@ -667,6 +667,6 @@ mod lift_tests {
             })
             .unwrap_or_else(|error| std::panic::panic_any(error))
             .join()
-            .unwrap_or_else(std::panic::resume_unwind);
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     }
 }
