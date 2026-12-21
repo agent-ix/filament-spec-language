@@ -378,11 +378,10 @@ pub(super) fn run_selected(
         )
         .map_err(|failure| plan_refusal(failure, route_ctx))?
         .into_value();
-        Some(outcome::dispositions(
-            outcome,
-            plan.package.as_str(),
-            route_ctx,
-        )?)
+        Some(
+            outcome::dispositions(outcome, plan.package.as_str(), route_ctx)
+                .map_err(RunCause::clause_output)?,
+        )
     } else {
         None
     };

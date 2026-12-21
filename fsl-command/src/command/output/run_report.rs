@@ -73,7 +73,7 @@ pub(super) fn spine_run_document(
         CallOutcome::Completed(value) => types::SpineOutcome::Completed {
             value: value
                 .form(route_ctx.bounds(), route_ctx.builder())
-                .map_err(RunCause::NativeStop)?,
+                .map_err(|stop| super::super::ctx_stop(route_ctx, stop))?,
         },
         CallOutcome::Refused(CallRefusal::Record {
             code,
@@ -125,11 +125,11 @@ pub(super) fn spine_run_document(
             let value_path = cause
                 .source_value_path()
                 .map(|path| {
-                    let wire = fsl_foundation::identity_text::WireLimits::new(
-                        exec.bounds(),
-                        exec.storage().budget(),
-                    );
-                    fsl_replay::runtime_value_path_json(path, output_admission, &wire)
+                    fsl_replay::runtime_value_path_json(
+                        path,
+                        output_admission,
+                        &super::wire_limits(),
+                    )
                 })
                 .transpose()
                 .map_err(NativeRunResultError::Witness)

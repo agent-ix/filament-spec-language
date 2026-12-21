@@ -1591,6 +1591,8 @@ pub(super) struct NormalizationLimits {
     #[serde(default, deserialize_with = "limit")]
     pub dispatch_candidates: Option<u64>,
     #[serde(default, deserialize_with = "limit")]
+    pub work_units: Option<u64>,
+    #[serde(default, deserialize_with = "limit")]
     pub ancestor_steps: Option<u64>,
     #[serde(default, deserialize_with = "limit")]
     pub family_steps: Option<u64>,
@@ -1608,6 +1610,7 @@ impl NormalizationLimits {
                 self.effective_declarations,
             ),
             (&mut limits.dispatch_candidates, self.dispatch_candidates),
+            (&mut limits.work_units, self.work_units),
             (&mut limits.ancestor_steps, self.ancestor_steps),
             (&mut limits.family_steps, self.family_steps),
         ] {

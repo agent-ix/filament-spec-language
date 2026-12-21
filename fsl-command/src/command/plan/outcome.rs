@@ -9,8 +9,6 @@ use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::super::{Result as CommandResult, RunCause};
-
 /// The decision of a `measured` step (FSpec FR-409).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
@@ -258,7 +256,7 @@ pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
     exec: &fsl_eval::context::EvalContext<'_>,
-) -> CommandResult<Vec<StepDisposition>> {
+) -> Result<Vec<StepDisposition>, Box<NativeRunResultError>> {
     let mut output_owner = outcome.output_admission;
     outcome
         .dispositions
@@ -312,8 +310,7 @@ fn result_value(
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     exec: &fsl_eval::context::EvalContext<'_>,
-) -> CommandResult<Value> {
-    let json_error = |error| RunCause::clause_output(NativeRunResultError::Json(error));
+) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
         PlanResult::PackageRefused {
             request_index,
@@ -326,14 +323,14 @@ fn result_value(
                         "the package failure has one result owner",
                     )
                 })
-                .map_err(json_error)?;
+                .map_err(NativeRunResultError::from)?;
             let mut value = super::super::RunError::new(
                 fsl_replay::Operation::Analyze,
                 super::super::analyze::package_run_cause(*failure, package, exec),
                 crate::Sources::default(),
             )
             .value()
-            .map_err(json_error)?;
+            .map_err(NativeRunResultError::from)?;
             let details = value
                 .as_object_mut()
                 .expect("an owned run failure is an object")
@@ -347,7 +344,7 @@ fn result_value(
         }
         PlanResult::Analysis(record) => {
             let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
-                .map_err(|error| RunCause::clause_output(NativeRunResultError::from(error)))?;
+                .map_err(NativeRunResultError::from)?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -362,24 +359,32 @@ fn result_value(
         }
         PlanResult::Simulation(runs) => runs.clone(),
         PlanResult::NativeEvaluation(original) => {
-            native_evaluation_value(original).map_err(json_error)?
+            native_evaluation_value(original).map_err(NativeRunResultError::from)?
         }
         PlanResult::NativeEvaluationShared(original) => {
-            native_evaluation_value(original.as_ref()).map_err(json_error)?
+            native_evaluation_value(original.as_ref()).map_err(NativeRunResultError::from)?
         }
         PlanResult::AnalyzeRefused(refusal) => crate::outcome_format::outcome_document_value(
             &refusal.document_for(fsl_replay::Operation::Analyze),
         )
-        .map_err(json_error)?,
+        .map_err(NativeRunResultError::from)?,
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
-        PlanResult::ModelBasedTest(record) => {
-            let record = super::super::model_based_test::result_record(record, package, exec)?;
-            serde_json::to_value(record).map_err(json_error)?
-        }
+        PlanResult::ModelBasedTest(record) => serde_json::to_value(
+            super::super::model_based_test::result_record(
+                record,
+                package,
+                exec,
+            )
+            .map_err(|_| {
+                <serde_json::Error as serde::ser::Error>::custom("the run selected no clause node")
+            })
+            .map_err(NativeRunResultError::from)?,
+        )
+        .map_err(NativeRunResultError::from)?,
         PlanResult::NotRun {
             code,
             cause,

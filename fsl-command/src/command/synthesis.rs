@@ -43,7 +43,9 @@ impl Default for SearchLimits {
 
 impl SearchLimits {
     fn cancellation(&self) -> Option<filament_exact::CancelCause> {
-        self.cancel.as_ref().and_then(filament_exact::Cancel::cause)
+        self.cancel
+            .as_ref()
+            .and_then(filament_exact::Cancel::cause)
     }
 
     /// The limit that stops the run once `work` units are spent, before any
@@ -136,9 +138,9 @@ fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord
     use filament_exact::PhysicalStop;
     match ctx.portable_stop(stop.clone(), at) {
         Ok(_) => Halt::from(super::ctx_stop(ctx, stop)),
-        Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(PhysicalStop::Allocation {
-            requested_bytes,
-        }))) => Halt::from(super::RunCause::NativeConstruction {
+        Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes },
+        ))) => Halt::from(super::RunCause::NativeConstruction {
             requested: requested_bytes,
             location: None,
         }),
@@ -149,10 +151,7 @@ fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord
     }
 }
 
-fn cancellation_failure(
-    ctx: &EvalContext<'_>,
-    cause: filament_exact::CancelCause,
-) -> super::RunCause {
+fn cancellation_failure(ctx: &EvalContext<'_>, cause: filament_exact::CancelCause) -> super::RunCause {
     super::ctx_stop(ctx, Stop::Cancelled { cause })
 }
 
@@ -1080,6 +1079,8 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
+    /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
+    i2_work_units: Option<std::num::NonZeroU64>,
     member: Value,
 }
 
@@ -1089,8 +1090,9 @@ impl Requested {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
-        let requested = Self {
+        let mut requested = Self {
             declaration,
+            i2_work_units: None,
             member,
         };
         // Validate the closed union of request members before source intake.
@@ -1103,7 +1105,7 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        super::plan_request::PlanRequest::read(
+        let read = super::plan_request::PlanRequest::read(
             &early,
             "/request/synthesis",
             ctx.bounds(),
@@ -1121,12 +1123,22 @@ impl Requested {
             }
             super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
         })?;
+        requested.i2_work_units = read.i2_work_units;
         Ok(requested)
     }
 
     /// Whether the member names an initial snapshot, a plan request's file.
     fn has_initial(&self) -> bool {
         self.member.get("initial").is_some()
+    }
+
+    /// Apply the plan request's stated `i2.work_units` to the I2 reader
+    /// limits; absent, the limits keep their published default.
+    #[implements("FSpec-FR-805-AC-13")]
+    fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
+        if let Some(work) = self.i2_work_units {
+            spine.imports = spine.imports.with_work(work.get());
+        }
     }
 
     /// The members of a value synthesis under the original route handle.
@@ -1200,6 +1212,7 @@ pub(super) fn run_bytes(
     }
     let mut spine =
         effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
+    requested.apply_i2_work_units(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -1325,7 +1338,8 @@ pub(super) fn run_bytes(
     )
     .map_err(|failure| {
         if let Some(limit) = failure.limit {
-            // A reader limit is the stage-limit name the request may raise, not a malformed request.
+            // A reader limit is the stage-limit name the request may raise
+            // (`i2.work_units`, FSpec FR-805-AC-13), not a malformed request.
             return super::RunCause::PackageReadLimit {
                 message: format!("stage_limit_exceeded at /request/synthesis: {limit}"),
                 limit,
@@ -1585,7 +1599,8 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
-    let spine = overrides.spine_limits();
+    let mut spine = overrides.spine_limits();
+    requested.apply_i2_work_units(&mut spine);
     let (admitted, mut intake) = super::package_run::admit_files_retaining_intake(
         directory,
         request,
@@ -2124,8 +2139,12 @@ mod tests {
         limits: SearchLimits,
         satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        let order =
-            (0_i128..=9).map(|value| Ok((ExactValue::Integer(fixture_integer_value(value)), None)));
+        let order = (0_i128..=9).map(|value| {
+            Ok((
+                ExactValue::Integer(fixture_integer_value(value)),
+                None,
+            ))
+        });
         search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 

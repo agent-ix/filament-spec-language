@@ -792,7 +792,10 @@ mod tests {
         let configured = super::DEFAULT_DEADLINE_MS + 100;
         let mut caller = CommandLimits::analyze();
         caller
-            .set(Setting::EvaluationDeadlineMs, configured)
+            .set(
+                Setting::EvaluationDeadlineMs,
+                configured,
+            )
             .unwrap();
         assert_eq!(caller.deadline_ms(), configured);
         let limits =
@@ -987,7 +990,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("unread.json");
         let expire = |mut caller: CommandLimits| {
-            caller.set(Setting::EvaluationDeadlineMs, 1).unwrap();
+            caller
+                .set(Setting::EvaluationDeadlineMs, 1)
+                .unwrap();
             caller
         };
         let cancel = Cancel::new();
