@@ -927,7 +927,7 @@ mod charge_tests {
                 fsl_replay_base::test_support::fixture_bounds(),
                 fsl_replay_base::test_support::fixture_storage(),
             )
-            .unwrap_or_else(std::panic::panic_any),
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
         };
         product.edges = vec![edge(0, 1, 1), edge(0, 2, 1), edge(1, 3, 1), edge(3, 1, 0)];
         product
@@ -967,7 +967,7 @@ mod charge_tests {
             let target = [false, false, true, false];
             reached(product, start, &target, budget)
         })
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(reached, [true, true, true, true]);
     }
 
@@ -980,7 +980,7 @@ mod charge_tests {
             let goal = [false, false, true, false];
             distances(product, &goal, &[true; 4], budget)
         })
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(distance, [Some(1), None, Some(0), None]);
     }
 

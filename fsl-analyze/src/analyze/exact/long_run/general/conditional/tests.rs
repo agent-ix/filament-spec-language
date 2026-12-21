@@ -23,7 +23,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let mut exec = root.exec();
             let system = base
                 .probability_worker(&mut exec)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
             let timed = TimedSystem::for_subject(&system, &original.subject(), &exec).unwrap();
             let item = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
             let limits = ExactProbLimits::default();
@@ -48,7 +48,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 &item,
                 &mut accounting,
             )
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
             assert_eq!(parts.len(), 1);
             let part = &parts[0];
             assert_eq!(part.roots.len(), 1);
@@ -99,17 +99,17 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let mut exec = root.exec();
         let system = base
             .probability_worker(&mut exec)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
         let item = ItemExec::new(exec, u64::MAX);
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document_limits, &item);
         let grid = kernel::derive_grid(&timed, claim, &limits, candidate.admission())
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let instance = system
             .claim_bindings(&claim.over().unwrap().1, item.bounds(), item.storage())
-            .unwrap_or_else(std::panic::panic_any)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_instances()
             .pop()
             .unwrap();
@@ -127,7 +127,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             &cancel,
             candidate::NativeProbabilityAdmission::new(&item),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let count = source.product.states.len();
         assert!(count > 0);
         let mask_bytes = u64::try_from(count).unwrap();
@@ -135,7 +135,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let storage = item.storage();
         let _fill = storage
             .reserve(storage.bound() - storage.live() - available)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let before = storage.live();
         if case == 2 {
             cancel.cancel(CancelCause::Deadline);

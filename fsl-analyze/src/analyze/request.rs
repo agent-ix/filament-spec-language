@@ -2583,7 +2583,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2607,7 +2607,7 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let models = select(
             &parsed,
@@ -2616,7 +2616,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_value();
         let checked = check(
             &parsed,
@@ -2629,7 +2629,7 @@ mod tests {
                 context.builder(),
             ),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let analysis = super::super::RunInput::source(checked.package());
         let snapshot = include_bytes!(
@@ -2645,7 +2645,7 @@ mod tests {
         let preflight = super::simulation(&analysis.model, &binding, &limits);
         assert_eq!(preflight.limits.expansion.max_candidates, 200_000);
         fsl_eval::simulation::model::ModelSystem::new(preflight, &mut context)
-            .unwrap_or_else(std::panic::panic_any);
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let mut named = limits;
         named
             .engines
@@ -2691,7 +2691,7 @@ mod tests {
                 timed_sampling: None,
             };
             let work = super::probability_work(&analysis, &binding, occurrence, &form, &limits)
-                .unwrap_or_else(std::panic::panic_any);
+                .unwrap_or_else(|error| std::panic::panic_any(error));
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
                     assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
@@ -2727,7 +2727,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2751,7 +2751,7 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let models = select(
             &parsed,
@@ -2760,7 +2760,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_value();
         let checked = check(
             &parsed,
@@ -2773,7 +2773,7 @@ mod tests {
                 context.builder(),
             ),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let analysis = super::super::RunInput::source(checked.package());
         let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
@@ -3095,7 +3095,7 @@ mod dependency_walk_tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let models = admit_unit(
             &unit.selections().models,
             &no_packages,
@@ -3103,7 +3103,7 @@ mod dependency_walk_tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let graph = PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             name.to_owned(),
@@ -3113,13 +3113,13 @@ mod dependency_walk_tests {
             context.bounds(),
             context.builder(),
         )
-        .unwrap_or_else(std::panic::panic_any)
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
-        .unwrap_or_else(std::panic::panic_any);
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let imports = imports
             .iter()
             .map(|(identity, package)| Import {

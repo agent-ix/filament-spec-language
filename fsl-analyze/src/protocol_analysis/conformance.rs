@@ -253,12 +253,13 @@ mod native_refusal_tests {
 
     /// A native row stopped at `stop` keeps that stop and its locus through
     /// the engine refusal and the replay refusal.
-    fn original_stop(stop: filament_exact::Stop) {
+    fn original_stop(stop: impl Fn() -> filament_exact::Stop) {
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(9),
             form: "original-recording-consumer",
         };
-        let row = fsl_package_base::NativeRowError::stopped(stop.clone(), locus);
+        let expected = stop();
+        let row = fsl_package_base::NativeRowError::stopped(stop(), locus);
         let native = fsl_package_base::NativeJoinFailure::Rows(row);
         let original = super::super::recording::RecordingRefusal::native_denial(native);
         let crate::analyze::Refusal::Recording(retained) = engine_refusal(&original) else {
@@ -269,7 +270,7 @@ mod native_refusal_tests {
         else {
             panic!("original native row");
         };
-        assert_eq!(retained_row.stop(), Some(&stop));
+        assert_eq!(retained_row.stop(), Some(&expected));
         assert_eq!(retained_row.locus(), Some(locus));
         let replay = ConformanceReplayRefusal::recording(*retained);
         assert_eq!(replay.native_join(), original.native_join());
@@ -289,7 +290,7 @@ mod native_refusal_tests {
     #[test]
     #[trace("FR-531-AC-30")]
     fn recording_consumer_preserves_original_cancellation_source() {
-        original_stop(filament_exact::Stop::Cancelled {
+        original_stop(|| filament_exact::Stop::Cancelled {
             cause: filament_exact::CancelCause::Requested,
         });
     }
@@ -297,7 +298,7 @@ mod native_refusal_tests {
     #[test]
     #[trace("FR-531-AC-30")]
     fn recording_consumer_preserves_original_storage_stop_source() {
-        original_stop(filament_exact::Stop::Physical(
+        original_stop(|| filament_exact::Stop::Physical(
             filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Unrepresentable,
             },
