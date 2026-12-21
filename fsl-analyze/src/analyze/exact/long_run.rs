@@ -589,7 +589,7 @@ struct EveryScheduler<'a> {
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_, '_>,
-    exec: &ItemExec<'_>,
+    exec: &mut ItemExec<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
