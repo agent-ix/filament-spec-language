@@ -255,17 +255,20 @@ pub(super) fn run_bytes(
     let route_bounds = fsl_replay_spine::route::route_bounds(route_value_limits, cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
-    let cancelled = |cause| {
-        let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
-            filament_exact::Stop::Cancelled { cause },
-            None,
-        ));
+    let cancelled = |cause| -> Result<RunCause> {
+        let record = route_ctx
+            .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+            .map_err(|_| RunCause::AnalyzeFault)?;
+        let refusal = fsl_replay::ReplayRefusal::Stopped(record);
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
-        RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
+        Ok(RunCause::Replay(Box::new(ReplayFailure { refusal, outcome })))
     };
     let poll = || {
         deadline.poll();
-        cancel.cause().map_or(Ok(()), |cause| Err(cancelled(cause)))
+        if let Some(cause) = cancel.cause() {
+            return Err(cancelled(cause)?);
+        }
+        Ok(())
     };
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
@@ -280,10 +283,10 @@ pub(super) fn run_bytes(
         |path, pointer| {
             deadline.poll_at(DeadlineCheckpoint::ReplayInput(files));
             if let Some(cause) = cancel.cause() {
-                let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
-                    filament_exact::Stop::Cancelled { cause },
-                    None,
-                ));
+                let record = route_ctx
+                    .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+                    .map_err(|_| RunCause::AnalyzeFault)?;
+                let refusal = fsl_replay::ReplayRefusal::Stopped(record);
                 let outcome =
                     fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
                 let diagnostics = outcome
