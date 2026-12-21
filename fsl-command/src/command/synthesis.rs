@@ -1403,6 +1403,7 @@ fn run_package_synthesis(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     let route = if requested.has_initial() {

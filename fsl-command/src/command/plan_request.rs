@@ -101,6 +101,12 @@ pub enum PlanRequestError {
     Stopped(filament_exact::Stop),
 }
 
+impl From<PlanRequestRefusal> for PlanRequestError {
+    fn from(refusal: PlanRequestRefusal) -> Self {
+        Self::Refusal(refusal)
+    }
+}
+
 const MEMBERS: [&str; 8] = [
     "declaration",
     "initial",
@@ -664,10 +670,10 @@ fn cause_member(
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
         PlanStopCause::SharedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+            family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
         }
         PlanStopCause::FamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+            family_incomplete_member(&cause, output_owner.as_deref_mut(), ctx)?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
             family_incomplete_member(cause.cause(), output_owner)?
@@ -681,6 +687,7 @@ fn cause_member(
 fn family_incomplete_member(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     let owner =
         owner.ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
@@ -689,14 +696,20 @@ fn family_incomplete_member(
         "code": cause.code,
         "cause": cause.cause,
     });
-    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner)? {
+    if let Some(fields) =
+        fsl_replay::incomplete_fields_json(cause, owner, ctx.bounds(), ctx.builder())?
+    {
         value["fields"] = fields;
     }
     if let Some(index) = cause.occurrence_index {
         value["occurrence_index"] = json!(index);
     }
     if let Some(path) = cause.source_value_path() {
-        value["value_path"] = fsl_replay::runtime_value_path_json(path, Some(owner))?;
+        value["value_path"] = fsl_replay::runtime_value_path_json(
+            path,
+            Some(owner),
+            &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
+        )?;
     }
     Ok(value)
 }
