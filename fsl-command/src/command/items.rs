@@ -633,23 +633,19 @@ pub(super) fn run_bytes(
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
             // A stop of the shared compile is the whole request's stop.
-            fsl_replay::spine::ProgramBatchRefusal::Compile(mut report) => {
-                if let Some(stop) = report.disposition.take_stop(&route_ctx) {
-                    match stop {
-                        Ok(record) => super::stopped(record),
-                        Err(fault) => RunCause::SpineRun(Box::new(
-                            fsl_replay::spine::RunRefusal::Fault(fault),
-                        )),
+            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
+                match report.disposition {
+                    fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) => {
+                        RunCause::SpineRun(refusal)
                     }
-                } else if let Some(fault) = report.disposition.take_fault() {
-                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                } else {
-                    report
-                        .disposition
+                    fsl_replay::spine::ClauseDisposition::EvaluateFault(fault) => {
+                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                    }
+                    disposition => disposition
                         .into_compile_refusal()
                         .map_or(RunCause::ItemsFault, |refusal| {
                             located_compile_refusal(refusal, admitted_sources, batch_source)
-                        })
+                        }),
                 }
             }
         })?;

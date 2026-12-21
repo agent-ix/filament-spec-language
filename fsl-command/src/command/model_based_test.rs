@@ -1112,7 +1112,7 @@ pub(super) fn prepare(
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )
-    .map_err(|failure| model_input_error(failure, &ctx))?;
+    .map_err(|failure| model_input_error(failure, Some(&ctx)))?;
     let exit_code = record.exit_code();
     let record = result_record(
         &record,

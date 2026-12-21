@@ -587,10 +587,10 @@ fn package_composition_cause(
     input_stop_cause(stop, "bounded composition projection stopped".to_owned())
 }
 
-fn package_route_ctx(
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> fsl_eval::context::EvalContext<'_> {
+fn package_route_ctx<'a>(
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
+) -> fsl_eval::context::EvalContext<'a> {
     fsl_replay_spine::route::route_ctx(
         bounds,
         filament_eval::StorageLimits {
@@ -768,7 +768,7 @@ fn package_clause_refusal(
     let (code, cause) = match refusal {
         PackageClauseRefusal::Stopped(stop) => {
             return RunCause::AnalyzeOutcomeRead(
-                fsl_analyze::analyze::AnalyzeReadError::Stopped(stop),
+                AnalyzeReadError::Stopped(stop),
             );
         }
         PackageClauseRefusal::Profile(_) => {

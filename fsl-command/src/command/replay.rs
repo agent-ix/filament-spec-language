@@ -259,7 +259,7 @@ pub(super) fn run_bytes(
         let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
             filament_exact::Stop::Cancelled { cause },
             None,
-        ));
+        ).expect("cancellation has a portable stop record"));
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
         RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
     };
@@ -283,7 +283,7 @@ pub(super) fn run_bytes(
                 let refusal = fsl_replay::ReplayRefusal::Stopped(route_ctx.portable_stop(
                     filament_exact::Stop::Cancelled { cause },
                     None,
-                ));
+                ).expect("cancellation has a portable stop record"));
                 let outcome =
                     fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
                 let diagnostics = outcome

@@ -311,6 +311,7 @@ pub(super) fn run(
         catalog,
         &routed,
         settle,
+        &route_ctx,
         read,
         |run, _| {
             let package_name = run.package.package().name().to_owned();

@@ -951,6 +951,7 @@ fn source_failure(
         error => error,
     };
     let location = match &error {
+        PlanReaderError::Stopped(stop) => return super::ctx_stop(ctx, stop.clone()),
         PlanReaderError::Native(stop) => {
             return match stop.allocation_requested {
                 Some(requested) => RunCause::NativeConstruction {
