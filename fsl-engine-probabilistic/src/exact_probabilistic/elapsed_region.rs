@@ -687,7 +687,7 @@ fn traversal_sorted_find<'fund>(
     Ok(Err(lower))
 }
 
-impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations + 'owner>
     Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
 where
     'call: 'setup,

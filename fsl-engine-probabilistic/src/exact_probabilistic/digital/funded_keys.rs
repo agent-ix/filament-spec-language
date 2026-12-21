@@ -3,7 +3,15 @@
 
 use super::*;
 
-impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
+impl<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N: ProbabilityOperations>
+    Builder<'r, 'a, 'c, 'setup, 'call, 'owner, 'ctx, N>
+where
+    'ctx: 'setup,
+    'ctx: 'call,
+    'ctx: 'owner,
+    'call: 'setup,
+    'owner: 'call,
+{
     /// The source walk has no objective binding, monitor or tied lattice
     /// control. Only its private progress clock extends the ordinary region.
     #[implements("FR-196-AC-6", "FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
@@ -464,7 +472,9 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, '_, '_, '_, N> {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     pub(super) fn with_key_budget<T>(
         &mut self,
-        apply: impl FnOnce(&mut AdmissionOwner<'_, '_, '_, '_, N>) -> Result<T, KeyFailure>,
+        apply: impl FnOnce(
+            &mut AdmissionOwner<'setup, 'call, 'owner, 'ctx, N>,
+        ) -> Result<T, KeyFailure>,
     ) -> Step<T> {
         self.ensure_funded()?;
         let admission = item_owner_admission(&self.owner)
