@@ -39,6 +39,7 @@ pub(super) fn run(
     let limits = request.limits;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
+        meter: exec.bounds().limits(),
     };
     let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
     if let Some(cause) = cancel.tripped() {
@@ -244,7 +245,21 @@ pub(super) fn run(
         ProbabilityObjective::Maximum => FhObjective::Max,
         _ => FhObjective::Min,
     };
-    let mut lower_terminal = terminal.clone();
+    let mut lower_terminal = match terminal
+        .iter()
+        .map(|value| value.as_ref().map(|value| arithmetic::copy(exec, value)).transpose())
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(values) => values,
+        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+            return document_failure_at_claim(
+                ProbabilityDocumentError::Stopped(record),
+                subject,
+                claim,
+            )
+        }
+        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+    };
     if lower_product.is_some() {
         let least = if kind == MeasurePayoffKind::Shifted {
             match &claim.form() {
@@ -479,7 +494,7 @@ pub(super) fn run(
         state.certificate_state = Some(key);
     }
     let rows =
-        |values: &[Rational]| -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
+        |values: &[crate::exact_probabilistic::Q]| -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
             let mut rows = product
                 .states
                 .iter()
@@ -490,7 +505,7 @@ pub(super) fn run(
                             .certificate_state
                             .clone()
                             .ok_or(ProbabilityDocumentError::Malformed)?,
-                        value: value.clone(),
+                        value: arithmetic::owned_copy(exec, value).map_err(arithmetic_error)?,
                     })
                 })
                 .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
@@ -598,12 +613,25 @@ pub(super) fn run(
                 return broken();
             };
             fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(
-                Rational::from_integer(1_i64.into()).sub(q),
+                super::arithmetic::sub(
+                    exec,
+                    &super::arithmetic::from_integer(
+                        exec,
+                        &filament_exact::Integer::from(1),
+                    )
+                    .map_err(arithmetic_error)?,
+                    q,
+                )
+                .map_err(arithmetic_error)?,
             ))
         } else {
-            fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(Rational::from_integer(
-                1_i64.into(),
-            )))
+            fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(
+                super::arithmetic::from_integer(
+                    exec,
+                    &filament_exact::Integer::from(1),
+                )
+                .map_err(arithmetic_error)?,
+            ))
         };
         let evidence = Box::new(ExactProbabilityEvidence {
             certificate,
@@ -975,7 +1003,7 @@ fn refute(
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     context: RefutationContext<'_>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let RefutationContext {
@@ -989,7 +1017,7 @@ fn refute(
         mut storage,
     } = context;
     use crate::exact_probabilistic::{
-        produce_quantile_witness, produce_witness, WitnessError, WitnessScope, WitnessWork,
+        produce_quantile_witness, produce_witness, WitnessError, WitnessScope,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let kind = if matches!(claim.form(), ProbForm::Quantile { .. }) {
@@ -1021,7 +1049,7 @@ fn refute(
                         .as_ref()
                         .ok_or(ProbabilityDocumentError::Malformed)?,
                     exec.bounds(),
-                    exec.builder(),
+                    exec.ctx().builder(),
                 )
                 .map_err(ProbabilityDocumentError::from)
         })
@@ -1033,27 +1061,6 @@ fn refute(
     let scope = match claim.scheduler() {
         ProbScheduler::Every => WitnessScope::EveryScheduler,
         ProbScheduler::Workload(_) => WitnessScope::Workload,
-    };
-    let mut issue = None;
-    let mut control = |work: WitnessWork<'_>| {
-        witness_payload_bytes(work, system, |target| {
-            for state in &product.states {
-                witness_charge(&mut storage, 0, limits, cancel)?;
-                if state == target && state.pending.is_none() {
-                    let key = state
-                        .certificate_state
-                        .as_ref()
-                        .ok_or_else(|| Box::new(ExactProbBuildIssue::BrokenInvariant))?;
-                    return Ok(std::mem::size_of_val(state).saturating_add(key.as_bytes().len()));
-                }
-            }
-            Err(Box::new(ExactProbBuildIssue::BrokenInvariant))
-        })
-        .and_then(|bytes| witness_charge(&mut storage, bytes, limits, cancel))
-        .map_err(|failure| {
-            issue = Some(failure);
-            WitnessError::InvalidState
-        })
     };
     let produced = match &claim.form() {
         ProbForm::Quantile { q, threshold, .. } => {
@@ -1078,20 +1085,45 @@ fn refute(
                         .is_some_and(fsl_eval::probabilistic::MonitorState::is_decided)
                 })
                 .collect::<Vec<_>>();
+            let one = match super::arithmetic::from_integer(
+                exec,
+                &filament_exact::Integer::from(1),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                }
+            };
+            let zero = match super::arithmetic::from_integer(
+                exec,
+                &filament_exact::Integer::zero(),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                }
+            };
             let accepting = terminal
                 .iter()
                 .enumerate()
-                .map(|(i, value)| {
-                    never[i]
-                        || value.as_ref().is_some_and(|value| {
-                            if strict {
-                                value == &Rational::from_integer(1_i64.into())
-                            } else {
-                                value.is_zero() && !never[i]
-                            }
-                        })
+                .map(|(i, value)| -> Result<bool, crate::exact_probabilistic::Fail> {
+                    if never[i] {
+                        return Ok(true);
+                    }
+                    let Some(value) = value.as_ref() else {
+                        return Ok(false);
+                    };
+                    let target = if strict { &one } else { &zero };
+                    Ok(super::arithmetic::compare(exec, value, target)?
+                        == std::cmp::Ordering::Equal)
                 })
-                .collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, _>>();
+            let accepting = match accepting {
+                Ok(accepting) => accepting,
+                Err(error) => {
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                }
+            };
             produce_quantile_witness(
                 product,
                 policy,
@@ -1102,30 +1134,92 @@ fn refute(
                 q,
                 strict,
                 limits,
-                &mut control,
+                exec,
             )
         }
         ProbForm::Probability { bound, .. } => {
+            let one = match super::arithmetic::from_integer(
+                exec,
+                &filament_exact::Integer::from(1),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                }
+            };
+            let zero = match super::arithmetic::from_integer(
+                exec,
+                &filament_exact::Integer::zero(),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                }
+            };
             let accepting = terminal
                 .iter()
-                .map(|value| {
-                    value.as_ref().is_some_and(|value| match bound {
-                        Bound::AtLeast(_) => value.is_zero(),
-                        Bound::AtMost(_) => value == &Rational::from_integer(1_i64.into()),
-                    })
+                .map(|value| -> Result<bool, crate::exact_probabilistic::Fail> {
+                    let Some(value) = value.as_ref() else {
+                        return Ok(false);
+                    };
+                    let target = match bound {
+                        Bound::AtLeast(_) => &zero,
+                        Bound::AtMost(_) => &one,
+                    };
+                    Ok(super::arithmetic::compare(exec, value, target)?
+                        == std::cmp::Ordering::Equal)
                 })
-                .collect::<Vec<_>>();
-            let past = match bound {
-                Bound::AtLeast(value) => Rational::from_integer(1_i64.into()).sub(value),
-                Bound::AtMost(value) => value.clone(),
+                .collect::<Result<Vec<_>, _>>();
+            let accepting = match accepting {
+                Ok(accepting) => accepting,
+                Err(error) => {
+                    return document_failure_at_claim(arithmetic_error(error), subject, claim)
+                }
             };
-            produce_witness(product, policy, scope, initial, &accepting, &past, limits)
+            let past = match bound {
+                Bound::AtLeast(value) => {
+                    let one = match super::arithmetic::from_integer(
+                        exec,
+                        &filament_exact::Integer::from(1),
+                    ) {
+                        Ok(one) => one,
+                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                            return document_failure_at_claim(
+                                ProbabilityDocumentError::Stopped(record),
+                                subject,
+                                claim,
+                            )
+                        }
+                        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                    };
+                    match super::arithmetic::sub(exec, &one, value) {
+                        Ok(past) => past,
+                        Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                            return document_failure_at_claim(
+                                ProbabilityDocumentError::Stopped(record),
+                                subject,
+                                claim,
+                            )
+                        }
+                        Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                    }
+                }
+                Bound::AtMost(value) => match super::arithmetic::copy(exec, value) {
+                    Ok(value) => value,
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return document_failure_at_claim(
+                            ProbabilityDocumentError::Stopped(record),
+                            subject,
+                            claim,
+                        )
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => return broken(),
+                },
+            };
+            produce_witness(product, policy, scope, initial, &accepting, &past, limits, exec)
         }
         _ => return not_yet(NOT_YET),
     };
-    if let Some(issue) = issue {
-        return settled(*issue, subject);
-    }
     let produced = match produced {
         Ok(produced) => produced,
         Err(WitnessError::Limit { limit, value }) => {
@@ -1156,6 +1250,15 @@ fn refute(
         },
         exec,
     )
+}
+
+fn arithmetic_error(error: crate::exact_probabilistic::Fail) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
+    }
 }
 
 fn induction_failure(error: FhError, cancel: &Cancel) -> ProbabilityDocumentError {
@@ -1198,7 +1301,7 @@ fn refute_mean(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
@@ -1256,7 +1359,7 @@ fn refute_mean(
         }
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
-    let initials = match system.try_initial(exec) {
+    let initials = match system.try_initial(&mut exec.ctx_mut()) {
         Ok(initials) => initials,
         Err(stop) => {
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))

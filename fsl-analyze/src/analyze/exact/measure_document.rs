@@ -195,10 +195,15 @@ fn measure_objective(
             MeasurePayoff::Shifted(
                 op,
                 value,
-                level
-                    .ok_or(ProbabilityDocumentError::Malformed)?
-                    .checked_copy(exec.bounds(), exec.storage())
-                    .map_err(ProbabilityDocumentError::from)?,
+                exec.copy(level.ok_or(ProbabilityDocumentError::Malformed)?)
+                    .map_err(|fail| match fail {
+                        crate::exact_probabilistic::Fail::Stopped(record) => {
+                            ProbabilityDocumentError::Stopped(record)
+                        }
+                        crate::exact_probabilistic::Fail::Kernel(_) => {
+                            ProbabilityDocumentError::Malformed
+                        }
+                    })?,
             )
         }
         MeasurePayoffKind::Fraction => MeasurePayoff::Fraction,
@@ -218,14 +223,28 @@ fn measure_objective(
             comparison: comparison.filter(|_| written),
             threshold: threshold
                 .filter(|_| written)
-                .map(|value| value.checked_copy(exec.bounds(), exec.storage()))
+                .map(|value| super::arithmetic::owned_copy(exec, value))
                 .transpose()
-                .map_err(ProbabilityDocumentError::from)?,
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
+                })?,
             level: level
                 .filter(|_| payoff == MeasurePayoffKind::Shifted)
-                .map(|value| value.checked_copy(exec.bounds(), exec.storage()))
+                .map(|value| super::arithmetic::owned_copy(exec, value))
                 .transpose()
-                .map_err(ProbabilityDocumentError::from)?,
+                .map_err(|fail| match fail {
+                    crate::exact_probabilistic::Fail::Stopped(record) => {
+                        ProbabilityDocumentError::Stopped(record)
+                    }
+                    crate::exact_probabilistic::Fail::Kernel(_) => {
+                        ProbabilityDocumentError::Malformed
+                    }
+                })?,
             optimization,
             fairness,
             timed,
@@ -436,7 +455,7 @@ pub(super) fn measure_document(
         payoff,
         certificate
             .checked_copy(exec.bounds(), exec.storage())
-            .map_err(ProbabilityDocumentError::from)?
+            .map_err(ProbabilityDocumentError::Stopped)?
             .values,
         ranking(product, certificate, cancel)?,
         selected.objective,

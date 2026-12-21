@@ -176,9 +176,10 @@ pub(super) fn refute(
             })
             .collect()
     };
-    let stopped = |stop: Stop| match stop {
+    let solver_failure = |stop: Stop| match stop {
         Stop::Solver(error) => unbounded_failure(error, limits, subject),
         Stop::Document(error) => document_failure(error, subject),
+        Stop::Kernel => broken(),
     };
     let selected = match &role {
         Role::Avoidance(boundary)
@@ -191,18 +192,16 @@ pub(super) fn refute(
                 Err(Fail::Stopped(record)) => return stopped(&record),
                 Err(Fail::Kernel(_)) => return broken(),
             };
-            avoiding_policy(product, &region, policy, false, &mut || {
-                step(budget, &ctx).map_err(Stop::from)
-            })
+            avoiding_policy(product, &region, policy, false, exec).map_err(Stop::from)
         }
-        Role::RewardLower if every => avoiding_policy(product, &target, policy, true, &mut || {
-            step(budget, &ctx).map_err(Stop::from)
-        }),
+        Role::RewardLower if every => {
+            avoiding_policy(product, &target, policy, true, exec).map_err(Stop::from)
+        }
         _ => Ok(policy.to_vec()),
     };
     let selected = match selected {
         Ok(selected) => selected,
-        Err(stop) => return stopped(stop),
+        Err(stop) => return solver_failure(stop),
     };
     let chain = induced_chain(product, &selected);
     let reached = match reached(&chain, start, &stop, budget, &ctx) {
@@ -211,7 +210,7 @@ pub(super) fn refute(
     };
     let evidence = match &role {
         Role::Avoidance(boundary) => avoidance(
-            &chain, start, boundary, &reached, threshold, limits, cancel, budget, &ctx,
+            &chain, start, boundary, &reached, threshold, limits, cancel, exec, budget, &ctx,
         ),
         Role::RewardLower | Role::RewardUpper => {
             let ProbForm::ExpectedReward { reward, .. } = &claim.form() else {
@@ -227,6 +226,7 @@ pub(super) fn refute(
                 matches!(role, Role::RewardUpper),
                 limits,
                 cancel,
+                exec,
                 budget,
                 &ctx,
             )
@@ -237,7 +237,7 @@ pub(super) fn refute(
         // The claim was refuted (this route runs only for a bound the solved
         // values violate) yet the selected chain does not refute it: the
         // solver and the chain disagree, the engine's own fault.
-        Err(stop) => return stopped(stop),
+        Err(stop) => return solver_failure(stop),
     };
     let evidence = match require_witness(evidence) {
         Ok(evidence) => evidence,
@@ -305,7 +305,17 @@ pub(super) fn refute(
             if !reached[state.index()] || stop[state.index()] {
                 continue;
             }
-            let Some(action) = policy_action(product, state, &selected) else {
+            let action = match policy_action(product, state, &selected, exec) {
+                Ok(action) => action,
+                Err(crate::exact_probabilistic::WitnessError::Stopped(stop)) => {
+                    return stopped(&stop.0)
+                }
+                Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
+                    return settled(ExactProbBuildIssue::Limit { limit, value }, subject)
+                }
+                Err(_) => return broken(),
+            };
+            let Some(action) = action else {
                 continue;
             };
             let ProductAction::Identity(identity) = &action else {
@@ -323,13 +333,21 @@ pub(super) fn refute(
                 Ok(state_key) => state_key,
                 Err(error) => return document_failure(error, subject),
             };
-            let schedule = match fsl_replay::Schedule::of(system, identity) {
+            let owned_identity = match system.clone_scheduled_identity_with_budget(
+                identity,
+                system.identity_limits(),
+                &ctx,
+            ) {
+                Ok(identity) => identity,
+                Err(_) => return broken(),
+            };
+            let schedule = match fsl_replay::Schedule::of(system, &owned_identity) {
                 Ok(schedule) => schedule,
                 Err(error) => return document_failure(schedule_failure(error), subject),
             };
             spelled.push((
                 fsl_eval::simulation::StateKey::from_canonical_bytes(state_key.as_bytes().to_vec()),
-                identity.clone(),
+                owned_identity,
             ));
             scheduler.push((
                 state_key,
@@ -428,6 +446,8 @@ enum Stop {
     Solver(UnboundedError),
     /// Cancellation, a stop of the execution context or candidate storage.
     Document(ProbabilityDocumentError),
+    /// A kernel refusal, which is not a bounded stop.
+    Kernel,
 }
 
 impl From<UnboundedError> for Stop {
@@ -439,6 +459,15 @@ impl From<UnboundedError> for Stop {
 impl From<ProbabilityDocumentError> for Stop {
     fn from(error: ProbabilityDocumentError) -> Self {
         Self::Document(error)
+    }
+}
+
+impl From<Fail> for Stop {
+    fn from(failure: Fail) -> Self {
+        match failure {
+            Fail::Stopped(record) => Self::Document(ProbabilityDocumentError::Stopped(record)),
+            Fail::Kernel(_) => Self::Kernel,
+        }
     }
 }
 
@@ -654,6 +683,7 @@ fn avoidance(
     threshold: &Rational,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
     budget: &mut CandidateBudget<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Evidence>, Stop> {
@@ -701,19 +731,20 @@ fn avoidance(
         &violated,
         UnboundedObjective::Min,
         limits,
-        cancel,
+        exec,
     )?;
     let value = |state: usize| match solved.values.get(state) {
         Some(ExtRational::Finite(value)) => Ok(value.clone()),
         _ => Err(UnboundedError::InvalidState),
     };
-    let one = Rational::from_integer(filament_exact::Integer::from(1_i64));
+    let one = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(1_i64))?;
     let past = if boundary.accepting {
-        threshold.clone()
+        super::arithmetic::copy(exec, threshold)?
     } else {
-        one.sub(threshold)
+        super::arithmetic::sub(exec, &one, threshold)?
     };
-    if value(start.index())? <= past {
+    let initial = value(start.index())?;
+    if super::arithmetic::compare(exec, &initial, &past)? != std::cmp::Ordering::Greater {
         return Ok(None);
     }
     let positive = (0..chain.states.len())
@@ -757,6 +788,7 @@ fn reward_bound(
     upper: bool,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
     budget: &mut CandidateBudget<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Evidence>, Stop> {
@@ -766,16 +798,16 @@ fn reward_bound(
         reward,
         UnboundedObjective::Min,
         limits,
-        cancel,
+        exec,
     )?;
-    let one = Rational::from_integer(filament_exact::Integer::from(1_i64));
+    let one = super::arithmetic::from_integer(exec, &filament_exact::Integer::from(1_i64))?;
     let initial = expected.values.get(start.index());
     let mut values = Vec::new();
     if upper {
         let Some(ExtRational::Finite(initial)) = initial else {
             return Ok(None);
         };
-        if initial >= threshold {
+        if super::arithmetic::compare(exec, initial, threshold)? != std::cmp::Ordering::Less {
             return Ok(None);
         }
         for (state, reached) in reached.iter().enumerate() {
@@ -803,17 +835,21 @@ fn reward_bound(
         }));
     }
     let scale = match initial {
-        Some(ExtRational::Finite(initial)) if initial > threshold => None,
+        Some(ExtRational::Finite(initial))
+            if super::arithmetic::compare(exec, initial, threshold)? == std::cmp::Ordering::Greater => None,
         Some(ExtRational::Finite(_)) => return Ok(None),
         Some(ExtRational::PlusInfinity) => {
             let reaches =
-                decide_reachability(chain, target, UnboundedObjective::Min, limits, cancel)?;
+                decide_reachability(chain, target, UnboundedObjective::Min, limits, exec)?;
             let never = |state: usize| match reaches.values.get(state) {
-                Some(ExtRational::Finite(value)) => Ok(one.sub(value)),
+                Some(ExtRational::Finite(value)) => {
+                    super::arithmetic::sub(exec, &one, value).map_err(Stop::from)
+                }
                 _ => Err(Stop::Solver(UnboundedError::InvalidState)),
             };
             let avoided = never(start.index())?;
-            let Some(scale) = threshold.div(&avoided).map(|ratio| ratio.add(&one)) else {
+            let scale = exec.div(threshold, &avoided)?.map(|ratio| exec.add(&ratio, &one)).transpose()?;
+            let Some(scale) = scale else {
                 return Ok(None);
             };
             Some((
