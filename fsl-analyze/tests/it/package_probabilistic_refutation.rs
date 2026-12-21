@@ -502,7 +502,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identity rows join");
     let equality = ReadEqualityRows::read(
@@ -518,7 +519,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the actual supply joins");
     let world = bare.world(fixture_bounds(), fixture_storage())
@@ -654,7 +656,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
-        &mut budget,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
@@ -669,7 +672,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff supply joins");
     let package_form = {
@@ -868,7 +872,8 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the real supply joins");
     let owner = PackageModelInput::of_bounded(
