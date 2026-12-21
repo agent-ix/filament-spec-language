@@ -566,10 +566,12 @@ fn timed_undefined_unique_winner_differs_from_the_race_representative() {
         fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
     );
     assert!(
-        world
-            .checker()
-            .replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new())
-            .is_err(),
+        matches!(
+            world
+                .checker()
+                .replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new()),
+            Err(fsl_replay::ProbabilityWitnessError::Refused)
+        ),
         "a forged physical choice is refused"
     );
 }
