@@ -431,6 +431,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     );
     let locus = refusal
         .locus
+        .as_ref()
         .expect("the stale owner refusal has a node locus");
     assert_eq!(
         graph

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{identity, source};
 use filament_semantic_value::call::InputRefusal;
 use fsl_replay::{
-    call_site, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue,
+    call_site, CallSiteInputs, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue,
     InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
     ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
@@ -21,6 +21,8 @@ fn qualified(name: &str) -> QualifiedName {
 fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
     let text = source(PROGRAM);
     let selected = qualified(function);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let exec = fixture.exec();
     let located = call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
@@ -29,10 +31,13 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             "bindings.native",
             text.as_bytes(),
         ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected,
+        &exec,
     )
     .unwrap();
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
@@ -70,7 +75,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             .unwrap(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
-        source: EnvelopeSource::Input(assignments).into(),
+        source: std::sync::Arc::new(EnvelopeSource::Input(assignments).into()),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),
@@ -194,6 +199,8 @@ fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
 #[trace("FR-098-AC-2")]
 fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let text = source(PROGRAM);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let exec = fixture.exec();
     let foreign = call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
@@ -202,19 +209,21 @@ fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
             "bindings.native",
             text.as_bytes(),
         ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &qualified("foreign"),
+        &exec,
     )
     .unwrap();
     let foreign_parameter = foreign.site.parameters[0].1.clone();
     let mut wire = request("positive", &[("x", WitnessValue::Integer(0))]);
-    wire.source = EnvelopeSource::Input(vec![CanonicalAssignment {
+    wire.source = std::sync::Arc::new(EnvelopeSource::Input(vec![CanonicalAssignment {
         parameter: foreign_parameter.clone(),
         value: WitnessValue::Integer(0),
-    }])
-    .into();
+    }]).into());
     let refusal =
         crate::support::replay_with_model_input(wire, ReplayLimits::default()).unwrap_err();
     assert!(

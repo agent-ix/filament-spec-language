@@ -28,9 +28,9 @@ use TextProfile::{BinaryUtf8, Nfc, Nfd, Nfkc, Nfkd, UnicodeScalars};
 
 // ---- text helpers ----------------------------------------------------------
 
-fn runtime(text: &str) -> TextPayload {
+fn runtime(text: &str) -> filament_exact::StorageBox<TextPayload> {
     TextPayload::construct(
-        text,
+        &text,
         None,
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
@@ -45,13 +45,13 @@ fn runtime(text: &str) -> TextPayload {
 /// decode step is a source-stage concern the kernel deliberately excludes
 /// (only this test still exercises it); the decoded text is tagged with the
 /// bounded kernel constructor while retaining the authored spelling.
-fn decode_source_literal(spelling: &str) -> Result<TextPayload, ()> {
+fn decode_source_literal(spelling: &str) -> Result<filament_exact::StorageBox<TextPayload>, ()> {
     if !(spelling.len() >= 2 && spelling.starts_with('"') && spelling.ends_with('"')) {
         return Err(());
     }
     let text: String = serde_json::from_str(spelling).map_err(|_| ())?;
     Ok(TextPayload::construct(
-        text,
+        &text,
         Some(spelling),
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
@@ -670,7 +670,7 @@ fn generated_text_profiles_match_the_unicode_17_oracle() {
                     .completed()
                     .unwrap();
                 assert_eq!(exact.retained(), expected, "{profile:?} {text:?}");
-                assert_eq!(text_length(&exact, profile), length);
+                assert_eq!(u64::try_from(text_length(&exact, profile)).unwrap(), length);
                 assert!(matches!(
                     admit(text, &text_type(length + 1, length + 1, profile)),
                     Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
@@ -850,11 +850,11 @@ const T16: ValueLimits = ValueLimits {
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-3", "FSpec-FR-141-AC-6")]
 #[test]
 fn t16_length_refusal_uses_profile_specific_value_limits() {
-    let text_type = text_type(1, 1, Nfd);
+    let target = text_type(1, 1, Nfd);
     let bounds = Bounds::new(T16, Cancel::new());
     let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
     assert!(matches!(
-        admit_text(&runtime(E_COMBINING), &text_type, &bounds, &storage),
+        admit_text(&runtime(E_COMBINING), &target, &bounds, &storage),
         Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             Refusal::TextLengthOutOfDomain { .. }
         )))
@@ -870,7 +870,7 @@ fn t16_length_refusal_uses_profile_specific_value_limits() {
     assert!(matches!(
         admit_text(
             &runtime(E_COMBINING),
-            &text_type,
+            &target,
             &normalized_too_small,
             &storage
         ),

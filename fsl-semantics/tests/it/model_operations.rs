@@ -39,6 +39,7 @@ mod fixtures;
 pub(crate) use fixtures::*;
 #[path = "../support/kernel.rs"]
 mod kernel;
+pub(crate) use kernel::operation_copy;
 
 /// FR-103-AC-1 (TC-458 step 1): the `ConfigVersion` domain package admits.
 /// `Config::ConfigVersion` has `versionNumber: Int[0, 1000]` (required) and

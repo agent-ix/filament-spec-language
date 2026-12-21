@@ -663,8 +663,18 @@ fn checked_scope_and_stale_receipts(catalog: &ProfileCatalog) {
     };
     assert_source_span(inner_ref, &source, inner_use);
 
-    let integer = builtin_integer_type_key(HOST_PACKAGE).unwrap();
-    let boolean = builtin_boolean_type_key(HOST_PACKAGE).unwrap();
+    let integer = builtin_integer_type_key(
+        HOST_PACKAGE,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture integer key is bounded");
+    let boolean = builtin_boolean_type_key(
+        HOST_PACKAGE,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture boolean key is bounded");
     for (offset, declaration, resolved_type) in [
         (guard.start, &outer, &integer),
         (initializer.start, &outer, &integer),
@@ -770,7 +780,12 @@ fn imported_checked_queries(_catalog: &ProfileCatalog) {
     let initial_library = text("function choose using p(x: Boolean): Boolean pure { x }");
     let changed_library = format!("// shifted λ\r\n{initial_library}");
     let imported_use = span_in(&source, "lib::choose(x)", "lib::choose");
-    let expected_type = builtin_boolean_type_key(LIBRARY).unwrap();
+    let expected_type = builtin_boolean_type_key(
+        LIBRARY,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture boolean key is bounded");
 
     for bytes in [&initial_library, &changed_library] {
         let dependencies = DependencyInput::new(vec![SuppliedLibrary {
@@ -908,8 +923,9 @@ fn reference_type_completion_uses_the_object_namespace() {
     for row in [pivot, spare] {
         assert_eq!(row.owner, row.declaration);
         assert!(matches!(
-            row.resolved_type,
-            ResolvedDeclarationType::AdmittedValue(ValueType::Reference(_))
+            &row.resolved_type,
+            ResolvedDeclarationType::AdmittedValue(value)
+                if matches!(**value, ValueType::Reference(_))
         ));
     }
     let mut changed = source.clone();
@@ -1081,8 +1097,9 @@ fn dedicated_checked_binders() {
     assert_eq!(b.owner, a.owner);
     assert_eq!(a.resolved_type, b.resolved_type);
     assert!(matches!(
-        a.resolved_type,
-        ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Composite(_))
+        &a.resolved_type,
+        ResolvedDeclarationType::AdmittedValue(value)
+            if matches!(**value, filament_exact::ValueType::Composite(_))
     ));
     let (_, nav) = current_position(
         &owner,
@@ -1110,8 +1127,14 @@ fn dedicated_checked_binders() {
     };
     assert_eq!((&*signal.spelling, &*spare.spelling), ("signal", "spare"));
     assert_eq!(signal.owner, spare.owner);
-    let boolean =
-        ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap());
+    let boolean = ResolvedDeclarationType::SemanticType(
+        builtin_boolean_type_key(
+            HOST_PACKAGE,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture boolean key is bounded"),
+    );
     assert_eq!(signal.resolved_type, boolean);
     assert_eq!(spare.resolved_type, boolean);
     let (_, field_navigation) = current_position(
@@ -1197,7 +1220,14 @@ fn dedicated_boolean_binders(
         panic!("exact dedicated scope: {rows:?}");
     };
     assert_eq!([used.spelling.as_str(), spare.spelling.as_str()], names);
-    let ty = ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap());
+    let ty = ResolvedDeclarationType::SemanticType(
+        builtin_boolean_type_key(
+            HOST_PACKAGE,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture boolean key is bounded"),
+    );
     assert_eq!(used.resolved_type, ty);
     assert_eq!(spare.resolved_type, ty);
     assert_eq!(used.owner, spare.owner);
@@ -1283,9 +1313,16 @@ fn hyper_behaviour_same_spelling_roles(
     assert!(roots.next().is_none());
     let trace_type = ResolvedDeclarationType::SemanticType(trace_domain);
     let reference_type = |index: usize| {
-        ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Reference(
-            clause.parameters()[index].object().clone(),
-        ))
+        ResolvedDeclarationType::AdmittedValue(
+            filament_exact::StorageBox::admitted(
+                filament_exact::ValueType::Reference(
+                    clause.parameters()[index].object().clone(),
+                ),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("reference value type fits fixture bounds"),
+        )
     };
     let row = |spelling: &str, slot, resolved_type| CheckedCompletion {
         spelling: spelling.into(),
@@ -1428,7 +1465,14 @@ fn hyper_behaviour_and_execution_binders() {
     ));
     assert_eq!(
         result.resolved_type,
-        ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap())
+        ResolvedDeclarationType::SemanticType(
+            builtin_boolean_type_key(
+                HOST_PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture boolean key is bounded"),
+        )
     );
     let (_, failure) = current_position_failure(
         &owner,
@@ -1532,14 +1576,34 @@ fn qualified_completion_checks_each_member_and_owner(_catalog: &ProfileCatalog) 
     assert_eq!(union_owner.node().package(), HOST_PACKAGE);
     assert_eq!(inspect.owner, inspect.declaration);
     assert_ne!(make.owner, make.declaration);
-    let imported_bool = builtin_boolean_type_key(LIBRARY).unwrap();
-    let imported_int = builtin_integer_type_key(LIBRARY).unwrap();
+    let imported_bool = builtin_boolean_type_key(
+        LIBRARY,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture boolean key is bounded");
+    let imported_int = builtin_integer_type_key(
+        LIBRARY,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture integer key is bounded");
     assert!(
         matches!(&inspect.resolved_type, ResolvedDeclarationType::Callable { parameters, result }
         if parameters == &[imported_bool.clone(), imported_int] && result == &imported_bool)
     );
-    let local_bool = builtin_boolean_type_key(HOST_PACKAGE).unwrap();
-    let local_int = builtin_integer_type_key(HOST_PACKAGE).unwrap();
+    let local_bool = builtin_boolean_type_key(
+        HOST_PACKAGE,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture boolean key is bounded");
+    let local_int = builtin_integer_type_key(
+        HOST_PACKAGE,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture integer key is bounded");
     assert!(
         matches!(&make.resolved_type, ResolvedDeclarationType::Callable { parameters, result }
         if parameters == &[local_bool, local_int] && result == union_owner.node())
@@ -1550,7 +1614,13 @@ fn qualified_completion_checks_each_member_and_owner(_catalog: &ProfileCatalog) 
     assert_eq!(union, union_owner.node());
     assert_eq!(
         member,
-        &fsl_semantics::check::mint_union_member_key(union, "make").unwrap()
+        &fsl_semantics::check::mint_union_member_key(
+            union,
+            "make",
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture union member key is bounded")
     );
     let (_, answer) = current_position(&owner, complete::navigate_document(&position(&query, at)));
     let NavigationAnswer::Bound {
@@ -1630,7 +1700,12 @@ fn aliases_and_enum_cases_keep_their_declaration_identity(_catalog: &ProfileCata
     let first = candidate(&rows, "First");
     let second = candidate(&rows, "Second");
     assert_ne!(first.declaration, second.declaration);
-    let integer = builtin_integer_type_key(HOST_PACKAGE).unwrap();
+    let integer = builtin_integer_type_key(
+        HOST_PACKAGE,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("fixture integer key is bounded");
     for (row, use_span, definition_marker) in [
         (first, first_use, "type First"),
         (
@@ -1921,11 +1996,25 @@ fn record_selector_keeps_its_checked_owner(_catalog: &ProfileCatalog) {
     assert_eq!(field.name(), "ready");
     assert_eq!(
         ready.resolved_type,
-        ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap())
+        ResolvedDeclarationType::SemanticType(
+            builtin_boolean_type_key(
+                HOST_PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture boolean key is bounded"),
+        )
     );
     assert_eq!(
         spare.resolved_type,
-        ResolvedDeclarationType::SemanticType(builtin_integer_type_key(HOST_PACKAGE).unwrap())
+        ResolvedDeclarationType::SemanticType(
+            builtin_integer_type_key(
+                HOST_PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture integer key is bounded"),
+        )
     );
     let (_, initialized) = current_position(
         &owner,
@@ -2017,28 +2106,40 @@ fn checked_model_members_share_the_declaring_identity() {
     ));
     assert_eq!(
         ready.resolved_type,
-        ResolvedDeclarationType::AdmittedValue(ValueType::Boolean)
-    );
-    assert_eq!(
-        total.resolved_type,
-        ResolvedDeclarationType::AdmittedValue(ValueType::Int(
-            IntegerInterval::construct(
-                fixture_integer_value(0),
-                fixture_integer_value(9),
+        ResolvedDeclarationType::AdmittedValue(
+            filament_exact::StorageBox::admitted(
+                ValueType::Boolean,
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .expect("fixture integer interval admits"),
-        ))
+            .expect("boolean value type fits fixture bounds"),
+        )
+    );
+    assert_eq!(
+        total.resolved_type,
+        ResolvedDeclarationType::AdmittedValue(
+            filament_exact::StorageBox::admitted(
+                ValueType::Int(
+                    IntegerInterval::construct(
+                        fixture_integer_value(0),
+                        fixture_integer_value(9),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .expect("fixture integer interval admits"),
+                ),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("integer value type fits fixture bounds"),
+        )
     );
     for operation in [count, size] {
-        assert_eq!(
-            operation.resolved_type,
-            ResolvedDeclarationType::AdmittedCallable {
-                parameters: vec![],
-                result: ValueType::Integer,
-            }
-        );
+        assert!(matches!(
+            &operation.resolved_type,
+            ResolvedDeclarationType::AdmittedCallable { parameters, result }
+                if parameters.is_empty() && **result == ValueType::Integer
+        ));
     }
     for (row, usage, written) in [
         (total, total_use, span_in(&source, "total: Int", "total")),
@@ -2113,7 +2214,8 @@ fn imported_relationship_has_no_admitted_source_token() {
     );
     assert!(matches!(
         &end.resolved_type,
-        ResolvedDeclarationType::AdmittedValue(ValueType::Reference(_))
+        ResolvedDeclarationType::AdmittedValue(value)
+            if matches!(**value, ValueType::Reference(_))
     ));
     let (_, failure) = current_position_failure(
         &owner,
@@ -2144,15 +2246,22 @@ fn a_named_bound_retains_its_resolved_value_type() {
     assert_eq!(small.spelling, "Small");
     assert_eq!(
         small.resolved_type,
-        ResolvedDeclarationType::AdmittedValue(ValueType::Int(
-            IntegerInterval::construct(
-                fixture_integer_value(0),
-                fixture_integer_value(9),
+        ResolvedDeclarationType::AdmittedValue(
+            filament_exact::StorageBox::admitted(
+                ValueType::Int(
+                    IntegerInterval::construct(
+                        fixture_integer_value(0),
+                        fixture_integer_value(9),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .expect("fixture integer interval admits"),
+                ),
                 fixture.bounds(),
                 fixture.storage(),
             )
-            .expect("fixture integer interval admits"),
-        ))
+            .expect("integer value type fits fixture bounds"),
+        )
     );
 }
 
@@ -2318,8 +2427,18 @@ fn measure_and_tuple_keep_checked_declarations(_catalog: &ProfileCatalog) {
     assert_eq!(
         parameters,
         &[
-            builtin_boolean_type_key(HOST_PACKAGE).unwrap(),
-            builtin_integer_type_key(HOST_PACKAGE).unwrap()
+            builtin_boolean_type_key(
+                HOST_PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture boolean key is bounded"),
+            builtin_integer_type_key(
+                HOST_PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("fixture integer key is bounded")
         ]
     );
 }

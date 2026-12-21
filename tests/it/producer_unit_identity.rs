@@ -123,7 +123,7 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
                 dimension.clone(),
                 target.clone(),
                 scale.fixture_copy(),
-                Some(FixtureCheckedCopy::fixture_copy(offset)),
+                FixtureCheckedCopy::fixture_copy(offset),
                 nominal.declaration.clone(),
             )
             .expect("the producer checked the unit"),
@@ -242,7 +242,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     );
     let source_id = source_unit
         .id(
-            filament_semantic_value::unit::IDENTITY_LIMITS,
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
@@ -273,7 +273,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     };
     let result = converted
         .identified_quantity(
-            filament_semantic_value::unit::IDENTITY_LIMITS,
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )

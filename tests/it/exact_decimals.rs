@@ -18,6 +18,14 @@ use ix_trace_rs::trace;
 use num_bigint::BigInt;
 use num_traits::Pow;
 
+fn fixture_bounds() -> &'static Bounds {
+    fsl_replay_base::test_support::fixture_bounds()
+}
+
+fn fixture_storage() -> &'static StorageBudget {
+    fsl_replay_base::test_support::fixture_storage()
+}
+
 fn dec(coefficient: i64, scale: u32) -> Decimal {
     Decimal::from_coefficient(
         fixture_integer_value(i128::from(coefficient)),
