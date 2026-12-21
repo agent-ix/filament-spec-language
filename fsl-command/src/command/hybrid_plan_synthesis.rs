@@ -299,8 +299,8 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
     let certificate = item.get("certificate").cloned().unwrap_or(Value::Null);
     let objective_value = if let Some(steps) = schedule {
         let mut elapsed = crate::bounded::rational(
-            &Integer::zero(),
-            &Integer::one(),
+            &filament_exact::Integer::zero(),
+            &filament_exact::Integer::one(),
             ctx.bounds(),
             ctx.builder(),
         )
