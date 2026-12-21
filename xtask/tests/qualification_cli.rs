@@ -295,18 +295,31 @@ fn qualify_compiles_a_language_vector_through_the_public_entry_point() {
     let source_path = corpus.join("inputs/native.native");
     let source_bytes = fs::read(&source_path).unwrap();
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", "inputs/native.native");
-    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: identity,
-            package_name: "qualification".to_owned(),
-            path: "inputs/native.native",
-            bytes: &source_bytes,
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::StageLimits::default(),
-        fsl_replay::ReplayLimits::default(),
-    ))
+    let limits = fsl_replay::CallerLimits::default();
+    let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
+    let owner = fsl_foundation::exec::StorageOwner::new(
+        filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            limits.engines.storage[3],
+        ),
+        "storage.builder_bytes",
+    );
+    let exec = fsl_foundation::exec::Exec::route_root(&bounds, owner);
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: identity,
+                package_name: "qualification".to_owned(),
+                path: "inputs/native.native",
+                bytes: &source_bytes,
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::StageLimits::default(),
+            fsl_replay::ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .expect("the compile fixture is admitted");
     let package: Value = serde_json::from_slice(compiled.package().bytes()).unwrap();
     let mut value: Value =

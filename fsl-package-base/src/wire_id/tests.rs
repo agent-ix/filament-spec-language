@@ -17,14 +17,14 @@ fn s() -> &'static filament_exact::StorageBudget {
     &limits_cell().1
 }
 
-fn native() -> NativeJoinBudget {
-    NativeJoinBudget::new(1_000_000, 1 << 30)
+fn traversal() -> filament_contract_model::CheckedNativeTraversalBudget<'static> {
+    filament_contract_model::CheckedNativeTraversalBudget::new(b(), s())
 }
 
 fn read_bytes(bytes: &[u8]) -> Result<WireGraph, WireGraphError> {
     WireGraph::read_package_bytes_accounted(
         bytes,
-        &native(),
+        &traversal(),
         IdentityLimits::default(),
         &Cancel::new(),
     )
@@ -34,14 +34,14 @@ fn plain_structural_value(
     graph: &WireGraph,
     value: &serde_json::Value,
 ) -> Result<serde_json::Value, WireGraphError> {
-    graph.structural_value_accounted(value, &native(), IdentityLimits::default(), &Cancel::new())
+    graph.structural_value_accounted(value, &traversal(), IdentityLimits::default(), b().cancel())
 }
 
 fn plain_document_value(
     graph: &WireGraph,
     value: &serde_json::Value,
 ) -> Result<serde_json::Value, WireGraphError> {
-    graph.document_value_accounted(value, &native(), IdentityLimits::default(), &Cancel::new())
+    graph.document_value_accounted(value, &traversal(), IdentityLimits::default(), b().cancel())
 }
 
 fn plain_component_key(
@@ -55,7 +55,7 @@ fn plain_component_key(
         package,
         key,
         assumptions,
-        &native(),
+        &traversal(),
         IdentityLimits::default(),
         &Cancel::new(),
     )
@@ -70,7 +70,7 @@ fn component_key_held_plain(
         graph,
         key,
         assumptions,
-        &native(),
+        &traversal(),
         IdentityLimits::default(),
         &Cancel::new(),
     )
@@ -98,7 +98,7 @@ impl PlainRow for WireGraph {
         self.document_value_in_row(
             row,
             value,
-            &native(),
+            &traversal(),
             IdentityLimits::default(),
             &Cancel::new(),
         )
@@ -111,7 +111,7 @@ impl PlainRow for WireGraph {
         self.structural_value_in_row(
             row,
             value,
-            &native(),
+            &traversal(),
             IdentityLimits::default(),
             &Cancel::new(),
         )
@@ -614,7 +614,7 @@ fn emitted_identity_inspection_reuses_original_operand_keys() {
 }
 #[ix_trace_rs::trace("TC-1081", "FR-251-AC-49")]
 #[test]
-fn charged_structural_materialization_preserves_original_ids_and_shared_operands() {
+fn bounded_structural_materialization_preserves_original_ids_and_shared_operands() {
     let keys = chain(2);
     let key = node_key(
         "example/charged-node",
@@ -625,12 +625,7 @@ fn charged_structural_materialization_preserves_original_ids_and_shared_operands
         7,
     )
     .unwrap();
-    let locus = NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::ReachedRow(37),
-        form: "fsl_authority_selection",
-    };
-    let budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let actual = try_structural_id(&key, &budget, locus).unwrap();
+    let actual = try_structural_id_bounded(&key, b(), s()).unwrap();
     assert_eq!(actual, structural_id(&key));
     let (CheckedNodePathSegment::Node(left), CheckedNodePathSegment::Node(right)) =
         (&actual.path[0], &actual.path[1])
@@ -640,15 +635,11 @@ fn charged_structural_materialization_preserves_original_ids_and_shared_operands
     assert!(Arc::ptr_eq(left, right));
     // A handle cancelled before the call is the caller's stop, unchanged.
     let (cancelled, storage) = test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
-    let stopped = NativeJoinBudget::new(1_000_000, 1_000_000).with_execution(&cancelled, &storage);
     assert!(matches!(
-        try_structural_id(&key, &stopped, locus),
-        Err(StructuralIdMaterializationError::Stopped {
-            stop: filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Deadline
-            },
-            ..
-        })
+        try_structural_id_bounded(&key, &cancelled, &storage),
+        Err(BoundedStructuralIdError::Stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline
+        }))
     ));
 }
 

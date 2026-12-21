@@ -328,19 +328,20 @@ fn on_both_routes(
         limits,
     )
     .unwrap();
-    let mut preparation = limits.native_join_budget(fsl_replay_base::test_support::fixture_bounds());
+    let preparation_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, preparation_storage) = limits.execution_resources(preparation_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        preparation.bounds(),
-        preparation.storage(),
+        preparation_bounds,
+        &preparation_storage,
     )
     .unwrap();
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        preparation.bounds(),
-        preparation.storage(),
+        preparation_bounds,
+        &preparation_storage,
     )
     .unwrap();
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -349,15 +350,16 @@ fn on_both_routes(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut preparation,
+            preparation_bounds,
+            &preparation_storage,
         )
         .unwrap();
     let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         Default::default(),
-        preparation.bounds(),
-        preparation.storage(),
+        preparation_bounds,
+        &preparation_storage,
     )
     .unwrap();
     for package in [

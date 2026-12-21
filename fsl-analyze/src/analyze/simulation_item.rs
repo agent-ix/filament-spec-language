@@ -917,15 +917,14 @@ mod tests {
             limit: 40,
         };
         let trace = json!({"states": [1, 2, 3], "steps": [4, 5]});
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1,
-                output_bytes: 40,
-            },
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
         );
-        assert!(emission.account(&trace, &mut owner).is_ok());
+        assert!(emission.account(&trace, &bounds).is_ok());
         assert!(matches!(
-            emission.account(&trace, &mut owner),
+            emission.account(&trace, &bounds),
             Err(EmissionAccountFailure::ItemLimit(cause))
                 if cause["limit"] == "emit.output_bytes" && cause["value"] == 40
         ));

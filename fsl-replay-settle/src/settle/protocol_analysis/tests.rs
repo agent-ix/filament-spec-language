@@ -11,6 +11,7 @@ use filament_contract_model::CheckedPackageV2;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_replay_base::proof_result::protocol_key::{BoundsDraft, ProjectionBoundsDraft};
 use fsl_replay_base::proof_result::{Certification, ProofBasis};
 use fsl_replay_base::test_support::prelude::FixtureContext;
@@ -101,7 +102,7 @@ fn project_native<'r, 'p>(
         package,
         &request.protocol,
     );
-    let wire = fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.builder());
+    let wire = WireLimits::new(context.bounds(), context.builder());
     fsl_engine_protocol::protocol_analysis::project::project_native(
         package, request, premises, cancel, &wire,
     )

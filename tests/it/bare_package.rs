@@ -432,7 +432,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     };
     let out = holder.path().join("handoff");
@@ -1771,7 +1771,7 @@ fn the_constructors_preserve_a_live_storage_stop() {
 #[trace("TC-1331", "FR-531-AC-24")]
 #[test]
 fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
-    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_command::checked_handoff::Error;
 
     let scratch = tempfile::tempdir().expect("tempdir");
@@ -1785,8 +1785,10 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     );
 
     let target = scratch.path().join("refused");
-    let original_storage = asked.native_join.storage;
-    asked.native_join.storage = 0;
+    let original_storage = std::mem::replace(
+        &mut asked.native_join_storage,
+        StorageBudget::new(StorageClass::Builder, 0),
+    );
     assert!(matches!(
         write(&asked, &target),
         Err(Error::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
@@ -1797,7 +1799,7 @@ fn the_writer_preserves_a_storage_stop_and_publishes_admitted_sidecars() {
     ));
     assert!(!target.exists());
 
-    asked.native_join.storage = original_storage;
+    asked.native_join_storage = original_storage;
     let target = scratch.path().join("written");
     write(&asked, &target).expect("ample live storage writes the handoff");
     let compare = |path, emission, package: &CheckedPackageV2| {
@@ -1891,7 +1893,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     };
     let out = holder.path().join("handoff");

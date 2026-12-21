@@ -4,7 +4,7 @@
 use super::*;
 use fsl_analyze::plan::PackagePlanInput;
 use fsl_eval::simulation::model::PackageModelInput;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn with_package<T>(
     world: &World,
@@ -14,18 +14,18 @@ fn with_package<T>(
     let emission =
         fsl_package::emit(&world.package, &fsl_package::EmitRequest::original(emit)).unwrap();
     let fixture = FixtureContext::new();
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget(fsl_replay_base::test_support::fixture_bounds())
-        .with_execution(fixture.bounds(), fixture.storage());
-    let admitted = fsl_package::admit_checked_package_with_budget(
+    let evidence = fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
+        .expect("the selected package evidence admits");
+    let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
-        &world.documents.packages,
-        &BTreeMap::new(),
+        &evidence,
         fsl_package::V2ReadLimits::fixture(),
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
+    let identities = fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
     let identity_bytes = identities.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
     let equality_bytes = equality.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -34,7 +34,8 @@ fn with_package<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
     let model = PackageModelInput::of_item_inputs_cancellable(
@@ -43,10 +44,11 @@ fn with_package<T>(
         &[],
         &world.documents.packages,
         Default::default(),
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let original = Arc::new(Mutex::new(budget));
+    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(fixture.bounds(), fixture.storage()));
     let model = model.with_reference_budget(
         original,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -91,7 +93,7 @@ fn execute_owner(
     let cancel = match &owner {
         PlanPackage::Source(_) => Cancel::new(),
         PlanPackage::Package(package) => package.model.input().reference_budget()
-            .expect("the original package budget").0.lock().expect("the original owner")
+            .expect("the original package execution").0
             .bounds().cancel().clone(),
     };
     let resolved = ResolvedPlan::admit(owner, document, &limits, &cancel).unwrap();

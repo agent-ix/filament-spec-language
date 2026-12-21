@@ -295,16 +295,7 @@ pub fn call_requirements_for(
 /// carried as one, every other stop as its record. A semantic stop copying an
 /// admitted value breaks an established invariant.
 fn requirements_stop(exec: &Exec, stop: Stop) -> Box<RunRefusal> {
-    Box::new(match stop {
-        Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
-        other => match exec.stop_record(other) {
-            Ok(record) => RunRefusal::Stopped(record),
-            Err(_) => RunRefusal::Fault(InternalFault::new(
-                "call-requirements",
-                "an-admitted-argument-copies",
-            )),
-        },
-    })
+    super::call::stop_refusal(exec, stop)
 }
 
 /// The library name the manifest's package name spells.

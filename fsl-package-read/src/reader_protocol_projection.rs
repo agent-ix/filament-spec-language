@@ -3188,9 +3188,10 @@ impl<'wire> BareWalker<'wire> {
             Ok(Some(view)) => Err(WalkFailure::Unsupported(view)),
             Err(PackageRefusal::Unsupported(view)) => Err(WalkFailure::Unsupported(view)),
             Err(PackageRefusal::Fault(fault)) => Err(WalkFailure::Fault(fault)),
-            Err(PackageRefusal::Exhausted(_)) => Err(WalkFailure::Fault(fault(
-                "location-pairing-does-not-project-types",
-            ))),
+            Err(PackageRefusal::Exhausted(failure)) => Err(match failure.into_stop() {
+                Ok(stop) => WalkFailure::Stopped(stop),
+                Err(_) => WalkFailure::Fault(fault("location-pairing-does-not-project-types")),
+            }),
         }
     }
 
@@ -8422,9 +8423,8 @@ pub fn route_types_of(
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
 ) -> Result<RouteTypes, RouteTypesRefusal> {
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let bounds = budget.bounds().clone();
-    let storage = budget.storage().clone();
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let index = source_index(admitted, emission, identities, &bounds, &storage)
         .map_err(RouteTypesRefusal::from)?;
     let stopped = |stop| {

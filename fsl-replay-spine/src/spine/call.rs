@@ -444,6 +444,9 @@ pub enum RunRefusal {
     /// anything: category incomplete, no call outcome, never a verdict.
     #[error("the run stopped at a bound: {0:?}")]
     Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    /// The original kernel stop when it has no portable bound or interruption record.
+    #[error("the kernel stopped the run: {0:?}")]
+    KernelStop(Stop),
     /// FR-277: the supplied-value admission phase stopped before the call, at
     /// a helper ceiling, on invalid input, on the original cancellation, on
     /// a failed reservation or on an unrepresentable size, with the phase
@@ -523,6 +526,7 @@ impl RunRefusal {
             | Self::ObjectEnvironment(_)
             | Self::PopulationIncomplete { .. }
             | Self::PrepareLimit(_)
+            | Self::KernelStop(_)
             | Self::PackageProjection(_)
             | Self::SourceNotSupplied { .. }
             | Self::Fault(_) => "call",
@@ -544,7 +548,8 @@ impl RunRefusal {
             Self::ReferenceCatalog(_) | Self::SourceEnum(_) => None,
             Self::Reference(error) => super::run_value::reference_cancel_cause(error),
             Self::Cancelled(cause) => Some(*cause),
-            Self::Stopped(_) => None,
+            Self::KernelStop(Stop::Cancelled { cause }) => Some(*cause),
+            Self::Stopped(_) | Self::KernelStop(_) => None,
             Self::Supplied(stop) => match stop.cause {
                 filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(cause) => {
                     Some(cause)
@@ -586,6 +591,9 @@ impl RunRefusal {
             Self::Unsupported(entry) => Some(entry.catalog_code().cause()),
             Self::PrepareLimit(limit) => {
                 Some(prepare_setting(limit.setting).kind().catalog_cause())
+            }
+            Self::KernelStop(stop) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
             }
             _ => self.cancel_cause().map(|cause| match cause {
                 CancelCause::Requested => "requested",
@@ -641,6 +649,7 @@ impl RunRefusal {
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::Cancelled(_) => Code::Cancelled,
             Self::Stopped(_) => Code::ResourceExhausted,
+            Self::KernelStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(entry) => match entry.cause {
@@ -839,7 +848,8 @@ impl RunRefusal {
             | Self::RunTokenExhausted
             | Self::ObjectEnvironment(_)
             | Self::Cancelled(_)
-            | Self::Stopped(_) => None,
+            | Self::Stopped(_)
+            | Self::KernelStop(_) => None,
         }
     }
 }
@@ -2911,13 +2921,15 @@ fn convert_stop(
             reason: kernel_undefined_reason(reason),
             location,
         }),
-        Stop::Semantic(_) => Err(run_fault("call", "kernel-construction-refusal-at-call")),
+        stop @ Stop::Semantic(_) => Err(Box::new(RunRefusal::KernelStop(stop))),
         other => match exec.stop_record(other) {
             Ok(record) => Ok(CallOutcome::Incomplete(CallIncomplete {
                 stop: *record,
                 location,
             })),
-            Err(_) => Err(run_fault("call", "physical-storage-failure")),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                Err(Box::new(RunRefusal::KernelStop(stop)))
+            }
         },
     }
 }
@@ -2928,16 +2940,16 @@ mod fixtures;
 pub(in crate::spine) mod tests;
 
 /// A kernel stop met outside evaluation, as the run's refusal: a
-/// cancellation is [`RunRefusal::Cancelled`], every other stop its stop record
-/// (R7: a stop is carried, never a verdict or a refusal row). A semantic stop
-/// here is a broken invariant.
+/// cancellation is [`RunRefusal::Cancelled`]. A portable bound has a stop
+/// record, and an original stop without a portable record stays typed.
 pub(crate) fn stop_refusal(exec: &Exec, stop: Stop) -> Box<RunRefusal> {
     match stop {
         Stop::Cancelled { cause } => Box::new(RunRefusal::Cancelled(cause)),
-        Stop::Semantic(_) => call_run("semantic-stop-outside-evaluation"),
         other => match exec.stop_record(other) {
             Ok(record) => Box::new(RunRefusal::Stopped(record)),
-            Err(_) => call_run("physical-storage-failure"),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                Box::new(RunRefusal::KernelStop(stop))
+            }
         },
     }
 }

@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 
 use filament_contract_model::CheckedPackageRefusalCode;
-use filament_exact::{StorageBudget, StorageClass};
 use fsl_command::checked_handoff::{self, CheckedHandoffRequest, Corpus};
 use fsl_command::command;
 use fsl_command::package_inputs::Request;
@@ -44,7 +43,10 @@ fn write_handoff_of(directory: &Path, unit: &[u8]) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join_storage: StorageBudget::new(StorageClass::Builder, 1_000_000),
+            native_join_storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1_000_000,
+            ),
         },
         directory,
     )

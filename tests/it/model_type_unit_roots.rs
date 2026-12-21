@@ -115,7 +115,7 @@ fn assert_root(position: &str) {
         corpus: Corpus::None,
         native_join_storage: filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
-            fsl_package::V2ReadLimits::fixture().native_join_limits().storage,
+            fsl_package::V2ReadLimits::fixture().storage,
         ),
     };
     let out = dir.path().join("handoff");

@@ -2,7 +2,7 @@
 
 use super::*;
 use filament_contract_model::{
-    CheckedNodePathSegment, CheckedSourceRef, NativeJoinBudget, NativeJoinLocus,
+    CheckedNodePathSegment, CheckedSourceRef, NativeJoinLocus,
     NativeJoinLocusSource,
 };
 use filament_exact::{CancelCause, Stop};
@@ -107,8 +107,9 @@ fn locus() -> NativeJoinLocus {
 fn shared_time_source_selects_a_distinct_expression_occurrence_for_each_owner() {
     let (roots, source, mut rows) = shared_fixture();
     rows.reverse();
-    let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let mut preparation = InputPreparation::of(&ledger, locus());
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let mut preparation = InputPreparation::new(&bounds, &storage, locus());
     for (index, root) in roots.iter().enumerate() {
         let (region, ordinal) =
             shared_time_source_region(&rows, root, &source, &mut preparation).unwrap();
@@ -133,8 +134,9 @@ fn shared_time_source_refuses_missing_wrong_owner_or_duplicate_matching_occurren
     let mut wrong_ordinal = rows;
     wrong_ordinal[1].ordinal = 8;
     for rows in [missing, wrong_owner, duplicate, wrong_edge, wrong_ordinal] {
-        let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let mut preparation = InputPreparation::of(&ledger, locus());
+        let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+            .execution_resources(&filament_exact::Cancel::new());
+        let mut preparation = InputPreparation::new(&bounds, &storage, locus());
         assert!(matches!(
             shared_time_source_region(&rows, root, &source, &mut preparation),
             Err(BareTimedModelFailure::Unread(original)) if original == root.node_id
@@ -146,9 +148,10 @@ fn shared_time_source_refuses_missing_wrong_owner_or_duplicate_matching_occurren
 #[test]
 fn shared_time_source_join_stops_on_the_original_cancellation() {
     let (roots, source, rows) = shared_fixture();
-    let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    ledger.bounds().cancel().cancel(CancelCause::Deadline);
-    let mut preparation = InputPreparation::of(&ledger, locus());
+    let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    bounds.cancel().cancel(CancelCause::Deadline);
+    let mut preparation = InputPreparation::new(&bounds, &storage, locus());
     let failure = shared_time_source_region(&rows, &roots[0], &source, &mut preparation);
     let cancelled = Stop::Cancelled {
         cause: CancelCause::Deadline,
@@ -180,13 +183,14 @@ fn shared_time_source_occurrence_operations_stop_on_the_original_cancellation() 
     let other_occurrence = first.clone();
     for insert in [true, false] {
         let mut entries = ConsumedSourceOccurrences(BTreeSet::from([(&first, 0)]));
-        let ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let mut preparation = InputPreparation::of(&ledger, locus());
+        let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
+            .execution_resources(&filament_exact::Cancel::new());
+        let mut preparation = InputPreparation::new(&bounds, &storage, locus());
         assert!(operation(&mut entries, &other_occurrence, insert, &mut preparation).unwrap());
         assert_eq!(entries.0.len(), 1 + usize::from(insert));
 
         let mut entries = ConsumedSourceOccurrences(BTreeSet::from([(&first, 0)]));
-        ledger.bounds().cancel().cancel(CancelCause::Deadline);
+        bounds.cancel().cancel(CancelCause::Deadline);
         let failure =
             operation(&mut entries, &other_occurrence, insert, &mut preparation).unwrap_err();
         assert!(matches!(
