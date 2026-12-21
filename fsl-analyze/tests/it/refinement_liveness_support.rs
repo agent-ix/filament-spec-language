@@ -113,7 +113,7 @@ pub(crate) fn replayed(
                     &world.concrete_request(),
                     Vec::new(),
                 )
-                .expect("the concrete fixture names its package"),
+                .unwrap_or_else(|| panic!("the concrete subject is checked")),
                 refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: world.abstract_initials().into(),
             },
