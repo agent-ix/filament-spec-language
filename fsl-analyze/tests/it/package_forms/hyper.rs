@@ -49,7 +49,8 @@ fn package_hyper_atom_has_source_values() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
@@ -111,7 +112,8 @@ fn package_hyper_atom_preserves_absent_object_outcomes() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
@@ -193,7 +195,8 @@ fn package_hyper_atom_refuses_wrong_binding_shapes() {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().checked().hyper_clauses()[0];

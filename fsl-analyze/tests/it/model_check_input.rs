@@ -552,6 +552,8 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
                 &bare,
                 request.packages,
                 ModelNormalizationLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .is_ok(),
             "supplied timed traces preserve their wider admitted model boundary"
