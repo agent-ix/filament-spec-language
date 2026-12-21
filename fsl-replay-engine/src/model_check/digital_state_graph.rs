@@ -210,7 +210,7 @@ fn terminal_undefined(
     let system = timed.system();
     let carried = |stop: fsl_eval::simulation::ExpansionStop| match stop.into_kernel_stop() {
         Ok(stop) => Err(DigitalGraphLimit::Stopped(stop)),
-        Err(_) => Ok(None),
+        Err(stop) => Err(DigitalGraphLimit::NativeConstruction(stop)),
     };
     let expansion = match system.successors(state.discrete(), ctx) {
         Ok(expansion) => expansion,

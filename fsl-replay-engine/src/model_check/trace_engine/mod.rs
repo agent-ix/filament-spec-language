@@ -318,7 +318,12 @@ pub fn behaviour_valuations(
                 }
             },
         )
-        .map_err(|_| fault("behaviour-enumeration-is-simulated"))?;
+        .map_err(|failure| match failure {
+            fsl_eval::simulation::model::NotSimulated::Stopped(stop) => {
+                fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+            }
+            _ => fault("behaviour-enumeration-is-simulated"),
+        })?;
         match end {
             fsl_eval::simulation::model::BehavioursEnd::Exhausted => {}
             fsl_eval::simulation::model::BehavioursEnd::Broken(
