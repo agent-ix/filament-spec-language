@@ -15,7 +15,7 @@ use std::borrow::Borrow;
 use crate::counter::{
     document, package_with_mode, subject, unit_text, universe, Letters, UNLIMITED,
 };
-use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role};
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
@@ -27,6 +27,7 @@ use fsl_replay::{
     ReplayRefusal, ReplayRequestWire, ReplaySource, StateEnvironment, TemporalCounterexample,
     Witness, WitnessEnvelope, WitnessPacket,
 };
+use fsl_replay_base::test_support::{fixture_identifier, fixture_key, fixture_origin, FixtureCheckedCopy};
 
 /// Typed allocator boundary failure, without forcing host OOM or mocking a run.
 pub(crate) fn allocation_refusal(requested: usize) -> ReplayRefusal {
@@ -44,7 +45,12 @@ pub(crate) fn assert_allocation_outcome(
     requested: usize,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    let document = fsl_analyze::analyze::analyze_document(records, &[], output_admission).unwrap();
+    let document = fsl_analyze::analyze::analyze_document(
+        records,
+        &[],
+        &crate::route::TestRoot::new().exec(),
+        output_admission,
+    ).unwrap();
     assert_eq!(document.category().exit_code(), 22);
     assert_eq!(
         records[0].diagnostic(),
@@ -94,6 +100,7 @@ pub(crate) fn replay_model_item(
     cancel: &Cancel,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let root = crate::route::TestRoot::with_limits(item.value, cancel);
     item.replay?.model(
         fsl_replay::ModelTraceReplaySelection {
             selected: &item.certificate,
@@ -104,7 +111,7 @@ pub(crate) fn replay_model_item(
         payload,
         item.stutter_closure,
         owner,
-        cancel,
+        &mut root.exec(),
     )
 }
 
@@ -210,6 +217,7 @@ impl Case {
             certificate: self.request(),
             engines: Default::default(),
             replay: Ok(self.replay_data()),
+            value: UNLIMITED,
         }
     }
 
@@ -274,7 +282,8 @@ impl Case {
     pub(crate) fn request(&self) -> CertificateRequest<'_> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: fsl_analyze::analyze::checked_model_subject(&self.subject())
+            subject: fsl_analyze::analyze::checked_model_subject(&self.subject(), &crate::route::TestRoot::new().exec())
+                .expect("the subject proof bounds fit")
                 .expect("the subject names its package"),
             package_provision: fsl_package::provide_package(
                 self.checked(),
@@ -324,7 +333,7 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
     )
     .expect("checked");
     Case {
@@ -377,13 +386,13 @@ where
 
 pub(crate) fn counterexample(case: &Case) -> TemporalCounterexample {
     match &case.outcome {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().fixture_copy(),
         other => panic!("expected a violation, got {other:?}"),
     }
 }
 
 fn selected() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("Noop").expect("an identifier")]).expect("a name")
+    QualifiedName::new(vec![fixture_identifier("Noop")]).expect("a name")
 }
 
 /// The fixture's existing external Noop transport, without executing replay.
@@ -412,7 +421,7 @@ pub(crate) fn source_trace_data(
             selected(),
             OccurrenceKey::new(
                 crate::fixture_ids::node_key([7]),
-                Origin::new(Role::new("declaration"), 0),
+                fixture_origin("declaration", 0),
             ),
         ),
         limits: ReplayLimits::default(),
@@ -499,7 +508,7 @@ pub(crate) fn request<'a>(
             selected(),
             OccurrenceKey::new(
                 crate::fixture_ids::node_key([7]),
-                fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
+                fixture_origin("declaration", 0),
             ),
         ),
         source: witness_source(),
@@ -536,16 +545,15 @@ pub(crate) fn request<'a>(
 /// selected model's `model_root` node of the domain package `identity`, with
 /// the `generated` occurrence 0.
 pub(crate) fn model_anchor(identity: &str) -> (NodeKey, OccurrenceKey) {
-    let node = NodeKey::new(
+    let node = fixture_key(
         identity,
         vec![
             filament_exact::PathSegment::Text("model".to_owned()),
             filament_exact::PathSegment::Text("model_root".to_owned()),
         ],
         0,
-    )
-    .expect("a model root is admissible");
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), 0));
+    );
+    let occurrence = OccurrenceKey::new(node.clone(), fixture_origin("generated", 0));
     (node, occurrence)
 }
 
@@ -563,7 +571,7 @@ pub(crate) fn protocol_anchor(
         .protocol_node_keys(protocol)
         .and_then(|keys| keys.clause().cloned())
         .unwrap_or_else(|| crate::fixture_ids::node_key("protocol-clause"));
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("declaration"), 0));
+    let occurrence = OccurrenceKey::new(node.clone(), fixture_origin("declaration", 0));
     (node, occurrence)
 }
 

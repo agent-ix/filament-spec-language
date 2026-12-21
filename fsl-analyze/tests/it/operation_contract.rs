@@ -29,7 +29,7 @@ use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
     ReportedInconclusiveCause, TerminalValue, UnavailabilityCause,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, FixtureCheckedCopy};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, FixtureCheckedCopy, FixtureNumberExt};
 use fsl_semantics::model::observation::{document_reference, DocumentProvision};
 use ix_trace_rs::trace;
 
@@ -91,6 +91,7 @@ fn run_over(
             claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
         analysis_root.bounds().cancel(),
         &analysis_root.exec(),
@@ -217,7 +218,7 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![
-            contract_item(RequestIndex::new(0), &world.package, &claim, request, &[]),
+            contract_item(RequestIndex::new(0), &world.package, &claim, request, &[], *analysis_root.bounds().limits()),
             AnalyzeItem::unadapted(
                 RequestIndex::new(1),
                 Capability::FiniteReplay,
@@ -278,7 +279,8 @@ fn version(state: &fsl_semantics::model::state::ModelState) -> i64 {
     else {
         panic!("an integer field");
     };
-    i64::try_from(value.to_u64().expect("a nonnegative version")).expect("a small value")
+    let value = value.fixture_to_string().parse::<u64>().expect("a nonnegative version");
+    i64::try_from(value).expect("a small value")
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-2")]
@@ -334,7 +336,7 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
         .expect("the selection fits fixture bounds").expect("selects");
     let (record, mut output_admission) = run_over(&world, &claim, None, &["a"]);
     let (mut records, counterexamples) =
-        fsl_analyze::analyze::split_records(vec![record], &world.package);
+        fsl_analyze::analyze::split_records(vec![record], &world.package, &crate::route::TestRoot::new().exec());
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -364,6 +366,7 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     let document = fsl_analyze::analyze::analyze_document(
         &mut records,
         &counterexamples,
+        &crate::route::TestRoot::new().exec(),
         &mut output_admission,
     )
     .expect("a refuted item with its counterexample");
@@ -419,7 +422,7 @@ fn written(world: &World, name: &str) -> serde_json::Value {
 /// [`written`] over the universe `keys`.
 fn written_over(world: &World, name: &str, keys: &[&str]) -> serde_json::Value {
     let (record, _output_admission) = run_over(world, &clause(world, name), None, keys);
-    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package, &crate::route::TestRoot::new().exec());
     let [found] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -1146,6 +1149,7 @@ mod simulation {
                 claim,
                 request,
                 &[],
+                *analysis_root.bounds().limits(),
             )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),
@@ -1250,7 +1254,7 @@ mod simulation {
             ContractObligation::SimulationInitial
         );
         let (_, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
+            fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
         let [found] = counterexamples.as_slice() else {
             panic!("one refuted item");
         };
@@ -1333,7 +1337,7 @@ mod simulation {
             ("simulation-step", {
                 let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
                 let record = run(&world, &item(&world, Some("commitA")));
-                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
                 found[0].wire.clone().expect("spelled")
             }),
             ("simulation-initial", {
@@ -1346,7 +1350,7 @@ mod simulation {
                     &["c0", "c1"],
                 );
                 let record = run(&world, &item(&world, None));
-                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
                 found[0].wire.clone().expect("spelled")
             }),
         ];
@@ -1420,6 +1424,7 @@ mod simulation {
                 &claim,
                 request,
                 &[],
+                *analysis_root.bounds().limits(),
             )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),
@@ -1456,7 +1461,7 @@ mod simulation {
         let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
         let record = run(&world, &item(&world, Some("commitA")));
         let (_, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
+            fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
         let [found] = counterexamples.as_slice() else {
             panic!("one refuted item");
         };
@@ -1557,7 +1562,7 @@ mod simulation {
             .as_ref()
             .map(|spelled| format!("{:?}", spelled.wire));
         let (terminals, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
+            fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
         let [found] = counterexamples.as_slice() else {
             panic!(
                 "one refuted item; terminals: {terminals:#?}; counterexample wire: {counterexample_wire:#?}"
@@ -1801,6 +1806,7 @@ fn assert_no_per_step_reading(
                 &claim,
                 request,
                 &[],
+                *analysis_root.bounds().limits(),
             )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),
@@ -2033,6 +2039,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
             &claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
         analysis_root.bounds().cancel(),
         &analysis_root.exec(),
@@ -2138,6 +2145,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
             &claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
         analysis_root.bounds().cancel(),
         &analysis_root.exec(),
@@ -2280,6 +2288,7 @@ fn source_populations_record(
             claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
         analysis_root.bounds().cancel(),
         &analysis_root.exec(),

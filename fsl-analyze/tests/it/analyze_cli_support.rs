@@ -698,7 +698,7 @@ pub(crate) fn native_with_search_controls(
     spill: Option<u64>,
 ) -> Value {
     let cancel = filament_exact::Cancel::new();
-    native_with_search_controls_cancel(ws, path, fingerprint, spill, &cancel)
+    native_with_search_controls_cancel(ws, path, fingerprint, spill, &cancel, &Fr290)
 }
 
 /// Run actual native intake with the supplied verdict cancellation token.
@@ -708,6 +708,7 @@ pub(crate) fn native_with_search_controls_cancel(
     fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
     spill: Option<u64>,
     cancel: &filament_exact::Cancel,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
 ) -> Value {
     use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
@@ -755,7 +756,7 @@ pub(crate) fn native_with_search_controls_cancel(
             invocation: input.invocation,
             selections: &selections,
         },
-        &Fr290,
+        negotiate,
         cancel,
     )
     .expect("native results")

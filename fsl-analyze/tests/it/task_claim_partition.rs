@@ -2,16 +2,16 @@
 //! Authenticated claims retain separate task premises despite equal display labels.
 
 use filament_checked::model::task::Wcet;
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, TaskProductPlan, TimedSystem};
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn assert_integer(actual: &Rational, expected: u64) {
-    assert_eq!(actual.numerator().to_u64(), Some(expected));
-    assert_eq!(actual.denominator(), &Integer::one());
+    assert_eq!(actual, &fixture_rational(i128::from(expected), 1));
 }
 
 #[trace("FR-940-AC-76")]
@@ -69,8 +69,13 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
             &mut budget,
         )
         .expect("authentic source-free task supply");
-    let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default())
-        .expect("each admitted claim prepares its own native task premises");
+    let owner = PackageModelInput::of(
+        &bare,
+        source.packages,
+        ModelNormalizationLimits::default(),
+        &mut budget,
+    )
+    .expect("each admitted claim prepares its own native task premises");
     let input = owner.input();
     let timed_model = input
         .timed_models
@@ -78,12 +83,15 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
         .expect("the admitted RPC timed model");
     let mut request = source.clone();
     request.input = input.clone();
-    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(request, &mut exec)
         .expect("package model uses the original selected owners");
     let timed = TimedSystem::in_package(
         &system,
         timed_model.model(),
         timed_model.model_node().package(),
+        &exec,
     )
     .expect("the admitted RPC timed subject");
     let selected_model = source
@@ -94,14 +102,17 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
         ("TaskClaim", 1, 2, "reply"),
         ("OtherClaim", 3, 1, "timeout"),
     ] {
-        let plan = TaskProductPlan::new(&timed, name).expect("claim-specific public task plan");
+        let plan = TaskProductPlan::new(&timed, name, &exec).expect("claim-specific public task plan");
         let row = admitted
             .claim_names()
             .unwrap()
             .iter()
             .find(|row| row.name.as_ref() == name)
             .expect("authenticated claim occurrence");
-        let declaration = bare.node_key(&row.declaration).unwrap();
+        let declaration = bare
+            .node_key(&row.declaration, budget.bounds(), budget.storage())
+            .expect("claim declaration identity fits")
+            .expect("claim declaration identity");
         assert_eq!(plan.claim.node(), Some(&declaration));
         assert_eq!(plan.claim.occurrence(), row.occurrence.ordinal);
         assert_eq!(plan.claim.name(), name);

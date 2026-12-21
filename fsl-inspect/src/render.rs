@@ -203,7 +203,7 @@ fn fault(message: &'static str) -> Failure {
 fn value_text_failure(error: ValueTextError) -> Failure {
     match error {
         ValueTextError::Canonical(_) => fault(VALUE_TEXT_FAULT),
-        ValueTextError::Stopped(stop) => Failure::Stopped(stop),
+        ValueTextError::Stopped(stop) => Failure::Stop(stop),
     }
 }
 
@@ -631,7 +631,7 @@ fn outcome_text(
                 .filter(|witness| !witness.is_null())
             {
                 if let Some(line) =
-                    witness_line(witness, sources, &writer.wire).map_err(Failure::Stopped)?
+                    witness_line(witness, sources, &writer.wire).map_err(Failure::Stop)?
                 {
                     writer.unit(|| format!("{line}\n"))?;
                 }
@@ -1347,7 +1347,7 @@ where
 }
 
 fn node_text(key: &filament_exact::NodeKey, wire: &WireLimits<'_>) -> Result<String, Failure> {
-    identity_text::node_text(key, wire).map_err(Failure::Stopped)
+    identity_text::node_text(key, wire).map_err(Failure::Stop)
 }
 
 fn node_summary<'a>(
@@ -1767,7 +1767,7 @@ fn counterexample_text(writer: &mut Writer<'_>, view: &CounterexampleView<'_>) -
             let length = assignment
                 .value
                 .value_text_len(wire.bounds, wire.storage)
-                .map_err(Failure::Stopped)?;
+                .map_err(Failure::Stop)?;
             let value = if length == usize::MAX {
                 return Err(fault(VALUE_TEXT_FAULT));
             } else if length > LARGE_VALUE_BYTES {

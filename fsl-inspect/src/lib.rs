@@ -103,7 +103,7 @@ pub enum InspectFailure<C = InspectCause> {
     /// The inspection stage refused or reached its entry limit.
     Stage(StageFailure<C>),
     /// A bounded identity or value operation stopped.
-    Stopped(filament_exact::Stop),
+    Stop(filament_exact::Stop),
 }
 
 impl<C> From<StageFailure<C>> for InspectFailure<C> {
@@ -114,7 +114,7 @@ impl<C> From<StageFailure<C>> for InspectFailure<C> {
 
 impl<C> From<filament_exact::Stop> for InspectFailure<C> {
     fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
+        Self::Stop(stop)
     }
 }
 

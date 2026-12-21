@@ -38,8 +38,7 @@ fn selected_world(mixed: bool, alias: bool, mode: bool) -> World {
 
 fn certificate_for_selection(world: &World, finite: bool) -> Certificate {
     let mut certificate = no_release_certificate(&no_release(), "NFp");
-    certificate.obligation =
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, "SFp")).unwrap();
+    certificate.obligation = occurrence_of(world, "SFp");
     if finite {
         let member = certificate.task_product.as_mut().unwrap();
         member.time_progress.method = fsl_replay::TaskClosureMethod::ClosedFiniteProduct;
@@ -93,8 +92,7 @@ fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
 
     let foreign = mode_product(Some("N"));
     let mut certificate = built.certificate;
-    certificate.obligation =
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(&foreign, "SFp")).unwrap();
+    certificate.obligation = occurrence_of(&foreign, "SFp");
     assert_task_verdict(
         verdict(&foreign, "SFp", &certificate, correctness_limits()),
         Ok(ZoneCertificateVerdict::Accepted),
@@ -166,9 +164,10 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
             format_args!("honest release-free source closure: mode={mode}"),
         );
         let system = world.system();
-        let exec = crate::route::TestRoot::new().exec();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let timed = TimedSystem::new(&system, "M", &exec).unwrap();
-        let product = TaskProductSystem::new(timed, "SFp").unwrap();
+        let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
         let plan = product.plan();
         assert_eq!(plan.releases.len(), 1);
         let release = &plan.releases[0];
@@ -192,14 +191,13 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
         assert!(certificate.initials.contains(&releasing));
         // Bind only the obligation header to the original selected claim.
         // The entire producer body remains the accepted release-free proof.
-        certificate.obligation =
-            fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "SFp")).unwrap();
+        certificate.obligation = occurrence_of(&world, "SFp");
         assert!(
             fsl_analyze::zone_check::no_release_task_product_certificate(
                 &product,
                 certificate.obligation.clone(),
                 fsl_analyze::zone_check::ZoneCheckLimits::default(),
-                &Cancel::new(),
+                &mut exec,
             )
             .expect("the aliased source search completes")
             .is_none(),
@@ -216,11 +214,12 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
 /// Compare the release-free proof with the full timed source graph explored
 /// independently of the scheduler in the release-backed world.
 fn assert_source_closure(timed: &TimedSystem<'_, '_>, certificate: &Certificate) {
-    let exec = crate::route::TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the complete timed source graph");
     assert!(graph.undefined.is_empty());
@@ -328,8 +327,7 @@ fn a_complete_product_certificate_accepts_same_identity_release_aliases() {
             format_args!("honest canonical control"),
         );
         let aliased = alias_product("N", switch);
-        certificate.obligation =
-            fsl_semantics::source::schedule_claim_occurrence(claim_of(&aliased, "SFp")).unwrap();
+        certificate.obligation = occurrence_of(&aliased, "SFp");
         assert_task_verdict(
             verdict(&aliased, "SFp", &certificate, correctness_limits()),
             Ok(ZoneCertificateVerdict::Accepted),
@@ -365,22 +363,22 @@ pub(crate) fn wrong_model_producer_world() -> World {
 
 fn check_wrong_model_producer_certificate(world: &World) {
     let system = world.system();
-    let exec = crate::route::TestRoot::new().exec();
-    let timed = TimedSystem::new(&system, "N", &exec)
-        .expect("the selected foreign model has dense time");
-    let product =
-        TaskProductSystem::new(timed, "SFp").expect("the producer accepts its selected model");
-    let occurrence =
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "SFp")).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed =
+        TimedSystem::new(&system, "N", &exec).expect("the selected foreign model has dense time");
+    let product = TaskProductSystem::new(timed, "SFp", &exec)
+        .expect("the producer accepts its selected model");
+    let occurrence = occurrence_of(&world, "SFp");
     let stored = fsl_analyze::zone_check::no_release_task_product_certificate(
         &product,
         occurrence,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the public producer closes its selected source")
     .expect("the release belongs to a different model identity");
-    let certificate = checked(stored);
+    let certificate = checked(&stored);
     let result = check_zone_certificate(
         ZoneCertificateRequest {
             identity: world.system().identity_limits(),
@@ -395,7 +393,7 @@ fn check_wrong_model_producer_certificate(world: &World) {
         &certificate.obligation,
         &certificate,
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     );
     assert!(
         matches!(result, Err(ZoneCertificateRefusal::TaskProductPlan(ref error))

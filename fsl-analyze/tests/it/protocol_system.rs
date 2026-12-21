@@ -11,7 +11,6 @@ use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
-use filament_exact::Cancel;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -39,6 +38,7 @@ use fsl_replay::{
     ModelTraceReplayResult, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::observation::DocumentRef;
@@ -220,7 +220,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -314,11 +314,11 @@ impl Case {
                 )
                 .expect("certificate request stays within route bounds")
                 .expect("the protocol item names its package"),
-                cancel: &Cancel::new(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 replay: Ok(self.replay_data(protocol)),
             },
             output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -396,9 +396,9 @@ fn assert_source_provision_refusal(
                     "proof-replay-not-demanded",
                 ),
             )),
-            cancel: &Cancel::new(),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the missing-provision refusal settles");
     assert!(matches!(record.value(), TerminalValue::Failed));
@@ -508,9 +508,9 @@ fn non_clause_provision_errors_preserve_main_baseline() {
                         "proof-replay-not-demanded",
                     ),
                 )),
-                cancel: &Cancel::new(),
             },
             &mut output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         let label = record.label();
@@ -579,7 +579,7 @@ pub(crate) fn violated(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
 ) -> TemporalCounterexample<ProtocolTransition> {
     match outcome {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().fixture_copy(),
         other => panic!("expected a violation, got {other:?}"),
     }
 }
@@ -675,7 +675,13 @@ fn fill_blocked() -> Vec<BlockedThread> {
 
 /// FR-101's exploration of `system`: its state and transition counts.
 fn explored(system: &ProtocolSystem<'_, Sc>) -> (usize, usize) {
-    let exploration = explore_protocol(system, 1 << 20, ExplorationLimits::default(), || false)
+    let exploration = explore_protocol(
+        system,
+        1 << 20,
+        ExplorationLimits::default(),
+        || false,
+        &mut crate::route::TestRoot::new().exec(),
+    )
         .expect("explores");
     let Outcome::Exhaustive(stats) = exploration.outcome else {
         panic!("{:?}", exploration.outcome);
@@ -1006,7 +1012,8 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         .into_bytes();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone(), second.clone()]);
     let mut documents = crate::fill::documents();
-    documents.packages = fsl_model_intake::package_input([first.as_slice(), second.as_slice()])
+    let fixture = FixtureContext::new();
+    documents.packages = fsl_model_intake::package_input([first.as_slice(), second.as_slice()], fixture.bounds(), fixture.storage())
         .expect("both model aliases admit");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
@@ -1083,7 +1090,8 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     let first = document();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
     let mut documents = crate::fill::documents();
-    documents.packages = fsl_model_intake::package_input([first.as_slice()])
+    let fixture = FixtureContext::new();
+    documents.packages = fsl_model_intake::package_input([first.as_slice()], fixture.bounds(), fixture.storage())
         .expect("the model admits once and both aliases select it");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
@@ -1247,7 +1255,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the empty protocol subject checks");
     assert!(matches!(
@@ -1285,9 +1293,9 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
                     "no-initial-state-has-no-replay",
                 ),
             )),
-            cancel: &Cancel::new(),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the empty protocol settles without native construction failure");
     assert!(matches!(
@@ -1327,7 +1335,7 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
                 ignore_memory_constraints: false,
                 workers: 1,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the protocol subject checks");
         assert!(
@@ -2082,7 +2090,7 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         [("fork", "Main/Both"), ("attempt", "Main/Both/left/A")]
     );
     let replayed = case
-        .replay("Fill", counterexample.clone())
+        .replay("Fill", counterexample.fixture_copy())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -2156,6 +2164,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     };
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2191,15 +2200,17 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (terminals, found) = split_records(records, &case.checked);
+    let (terminals, found) = split_records(records, &case.checked, &crate::route::TestRoot::new().exec());
     assert!(matches!(
         terminals[0].value().native_value(),
         TerminalValue::Refuted
@@ -2276,6 +2287,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     );
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2311,15 +2323,17 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![derived_protocol_item(derived, obligation, item).unwrap()],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (mut records, found) = split_records(records, &case.checked);
+    let (mut records, found) = split_records(records, &case.checked, &crate::route::TestRoot::new().exec());
     assert!(found.is_empty());
     crate::model_settle_support::assert_allocation_outcome(
         &mut records,
@@ -2580,7 +2594,7 @@ fn a_protocol_model_check_is_deterministic() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the event binder is unbounded");
     let ModelCheckRefusal::RequiresBound(bound) = refusal else {
@@ -2713,7 +2727,7 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the event binder is unbounded");
     let ModelCheckRefusal::RequiresBound(bound) = refusal else {
@@ -2865,7 +2879,7 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("an unbound capacity is not explored")
     };
@@ -2941,7 +2955,7 @@ fn a_capacity_binding_defect_refuses_before_root_classification() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("the binding refuses");
         let ModelCheckRefusal::Protocol(refusal) = refusal else {
@@ -3021,6 +3035,7 @@ fn analyzed(
     };
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -3056,15 +3071,17 @@ fn analyzed(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    split_records(records, &case.checked)
+    split_records(records, &case.checked, &crate::route::TestRoot::new().exec())
 }
 
 /// FSpec FR-785-AC-3 on `analyze`'s item route: a refused capacity binding
@@ -3140,10 +3157,10 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
         .get("capacities")
         .is_none());
 
-    let payload = violated(&refuted).clone();
+    let payload = violated(&refuted);
     assert!(matches!(
         at_one
-            .replay("P", payload.clone())
+            .replay("P", payload.fixture_copy())
             .map(|result| result.into_observations().0),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
@@ -3153,7 +3170,7 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     let parity = at_two.settle(
         "P",
         ModelCheckOutcome::Violated {
-            counterexample: Box::new(payload.clone()),
+            counterexample: Box::new(payload.fixture_copy()),
             stats: *stats,
         },
         &mut protocol_output_owner,
@@ -3166,7 +3183,7 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
         "{parity:?}"
     );
     let unbound = capacity_case("symbolic(Bound)", false);
-    let Err(ReplayRefusal::ModelTrace(refusal)) = unbound.replay("P", payload.clone()) else {
+    let Err(ReplayRefusal::ModelTrace(refusal)) = unbound.replay("P", payload.fixture_copy()) else {
         panic!("a replay with no binding refuses");
     };
     assert_eq!(
@@ -3212,6 +3229,19 @@ impl Encode for Nothing {
 
 impl MemoryModel for Interleaving {
     type Component = Nothing;
+
+    fn write_component_into<S: Sink + ?Sized>(
+        &self,
+        component: &Nothing,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        component.encode_into(writer).map_err(|error| {
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
+            )
+        })
+    }
 
     fn initial(&self) -> Nothing {
         Nothing
@@ -3346,7 +3376,7 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let counterexample = violated(&case.deadlock("Fill"));
     let replayed = case
-        .replay("Fill", counterexample.clone())
+        .replay("Fill", counterexample.fixture_copy())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -3355,7 +3385,7 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
         ),
         "{replayed:?}"
     );
-    let mut stale = counterexample.clone();
+    let mut stale = counterexample.fixture_copy();
     let recorded = stale.prefix[0].post_state.clone();
     stale.prefix[1].post_state = recorded.clone();
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay("Fill", stale) else {
@@ -3373,7 +3403,7 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
         (refusal.code(), refusal.cause()),
         (Code::StaleDependency, "content-mismatch")
     );
-    let mut disabled = counterexample.clone();
+    let mut disabled = counterexample.fixture_copy();
     disabled.prefix[1].transition = ProtocolTransition::join(root(), "Main/Both");
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay("Fill", disabled) else {
         panic!("a disabled step refuses");
@@ -3449,7 +3479,7 @@ fn a_protocol_replay_checks_each_send_record() {
         }
     }
     let replayed = case
-        .replay("P", counterexample.clone())
+        .replay("P", counterexample.fixture_copy())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -3459,7 +3489,7 @@ fn a_protocol_replay_checks_each_send_record() {
         "{replayed:?}"
     );
 
-    let mut changed = counterexample.clone();
+    let mut changed = counterexample.fixture_copy();
     let altered = displacing.clone().with_outcome(SendOutcome::Rejected);
     changed.prefix[3].transition = changed.prefix[3]
         .transition
@@ -3481,12 +3511,12 @@ fn a_protocol_replay_checks_each_send_record() {
         (Code::StaleDependency, "content-mismatch")
     );
 
-    let mut missing = counterexample.clone();
+    let mut missing = counterexample.fixture_copy();
     missing.prefix[1].transition = missing.prefix[1].transition.clone().carrying(None);
     // The shape check runs before any step: with step 0's post-state key
     // also stale, a misplaced record on step 3 still refuses as a shape
     // defect, not as step 0's stale state key.
-    let mut first = counterexample.clone();
+    let mut first = counterexample.fixture_copy();
     first.prefix[0].post_state = first.prefix[1].post_state.clone();
     first.prefix[3].transition = first.prefix[3].transition.clone().carrying(None);
     let mut extra = counterexample;
@@ -3544,7 +3574,7 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
             "{record:?}"
         );
     };
-    let mut dropped = counterexample.as_ref().clone();
+    let mut dropped = counterexample.as_ref().fixture_copy();
     dropped
         .blocked
         .retain(|thread| thread.path != branch("right"));
@@ -3569,7 +3599,7 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
         });
         at = wanted;
     }
-    let mut finished = counterexample.as_ref().clone();
+    let mut finished = counterexample.as_ref().fixture_copy();
     finished.prefix = prefix;
     finished.blocked = Vec::new();
     parity(finished);
@@ -3897,7 +3927,7 @@ fn a_replay_over_an_unbounded_protocol_subject_refuses_requires_bound() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the finish binder is unbounded");
     assert!(
@@ -3955,7 +3985,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("an unbound capacity and an unbounded root are not explored") else {
         panic!("requires-bound");
@@ -3988,6 +4018,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         panic!("one deadlock-freedom item");
     };
     let item = ProtocolItem {
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -4029,10 +4060,12 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

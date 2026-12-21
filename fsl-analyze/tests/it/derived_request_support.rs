@@ -16,6 +16,7 @@ use fsl_analyze::model_check::SubjectContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::SubjectIdentity;
 use fsl_replay::TerminalValue;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_route::deadlock::{
     ItemObligation, ModelRefinementItem, ModelStateGraphItem, ModelTemporalItem,
     ProtocolTemporalItem,
@@ -68,7 +69,14 @@ pub(crate) fn derived_items<S: Clone + Eq>(
     for item in state_graph {
         request.state_graph(item, &selections);
     }
-    let written = request.derived(&registry(), None, &DerivedLimits::default());
+    let written = request
+        .derived(
+            &registry(),
+            None,
+            &DerivedLimits::default(),
+            (fixture_bounds(), fixture_storage()),
+        )
+        .expect("bounded request derivation");
     written
         .items()
         .iter()
@@ -79,11 +87,15 @@ pub(crate) fn derived_items<S: Clone + Eq>(
             )
         })
         .map(|item| {
-            let obligation = written
-                .obligation(item.index())
-                .expect("its obligation")
-                .clone();
-            (item.clone(), obligation)
+            let obligation = written.obligation(item.index()).expect("its obligation");
+            (
+                item.clone(),
+                ItemObligation {
+                    subject: (*obligation.subject).clone(),
+                    kind: obligation.kind.clone(),
+                    reductions: obligation.reductions.clone(),
+                },
+            )
         })
         .collect()
 }
@@ -91,28 +103,35 @@ pub(crate) fn derived_items<S: Clone + Eq>(
 /// The request `ModelRequest::derived` writes, with EN-1 and EN-6
 /// registered, after the temporal items `items` over protocol subjects, in
 /// that order, each written with a bounded `temporal-satisfaction` record.
-pub(crate) fn protocol_request<S: Clone + Eq>(
-    items: &[ProtocolTemporalItem<'_, '_, S>],
-) -> WrittenRequest<S> {
+pub(crate) fn protocol_request<'s, S: Clone + Eq>(
+    items: &[ProtocolTemporalItem<'s, '_, S>],
+) -> WrittenRequest<'s, S> {
     protocol_request_under(items, &DerivedLimits::default())
 }
 
 /// [`protocol_request`] with the caller's derived-item settings `limits`.
-pub(crate) fn protocol_request_under<S: Clone + Eq>(
-    items: &[ProtocolTemporalItem<'_, '_, S>],
+pub(crate) fn protocol_request_under<'s, S: Clone + Eq>(
+    items: &[ProtocolTemporalItem<'s, '_, S>],
     limits: &DerivedLimits,
-) -> WrittenRequest<S> {
+) -> WrittenRequest<'s, S> {
     let record = Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded);
     let mut request = ModelRequest::new();
     for item in items {
         request.protocol(item, &record);
     }
-    request.derived(&registry(), None, limits)
+    request
+        .derived(
+            &registry(),
+            None,
+            limits,
+            (fixture_bounds(), fixture_storage()),
+        )
+        .expect("bounded request derivation")
 }
 
 /// The items of `written` of kind `kind`, each with its obligation.
 pub(crate) fn items_of_kind<S: Clone + Eq>(
-    written: &WrittenRequest<S>,
+    written: &WrittenRequest<'_, S>,
     kind: ItemKind,
 ) -> Vec<(RequestItem, ItemObligation<S>)> {
     written
@@ -121,7 +140,14 @@ pub(crate) fn items_of_kind<S: Clone + Eq>(
         .filter(|item| item.item_kind() == Some(kind))
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
-            (item.clone(), obligation.clone())
+            (
+                item.clone(),
+                ItemObligation {
+                    subject: (*obligation.subject).clone(),
+                    kind: obligation.kind.clone(),
+                    reductions: obligation.reductions.clone(),
+                },
+            )
         })
         .collect()
 }
@@ -130,14 +156,14 @@ pub(crate) fn items_of_kind<S: Clone + Eq>(
 /// derives, in derivation order among the written ones and then among the
 /// ones settled `unsupported` for want of an anchor.
 pub(crate) fn derived_subjects<S: Clone + Eq>(
-    written: &WrittenRequest<S>,
+    written: &WrittenRequest<'_, S>,
     kind: ItemKind,
 ) -> Vec<S> {
     let unanchored = written
         .unanchored()
         .iter()
         .filter(|item| item.kind == kind)
-        .map(|item| item.subject.clone());
+        .map(|item| (*item.subject).clone());
     items_of_kind(written, kind)
         .into_iter()
         .map(|(_, obligation)| obligation.subject)

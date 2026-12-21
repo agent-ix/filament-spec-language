@@ -351,7 +351,7 @@ where
         crate::InspectFailure::Stage(failure) => {
             crate::InspectFailure::Stage(lift(failure, QueryCause::Inspect))
         }
-        crate::InspectFailure::Stopped(stop) => crate::InspectFailure::Stopped(stop),
+        crate::InspectFailure::Stop(stop) => crate::InspectFailure::Stop(stop),
     };
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
@@ -429,8 +429,8 @@ where
         Err(crate::InspectFailure::Stage(failure)) => {
             return Err(crate::InspectFailure::Stage(lift(failure, QueryCause::Render)));
         }
-        Err(crate::InspectFailure::Stopped(stop)) => {
-            return Err(crate::InspectFailure::Stopped(stop));
+        Err(crate::InspectFailure::Stop(stop)) => {
+            return Err(crate::InspectFailure::Stop(stop));
         }
     };
     Ok(Staged::new(ViewResult {
