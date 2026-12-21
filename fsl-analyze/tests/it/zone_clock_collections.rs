@@ -274,7 +274,7 @@ fn en6_settles_the_bare_clock_counts() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -330,7 +330,7 @@ fn the_zone_search_frees_an_absent_option_clock() {
     // from above, against `x` either way.
     let free = |zone: &fsl_replay::Zone, clock: usize| {
         let dim = zone.dim();
-        let unbounded = |i: usize, j: usize| zone.bound(i, j).expect("in range").is_none();
+        let unbounded = |i: usize, j: usize| zone.bound(i, j, &crate::route::TestRoot::new().exec()).expect("in range").is_none();
         (0..dim).all(|other| other == clock || unbounded(clock, other))
             && (1..dim).all(|other| other == clock || unbounded(other, clock))
     };

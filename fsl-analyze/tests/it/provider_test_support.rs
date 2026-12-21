@@ -6,6 +6,42 @@ use std::sync::Arc;
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::{ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+
+/// Repeat a fixture-authored verdict, copying native values under finite bounds.
+pub(crate) fn copy_verdict(verdict: &ProviderVerdict) -> ProviderVerdict {
+    match verdict {
+        ProviderVerdict::Proved => ProviderVerdict::Proved,
+        ProviderVerdict::Mismatch(mismatch) => ProviderVerdict::Mismatch(mismatch.clone()),
+        ProviderVerdict::Refuted { counterexample } => ProviderVerdict::Refuted {
+            counterexample: counterexample
+                .iter()
+                .map(|value| {
+                    value.checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("the fixture assignment fits")
+                })
+                .collect(),
+        },
+        ProviderVerdict::RefutedContract { counterexample } => ProviderVerdict::RefutedContract {
+            counterexample: counterexample.clone(),
+        },
+        ProviderVerdict::RefutedUnusable { reason } => ProviderVerdict::RefutedUnusable {
+            reason: *reason,
+        },
+        ProviderVerdict::Failed { limit, cause } => ProviderVerdict::Failed {
+            limit: *limit,
+            cause: *cause,
+        },
+        ProviderVerdict::ProcessFailed { cause } => ProviderVerdict::ProcessFailed {
+            cause: *cause,
+        },
+        ProviderVerdict::ToolFailed { cause } => ProviderVerdict::ToolFailed {
+            cause: *cause,
+        },
+        ProviderVerdict::TimedOut => ProviderVerdict::TimedOut,
+        ProviderVerdict::Unknown => ProviderVerdict::Unknown,
+    }
+}
 
 pub(crate) fn answers(
     request: &ProviderRequest<'_>,
@@ -54,7 +90,7 @@ impl ExternalProvider for CountingUnknownProvider {
             self.calls.fetch_add(1, Ordering::Relaxed);
             answers(
                 request,
-                vec![ProviderVerdict::Unknown; request.items().len()],
+                request.items().iter().map(|_| ProviderVerdict::Unknown),
             )
         })
     }

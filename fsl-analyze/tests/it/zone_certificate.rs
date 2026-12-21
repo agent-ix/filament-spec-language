@@ -14,7 +14,7 @@ mod terminal_classification;
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_replay_base::test_support::fixture_integer_value;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::settle::zone_check::{settle_zone_check, ZoneItem};
 use fsl_replay::{
     CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
@@ -28,6 +28,7 @@ use ix_trace_rs::trace;
 use crate::certificate_rejection_support::{state_locus, written_cause};
 use crate::component_certificate::assert_written_rejection;
 use crate::provider_schema_support::{assert_valid, provider_definition};
+use crate::timed_zone_checker::copy_certificate;
 use crate::timed_world::{document, family_world, world, World, DENSE};
 use crate::zone_replay::{fault, lock_resetting};
 use crate::zone_search::{
@@ -72,21 +73,23 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
 /// `forged` with node `target`'s zone rebuilt with its first finite bound
 /// lowered by 1000, stored as given and so not its own closure.
 fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
-    let mut forged = certificate.clone();
+    let mut forged = copy_certificate(certificate);
     let zone = crate::timed_zone_checker::zone_of(&forged.nodes[target].zone);
+    let root = crate::route::TestRoot::new();
+    let ctx = root.exec();
     let dim = zone.dim();
     let mut bounds = Vec::new();
     let mut lowered = false;
     for i in 0..dim {
         for j in 0..dim {
-            let bound = zone.bound(i, j).expect("a cell inside the zone");
+            let bound = zone.bound(i, j, &ctx).expect("a cell inside the zone");
             bounds.push(bound.map(|(value, strict)| {
                 if lowered {
                     (value, strict)
                 } else {
                     lowered = true;
                     (
-                        value.sub(&fixture_integer_value(i128::from(1000_i64))),
+                        fixture_integer_sub(&value, &fixture_integer_value(1000)),
                         strict,
                     )
                 }
@@ -95,7 +98,11 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     }
     assert!(lowered, "a zone with a finite bound");
     forged.nodes[target].zone = fsl_replay::StoredZone::new(dim, bounds).expect("dim * dim bounds");
-    assert!(!crate::timed_zone_checker::zone_of(&forged.nodes[target].zone).is_canonical());
+    assert!(
+        !crate::timed_zone_checker::zone_of(&forged.nodes[target].zone)
+            .is_canonical(&ctx)
+            .expect("the matrix fits the fixture bounds")
+    );
     forged
 }
 
@@ -226,12 +233,12 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
     let renumber = |node: usize| if node > removed { node - 1 } else { node };
     let mut kept = Vec::new();
     let mut edges = Vec::new();
-    for (index, edge) in certificate.edges.iter().enumerate() {
+    let mut tampered = copy_certificate(certificate);
+    for (index, mut edge) in std::mem::take(&mut tampered.edges).into_iter().enumerate() {
         if edge.from == removed || edge.to == removed {
             continue;
         }
         kept.push(index);
-        let mut edge = edge.clone();
         edge.from = renumber(edge.from);
         edge.to = renumber(edge.to);
         edges.push(edge);
@@ -241,7 +248,6 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
             .position(|&index| index == old)
             .expect("an admitted edge is kept")
     };
-    let mut tampered = certificate.clone();
     tampered.nodes.remove(removed);
     tampered.edges = edges;
     if let Some(components) = &mut tampered.components {
@@ -390,15 +396,17 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         )),
     );
 
-    let mut shrunk = certificate.clone();
+    let mut shrunk = copy_certificate(&certificate);
     let send = shrunk
         .edges
         .iter()
         .find(|edge| edge.from == 0 && edge.to != 0)
         .expect("an edge out of the initial node")
         .to;
-    shrunk.nodes[send].zone =
-        crate::timed_zone_checker::stored_of(&Zone::zero(shrunk.nodes[send].zone.dim()));
+    shrunk.nodes[send].zone = crate::timed_zone_checker::stored_of(
+        &Zone::zero(shrunk.nodes[send].zone.dim(), &crate::route::TestRoot::new().exec())
+            .expect("the zero zone fits"),
+    );
     assert_verdict(
         &(verdict(&world, &shrunk)),
         &(rejected(
@@ -407,11 +415,11 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         )),
     );
 
-    let mut lowered = certificate.clone();
+    let mut lowered = copy_certificate(&certificate);
     let upper = lowered.lu_bounds.upper[0]
-        .clone()
+        .as_ref()
         .expect("x is compared from above");
-    lowered.lu_bounds.upper[0] = Some(upper.sub(&filament_exact::Integer::one()));
+    lowered.lu_bounds.upper[0] = Some(fixture_integer_sub(upper, &fixture_integer_value(1)));
     assert_verdict(
         &(verdict(&world, &lowered)),
         &(rejected(
@@ -420,7 +428,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         )),
     );
 
-    let mut cut = certificate.clone();
+    let mut cut = copy_certificate(&certificate);
     let edge = cut
         .edges
         .iter()
@@ -434,7 +442,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         &(rejected(CertificateRule::WitnessFails, node(target))),
     );
 
-    let mut misplaced = certificate.clone();
+    let mut misplaced = copy_certificate(&certificate);
     misplaced.initials = vec![target];
     let CertificateLocus::ModelState(state_key) = (match verdict(&world, &misplaced) {
         ZoneCertificateVerdict::Rejected(CertificateRejection {
@@ -555,7 +563,7 @@ fn a_locked_node_is_checked_for_divergence() {
         &(verdict(&world, &certificate)),
         &(ZoneCertificateVerdict::Accepted),
     );
-    let mut no_admitted = certificate.clone();
+    let mut no_admitted = copy_certificate(&certificate);
     no_admitted.admitted = None;
     assert!(!matches!(
         verdict(&world, &no_admitted),
@@ -566,7 +574,7 @@ fn a_locked_node_is_checked_for_divergence() {
         .iter()
         .position(|node| node.locked)
         .expect("a locked node");
-    let mut unmarked = certificate.clone();
+    let mut unmarked = copy_certificate(&certificate);
     unmarked.nodes[locked].locked = false;
     assert_verdict(
         &(verdict(&world, &unmarked)),
@@ -601,7 +609,7 @@ fn a_locked_node_is_checked_for_divergence() {
         .expect("`go` is enabled");
     let b = key(gone.discrete());
     let old_a = certificate.nodes[certificate.initials[0]].state_key.clone();
-    let mut reset_bounds = certificate.clone();
+    let mut reset_bounds = copy_certificate(&certificate);
     for listed in &mut reset_bounds.nodes {
         listed.state_key = if listed.state_key == old_a {
             a.clone()
@@ -629,7 +637,7 @@ fn a_locked_node_is_checked_for_divergence() {
             ping.clone()
         });
     }
-    reset_bounds.lu_bounds.lower[0] = Some(filament_exact::Integer::zero());
+    reset_bounds.lu_bounds.lower[0] = Some(fixture_integer_value(0));
     assert_verdict(
         &(verdict(&resetting, &reset_bounds)),
         &(rejected(CertificateRule::BadState, node(locked))),
@@ -724,9 +732,9 @@ fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
             },
             CertificateCheckLimits::default(),
             Default::default(),
-            &Cancel::new(),
         ),
         &mut owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("settlement");
     assert!(
@@ -764,9 +772,9 @@ fn a_zone_proof_settles_through_the_core_checker() {
                 },
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &Cancel::new(),
             ),
             &mut output_admission,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -824,9 +832,9 @@ fn a_settles_proof_settles_through_the_core_checker() {
                 },
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &Cancel::new(),
             ),
             &mut output_admission,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -930,10 +938,11 @@ fn a_deadlock_is_not_hidden_by_coverage() {
     assert_eq!(summary(&deadlock(&guarded)), "Undecided");
     let mut certificate = proved(claim(&guarded, ZoneCheckLimits::default(), &Cancel::new()));
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
-    let scale = certificate.scale.clone();
+    let scale = certificate.scale.fixture_copy();
     for listed in &mut certificate.nodes {
         crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
-            zone.constrain(1, 0, &scale, false).expect("a clock");
+            zone.constrain(1, 0, &scale, false, &crate::route::TestRoot::new().exec())
+                .expect("a clock");
         });
     }
     assert!(matches!(
@@ -986,7 +995,7 @@ fn an_admitted_path_is_one_some_behaviour_takes() {
         proved(claim(&free, ZoneCheckLimits::default(), &Cancel::new())),
         &locked,
     );
-    certificate.lu_bounds.upper[0] = Some(certificate.scale.clone());
+    certificate.lu_bounds.upper[0] = Some(certificate.scale.fixture_copy());
     let go = certificate
         .edges
         .iter()
@@ -1108,7 +1117,7 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
         .iter()
         .position(|upper| upper.as_ref() == Some(&moved.scale))
         .expect("x's place");
-    moved.lu_bounds.lower[x] = Some(filament_exact::Integer::zero());
+    moved.lu_bounds.lower[x] = Some(fixture_integer_value(0));
     let locked = moved
         .nodes
         .iter()
@@ -1159,7 +1168,7 @@ fn every_constant_is_exact_at_the_scale() {
         proved(claim(&sibling, ZoneCheckLimits::default(), &Cancel::new())),
         &real,
     );
-    certificate.scale = filament_exact::Integer::one();
+    certificate.scale = fixture_integer_value(1);
     certificate.lu_bounds.upper[0] = Some(fixture_integer_value(i128::from(3_i64)));
     assert_verdict(
         &(verdict(&real, &certificate)),
@@ -1297,11 +1306,15 @@ fn a_refused_certificate_check_settles_stale() {
         },
         CertificateCheckLimits::default(),
         Default::default(),
-        &cancel,
     );
     request.obligation.kind = ObligationKind::DeadlockFreedom;
-    let record = settle_zone_check(ZoneItem::Outcome(&proof), request, &mut output_admission)
-        .expect("the independent checker refuses the conflicting item data");
+    let record = settle_zone_check(
+        ZoneItem::Outcome(&proof),
+        request,
+        &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the independent checker refuses the conflicting item data");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(

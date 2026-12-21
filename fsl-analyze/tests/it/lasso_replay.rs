@@ -629,7 +629,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
 
     let moved = OccurrenceKey::new(
         node.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 9),
+        fsl_replay_base::test_support::fixture_origin("claim", 9),
     );
     let (cause, ..) = refusal(replay_at(node, moved));
     assert!(
@@ -666,7 +666,9 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| fsl_analyze::analyze::checked_model_subject(
+                    subject, &TestRoot::new().exec(),
+                ).expect("the proof bounds fit"),
                 &subject(
                     &fixture.package,
                     &fixture.documents,
@@ -744,7 +746,9 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| fsl_analyze::analyze::checked_model_subject(
+                    subject, &TestRoot::new().exec(),
+                ).expect("the proof bounds fit"),
                 &subject(
                     &fixture.package,
                     &fixture.documents,

@@ -1067,14 +1067,14 @@ fn an_undefined_match_at_a_swapped_state_names_the_copy_that_took_the_step() {
     assert!(matches!(undefined.locus, HyperLocus::Match { .. }));
     assert_eq!(undefined.position, 2);
     let last = |trace: usize| match counterexample.traces[trace].steps.last() {
-        Some(fsl_replay::HyperStep::Model(step)) => step.clone(),
+        Some(fsl_replay::HyperStep::Model(step)) => step,
         other => panic!("a model step, not {other:?}"),
     };
     assert!(last(0).transition.operation().contains("/Vault/reset\""));
     assert!(last(1).transition.operation().contains("/Vault/step\""));
     assert_eq!(
         undefined.state_keys,
-        [last(0).post_state, last(1).post_state]
+        [last(0).post_state.clone(), last(1).post_state.clone()]
     );
     // `a` is at `l = 1` before the joint step that has no value.
     assert_eq!(positions(&world, &counterexample, 0)[1], (0, 1));

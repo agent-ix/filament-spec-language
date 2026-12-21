@@ -21,6 +21,7 @@ use fsl_replay::{
     ModelTraceRefusal, ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
 };
 use ix_trace_rs::trace;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 
 use crate::counter::{document_with_ranged_parameter, subject, Letters, UNLIMITED};
 use crate::lasso_replay::{found, refusal, replay_with};
@@ -188,12 +189,13 @@ fn cancellation_mixed_kinds_and_determinism() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     match mutex.run(
         is_one,
         None,
         ModelCheckLimits::default(),
         UNLIMITED,
-        &cancel,
+        fixture.bounds().cancel(),
     ) {
         Ok(ModelCheckOutcome::Stopped { cause, limit, .. }) => {
             assert!(matches!(
@@ -339,7 +341,9 @@ pub(crate) fn settle_en1(
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| fsl_analyze::analyze::checked_model_subject(
+                    subject, &crate::route::TestRoot::new().exec(),
+                ).expect("the proof bounds fit"),
                 &subject(
                     &fixture.package,
                     &fixture.documents,
@@ -357,8 +361,6 @@ pub(crate) fn settle_en1(
                 fsl_replay::SmtEncodingLimits::default(),
             )
             .expect("the certificate request names the subject's package and clause"),
-            cancel: &Cancel::new(),
-            exec: &mut root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(crate::model_settle_support::source_trace_data(
@@ -370,6 +372,7 @@ pub(crate) fn settle_en1(
             )),
         },
         &mut output_owner,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -382,7 +385,7 @@ pub(crate) fn settle_en1(
 #[test]
 fn an_unfair_en1_lasso_settles_replay_parity() {
     let (fixture, payload) = mutex_lasso_for(STRONG_EACH);
-    let mut open = payload.clone();
+    let mut open = payload.fixture_copy();
     open.prefix.pop();
     let settle = |payload: TemporalCounterexample| {
         settle_en1(

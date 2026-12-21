@@ -107,7 +107,7 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
             &native.obligation,
             &native,
             CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("a valid subject")
     };
@@ -402,7 +402,7 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
                 &certificate.obligation,
                 &certificate,
                 CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .map(|checked| checked.into_observations())
         };
@@ -510,7 +510,7 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
             &certificate.obligation,
             &certificate,
             CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .map(|checked| checked.into_observations());
         if !bounded {
@@ -607,7 +607,7 @@ fn state_graph_scope_admission_precedes_the_written_reference_check() {
                 &certificate.obligation,
                 &certificate,
                 CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .map(|checked| checked.into_observations());
             if no_instance {

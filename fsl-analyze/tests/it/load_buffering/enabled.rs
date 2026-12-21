@@ -19,7 +19,8 @@ fn both_routes(case: &Case, shared_keys: &[&str], required: &[(&str, &str)], abs
     let source = case.subject(&selected);
     assert_eq!(source.over, crate::litmus::core());
     let check = |system: ProtocolSystem<'_, RaMemory>| {
-        let mut exec = crate::route::TestRoot::new().exec();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let states = system
             .try_initial(&mut exec)
             .expect("initial protocol state");
@@ -41,11 +42,10 @@ fn both_routes(case: &Case, shared_keys: &[&str], required: &[(&str, &str)], abs
         assert_eq!(root.rest_point.kind, RestKind::Fork);
         assert_eq!(root.rest_point.node.as_deref(), Some("Both"));
 
-        let (shared, rows) =
-            fsl_eval::simulation::protocol::ProtocolSystem::enabled_accesses_at(
-                &system, state, &mut exec,
-            )
-            .expect("enabled applications at Both");
+        let (shared, rows) = fsl_eval::simulation::protocol::ProtocolSystem::enabled_accesses_at(
+            &system, state, &mut exec,
+        )
+        .expect("enabled applications at Both");
         let contracted = system.weak_accesses();
         let expected: BTreeSet<_> = shared_keys
             .iter()
@@ -102,12 +102,10 @@ fn both_routes(case: &Case, shared_keys: &[&str], required: &[(&str, &str)], abs
             .expect("strict SB");
         subject.memory =
             ResolvedMemory::resolve_definition(&definition, &selected).expect("package RA");
-        let mut exec = crate::route::TestRoot::new().exec();
-        let model = ModelSystem::new(
-            subject.model.simulation.clone(),
-            &mut exec,
-        )
-        .expect("strict model");
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let model =
+            ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("strict model");
         check(
             ProtocolSystem::new_package(model, &subject, RaMemory::default(), &mut exec)
                 .expect("strict protocol"),

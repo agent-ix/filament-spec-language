@@ -84,7 +84,12 @@ fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageV2ReadResult {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the vault documents");
     for (identity, domain) in packages.iter() {
         evidence
