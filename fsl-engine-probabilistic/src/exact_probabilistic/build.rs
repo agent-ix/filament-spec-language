@@ -115,14 +115,15 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
 /// The same admission remains available to the caller after this synchronous
 /// build completes, including its spent visits and retained refusal state.
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_with_admission<'borrow, 'ctx, N: ProbabilityOperations>(
+pub fn build_retaining_monitor_with_admission<'call, 'owner, 'ctx, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     _identity: IdentityLimits,
-    admission: &'borrow mut N::Admission<'borrow, 'ctx>,
+    admission: &'call mut N::Admission<'owner, 'ctx>,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError>
 where
-    'ctx: 'borrow,
+    'ctx: 'owner,
+    'owner: 'call,
 {
     let ProductRequest {
         subject,
