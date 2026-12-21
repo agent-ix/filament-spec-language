@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures of the zone_replay tests that other binaries use. A binary that does not hold those tests loads this file as `crate::zone_replay`.
 
+use crate::route::TestRoot;
 use crate::timed_world::World;
 use crate::zone_support::exact;
 use filament_exact::Rational;
@@ -14,6 +15,7 @@ use fsl_replay::ModelTraceObservation;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::StrongFairnessHint;
 use fsl_replay::TemporalCounterexample;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 
 /// The fixture's native item and original source bytes, without a replay decision.
 pub(crate) fn settlement_request<'a>(
@@ -21,7 +23,6 @@ pub(crate) fn settlement_request<'a>(
     item: fsl_replay::CertifiedItem<'a>,
     limits: fsl_replay::CertificateCheckLimits,
     exploration: ExplorationLimits,
-    cancel: &'a filament_exact::Cancel,
 ) -> fsl_replay::settle::zone_check::ZoneSettlementRequest<'a> {
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     let simulation = world.request();
@@ -121,7 +122,6 @@ pub(crate) fn settlement_request<'a>(
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         exploration,
         replay: Ok(replay),
-        cancel,
     }
 }
 
@@ -160,8 +160,8 @@ pub(crate) fn replay_with_hints(
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             digital: false,
         },
-        &crate::model_settle_support::envelope_at(payload.clone(), key, occurrence),
-        &filament_exact::Cancel::new(),
+        &crate::model_settle_support::envelope_at(payload.fixture_copy(), key, occurrence),
+        &mut TestRoot::new().exec(),
     )?;
     let (observation, hints, _) = replayed.into_observations();
     Ok((observation, hints))
@@ -186,27 +186,29 @@ pub(crate) fn reproduced(settlement: &ModelTraceObservation) -> bool {
 /// delay, by the first step of the named operation enabled then.
 pub(crate) fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let timed = TimedSystem::new(&system, "M", &ctx).expect("a timed subject");
     let mut state: TimedState = timed
-        .initial()
+        .initial(&ctx)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let mut steps = Vec::new();
     for (operation, delay) in moves {
         state = timed
-            .delay(&state, delay)
+            .delay(&state, delay, &mut ctx)
             .expect("decided")
             .expect("an admissible delay");
         let (step, next) = timed
-            .steps(&state)
+            .steps(&state, &mut ctx)
             .expect("decided")
             .into_iter()
             .find(|(step, _)| step.operation().contains(&format!("Call/{operation}\"")))
             .unwrap_or_else(|| panic!("`{operation}` is enabled"));
         steps.push(ModelStep {
             transition: step.transition().clone(),
-            post_state: timed.state_key(&next).expect("a key"),
-            delay: Some(delay.clone()),
+            post_state: timed.state_key(&next, &ctx).expect("a key"),
+            delay: Some(delay.fixture_copy()),
         });
         state = next;
     }
@@ -223,7 +225,7 @@ pub(crate) fn payload(
     let system = world.system();
     let node = &world.package.checked().temporal_clauses()[0];
     let instance = system
-        .instances(&node.clause().over().1)
+        .instances(&node.clause().over().1, fixture_bounds(), fixture_storage())
         .expect("instances")
         .remove(0);
     TemporalCounterexample {

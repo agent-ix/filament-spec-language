@@ -37,7 +37,7 @@ fn rational(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
-fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
+pub(super) fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
     let owner = object
         .checked_owner_effective_type(fixture_bounds(), fixture_storage())
         .expect("the owning fixture type fits");

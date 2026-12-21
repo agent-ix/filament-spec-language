@@ -82,7 +82,7 @@ fn run_derived(
             limits: ZoneCheckLimits::default(),
             reductions: &Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the timed item runs")
 }
@@ -134,7 +134,7 @@ fn check_derived(
             item,
         },
         expected,
-        &fsl_replay::read_stored_certificate(certificate).expect("matrix"),
+        &fsl_replay::read_stored_certificate(certificate, &TestRoot::new().exec()).expect("matrix"),
         CertificateCheckLimits::default(),
         &mut TestRoot::new().exec(),
     )
@@ -219,9 +219,9 @@ fn settled(world: &World, outcome: &Outcome) -> fsl_replay::settle::zone_check::
             fsl_replay::CertifiedItem::DeadlockFreedom,
             CertificateCheckLimits::default(),
             Default::default(),
-            &Cancel::new(),
         ),
         &mut owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the native settlement retains its evidence")
 }
@@ -487,7 +487,7 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                 ));
                 assert!(
                     record.limit_reached().is_none(),
-                    "unknown is not a meter denial"
+                    "unknown has no resource-limit record"
                 );
                 let control = terminal_world(
                     "terminal Done using v on M when { true };\n",
@@ -599,7 +599,7 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
             &counterexample.kind,
             CounterexampleKind::UndefinedEvaluation(reading) if reading.site.position == 1
         ));
-        let mut forged = counterexample.clone();
+        let mut forged = counterexample;
         let CounterexampleKind::UndefinedEvaluation(reading) = &mut forged.kind else {
             panic!("terminal undefined evidence")
         };

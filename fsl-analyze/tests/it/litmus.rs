@@ -29,6 +29,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{MemorySelection, ResolvedMemory};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureNumberExt};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -36,7 +37,6 @@ use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::shared_world::{self, write_snapshot, OperationClauses, UnitSource};
-
 
 pub(crate) const PACKAGE: &str = "test/litmus";
 
@@ -249,8 +249,12 @@ impl CellDocuments {
                     "fields": {"id": int(0), "v": int(0), "w": int(0)}}]})],
         );
         Self {
-            packages: fsl_model_intake::package_input([cell_document().as_slice()])
-                .expect("cell package input"),
+            packages: fsl_model_intake::package_input(
+                [cell_document().as_slice()],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("cell package input"),
             snapshots,
             initial,
         }
@@ -344,7 +348,9 @@ pub(crate) fn package(body: &str) -> CheckedPackage {
 /// models the FR-368 no-profile route case without changing the source vector.
 pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedPackage {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+            .unwrap();
     let mut declarations = declarations(
         &unit_text_with(PROTOCOL_PROFILE, body),
         "package",
@@ -439,7 +445,9 @@ fn package_in_mode(
         ""
     };
     let text = unit_text_with(&format!("{profiles}{protocol_profile}"), body);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+            .unwrap();
     package_with_provisions(name, &text, body, packages, internals, mode)
 }
 
@@ -647,7 +655,12 @@ impl Documents {
         );
         Self {
             cells: cells.to_vec(),
-            packages: fsl_model_intake::package_input([document().as_slice()]).unwrap(),
+            packages: fsl_model_intake::package_input(
+                [document().as_slice()],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap(),
             snapshots,
             initial,
             spare,
@@ -744,7 +757,7 @@ pub(crate) fn field(state: &ModelSimState, population: &str, object: &str, field
         .fields
         .get(&key(&format!("{owner}/{field}")))
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{object}.{field} is not an integer: {other:?}"),
     }
 }
@@ -820,7 +833,12 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         &format!("model M = \"{PACKAGE}\";"),
         &format!("import \"test/lib\" as g;\nmodel M = \"{PACKAGE}\";"),
     );
-    let packages = fsl_model_intake::package_input([document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document().as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     package_with_imports(
         "package",
         &text,

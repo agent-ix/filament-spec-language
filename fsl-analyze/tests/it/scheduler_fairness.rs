@@ -18,7 +18,7 @@ use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Cancel;
+use fsl_replay_base::test_support::{fixture_origin, prelude::*};
 use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -227,7 +227,7 @@ impl Chatter {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -314,9 +314,9 @@ impl Chatter {
                 certificate: &certificate,
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 replay: Ok(replay),
-                cancel: &Cancel::new(),
             },
             &mut output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -380,8 +380,9 @@ fn package_clause_fairness(
         .claim_name("Eventually")
         .expect("the temporal claim is admitted");
     let occurrence = OccurrenceKey::new(
-        bare.node_key(&row.declaration).expect("claim node key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        bare.node_key(&row.declaration, budget.bounds(), budget.storage())
+            .expect("claim node key fits").expect("claim node key"),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
     let form = bare
         .temporal_clause_form(&occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder())
@@ -591,7 +592,7 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         "{replayed:?}"
     );
 
-    let mut scheduled = counterexample.as_ref().clone();
+    let mut scheduled = counterexample.as_ref().fixture_copy();
     scheduled.fairness = fair.fairness();
     let Err(ReplayRefusal::ModelTrace(refusal)) = fair.replay(scheduled) else {
         panic!("an unfair lasso refuses");
@@ -677,7 +678,8 @@ fn a_safety_verdict_is_the_same_with_and_without_the_scheduler() {
 pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
     let document = document();
     let text = unit_text(body);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage()).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "counter"),
@@ -692,6 +694,8 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -1098,8 +1102,9 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             + &protocol("Pay", &templates, &run, "d");
         let body = protocol_body.clone() + &claim;
         let model = single_object_document();
+        let fixture = FixtureContext::new();
         let packages =
-            fsl_model_intake::package_input([model.as_slice()]).expect("the fixture model admits");
+            fsl_model_intake::package_input([model.as_slice()], fixture.bounds(), fixture.storage()).expect("the fixture model admits");
         let checked = package_over(
             model,
             "package",
@@ -1155,8 +1160,9 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             .expect("package supply joins");
         let row = bare.claim_name("Live").expect("the claim is admitted");
         let occurrence = OccurrenceKey::new(
-            bare.node_key(&row.declaration).expect("claim node key"),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+            bare.node_key(&row.declaration, budget.bounds(), budget.storage())
+                .expect("claim node key fits").expect("claim node key"),
+            fixture_origin("claim", row.occurrence.ordinal),
         );
         let package_form = bare
             .temporal_clause_form(&occurrence, TestRoot::new().bounds(), TestRoot::new().exec().builder())
@@ -1184,6 +1190,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
                     ModelSystem::new(package.model.simulation.clone(), &mut TestRoot::new().exec()).expect("package model"),
                     package,
                     Sc,
+                    &mut TestRoot::new().exec(),
                 )
                 .expect("package protocol");
                 let package_fairness = package_system
@@ -1287,7 +1294,7 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("an ra liveness clause is decided: {refusal:?}"));
     assert!(
@@ -1354,7 +1361,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the subject checks");
         let ModelCheckOutcome::Holds {
@@ -1537,6 +1544,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         &bare,
         &chatter.documents.packages,
         ModelNormalizationLimits::default(),
+        &mut join_budget,
     )
     .expect("the package model input is complete");
     let package_subject = || {
@@ -1575,7 +1583,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
             limits,
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the package-route closure producer runs");
     let certificate = match outcome {
@@ -1586,7 +1594,8 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
     let evaluator_clause = chatter.clause();
-    let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause)
+    let fixture = FixtureContext::new();
+    let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause, fixture.bounds(), fixture.storage())
         .expect("the package declares the authored temporal clause")
         .occurrence()
         .clone();
