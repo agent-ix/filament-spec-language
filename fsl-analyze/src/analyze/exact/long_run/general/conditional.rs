@@ -442,7 +442,6 @@ fn reset<'item: 'exec, 'exec>(
             }
             Err(_) => return Err(ProbabilityDocumentError::Malformed.into()),
         };
-        exec = route.ctx_mut();
         let choice = match selected {
             ProductAction::Reset => {
                 LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Reset)
@@ -453,13 +452,14 @@ fn reset<'item: 'exec, 'exec>(
                 self::state(product, source)?,
                 &other,
                 candidate,
-                &*exec,
+                route,
             )?),
         };
         output.policy.push(LongRunPolicyRow {
             state: key.clone(),
             choice,
         });
+        exec = route.ctx_mut();
     }
     let ExtRational::Finite(value) = &solution.values[initial] else {
         return Err(ProbabilityDocumentError::Malformed.into());
@@ -828,7 +828,7 @@ fn prepare<'item: 'exec, 'exec>(
         fairness.clone(),
         candidate,
         route,
-        |part, state, choice, candidate, exec| {
+        |part, state, choice, candidate, _exec| {
             let data = &parts[included[part]];
             action(
                 system,
@@ -836,7 +836,7 @@ fn prepare<'item: 'exec, 'exec>(
                 self::state(&data.source.product, data.original[state.index()])?,
                 choice,
                 candidate,
-                exec,
+                route,
             )
         },
     )?;

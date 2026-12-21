@@ -305,8 +305,8 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         fairness,
         &mut candidate,
         route,
-        |part, state, choice, candidate, exec| {
-            action(&system, &parts[part].source, state, choice, candidate, exec)
+        |part, state, choice, candidate, _exec| {
+            action(&system, &parts[part].source, state, choice, candidate, route)
         },
     ) {
         Ok(document) => document,

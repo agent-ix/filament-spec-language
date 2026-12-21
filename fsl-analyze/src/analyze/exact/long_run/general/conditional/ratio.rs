@@ -314,7 +314,7 @@ pub(super) fn prepare<'item: 'exec, 'exec>(
         fairness,
         candidate,
         exec,
-        |part, state, choice, candidate, exec| {
+        |part, state, choice, candidate, _eval| {
             action(
                 system,
                 &parts[part].source,
