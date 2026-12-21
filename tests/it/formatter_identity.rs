@@ -1877,7 +1877,6 @@ fn replay_large_source_generator_keeps_format_identity() {
             source_bytes: 1 << 28,
             tokens: 1 << 28,
             nodes: 1 << 28,
-            work_units: 1 << 20,
             ..fsl_cst::SyntaxLimits::default()
         },
         ..fsl_replay::spine::SpineLimits::default()
